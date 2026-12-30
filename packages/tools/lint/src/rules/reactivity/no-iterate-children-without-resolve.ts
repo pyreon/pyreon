@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 
 /**
  * Flag library / component code that iterates JSX children at the VNode
@@ -205,6 +206,8 @@ export const noIterateChildrenWithoutResolve: Rule = {
     category: 'reactivity',
     description:
       'Library code that iterates `props.children` at the VNode level (`cloneVNode(children, …)`, `(Array.isArray(children) ? children : [children]).map/filter(…)`, or `children.props`) must first unwrap a possible compiler-emitted accessor function — call `resolveChildren(…)` or `typeof X === "function" ? X() : X` at the body entry. Without it, the Pyreon compiler\'s prop-inlining wrap silently produces `{type: undefined}` → `<undefined>` DOM tags.',
+    // Pyreon's compiler does not see the JSX of a layer, so nothing is wrapped there.
+    notInCompat: COMPAT_LAYERS,
     severity: 'error',
     fixable: false,
   },

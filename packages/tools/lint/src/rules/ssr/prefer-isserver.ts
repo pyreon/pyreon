@@ -1,5 +1,6 @@
 import type { Fix, Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { isTestFile } from '../../utils/file-roles'
 import { replaceExpression } from '../../utils/fix'
 import { isProjectDependency } from '../../utils/project-deps'
@@ -56,6 +57,8 @@ export const preferIsServer: Rule = {
       "Prefer `isServer` / `isClient` from `@pyreon/reactivity` over hand-rolled `typeof window` / `typeof document` checks — they single-source SSR detection (PR #1503) and use the reliable `typeof document` discriminator. Recommended-level warn, gated on the project depending on @pyreon/reactivity.",
     severity: 'warn',
     fixable: true,
+    // A file of a framework imports nothing from Pyreon. `typeof window` is the way there.
+    notInCompat: COMPAT_LAYERS,
   },
   create(context) {
     const filePath = context.getFilePath()

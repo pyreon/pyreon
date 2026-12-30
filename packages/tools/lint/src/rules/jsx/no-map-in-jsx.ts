@@ -50,6 +50,7 @@ export const noMapInJsx: Rule = {
     description: 'Prefer <For> over .map() inside JSX for reactive list rendering.',
     severity: 'warn',
     fixable: false,
+    notInCompat: ['react', 'preact', 'vue', 'svelte'],
   },
   create(context) {
     let jsxDepth = 0

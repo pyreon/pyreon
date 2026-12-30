@@ -1,6 +1,7 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
 import { createComponentContextTracker } from '../../utils/component-context'
+import { mayBeStoreHook } from '../../utils/store-hook'
 
 export const noMutateStoreState: Rule = {
   meta: {
@@ -8,18 +9,21 @@ export const noMutateStoreState: Rule = {
     category: 'store',
     description:
       'Warn when calling .set() on store signals from a component or hook — use store actions instead.',
+    aboutPackage: '@pyreon/store',
     severity: 'warn',
     fixable: false,
   },
   create(context) {
+    const filePath = context.getFilePath()
+
     // The wrong pattern is mutating store state from a component / event
     // handler / hook. Inside the store's own setup or in tests asserting
     // reactivity, `.set()` is fine. Component-context detection naturally
     // skips both cases without a path-based heuristic.
     const ctx = createComponentContextTracker()
 
-    /** Locals bound to a store — by DECLARATION, not by how they were named. */
-    const storeBindings = new Set<string>()
+    /** Locals bound to a store — by DECLARATION, not by how they were named — with the hook that gave it. */
+    const storeBindings = new Map<string, string>()
     /** Names imported from `@pyreon/store` (`useCart`, `defineStore`, …). */
     const storeImports = new Set<string>()
     const pending: Array<{ name: string; span: { start: number; end: number } }> = []
@@ -53,7 +57,7 @@ export const noMutateStoreState: Rule = {
         // `const cart = useCartStore()` — a store hook by import or by the
         // `use*Store` / `defineStore` convention.
         if (storeImports.has(name) || /^use[A-Z]\w*Store$/.test(name) || name === 'defineStore') {
-          storeBindings.add(String(node.id.name))
+          storeBindings.set(String(node.id.name), name)
         }
       },
       CallExpression(node: any) {
@@ -70,13 +74,14 @@ export const noMutateStoreState: Rule = {
 
         pending.push({ name: String(outerObj.name), span: getSpan(node) })
       },
-      'Program:exit'() {
+      'Program:exit'(program: any) {
         for (const p of pending) {
           // Binding first — the name is only a fallback. Keying on the name
           // alone meant renaming `cartStore` to `cart` silently disabled the
           // rule, and a rule you can switch off by renaming a variable is not
           // enforcing anything.
-          const isStore = storeBindings.has(p.name) || p.name.toLowerCase().includes('store')
+          const hook = storeBindings.get(p.name)
+          const isStore = hook === undefined ? p.name.toLowerCase().includes('store') : storeImports.has(hook) || mayBeStoreHook(program, filePath, hook)
           if (!isStore) continue
           context.report({
             message: `Direct \`.set()\` on store state \`${p.name}\` — use store actions to mutate state for better traceability.`,

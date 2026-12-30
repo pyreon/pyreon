@@ -6,6 +6,7 @@ export const toastA11y: Rule = {
     id: 'pyreon/toast-a11y',
     category: 'accessibility',
     description: 'Warn when toast-like components are missing role or aria-live attributes.',
+    about: ['Toaster'],
     severity: 'warn',
     fixable: false,
     // The rule inspects the CALL SITE, so a toast row that owns its own ARIA in

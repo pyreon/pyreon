@@ -1,6 +1,8 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
+import { browserCalls } from '../../utils/browser-calls'
 import { isClientOnlyPath, isTestFile } from '../../utils/file-roles'
+import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { BROWSER_GLOBALS } from '../../utils/imports'
 
@@ -499,7 +501,8 @@ export const noWindowInSsr: Rule = {
     const callbacks: VisitorCallbacks = {
       Program(node: any) {
         if (MENTIONS_BROWSER_GLOBAL.test(context.getSourceText())) {
-          eventOnly = collectEventOnlyFunctions(node)
+          const layer = compatLayerOf(context.getFilePath(), context.getSourceText())
+          eventOnly = collectEventOnlyFunctions(node, layer && browserCalls(node, layer))
         }
       },
       VariableDeclaration(node: any) {

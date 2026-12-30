@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 
 export const preferCx: Rule = {
   meta: {
@@ -9,6 +10,8 @@ export const preferCx: Rule = {
       'Suggest cx() for class composition instead of string concatenation or template literals.',
     severity: 'info',
     fixable: false,
+    // It names a function of Pyreon. An app on a compat layer has the ones of its framework.
+    notInCompat: COMPAT_LAYERS,
   },
   create(context) {
     const callbacks: VisitorCallbacks = {

@@ -1,5 +1,7 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
+import { browserCalls } from '../../utils/browser-calls'
+import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { isTestFile } from '../../utils/file-roles'
 
@@ -109,7 +111,9 @@ export const noDomInSetup: Rule = {
     }
     const callbacks: VisitorCallbacks = {
       Program(node: any) {
-        if (context.getSourceText().includes('document')) eventOnly = collectEventOnlyFunctions(node)
+        if (!context.getSourceText().includes('document')) return
+        const layer = compatLayerOf(context.getFilePath(), context.getSourceText())
+        eventOnly = collectEventOnlyFunctions(node, layer && browserCalls(node, layer))
       },
       FunctionDeclaration: pushFunctionScope,
       'FunctionDeclaration:exit': popFunctionScope,

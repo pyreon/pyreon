@@ -7,6 +7,7 @@ export const noUnregisteredField: Rule = {
     id: 'pyreon/no-unregistered-field',
     category: 'form',
     description: 'Warn when useField() is called without a corresponding register() call.',
+    about: ['useField'],
     severity: 'warn',
     fixable: false,
   },

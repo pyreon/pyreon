@@ -6,6 +6,7 @@ export const noPeekInTracked: Rule = {
     id: 'pyreon/no-peek-in-tracked',
     category: 'reactivity',
     description: 'Disallow .peek() inside effect() or computed() — it bypasses tracking.',
+    about: ['effect', 'computed'],
     severity: 'error',
     fixable: false,
   },

@@ -17,7 +17,9 @@ import {
   hasPyreonPatterns,
 } from '@pyreon/compiler/analyze'
 import { loadConfig } from '@pyreon/lint'
+import { compatLayerOf, inNativeComponent } from '@pyreon/lint/internal'
 
+import { pyreonFindings } from '../../compat-findings'
 import type { Finding, GateResult } from '../types'
 import { emptyScanResult } from '../utils/empty-scan'
 import { collectAuditableSourceFiles } from '../utils/walk'
@@ -123,7 +125,7 @@ export const runPyreonPatternsGate = async (
     if (!hasPyreonPatterns(code)) continue
 
     const relPath = path.relative(ws.repoRoot, file)
-    const diagnostics = detectPyreonPatterns(code, relPath)
+    const diagnostics = pyreonFindings({ detectPyreonPatterns, inNativeComponent }, code, relPath, compatLayerOf(file, code))
 
     for (const diag of diagnostics) {
       // Defer to the `lint` gate for codes it fully owns (correct severity +

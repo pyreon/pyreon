@@ -17,6 +17,7 @@ export const noEffectInMount: Rule = {
     category: 'lifecycle',
     description:
       'Inform when a pure reactive effect() is created inside onMount — it belongs at setup time. An effect doing imperative work is where `no-imperative-effect-on-create` sends it, so it is accepted.',
+    about: ['effect'],
     severity: 'info',
     fixable: false,
     // An effect that READS a post-mount ref must be created inside `onMount`.

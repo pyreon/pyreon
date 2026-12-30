@@ -9,6 +9,7 @@ export const noClassName: Rule = {
     description: 'Use `class` instead of `className` — Pyreon uses standard HTML attributes.',
     severity: 'error',
     fixable: true,
+    notInCompat: ['react', 'preact'],
   },
   create(context) {
     const callbacks: VisitorCallbacks = {

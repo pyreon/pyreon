@@ -15,7 +15,8 @@ import type {
   SourceComment,
   VisitorCallbacks,
 } from './types'
-import { JS_EXTENSIONS } from './utils/index'
+import { type CompatLayer, compatLayerOf, goesByLayer, isSilentInCompat } from './utils/compat-layer'
+import { getExtension, getLang, JS_EXTENSIONS } from './utils/index'
 import { LineIndex } from './utils/source'
 import { validateRuleOptions } from './utils/validate-options'
 import { matchesExemptPath } from './utils/exempt-paths'
@@ -55,23 +56,11 @@ export function _resetConfigDiagnosticsCache(): void {
   VALIDATION_CACHE.clear()
 }
 
-function getExtension(filePath: string): string {
-  const lastDot = filePath.lastIndexOf('.')
-  return lastDot === -1 ? '' : filePath.slice(lastDot)
-}
-
-type OxcLang = 'jsx' | 'tsx' | 'ts' | 'js' | 'dts'
-
-function getLang(ext: string): OxcLang {
-  if (ext === '.tsx' || ext === '.jsx') return 'tsx'
-  if (ext === '.ts' || ext === '.mts') return 'ts'
-  return 'js'
-}
-
 function createRuleContext(
   rule: Rule,
   severity: Severity,
   options: RuleOptions,
+  isNamed: boolean,
   diagnostics: Diagnostic[],
   lineIndex: LineIndex,
   sourceText: string,
@@ -100,6 +89,9 @@ function createRuleContext(
     },
     getOptions() {
       return options
+    },
+    isNamed() {
+      return isNamed
     },
   }
 }
@@ -149,7 +141,7 @@ function mergeCallbacks(allCallbacks: VisitorCallbacks[]): Record<string, (node:
 function lintPlainLowered(
   filePath: string,
   sourceText: string,
-  entries: Array<{ rule: Rule; severity: Severity; options: RuleOptions }>,
+  entries: Array<{ rule: Rule; severity: Severity; options: RuleOptions; isNamed: boolean }>,
   out: Diagnostic[],
 ): void {
   if (!detectPlain(sourceText)) return
@@ -169,8 +161,8 @@ function lintPlainLowered(
   }
   const lowIndex = new LineIndex(lowered)
   const found: Diagnostic[] = []
-  const callbacks = entries.map(({ rule, severity, options }) =>
-    rule.create(createRuleContext(rule, severity, options, found, lowIndex, lowered, filePath)),
+  const callbacks = entries.map(({ rule, severity, options, isNamed }) =>
+    rule.create(createRuleContext(rule, severity, options, isNamed, found, lowIndex, lowered, filePath)),
   )
   new Visitor(mergeCallbacks(callbacks)).visit(program)
   if (found.length === 0) return
@@ -272,10 +264,12 @@ export function lintFile(
   // Resolved at most once per file, and only when a rule actually asks.
   let cachedRole: FileRole | undefined
   const fileRole = (): FileRole => (cachedRole ??= resolveFileRole(filePath, sourceText))
+  let cachedLayer: CompatLayer | null | undefined
+  const compatLayer = (): CompatLayer | null => (cachedLayer === undefined ? (cachedLayer = compatLayerOf(filePath, sourceText)) : cachedLayer)
 
   // Filter to enabled rules and create visitor callbacks
   const allCallbacks: VisitorCallbacks[] = []
-  const plainLoweredRules: Array<{ rule: Rule; severity: Severity; options: RuleOptions }> = []
+  const plainLoweredRules: Array<{ rule: Rule; severity: Severity; options: RuleOptions; isNamed: boolean }> = []
   for (const rule of rules) {
     const entry = config.rules[rule.meta.id]
     if (entry === undefined) continue
@@ -359,6 +353,10 @@ export function lintFile(
     // READS cannot be acted on. Central, like the two gates above.
     if (rule.meta.skipGenerated && isGenerated()) continue
 
+    // In a file that a compat layer runs, its framework's own way is right, unless the config asks for the rule.
+    const isNamed = config.named?.includes(rule.meta.id) ?? false
+    if (!isNamed && goesByLayer(rule.meta) && isSilentInCompat(rule.meta, compatLayer(), filePath, program)) continue
+
     // `// pyreon-lint-disable-file <id> -- reason` turns the rule off for the
     // whole file. Skipping `create()` is cheaper than filtering findings, and
     // it is exactly what the directive says.
@@ -368,6 +366,7 @@ export function lintFile(
       rule,
       severity,
       options,
+      isNamed,
       diagnostics,
       lineIndex,
       sourceText,
@@ -375,7 +374,7 @@ export function lintFile(
       comments,
     )
     allCallbacks.push(rule.create(ctx))
-    if (rule.meta.plainLowered) plainLoweredRules.push({ rule, severity, options })
+    if (rule.meta.plainLowered) plainLoweredRules.push({ rule, severity, options, isNamed })
   }
 
   // Walk the AST

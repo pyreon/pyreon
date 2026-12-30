@@ -47,6 +47,7 @@ export const noAsyncEffect: Rule = {
     category: 'reactivity',
     description:
       'Disallow async functions in `effect()` / `renderEffect()` / `computed()` — signal reads after the first await are not tracked.',
+    about: ['effect', 'renderEffect', 'computed'],
     severity: 'error',
     fixable: false,
   },

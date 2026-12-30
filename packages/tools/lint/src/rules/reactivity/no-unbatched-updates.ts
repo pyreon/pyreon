@@ -297,6 +297,7 @@ export const noUnbatchedUpdates: Rule = {
     category: 'reactivity',
     description:
       'Warn when 3+ .set() calls can fire on the SAME execution path in a function without batch().',
+    about: ['signal'],
     severity: 'warn',
     fixable: false,
     plainLowered: true,

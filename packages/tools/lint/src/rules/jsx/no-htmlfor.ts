@@ -9,6 +9,7 @@ export const noHtmlFor: Rule = {
     description: 'Use `for` instead of `htmlFor` — Pyreon uses standard HTML attributes.',
     severity: 'error',
     fixable: true,
+    notInCompat: ['react', 'preact'],
   },
   create(context) {
     const callbacks: VisitorCallbacks = {

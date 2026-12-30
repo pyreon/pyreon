@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { renameAttributeFix } from '../../utils/fix'
 
 // `onInput` (keypress-by-keypress) is only the right idiom for TEXT-like
@@ -54,6 +55,9 @@ export const noOnChange: Rule = {
       'Prefer `onInput` over `onChange` on input elements for keypress-by-keypress updates.',
     severity: 'warn',
     fixable: true,
+    // React's and Preact's `onChange` run with each key. In the others it is the browser's `change` event,
+    // so with `onInput` the handler would run at another time.
+    notInCompat: COMPAT_LAYERS,
   },
   create(context) {
     let currentTag: string | null = null

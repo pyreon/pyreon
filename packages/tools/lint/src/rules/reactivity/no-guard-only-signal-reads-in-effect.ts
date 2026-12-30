@@ -135,6 +135,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
     category: 'reactivity',
     description:
       "Flag effects whose EVERY reactive read sits behind a non-reactive guard — the first run can short-circuit before any read, so the effect subscribes to nothing and never re-runs.",
+    about: ['effect'],
     severity: 'info',
     fixable: false,
     schema: { exemptPaths: 'string[]' },

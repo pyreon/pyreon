@@ -6,6 +6,7 @@ export const noSignalInLoop: Rule = {
     id: 'pyreon/no-signal-in-loop',
     category: 'reactivity',
     description: 'Disallow creating signals or computeds inside loops.',
+    about: ['signal', 'computed'],
     severity: 'error',
     fixable: false,
     plainLowered: true,

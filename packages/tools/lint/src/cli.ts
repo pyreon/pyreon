@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import {
   createTerm,
   exitAfterFlush as flushThenExit,
@@ -233,12 +233,12 @@ export async function runCli(argv: string[]): Promise<number | null> {
       ruleOverrides: args.ruleOverrides,
       ruleOptionsOverrides: args.ruleOptionsOverrides,
     })
-    const state = explainRuleState(args.whyOff, {
-      config,
-      // A dependency gate is only meaningful relative to a file, so use the
-      // first path the user gave (defaulting to cwd) as the probe point.
-      filePath: resolve(args.paths[0] ?? '.'),
-    })
+    // A dependency gate and the compat layer are only meaningful relative to a
+    // file, so use the first path the user gave (defaulting to cwd) as the probe
+    // point. A folder stands for a file in it: its own package, not the one above.
+    const given = resolve(args.paths[0] ?? '.')
+    const isFolder = statSync(given, { throwIfNoEntry: false })?.isDirectory()
+    const state = explainRuleState(args.whyOff, { config, filePath: isFolder ? join(given, 'package.json') : given })
     console.log(formatRuleState(state))
     return state.found ? 0 : 1
   }

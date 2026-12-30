@@ -251,8 +251,10 @@ describe('pyreon/consistent-signal-read — form: called (default)', () => {
 
   it('skips files the Pyreon compiler does not lower (a foreign JSX source, a compat project)', () => {
     const body = `const n = signal(0)\nexport const A = () => <div>{n}</div>`
-    expect(flagged(`/** @jsxImportSource react */\n${body}`)).toEqual([])
-    expect(flagged(`/** @jsxImportSource @pyreon/core */\n${body}`)).toHaveLength(1)
+    expect(lint(`/** @jsxImportSource react */\n${HEAD}${body}`)).toEqual([])
+    expect(lint(`/** @jsxImportSource @pyreon/core */\n${HEAD}${body}`)).toHaveLength(1)
+    // The JSX transform reads that comment above the first statement only.
+    expect(lint(`${HEAD}/** @jsxImportSource react */\n${body}`)).toHaveLength(1)
 
     const dir = mkdtempSync(join(tmpdir(), 'csr-compat-'))
     try {

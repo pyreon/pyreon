@@ -6,6 +6,7 @@ export const preferComputed: Rule = {
     id: 'pyreon/prefer-computed',
     category: 'reactivity',
     description: 'Suggest computed() when an effect only contains a single .set() call.',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
   },

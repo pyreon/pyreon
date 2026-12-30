@@ -69,6 +69,7 @@ export const noUnguardedAsyncSignalWrite: Rule = {
     category: 'reactivity',
     description:
       'An async function that writes captured signal state after an `await` with no staleness guard — a slow earlier response resolves last and clobbers newer data (leak class F).',
+    about: ['signal'],
     severity: 'warn',
     optIn: true,
     // Application code only. A test or a bench awaits and writes constantly and

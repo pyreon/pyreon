@@ -8,6 +8,7 @@ export const useByNotKey: Rule = {
     category: 'jsx',
     description:
       'Use `by` prop on <For> instead of `key` — JSX reserves `key` for VNode reconciliation.',
+    about: ['For'],
     severity: 'error',
     fixable: true,
   },

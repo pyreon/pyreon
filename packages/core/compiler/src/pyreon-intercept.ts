@@ -353,7 +353,7 @@ function detectForWithKey(ctx: DetectContext, tag: ts.Identifier, keyAttr: ts.Js
 
 function detectForKeying(ctx: DetectContext, node: ts.JsxOpeningLikeElement): void {
   const tag = node.tagName
-  if (!ts.isIdentifier(tag) || tag.text !== 'For') return
+  if (!ts.isIdentifier(tag) || tag.text !== 'For' || ctx.names.isAnothers(tag, 'For')) return
 
   const keyAttr = findJsxAttribute(node, 'key')
   const byAttr = findJsxAttribute(node, 'by')
@@ -652,7 +652,7 @@ function detectQueryOptionsAsFunction(
 ): void {
   if (!ts.isIdentifier(node.expression)) return
   const hook = node.expression.text
-  if (!QUERY_OPTS_HOOKS.has(hook)) return
+  if (!QUERY_OPTS_HOOKS.has(hook) || ctx.names.isAnothers(node.expression, hook)) return
   const arg0 = node.arguments[0]
   // Only the unambiguous object-literal-first-arg shape. An identifier /
   // call / function arg can't be statically proven wrong — stay silent.
@@ -1077,7 +1077,7 @@ function detectSignalWriteAsCall(ctx: DetectContext, node: ts.CallExpression): v
   // identifier. So if we got here, the call is `sig(value)` or
   // `sig(value, ..)` which is the buggy shape.
   const factory = signalFactoryOf(callee, ctx.names)
-  if (!factory) return
+  if (!factory || ctx.names.isAnothers(factory, factory.text)) return
   const text = getNodeText(ctx, node)
   if (factory.text === 'computed') {
     pushDiag(
@@ -1147,7 +1147,8 @@ function returnsNullStatement(stmt: ts.Statement): boolean {
 /**
  * Returns true if the function looks like a top-level component:
  *  - `function PascalName(...) { ... }` (FunctionDeclaration with PascalCase id), OR
- *  - `const PascalName = (...) => { ... }` (arrow inside a VariableDeclaration whose name is PascalCase).
+ *  - `const PascalName = (...) => { ... }` (arrow inside a VariableDeclaration whose name is PascalCase), OR
+ *  - `nativeCompat((...) => { ... })`, which takes a component and nothing else.
  *
  * Anonymous nested arrows — most importantly the reactive accessor
  * `return (() => { if (!cond()) return null; return <div /> })` — are
@@ -1167,7 +1168,13 @@ function isComponentShapedFunction(
     return /^[A-Z]/.test(parent.name.text)
   }
 
-  return false
+  return (
+    !!parent &&
+    ts.isCallExpression(parent) &&
+    ts.isIdentifier(parent.expression) &&
+    parent.expression.text === 'nativeCompat' &&
+    parent.arguments[0] === node
+  )
 }
 
 /**
@@ -1791,6 +1798,7 @@ function detectAsUnknownAsVNodeChild(ctx: DetectContext, node: ts.AsExpression):
   const outerType = node.type
   if (!ts.isTypeReferenceNode(outerType)) return
   if (!ts.isIdentifier(outerType.typeName) || outerType.typeName.text !== 'VNodeChild') return
+  if (ctx.names.isAnothers(outerType.typeName, 'VNodeChild')) return
   // Inner: `<expr> as unknown`
   const inner = node.expression
   if (!ts.isAsExpression(inner)) return

@@ -226,6 +226,7 @@ export const noImperativeEffectOnCreate: Rule = {
     category: 'lifecycle',
     description:
       'Flag `effect()` calls at component body level whose callback does imperative work (DOM access, async/IO, addEventListener, setTimeout) — that work belongs in `onMount`, not in a per-instance reactive effect.',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
     schema: { exemptPaths: 'string[]' },

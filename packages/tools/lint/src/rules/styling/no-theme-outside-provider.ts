@@ -17,6 +17,7 @@ export const noThemeOutsideProvider: Rule = {
     // an error under `strict`/`lib`) flags correct code. Available via
     // `best-practices` / explicit config for teams that co-locate providers.
     optIn: true,
+    about: ['useTheme'],
     severity: 'warn',
     fixable: false,
   },
