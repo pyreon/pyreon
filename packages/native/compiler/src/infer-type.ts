@@ -650,7 +650,9 @@ export function buildInferenceCtx(
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
       // `const jobs: Job[] = []` holds what its annotation says: the empty list names nothing.
       const isOpen = d.type?.kind === 'array' && lit.kind === 'array' && lit.elements.length === 0
-      ctx.valueConsts.set(d.name, named || isOpen ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      // `let user: User | null = { … }` that a function gives a new value: it may be `null` where it is read.
+      const mayBeNull = d.kept === 'reassigned' && d.type !== undefined && typeIsOptional(d.type)
+      ctx.valueConsts.set(d.name, named || isOpen || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic

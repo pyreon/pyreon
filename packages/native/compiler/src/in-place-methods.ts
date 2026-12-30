@@ -11,7 +11,7 @@
 // What each call gives back is the web's as well (#5150): `push` / `unshift` the new length, `pop` / `shift` the
 // removed element (or `undefined`), `reverse` / `sort` / `fill` the array itself.
 
-import { forEachExpr } from './expr-walk'
+import { forEachChildExpr } from './expr-walk'
 import { irSideTable } from './source-location'
 import type { ExprIR, StatementIR } from './types'
 
@@ -214,15 +214,41 @@ export function sortComparator(e: Extract<ExprIR, { kind: 'call' }>): Extract<Ex
   return cmp
 }
 
-/** May the comparator read the list `root` that it sorts, itself or through a function of the app? */
-export function comparatorMayRead(cmp: Extract<ExprIR, { kind: 'arrow' }>, root: string | undefined): boolean {
-  let isRead = false
-  forEachExpr(cmp.body, (n) => {
-    if (n.kind === 'identifier' ? n.name === root : n.kind === 'call' && n.callee.kind === 'identifier') isRead = true
-  })
+/**
+ * Is the comparator proven to read nothing but its two values, their fields included? Any other name or call may read
+ * the list that is sorted: a function of the app, a function prop, a method of the app's own objects.
+ */
+export function readsOnlyItsValues(cmp: Extract<ExprIR, { kind: 'arrow' }>): boolean {
+  const isProven = (e: ExprIR): boolean => {
+    if (e.kind === 'identifier') return cmp.params.includes(e.name)
+    if (e.kind === 'member') return isProven(e.object)
+    if (e.kind === 'call') return onlyComputes(e.callee) && e.args.every(isProven)
+    if (!COMPUTING_KINDS.has(e.kind)) return false
+    let isPlain = true
+    forEachChildExpr(e, (part) => {
+      isPlain &&= isProven(part)
+    })
 
-  return isRead
+    return isPlain
+  }
+  const onlyComputes = (callee: ExprIR): boolean => {
+    if (callee.kind === 'identifier') return COMPUTING_FUNCTIONS.has(callee.name)
+    if (callee.kind !== 'member') return false
+
+    return (callee.object.kind === 'identifier' && callee.object.name === 'Math') || (COMPUTING_METHODS.has(callee.property) && isProven(callee.object))
+  }
+
+  return isProven(cmp.body)
 }
+
+const COMPUTING_KINDS: ReadonlySet<ExprIR['kind']> = new Set(['literal', 'paren', 'unary', 'binary', 'comparison', 'logical', 'ternary', 'template', 'index'])
+const COMPUTING_FUNCTIONS = new Set(['String', 'Number', 'Boolean', 'parseInt', 'parseFloat'])
+
+/** Methods of a text, a number or a date that only give a value. */
+const COMPUTING_METHODS = new Set([
+  'at', 'charAt', 'charCodeAt', 'codePointAt', 'endsWith', 'getTime', 'includes', 'indexOf', 'lastIndexOf', 'localeCompare', 'padEnd', 'padStart',
+  'slice', 'startsWith', 'substring', 'toFixed', 'toLowerCase', 'toString', 'toUpperCase', 'trim', 'trimEnd', 'trimStart',
+])
 
 /** A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`): record it in `discarded`. */
 export function markForEachBodyDiscarded(e: Extract<ExprIR, { kind: 'call' }>, discarded: WeakSet<ExprIR>): void {

@@ -12,6 +12,7 @@ import { computed, signal } from '@pyreon/reactivity'
 import { Button, Stack, Text } from '@pyreon/primitives'
 
 type Person = { name: string; age: number }
+type Job = { rank: number; cost: (n: number) => number }
 
 export function AMap() {
   const seen = new Map<string, number>()
@@ -46,6 +47,11 @@ export function AListSortedByItself() {
   const log = [3, 1, 2]
   const rank = (n: number): number => (n === 1 ? log.length * 10 : n)
   return <Button onPress={() => { log.sort((a, b) => rank(a) - rank(b)); log.sort((a, b) => (log.length > 9 ? 0 : a - b)); log.sort((a, b) => rank(a) - rank(b)); console.log(log.join(',')) }}>x</Button>
+}
+export function AListSortedByAMethodThatReadsIt() {
+  const log = [3, 1, 2]
+  const jobs: Job[] = [{ rank: 2, cost: (n) => n * log.length }, { rank: 1, cost: (n) => n + log.length }]
+  return <Button onPress={() => { jobs.sort((a, b) => a.cost(1) - b.cost(1)); log.push(4); jobs.sort((a, b) => a.cost(jobs.length) - b.cost(1)); console.log(jobs.map((j) => j.rank).join(',')) }}>x</Button>
 }
 export function AListFromACall() {
   const log = 'a,b'.split(',')
@@ -136,6 +142,18 @@ export function AListOfFunctions() {
   const jobs: (() => void)[] = [() => { n.set(n() + 1) }]
   return <Button onPress={() => { jobs.push(() => { n.set(n() + 10) }); for (const job of jobs) job(); console.log(n()) }}>x</Button>
 }
+export function AListOfFunctionsThatReadWhatIsKept() {
+  const n = signal(1)
+  const log = [1]
+  const jobs = [() => n() + log.length]
+  return <Button onPress={() => { n.set(n() + 10); log.push(2); for (const job of jobs) console.log(job()); jobs.push(() => log.length) }}>x</Button>
+}
+export function ValuesThatMayBeMissing() {
+  let name: string | null = 'a'
+  let size: number | null = 1.5
+  let lines: string[] | undefined = ['l']
+  return <Button onPress={() => { console.log(name ?? 'none'); console.log(size ?? 0.5); console.log(lines?.length ?? 0); name = name === null ? 'b' : null; size = null; lines = undefined }}>x</Button>
+}
 export function AnEmptyListOfFunctions() {
   const jobs: (() => void)[] = []
   return <Button onPress={() => { jobs.push(() => { console.log('j') }); for (const job of jobs) job() }}>x</Button>
@@ -144,6 +162,19 @@ export function StartsEmpty() {
   let last: Person | null = null
   let names: string[] = []
   return <Button onPress={() => { names = [...names, 'x']; last = { name: 'b', age: names.length }; console.log(last?.age ?? 0) }}>x</Button>
+}
+`
+
+// Kotlin has a list that cannot change there, and says so.
+const SORTED_IN_AN_OBJECT = `
+import { Button } from '@pyreon/primitives'
+
+type Numbers = { items: number[] }
+
+export function AListOfAnObjectThatMayBeMissing() {
+  let box: Numbers | null = { items: [3, 1, 2] }
+  const rank = (n: number): number => (box === null ? 0 : n * box.items.length)
+  return <Button onPress={() => { box?.items.sort((a, b) => rank(a) - rank(b)); console.log(box?.items.join(',') ?? 'none'); if (rank(1) > 3) box = null }}>x</Button>
 }
 `
 
@@ -173,6 +204,11 @@ describe('a value that a component changes in place is kept', () => {
     expect(pressInSwift(SRC, 3)).toEqual(pressOnWeb(SRC, 3))
   })
 
+  it.skipIf(!isSwiftcAvailable())('in Swift, for a list in an object that may be missing', () => {
+    expect(transform(SORTED_IN_AN_OBJECT, { target: 'swift' }).code).toContain('if let pyreonSorted = box?.items.sorted(by: ')
+    expect(pressInSwift(SORTED_IN_AN_OBJECT, 2)).toEqual(pressOnWeb(SORTED_IN_AN_OBJECT, 2))
+  })
+
   it.skipIf(!isKotlincAvailable() || jvmPath() === undefined)('in Kotlin, as on the web', () => {
     expect(pressInKotlin(SRC, 3)).toEqual(pressOnWeb(SRC, 3))
   })
@@ -182,6 +218,14 @@ describe('a value that a component changes in place is kept', () => {
 
     expect(emit('swift', map)).toContain('@PyreonKept private var seen: PyreonMap<String, Int> = PyreonMap<String, Int>()')
     expect(emit('kotlin', map)).toContain('val seen = remember { mutableMapOf<String, Long>() }')
+  })
+
+  it('is sorted where it lies only when the comparator is proven not to read it', () => {
+    const sorted = (compare: string): string => emit('swift', ["const log = ['b', 'a']\n  const by = (a: string, b: string): number => log.indexOf(a) - log.indexOf(b)", `log.sort((a, b) => ${compare})`, 'const tools = { by: (a: string, b: string): number => a.length - b.length }'])
+    const reads = ['by(a, b)', 'tools.by(a, b)', 'log.length - a.length', 'props.start - a.length', '[a].concat(b).length - 1']
+    const proven = ['a.length - b.length', 'a.toLowerCase().localeCompare(b.toLowerCase())', '(a > b ? 1 : a < b ? -1 : 0)', 'Math.abs(a.length) - Number(b)']
+    for (const compare of reads) expect(sorted(compare)).toContain('log = log.sorted(by: { a, b in ')
+    for (const compare of proven) expect(sorted(compare)).toContain('log.sort(by: { a, b in ')
   })
 
   it('takes its first value from a prop, in the init of the view', () => {
@@ -214,7 +258,7 @@ describe('a value that a component changes in place is kept', () => {
 const warnings = (target: 'swift' | 'kotlin', source: string): string[] => transform(source, { target }).warnings
 
 const app = (declarations: string, press: string, shown = ''): string => `
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { For } from '@pyreon/core'
 import { Button, Stack, Text } from '@pyreon/primitives'
 type Row = { id: string }
@@ -263,12 +307,18 @@ describe('what is named', () => {
     }
   })
 
-  it('a held function that reads a prop', () => {
+  it('a held function that reads a prop, itself or through another function', () => {
+    const save = 'const save = () => { console.log(props.id) }\n  const jobs: (() => void)[] = []'
     const held = [
+      app(save, 'jobs.push(save)'),
+      app(save, 'jobs.push(() => save())'),
+      app(`const newest = computed(() => props.id)\n  ${save.replace('props.id', 'newest()')}`, 'jobs.push(() => { save() })'),
+      app('let jobs: (() => void) | null = null', 'jobs = () => { console.log(props.id) }'),
       app('const jobs = [() => { console.log(props.id) }]', 'jobs.push(() => { console.log(1) })'),
       app('const jobs: (() => void)[] = []', 'jobs.push(() => { console.log(props.id) })'),
     ]
     for (const source of held) expect(warnings('swift', source)).toEqual([expect.stringContaining('`jobs` holds a function that reads `props.id`')])
+    expect(warnings('swift', app('const ids: number[] = []\n  const newest = (): number => props.id', 'ids.push(newest())'))).toEqual([])
   })
 
   it('a value that a row makes for itself', () => {

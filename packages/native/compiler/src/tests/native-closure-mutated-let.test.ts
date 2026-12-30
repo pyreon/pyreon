@@ -33,14 +33,38 @@ describe('closure-mutated component let', () => {
     expect(kt.warnings ?? []).toEqual([])
   })
 
-  it('is state when a field shows it and gives it back', () => {
-    const field = `export function Name() {
+  it('is state when a field shows it and gives it back, however the field reads it', () => {
+    const field = (value: string, declared = ''): string => `export function Name() {
   let name = ''
-  return <Field value={name} onChangeText={(next) => { name = next }} />
+  ${declared}
+  return <Field value={${value}} onChangeText={(next) => { name = next }} />
 }`
+    const fields = [field('name'), field('() => name'), field("name ?? ''"), field('name.trim()'), field('shown()', 'const shown = () => name'), field('shown', "const shown = name + '!'")]
+    for (const source of fields) {
+      expect(transform(source, { target: 'swift' }).code).toContain('@State private var name: String = ""')
+      expect(transform(source, { target: 'kotlin' }).code).toContain('var name by remember { mutableStateOf("") }')
+    }
+    const toggle = `export function Dark() {
+  let off = false
+  return <Toggle checked={!off} onChange={(on) => { off = !on }} />
+}`
+    expect(transform(toggle, { target: 'swift' }).code).toContain('@State private var off: Bool = false')
+    expect(transform(toggle, { target: 'kotlin' }).code).toContain('var off by remember { mutableStateOf(false) }')
+  })
 
-    expect(transform(field, { target: 'swift' }).code).toContain('@State private var name: String = ""')
-    expect(transform(field, { target: 'kotlin' }).code).toContain('var name by remember { mutableStateOf("") }')
+  it('is kept when the field only has a property of that name, or changes the variable while it is drawn', () => {
+    const kept = [
+      `export function Name(props: { user: { runs: string } }) {
+  let runs = 0
+  return <Stack><Field value={props.user.runs} onChangeText={(next) => { runs++ }} /></Stack>
+}`,
+      `export function Name() {
+  let runs = 0
+  const shown = (): string => { runs++; return 'a' }
+  return <Field value={shown()} onChangeText={(next) => { runs = 0 }} />
+}`,
+    ]
+    for (const source of kept) expect(transform(source, { target: 'swift' }).code).toContain('@PyreonKept private var runs: Int = 0')
   })
 
   it('leaves an un-mutated let and a const as plain values', () => {

@@ -13,7 +13,9 @@
 // On iOS a list, a `Map`, a `Set` and an object are copied when a second name takes them. `const other = seen` is
 // written as `seen` itself. What cannot be written so is named (`sharedKeptValues`).
 
+import { forEachExpr, mentions } from './expr-walk'
 import { assignedLets, IN_PLACE_METHODS, inPlaceLocals } from './in-place-methods'
+import { typeIsOptional } from './infer-type'
 import { unwrapTypeLayers } from './plugin-ast'
 import { aliasedValueLocalWarning, aliasedValueLocalWarnings, collectionWriteError, freshArrayCall, FRESH_ARRAY_METHODS, resolveScopes, unwrap } from './value-alias'
 import { chainRoot, COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
@@ -92,6 +94,16 @@ interface StartValues {
   readonly reads: Map<string, ExprIR>
   /** Kept values whose start needs a function or a state of the view: they get it at the top of `body` (`PyreonKept.start`). */
   readonly later: Map<string, string>
+}
+
+/** Does a function in the start value read one of `names` (`const jobs = [() => log.length]`)? It reads what is there when it runs. */
+export function isReadLater(start: ExprIR, names: ReadonlySet<string>): boolean {
+  let isRead = false
+  forEachExpr(start, (e) => {
+    if (e.kind === 'arrow') isRead ||= [...names].some((name) => mentions(e, name))
+  })
+
+  return isRead
 }
 
 export const startValues = (): StartValues => ({ inits: new Map(), reads: new Map(), later: new Map() })
@@ -204,21 +216,26 @@ export function reportKeptProblems(c: ComponentIR, target: 'swift' | 'kotlin', w
  */
 export function heldFunctionWarnings(decls: readonly DeclIR[], returnExpr: ExprIR, propsName: string | undefined): string[] {
   if (propsName === undefined) return []
-  const kept = new Set(decls.flatMap((d) => (d.kind === 'value' && d.kept !== undefined ? [d.name] : [])))
+  const kept = new Set(decls.flatMap((d) => ((d.kind === 'value' || d.kind === 'signal') && d.kept !== undefined ? [d.name] : [])))
+  const functions = new Map(decls.flatMap((d) => (d.kind === 'function' || d.kind === 'computed' ? [[d.name, d] as const] : [])))
   const found = new Map<string, string>()
-  const propIn = (n: unknown, inFunction: boolean): string | undefined => {
+  /** `seen`: the functions of the component that are looked into already. */
+  const propIn = (n: unknown, inFunction: boolean, seen: ReadonlySet<string>): string | undefined => {
     if (n === null || typeof n !== 'object') return undefined
     const node = n as ExprIR
     if (inFunction && node.kind === 'member' && node.object.kind === 'identifier' && node.object.name === propsName) return node.property
-    for (const child of Object.values(n)) {
-      const prop = propIn(child, inFunction || node.kind === 'arrow')
+    // `jobs.push(save)` and `jobs.push(() => save())` hold `save`. `jobs.push(save())` calls it now and holds what it gives.
+    if (node.kind === 'identifier' && functions.has(node.name) && !seen.has(node.name)) return propIn(functions.get(node.name), true, new Set([...seen, node.name]))
+    const isCalledNow = node.kind === 'call' && node.callee.kind === 'identifier' && !inFunction
+    for (const child of isCalledNow ? node.args : Object.values(n)) {
+      const prop = propIn(child, inFunction || node.kind === 'arrow', seen)
       if (prop !== undefined) return prop
     }
 
     return undefined
   }
   const look = (name: string, value: unknown): void => {
-    const prop = kept.has(name) ? propIn(value, false) : undefined
+    const prop = kept.has(name) ? propIn(value, false, new Set()) : undefined
     if (prop !== undefined && !found.has(name)) {
       found.set(
         name,
@@ -236,7 +253,7 @@ export function heldFunctionWarnings(decls: readonly DeclIR[], returnExpr: ExprI
     if (root?.kind === 'identifier') look(root.name, node.kind === 'assign' ? node.value : (node as { args: unknown }).args)
     for (const child of Object.values(n)) visit(child)
   }
-  for (const d of decls) if (d.kind === 'value') look(d.name, d.expr)
+  for (const d of decls) if (d.kind === 'value' || d.kind === 'signal') look(d.name, d.kind === 'value' ? d.expr : d.initial)
   visit([decls, returnExpr])
 
   return [...found.values()]
@@ -274,25 +291,52 @@ export function rowValueWarnings(body: readonly AnyNode[], isGivenAgain: (name: 
   return found
 }
 
-/** Does an element show the variable and give it back (`<Field value={text} …>`)? Then the screen follows it. */
-export function isShownInAField(body: unknown, name: string): boolean {
-  if (body === null || typeof body !== 'object') return false
-  const node = body as AnyNode
-  if (node.type === 'JSXAttribute' && FIELD_ATTRIBUTES.has(node.name?.name as string)) {
-    const value = unwrapTypeLayers(node.value?.expression)
-    if (value?.type === 'Identifier' && value.name === name) return true
+/**
+ * The variables that a field shows and gives back (`<Field value={text} …>`): the screen follows them. Every one that the
+ * attribute reads counts, through a function or a `const` of the component too (`value={() => shown()}`).
+ */
+export function shownInFields(body: readonly AnyNode[]): ReadonlySet<string> {
+  const read = new Set<string>()
+  const changed = new Set<string>()
+  const look = (node: AnyNode, inField: boolean): void => {
+    if (Array.isArray(node)) return node.forEach((child) => look(child, inField))
+    if (node === null || typeof node !== 'object') return
+    if (inField && node.type === 'Identifier' && !read.has(node.name)) {
+      read.add(node.name)
+      look(body.filter((s) => namesOfStatement(s).includes(node.name)), true)
+    }
+    // A run that a value counts for itself (`runs++`) is written while the screen is drawn: that is no state.
+    const target = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
+    if (inField && target?.type === 'Identifier') changed.add(target.name)
+    const isName = (key: string): boolean => (key === 'property' || key === 'key') && node.computed !== true
+    const isField = inField || (node.type === 'JSXAttribute' && FIELD_ATTRIBUTES.has(node.name?.name as string))
+    for (const key of Object.keys(node)) if (key !== 'type' && !isName(key)) look(node[key], isField)
   }
+  look(body, false)
 
-  return Object.keys(node).some((key) => key !== 'type' && isShownInAField(node[key], name))
+  return new Set([...read].filter((name) => !changed.has(name)))
+}
+
+/** The names that a statement of the component declares. */
+function namesOfStatement(s: AnyNode): string[] {
+  if (s.type === 'FunctionDeclaration') return [s.id.name]
+
+  return s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).flatMap((d) => namesOf(d.id)) : []
 }
 
 const FIELD_ATTRIBUTES = new Set(['value', 'checked', 'open'])
 
-/** The type of a `let` that starts empty (`let last: User | null = null`, `let log: string[] = []`) is only in its annotation. */
-export const startType = (decl: ValueDecl, inferred: TypeIR): TypeIR => {
-  const isOpen = inferred.kind === 'unknown' || (inferred.kind === 'array' && inferred.element.kind === 'unknown')
+/**
+ * The type of a `let` that starts empty (`let last: User | null = null`, `let log: string[] = []`), or that may be empty
+ * later (`let name: string | null = 'a'`), is only in its annotation.
+ */
+export const startType = ({ type }: ValueDecl, inferred: TypeIR): TypeIR => {
+  if (type === undefined) return inferred
+  if (inferred.kind === 'unknown' || (inferred.kind === 'array' && inferred.element.kind === 'unknown')) return type
+  if (!typeIsOptional(type) || typeIsOptional(inferred)) return inferred
 
-  return isOpen ? (decl.type ?? inferred) : inferred
+  // `1.5` tells which number it is. `number` does not.
+  return inferred.kind === 'number' ? { kind: 'union', branches: [inferred, { kind: 'null' }] } : type
 }
 
 /** Is this a new value that nothing else holds? Another name (`const m = props.map`) is a value of somebody else. */

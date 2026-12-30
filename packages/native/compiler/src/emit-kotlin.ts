@@ -2619,7 +2619,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}<${nullableType}>(null) }`
     }
 
-    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}(${initial}) }`
+    // `signal<string | null>('a')`: Kotlin would take the type from the value, and a later `null` would not fit.
+    const mayBeNull = typeStr.endsWith('?') && (typeStr !== 'Long?' || kotlinFloatness(d.initial) !== 'double')
+
+    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}${mayBeNull ? `<${typeStr}>` : ''}(${initial}) }`
   }
   if (d.kind === 'function') {
     return emitKotlinFunction(d, ctx)

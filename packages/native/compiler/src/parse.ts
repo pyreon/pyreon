@@ -10,7 +10,7 @@ import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { bindKeptValues, findKeptNames, heldFunctionWarnings, isShownInAField, keptValue, rowValueWarnings, startType } from './kept-values'
+import { bindKeptValues, findKeptNames, heldFunctionWarnings, keptValue, rowValueWarnings, shownInFields, startType } from './kept-values'
 import type { KeptNames } from './kept-values'
 import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
@@ -3543,7 +3543,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
             name: decl.name,
             type: startType(decl, inferTypeFromInitial(decl.expr)),
             initial: decl.expr,
-            ...(isShownInAField(body, decl.name) ? {} : { kept: true }),
+            ...(shownInFields(body).has(decl.name) ? {} : { kept: true }),
           })
           continue
         }

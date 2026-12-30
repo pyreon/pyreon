@@ -351,18 +351,18 @@ import {
 } from './render-slots'
 import { expressionWrites } from './write-sites'
 import {
-  comparatorMayRead,
   copiedReceiverWarning,
   copyingShape,
   discardedCalls,
   inPlaceGate,
   isInPlaceReceiver,
   markForEachBodyDiscarded,
+  readsOnlyItsValues,
   receiverRootName,
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
-import { keptAsState, reportKeptProblems, startValues } from './kept-values'
+import { isReadLater, keptAsState, reportKeptProblems, startValues } from './kept-values'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
@@ -1580,15 +1580,30 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       if (cmp === undefined) return undefined
       const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
 
-      const by = `(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`
-      // Swift stops when a value is read during its change. The web sorts a copy too, and then writes it back.
-      const isRead = comparatorMayRead(cmp, receiverRootName((c.e.callee as { object: ExprIR }).object)) && !obj.includes('?')
-
-      return { stmt: isRead ? `${obj} = ${obj}.sorted${by}` : `${obj}.sort${by}`, value: obj }
+      return { stmt: swiftSort((c.e.callee as { object: ExprIR }).object, cmp, obj, `(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`), value: obj }
     }
     default:
       return undefined
   }
+}
+
+/**
+ * The statement that sorts `list` where it lies (`place` in Swift). Swift ends the app when a list is read while it
+ * changes. The web sorts a copy and writes it back, so that is what a comparator gets that may read the list
+ * (`readsOnlyItsValues`).
+ */
+function swiftSort(list: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, place: string, by: string): string {
+  if (readsOnlyItsValues(cmp)) return `${place}.sort${by}`
+
+  return isOptionalChain(list) ? `if let pyreonSorted = ${place}.sorted${by} { ${place} = pyreonSorted }` : `${place} = ${place}.sorted${by}`
+}
+
+/** Is there a `?.` in `user?.log`? */
+function isOptionalChain(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isOptionalChain(e.inner)
+  if (e.kind === 'index') return isOptionalChain(e.object)
+
+  return e.kind === 'member' && (e.optional === true || isOptionalChain(e.object))
 }
 
 /**
@@ -2821,7 +2836,7 @@ function emitSwiftComponent(c: ComponentIR): string {
       const unresolved = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
       const kept = isLayout ? [] : c.decls.flatMap((o) => (o.kind === 'value' && o.kept !== undefined && !_starts.later.has(o.name) && unresolved.includes(o.name) ? [o] : []))
       const residual = unresolved.filter((n) => !kept.some((o) => o.name === n))
-      if (d.kept === true && !isLayout && (residual.length > 0 || membersOfView.some((n) => exprReferencesIdent(eff, n)))) {
+      if (d.kept === true && !isLayout && (residual.length > 0 || membersOfView.some((n) => exprReferencesIdent(eff, n)) || isReadLater(d.initial, signalsSoFar))) {
         _starts.later.set(d.name, '')
         signalsSoFar.add(d.name)
         continue
@@ -4845,10 +4860,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       ) {
         const obj = emitSwiftExpr(s.expr.callee.object, indent)
         const out = emitSwiftExpr(s.expr, indent)
-        if (out.startsWith(`${obj}.sorted(by: `))
-          return `${obj}.sort(by: ${out.slice(obj.length + '.sorted(by: '.length)}`
+        const copying = `${obj}.sorted`
+        const cmp = sortComparator(s.expr)
 
-        return out
+        return cmp !== undefined && out.startsWith(`${copying}(by: `) ? swiftSort(s.expr.callee.object, cmp, obj, out.slice(copying.length)) : out
       }
 
       return emitSwiftExpr(s.expr, indent)
