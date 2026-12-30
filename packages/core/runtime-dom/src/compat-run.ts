@@ -8,6 +8,7 @@ import { _compatProps, _devCountStart, _endParts, _hooksOfRun, _lendParts, type 
 import { _peekCurrentHooks } from '@pyreon/core/internal'
 import { EffectScope, effectScope, getContextOwner, runUntracked } from '@pyreon/reactivity'
 import {
+  _asksOnly,
   _captureRun,
   _currentScope,
   _dropRun,
@@ -273,6 +274,7 @@ function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
     _effectOwned(() => {
       if (ran) return x.scheduleRerender()
       ran = true
+      _asksOnly()
       try {
         x.out = scope.run(render)
       } catch (err) {
@@ -360,7 +362,8 @@ export function run(x: CompatInstance): Thrown {
 
 /** The name of the component, for messages. */
 export function nameOf(x: CompatInstance): string {
-  const type = (x.slot.v as VNode | null)?.type
+  // The renderer mounts the first one of a tree itself, and its slot has no element. In development a layer says which one it is.
+  const type = x.type ?? (x.slot.v as VNode | null)?.type
 
   return (typeof type === 'function' && type.name) || 'Component'
 }

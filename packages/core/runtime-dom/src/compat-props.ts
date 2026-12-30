@@ -1,7 +1,7 @@
 /** What a Pyreon component in a compat layer reads of its props, and when two renders gave it the same: see `compat-instance.ts`. */
 import type { Props } from '@pyreon/core'
 import { _peekCurrentHooks } from '@pyreon/core/internal'
-import { batch, type Signal, signal } from '@pyreon/reactivity'
+import { type Signal, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _t } from '@pyreon/reactivity/internal'
 import type { Hole } from './compat-instance'
 
@@ -12,22 +12,6 @@ export function raw(props: Props, key: string): unknown {
   const d = Object.getOwnPropertyDescriptor(props, key)
 
   return d && (d.get ?? d.value)
-}
-
-/** What tells accessors and Pyreon components about the values of a new render. */
-const told = new Set<Signal<number>>()
-
-/** Tell those who follow `changes`, once all components have rendered. */
-export function tell(changes: Signal<number> | undefined): void {
-  if (changes) told.add(changes)
-}
-
-export function tellAll(): void {
-  const all = [...told]
-  told.clear()
-  batch(() => {
-    for (const changes of all) changes.set(changes.peek() + 1)
-  })
 }
 
 /** The live positions in the props of a Pyreon component, and how it reads its props. */
@@ -53,7 +37,8 @@ export class Holes {
 
   /** Tell those who follow the prop. */
   tell(key: string): void {
-    tell(this.followers[key])
+    const told = this.followers[key]
+    told?.set(told.peek() + 1)
   }
 
   /** Whether the page shows what a setup read, and nothing reads it again. */

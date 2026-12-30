@@ -21,6 +21,7 @@ import {
   _hooksOfRun,
   _hostVNode,
   _takeRunHooks,
+  type HostVNode,
   type LastingPart,
   shallowEqualProps,
 } from '@pyreon/core/compat'
@@ -34,6 +35,7 @@ import {
   dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
+  batch,
   type EffectScope,
   getContextOwner,
   getCurrentScope,
@@ -51,7 +53,7 @@ import {
 import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
-import { EVENT_RE, Holes, isPlain, isSame, newest, raw, tell, tellAll } from './compat-props'
+import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endHooks, endRun, nameOf, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
@@ -311,28 +313,30 @@ function hasGrown(): boolean {
 function flush(): void {
   runPassive()
   passes++
-  pass(() => {
-    do {
-      added.clear()
-      // Parents first. A child its parent renders on the way is done by then.
-      dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
-      for (const x of dirty) {
-        while (!hasGrown() && x.turn?.());
-        // An older one may have asked, such as a parent that a watcher told something: that one is next.
-        if (hasGrown()) break
-        // What was already rendered in this pass and asked again waits for the next one.
-        if (x.pass === passes && !x.turn) continue
-        if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x as CompatInstance)) {
-          rerender(x as CompatInstance, place((x as CompatInstance).slot))
-        } else {
-          x.asked = []
-          dirty.delete(x)
+  // The page hears of what a component writes once all of them have rendered: it could move or remove what is being patched.
+  pass(() =>
+    batch(() => {
+      do {
+        added.clear()
+        // Parents first. A child its parent renders on the way is done by then.
+        dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
+        for (const x of dirty) {
+          while (!hasGrown() && x.turn?.());
+          // An older one may have asked, such as a parent that a watcher told something: that one is next.
+          if (hasGrown()) break
+          // What was already rendered in this pass and asked again waits for the next one.
+          if (x.pass === passes && !x.turn) continue
+          if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x as CompatInstance)) {
+            rerender(x as CompatInstance, place((x as CompatInstance).slot))
+          } else {
+            x.asked = []
+            dirty.delete(x)
+          }
+          if (hasGrown()) break
         }
-        if (hasGrown()) break
-      }
-    } while (hasGrown())
-    tellAll()
-  })
+      } while (hasGrown())
+    }),
+  )
 }
 
 /** Whether `x` asked for a render so often that it will not come to rest. */
@@ -1061,7 +1065,8 @@ function patchHost(s: Slot, vnode: VNode): void {
     // text cursor stays where it is when the field shows the value already. A
     // box keeps what was written last, so a new value is written.
     if (key === 'value' && b != null) return !shows(el as Field, b)
-    if (key === 'checked' && b != null && (el as Field).checked !== b) return true
+    // Vue leaves the box alone until a render gives another value, and its elements have no `_host`.
+    if (key === 'checked' && b != null && (vnode as HostVNode)._host && (el as Field).checked !== b) return true
 
     return a !== b && !(a && b && typeof a === 'object' && typeof b === 'object' && shallowEqualProps(a as Props, b as Props))
   }
@@ -1082,7 +1087,7 @@ function patchHost(s: Slot, vnode: VNode): void {
     keepDefault(field, value)
   }
   // The accessors read the functions of this render, once the options of a select are there.
-  if (bump) tell(s.r!)
+  if (bump) s.r!.set(s.r!.peek() + 1)
   if (ref !== vnode.props.ref) attach(s)
 }
 

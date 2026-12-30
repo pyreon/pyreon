@@ -25,6 +25,7 @@ import {
 } from '@pyreon/core'
 import { _createVNode } from '@pyreon/core/internal'
 import { effect as follow, signal } from '@pyreon/reactivity'
+import { _tellAskers } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hydrateRoot, KeepAlive, mount, Transition } from '../index'
@@ -410,7 +411,7 @@ describe('renders', () => {
   })
 
   it.each([
-    { mode: 'development', most: 50, said: 'Stopped <component> after 50 renders' },
+    { mode: 'development', most: 50, said: 'Stopped <Component> after 50 renders' },
     { mode: 'production', most: 50, said: 'Stopped a component after 50 renders' },
     { mode: 'production', most: 100, said: 'Stopped a component after 100 renders' },
   ])('stops a component that never settles: $mode, $most', async ({ mode, most, said: text }) => {
@@ -529,6 +530,8 @@ describe('what a layer like Vue asks for', () => {
         if (a.peek() === 1) {
           log.push('turn')
           a.set(2)
+          // As a layer does whose watchers hear of a write at once.
+          _tellAskers()
         }
 
         return false
@@ -687,7 +690,8 @@ describe('what a layer like Vue asks for', () => {
         setup()
         throw new Error('no')
       })
-      expect(() => mount(h(Throws, null), el)).toThrow('no')
+      mount(h(Throws, null), el)
+      expect(said()).toContain('threw during setup: Error: no')
       outside.set(1)
       expect(log).toEqual(['setup', 'follows 0'])
     })
