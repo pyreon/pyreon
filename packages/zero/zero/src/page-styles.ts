@@ -8,9 +8,10 @@ import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { Plugin, Rolldown } from 'vite'
-import { type FileAddress, type ViteManifest, clientStyles, computeClientStyles, staticFiles } from './client-files'
+import { type ClientOutput, type ClientStylesheets, type FileAddress, type ViteManifest, clientStyles, clientStylesheets, staticFiles } from './client-files'
 import { CREATE_SERVER_ONLY, consoleWarn } from './config-code'
-import { everyPageIslandsOnly, scanRouteFilesWithExports, toPosixPath } from './fs-router'
+import { everyPageIslandsOnly, islandsOnlyPages, scanRouteFilesWithExports, toPosixPath } from './fs-router'
+import { type ModuleGraph, partsOf } from './page-parts'
 import { ShownModules } from './shown-modules'
 import { SYNTHETIC_ENTRY_NAME, mkdirOnce, writeFileAtomic } from './ssr-build-shared'
 import type { RenderMode, ZeroConfig } from './types'
@@ -20,9 +21,10 @@ export interface BuiltClient {
   root: string
   /** Where it wrote its files. */
   outDir: string
-  /** Their names there. */
-  files: ReadonlySet<string> | undefined
+  built: ClientOutput | undefined
   manifest: ViteManifest | undefined
+  /** Its modules: the context of a plugin of that build. */
+  graph: ModuleGraph
   address: FileAddress
   /** Vite's `html.cspNonce`. */
   nonce: string | undefined
@@ -41,21 +43,24 @@ const defined = (styles: ClientStyles | undefined): string => JSON.stringify(sty
 export async function serverPageStyles(client: BuiltClient, config: ZeroConfig, mode: RenderMode): Promise<ServerPageStyles> {
   const routesDir = toPosixPath(join(client.root, 'src', 'routes'))
   const pages = await scanRouteFilesWithExports(routesDir, mode).catch(() => [])
-  // The ids that the routes module gives its routes.
-  const routeFiles = pages.map((page) => `${routesDir}/${page.filePath}`)
+  // The ids that the routes module gives its routes, with the modules.
+  const files = new Map(pages.map(({ filePath }) => [`${routesDir}/${filePath}`, realFile(`${routesDir}/${filePath}`)]))
   if (everyPageIslandsOnly(pages, config.routeRules)) {
     const pageFiles = new Set<string>()
 
-    return { define: { __ZERO_CLIENT_STYLES__: JSON.stringify(TOKEN) }, plugins: [pageFilesPlugin(client, routeFiles, pageFiles)], pageFiles }
+    return { define: { __ZERO_CLIENT_STYLES__: JSON.stringify(TOKEN) }, plugins: [pageFilesPlugin(client, files, pageFiles)], pageFiles }
   }
-  const { manifest, root, address, nonce } = client
-  if (manifest === undefined) return { define: {}, plugins: [], pageFiles: new Set() }
+  const built = stylesheetsOf(client)
+  if (built === undefined) return { define: {}, plugins: [], pageFiles: new Set() }
+  const isIslandsOnly = islandsOnlyPages(pages, config.routeRules)
+  const parts = await partsOf(client.graph, files, pages.some((page) => !page.isLayout && isIslandsOnly(page)))
+  const styles = clientStyles({ parts, shared: built.shared, stylesheets: (file) => built.of(file) ?? [], nonce: client.nonce })
 
-  return {
-    define: { __ZERO_CLIENT_STYLES__: defined(computeClientStyles({ manifest, routeFiles, root, address, nonce, relativeFn: relative })) },
-    plugins: [],
-    pageFiles: new Set(),
-  }
+  return { define: { __ZERO_CLIENT_STYLES__: defined(styles) }, plugins: [], pageFiles: new Set() }
+}
+
+function stylesheetsOf({ manifest, built, root, address }: BuiltClient): ClientStylesheets | undefined {
+  return manifest && clientStylesheets({ manifest, chunks: built?.chunks, root, address, relativeFn: relative })
 }
 
 /** Stands in the server bundle until {@link pageFilesPlugin} knows the stylesheets. */
@@ -70,17 +75,18 @@ const WRITTEN_TOKEN = /(["'`])%PYREON_CLIENT_STYLES%\1/g
  * (`loadRoutesModule`) and writes nothing that only the pages import. The
  * server build has the pages: this plugin runs in it, puts their stylesheets,
  * images and fonts beside the files of the client build, and says which
- * stylesheets belong to which route. What only the server's own code uses (an
- * API route, the middleware of a page) stays where it is (`ShownModules`).
+ * stylesheets belong to which route. The islands that run in the browser are in
+ * the client build, and a page links the files of that one. What only the
+ * server's own code uses (an API route, the middleware of a page) stays where
+ * it is (`ShownModules`).
  *
  * An adapter with an edge runtime builds the server once more, as a single
  * file with a single stylesheet: that build takes the names from the first one.
  *
  * Before Vite's own `generateBundle`, which drops every asset of a server build.
  */
-export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string[], pageFiles: Set<string>): Plugin {
+export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, string>, pageFiles: Set<string>): Plugin {
   const address = (file: string): string => client.address(publicName(file))
-  const files = new Map(routeFiles.map((file) => [file, realFile(file)]))
   const modules = new ShownModules(new Set(files.values()))
   let shown: ReadonlySet<string> | undefined
   let styles: string | undefined
@@ -118,17 +124,30 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string
       async handler(_options, bundle) {
         if (styles === undefined) {
           shown ??= modules.all((id) => this.getModuleInfo(id))
-          const { shared, routes } = stylesheetsOf(bundle, shown, files)
-          const stylesheets = [...new Set([...shared, ...routes.flatMap(([, own]) => own)])]
+          const parts = await partsOf(this, files, true)
+          const stylesheetsWith = stylesheetsIn(bundle, shown)
+          const stylesheets = new Set<string>()
+          const addressesOf = (chunks: readonly string[]): string[] =>
+            stylesheetsWith(chunks).map((name) => {
+              stylesheets.add(name)
+
+              return address(name)
+            })
+          const ofModule = (file: string): string[] => addressesOf(chunksOf(bundle, files.get(file) ?? file))
+          const inClient = stylesheetsOf(client)
           styles = defined(
-            clientStyles(
-              shared.map(address),
-              routes.map(([file, own]) => [file, own.map(address)]),
-              client.nonce,
-            ),
+            clientStyles({
+              parts,
+              shared: addressesOf(Object.keys(bundle).filter((file) => isEntry(bundle[file]))),
+              stylesheets: ofModule,
+              // Also when that is an empty list: the browser has those rules already, and a copy would come after the page's own.
+              ofIsland: (file) => inClient?.of(file) ?? ofModule(file),
+              noAppPages: true,
+              nonce: client.nonce,
+            }),
           )
           const assets = assetsOf(this, bundle, client.root, stylesheets, shown)
-          const added = [...new Set([...stylesheets, ...assets])].filter((file) => !client.files?.has(publicName(file)))
+          const added = [...new Set([...stylesheets, ...assets])].filter((file) => !client.built?.files.has(publicName(file)))
           for (const file of added) pageFiles.add(publicName(file))
           await Promise.all(added.map((file) => writeAsset(client.outDir, bundle[file])))
         }
@@ -168,31 +187,21 @@ function realFile(file: string): string {
   }
 }
 
-/** What the entry of a server build and each of its routes bring. `files` are the route files, with the name that the bundler has for each. */
-function stylesheetsOf(
-  bundle: Rolldown.OutputBundle,
-  shown: ReadonlySet<string>,
-  files: ReadonlyMap<string, string>,
-): { shared: string[]; routes: [file: string, own: string[]][] } {
-  const manifest = manifestOf(bundle, shown)
-  const entries = Object.keys(manifest).filter((key) => manifest[key]?.isEntry)
+const isEntry = (output: Rolldown.OutputBundle[string] | undefined): boolean => output?.type === 'chunk' && output.isEntry
 
-  return {
-    shared: staticFiles(manifest, entries).css,
-    routes: [...files].map(([file, module]) => [file, staticFiles(manifest, chunksOf(bundle, module)).css]),
-  }
-}
-
-/** The bundle in the shape of a manifest, so that one function follows the imports of both, with the stylesheets of the modules that a page shows. */
-function manifestOf(bundle: Rolldown.OutputBundle, shown: ReadonlySet<string>): ViteManifest {
+/**
+ * What loads with chunks of the bundle, without the stylesheets of modules that no page shows. The bundle takes the
+ * shape of a manifest for it, so that one function follows the imports of both.
+ */
+function stylesheetsIn(bundle: Rolldown.OutputBundle, shown: ReadonlySet<string>): (chunks: readonly string[]) => string[] {
   const manifest: ViteManifest = {}
   for (const [file, output] of Object.entries(bundle)) {
     if (output.type !== 'chunk') continue
     const css = output.moduleIds.some((id) => shown.has(id)) ? [...(output.viteMetadata?.importedCss ?? [])] : []
-    manifest[file] = { file, isEntry: output.isEntry, imports: output.imports, css }
+    manifest[file] = { file, imports: output.imports, css }
   }
 
-  return manifest
+  return (chunks) => staticFiles(manifest, chunks).css
 }
 
 const chunksOf = (bundle: Rolldown.OutputBundle, module: string): string[] =>
