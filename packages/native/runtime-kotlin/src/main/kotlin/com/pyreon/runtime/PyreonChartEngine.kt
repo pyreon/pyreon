@@ -2418,14 +2418,12 @@ fun slantNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
 fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, measure: (String, Double) -> Double): NameLine {
     val drawn: MutableList<String> = mutableListOf()
     val widths: MutableList<Double> = mutableListOf()
-    var shared: MutableList<Long> = mutableListOf()
     var widest = 0.0
     var next = 0L
     while (next < names.length) {
       val width = measure(names[(next).toInt()], fontSize)
       drawn.add(names[(next).toInt()])
       widths.add(width)
-      shared.add(0L)
       if (width > widest) {
         widest = width
       }
@@ -2434,10 +2432,11 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
     if (widest <= room) {
       return NameLine(names = names, widths = widths, room = widest)
     }
+    var shared = drawn.map({ 0L })
+    var alike = shared
     var line = drawn
     var length = room
     var last = drawn
-    var alike = shared
     for (round in 0L until 8L) {
       val before = shared
       val limit = if (round < 4L) room else room * 1.5
@@ -2459,10 +2458,16 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
         break
       }
       val found = alike
-      shared = (before.mapIndexed({ pyreonIdx, count -> val i = pyreonIdx.toLong(); (if (found[(i).toInt()] > 0L) found[(i).toInt()] else count) })).toMutableList()
+      shared = before.mapIndexed({ pyreonIdx, count -> val i = pyreonIdx.toLong(); (if (found[(i).toInt()] > 0L) found[(i).toInt()] else count) })
     }
-    val fitted = line
-    return NameLine(names = if (every == 1L) fitted else names.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (pyreonRem(i, every) == 0L) fitted[(floorRatio((i).toDouble(), (every).toDouble())).toInt()] else name) }), widths = widths, room = length)
+    if (every == 1L) {
+      return NameLine(names = line, widths = widths, room = length)
+    }
+    val fitted: MutableList<String> = mutableListOf()
+    for (i in 0L until names.length) {
+      fitted.add(if (pyreonRem(i, every) == 0L) line[(floorRatio((i).toDouble(), (every).toDouble())).toInt()] else names[(i).toInt()])
+    }
+    return NameLine(names = fitted, widths = widths, room = length)
   }
 
 fun sharedStarts(names: List<String>, short: List<String>): List<Long> {

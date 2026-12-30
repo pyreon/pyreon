@@ -5460,14 +5460,12 @@ public func slantNames(_ row: NameRow, _ measure: @escaping (String, Double) -> 
 public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> NameLine {
     var drawn: [String] = []
     var widths: [Double] = []
-    var shared: [Int] = []
     var widest = 0.0
     var next = 0
     while next < names.count {
       let width = measure(names[next], fontSize)
       drawn.append(names[next])
       widths.append(width)
-      shared.append(0)
       if width > widest {
         widest = width
       }
@@ -5476,10 +5474,11 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
     if widest <= room {
       return NameLine(names: names, widths: widths, room: widest)
     }
+    var shared = drawn.map({ 0 })
+    var alike = shared
     var line = drawn
     var length = room
     var last = drawn
-    var alike = shared
     for round in 0..<8 {
       let before = shared
       let limit = round < 4 ? room : room * 1.5
@@ -5503,8 +5502,14 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
       let found = alike
       shared = before.enumerated().map({ (i, count) in (found[i] > 0 ? found[i] : count) })
     }
-    let fitted = line
-    return NameLine(names: every == 1 ? fitted : names.enumerated().map({ (i, name) in (i % every == 0 ? fitted[floorRatio((Double(i) ?? 0), Double(every))] : name) }), widths: widths, room: length)
+    if every == 1 {
+      return NameLine(names: line, widths: widths, room: length)
+    }
+    var fitted: [String] = []
+    for i in 0..<names.count {
+      fitted.append(pyreonRem(i, every) == 0 ? line[floorRatio(Double(i), Double(every))] : names[i])
+    }
+    return NameLine(names: fitted, widths: widths, room: length)
   }
 
 public func sharedStarts(_ names: [String], _ short: [String]) -> [Int] {

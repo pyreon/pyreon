@@ -316,23 +316,22 @@ export interface NameLine {
 export function fitLine(names: string[], every: number, room: Double, fontSize: Double, measure: MeasureText): NameLine {
   const drawn: string[] = []
   const widths: Double[] = []
-  // How much of each name others share that look the same.
-  let shared: number[] = []
   let widest = 0.0
   let next = 0
   while (next < names.length) {
     const width = measure(names[next]!, fontSize)
     drawn.push(names[next]!)
     widths.push(width)
-    shared.push(0)
     if (width > widest) widest = width
     next = next + every
   }
   if (widest <= room) return { names, widths, room: widest }
+  // How much of each name others share that look the same: nothing yet.
+  let shared = drawn.map(() => 0)
+  let alike = shared
   let line = drawn
   let length = room
   let last = drawn
-  let alike = shared
   // Names in groups, and groups in these, take a round each.
   for (let round = 0; round < 8; round++) {
     const before = shared
@@ -353,9 +352,11 @@ export function fitLine(names: string[], every: number, room: Double, fontSize: 
     const found = alike
     shared = before.map((count, i) => (found[i]! > 0 ? found[i]! : count))
   }
-  const fitted = line
+  if (every === 1) return { names: line, widths, room: length }
+  const fitted: string[] = []
+  for (let i = 0; i < names.length; i++) fitted.push(i % every === 0 ? line[floorRatio(Number(i), Number(every))]! : names[i]!)
 
-  return { names: every === 1 ? fitted : names.map((name, i) => (i % every === 0 ? fitted[floorRatio(Number(i), Number(every))]! : name)), widths, room: length }
+  return { names: fitted, widths, room: length }
 }
 
 /** For each name that looks like a different one: how many code units these names share at their start. Empty when there is none. */
