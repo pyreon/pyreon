@@ -1,6 +1,6 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
 import { h } from '@pyreon/core'
-import type { VNodeChild } from '@pyreon/core'
+import type { Props, VNodeChild } from '@pyreon/core'
 import type { Calendar, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
 import type { CalendarMessages } from './messages'
@@ -39,12 +39,12 @@ export interface CalendarViewProps<Meta = unknown> extends Slots<Meta> {
 
 /** The time grid of the week: use it with `view: 'week'` (or 'workWeek'); it shows the dates the calendar's window has. */
 export function WeekView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
-  return h(TimeGridView<Meta>, props)
+  return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
 }
 
 /** The time grid of one day (or `days(n)` days): the same view as `WeekView` with the window of the calendar's `day` view. */
 export function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
-  return h(TimeGridView<Meta>, props)
+  return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
 }
 
 export interface CalendarToolbarProps<Meta = unknown> {

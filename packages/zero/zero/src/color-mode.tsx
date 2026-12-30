@@ -239,7 +239,7 @@ export function ColorModeToggle(props: { class?: string; style?: string }): VNod
 
   return h(
     'button',
-    mergeProps<object>(look, {
+    mergeProps(look, {
       onClick: toggleColorMode,
       'aria-label': 'Toggle theme',
       title: 'Toggle theme',

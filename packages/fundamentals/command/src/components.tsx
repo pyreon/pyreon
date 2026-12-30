@@ -1,7 +1,7 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the ARIA combobox and listbox pattern: a native <select> or <datalist> cannot hold grouped rows with highlighted text, subtitles and shortcuts */
 import { For, h, onMount, Portal, provide, Show, splitProps } from '@pyreon/core'
-import type { VNodeChild } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import type { Props, VNodeChild } from '@pyreon/core'
+import { effect } from '@pyreon/reactivity'
 import { lockScroll, showModal, trapTab } from './dialog'
 import { createPalette } from './palette'
 import type { Palette, PaletteOptions } from './palette-types'
@@ -112,13 +112,16 @@ function DefaultLayout(props: CommandPaletteProps): VNodeChild {
 function PaletteDialog(props: CommandPaletteProps): VNodeChild {
   const palette = usePalette()
   let dialog: HTMLDialogElement | null = null
-  const direction = signal<string | undefined>(undefined)
 
   onMount(() => {
     const el = dialog
     if (el === null) return undefined
     // The dialog is in <body>, away from where the palette was declared: it takes the direction of what had focus.
-    direction.set(getComputedStyle((document.activeElement as HTMLElement | null) ?? document.documentElement).direction)
+    const inherited = getComputedStyle((document.activeElement as HTMLElement | null) ?? document.documentElement).direction
+    // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- `inherited` is known here only, before the dialog takes the focus
+    const direction = effect(() => {
+      el.dir = props.dir ?? inherited
+    })
     const release = lockScroll()
     const hide = showModal(el)
     el.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
@@ -136,6 +139,7 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     return () => {
       el.removeEventListener('close', onClose)
       el.removeEventListener('cancel', onCancel)
+      direction.dispose()
       hide()
       release()
     }
@@ -157,7 +161,6 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- pointer-only dismissal on the ::backdrop; the keyboard closes with Escape and the close button
     <dialog
       class={() => props.class ?? 'pcmd'}
-      dir={() => props.dir ?? direction()}
       aria-label={() => palette.label()}
       ref={(el: HTMLDialogElement | null) => {
         dialog = el
@@ -168,7 +171,7 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
       }}
     >
       <div class={() => props.panelClass ?? 'pcmd-panel'}>
-        {props.children ?? h(DefaultLayout, props)}
+        {props.children ?? h(DefaultLayout, props as CommandPaletteProps & Props)}
         <output class="pcmd-live" style={VISUALLY_HIDDEN} aria-live="polite" aria-atomic="true">
           {() => palette.announcement()}
         </output>
@@ -189,6 +192,6 @@ export function CommandPalette(props: CommandPaletteProps): VNodeChild {
   provide(PaletteContext, palette)
 
   // A function child: the dialog is only built while open. The server renders nothing for a Portal.
-  return (() => (palette.isOpen() ? <Portal>{h(PaletteDialog, props)}</Portal> : null)) as unknown as VNodeChild
+  return (() => (palette.isOpen() ? <Portal>{h(PaletteDialog, props as CommandPaletteProps & Props)}</Portal> : null)) as unknown as VNodeChild
 }
 

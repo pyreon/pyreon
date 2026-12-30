@@ -3,7 +3,6 @@
  * would directly, also a value that changes later.
  */
 import { setLocale, setTimeZone } from '@pyreon/ambient'
-import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
@@ -36,7 +35,7 @@ it.each([
     enumerable: true,
   })
   const root = document.body.appendChild(document.createElement('div'))
-  const end = mount(h(View as ComponentFn, props), root)
+  const end = mount(h(View, props), root)
   const shown = () => [...root.querySelectorAll('.pcal-event')].map((el) => el.textContent?.trim())
   expect(new Set(shown())).toEqual(new Set(['one']))
   word.set('two')

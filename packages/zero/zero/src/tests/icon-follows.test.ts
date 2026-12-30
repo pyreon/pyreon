@@ -29,7 +29,7 @@ const check = async <Props>(
 const glyph =
   (path: string): SvgComponent =>
   (props) =>
-    h('svg', mergeProps<object>({ viewBox: '0 0 10 10' }, props), h('path', { d: path }))
+    h('svg', mergeProps({ viewBox: '0 0 10 10' }, props), h('path', { d: path }))
 
 const markup = (path: string) => `<svg viewBox="0 0 10 10"><path d="${path}"></path></svg>`
 

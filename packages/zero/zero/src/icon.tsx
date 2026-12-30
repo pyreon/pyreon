@@ -98,13 +98,13 @@ export function Icon(props: IconProps): VNodeChild {
   const icon = () => {
     // Component form — render the imported SVG directly, no host wrapper.
     // Defaults first, so the consumer's props override them.
-    if (own.as) return h(_appComponent(own.as), mergeProps<object>({ fill: 'currentColor', style: FILL_STYLE }, rest))
+    if (own.as) return h(_appComponent(own.as), mergeProps({ fill: 'currentColor', style: FILL_STYLE }, rest))
 
     // Raw-markup form — the string already contains its own <svg>, so we
     // inline it via a single <span> host. The markup comes last, so a prop
     // cannot replace it. svg-only props (`fill`, `viewBox`, …) do not apply to
     // the host and cannot reach the markup.
-    if (own.svg) return h('span', mergeProps<object>({ style: FILL_STYLE }, rest, { dangerouslySetInnerHTML: { __html: own.svg } }))
+    if (own.svg) return h('span', mergeProps({ style: FILL_STYLE }, rest, { dangerouslySetInnerHTML: { __html: own.svg } }))
 
     return null
   }
@@ -133,7 +133,7 @@ export function createIcon(
 ): (props: SvgAttributes) => VNodeChild {
   const loaded = typeof source === 'string' ? { svg: source } : { as: source }
 
-  return (props: SvgAttributes) => h(Icon, mergeProps<object>(loaded, props))
+  return (props: SvgAttributes) => h(Icon, mergeProps(loaded, props))
 }
 
 // ─── createNamedIcon — typed icon-set runtime ────────────────────────────────
@@ -183,7 +183,7 @@ export function createNamedIcon<R extends Record<string, string>>(
 
     // svg-only props can't apply to an <img>; only host attrs forward.
     return mode === 'image'
-      ? h('img', mergeProps<object>(source('src'), { alt: '', style: FILL_STYLE }, rest))
-      : h(Icon, mergeProps<object>(source('svg'), rest))
+      ? h('img', mergeProps(source('src'), { alt: '', style: FILL_STYLE }, rest))
+      : h(Icon, mergeProps(source('svg'), rest))
   }
 }
