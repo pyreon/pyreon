@@ -120,7 +120,8 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     const from = document.activeElement ?? document.documentElement
     // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- `from` is known here only, before the dialog takes the focus
     const direction = effect(() => {
-      el.dir = props.dir ?? getComputedStyle(from).direction
+      // An element that has left the page meanwhile has no direction: then the dialog keeps the one it has.
+      el.dir = props.dir ?? (getComputedStyle(from).direction || el.dir)
     })
     const release = lockScroll()
     const hide = showModal(el)
