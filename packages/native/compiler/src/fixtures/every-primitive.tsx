@@ -88,7 +88,7 @@ export function ProbeApp() {
           </Split>
         </Tab>
       </Tabs>
-      <Modal open={open()} onClose={() => open.set(false)} data-testid="probe-modal" accessibilityLabel="Dialog">
+      <Modal open={open()} onClose={() => open.set(false)} data-testid="probe-modal" accessibilityLabel="Dialog" aria-hidden={!open()} role={open() ? 'heading' : undefined}>
         <Text>modal body</Text>
       </Modal>
     </Stack>

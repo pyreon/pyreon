@@ -44,9 +44,9 @@ describe.runIf(isSwiftUIAvailable())('emit compiles against the real SDK + real 
       'utf8',
     )
     const { code, warnings } = transform(fixture, { target: 'swift' })
-    // Any other warning would mean the fixture drifted out of the supported
+    // A warning here would mean the fixture drifted out of the supported
     // subset, which makes the compile prove less than it appears to.
-    expect(warnings).toEqual([expect.stringContaining('<Modal>: iOS does not have `accessibilityLabel` here yet')])
+    expect(warnings).toEqual([])
 
     const diagnostics = typecheckAgainstRealRuntime([{ name: 'ProbeApp.swift', code }], { sources })
     if (diagnostics !== null)
