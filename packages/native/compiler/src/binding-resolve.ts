@@ -263,9 +263,9 @@ export class ParsedNames {
     return request ?? null
   }
 
-  /** What `.name` read off `object` stands for. */
-  member(object: Binding, name: string): Binding {
-    return { ...this.file.member(object, name), written: `${object.written}.${name}` }
+  /** What `.name` read off `object` stands for. `offset`: where the file has the name. */
+  member(object: Binding, name: string, offset?: number): Binding {
+    return { ...this.file.member(object, name), written: `${object.written}.${offset === undefined ? name : writtenName(this.file.text, offset, name)}` }
   }
 
   /** What `name` stands for where the whole file sees it; `undefined` when nothing at its top level has the name. */
@@ -323,8 +323,9 @@ export class ParsedNames {
   /** What the member `node` (`P.Stack`, `P.Stack` in `<P.Stack>`) reads off the name at its start. */
   memberBinding(node: Node): Binding | undefined {
     const object = parsedBinding(node.object ?? node.left)
+    const { name, start } = node.property ?? node.right
 
-    return object && this.member(object, (node.property ?? node.right).name)
+    return object && this.member(object, name, start)
   }
 
   /** Write the name `name` in the place of the member `node`. */
@@ -348,7 +349,7 @@ export function tagBinding(tag: Node): Binding | undefined {
     const object = tagBinding(tag.object)
     const place = placeOf(rootOf(tag))
 
-    return object === undefined || place === undefined || 'made' in place ? object : place.names.member(object, tag.property.name)
+    return object === undefined || place === undefined || 'made' in place ? object : place.names.member(object, tag.property.name, tag.property.start)
   }
   const name = tag.type === 'JSXNamespacedName' ? `${tag.namespace.name}:${tag.name.name}` : (tag.name as string)
   const binding = parsedBinding(tag)

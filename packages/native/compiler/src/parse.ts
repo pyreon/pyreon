@@ -9173,7 +9173,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         : { kind: 'member', object, property }
       const owner = bindingOf(object)
 
-      return (owner?.kind === 'package' || owner?.kind === 'app') && owner.name === '*' ? { ...read, [BOUND]: ctx.names.member(owner, property) } : read
+      return (owner?.kind === 'package' || owner?.kind === 'app') && owner.name === '*' ? { ...read, [BOUND]: ctx.names.member(owner, property, node.property.start as number) } : read
     }
     case 'BinaryExpression': {
       // Arithmetic operators (existing) + comparison/equality operators
