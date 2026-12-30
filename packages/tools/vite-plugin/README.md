@@ -43,7 +43,6 @@ export default defineConfig({
 import pyreon from '@pyreon/vite-plugin'
 
 export default {
-  appType: 'custom', // your server renders the pages, not Vite's index.html fallback
   plugins: [pyreon({ ssr: { entry: './src/entry-server.tsx' } })],
 }
 ```

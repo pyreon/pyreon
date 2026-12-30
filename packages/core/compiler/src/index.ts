@@ -25,7 +25,8 @@ export {
   TPL_HOLE_ATTR,
 } from './jsx'
 export type { CollapsibleSite, StaticChild, StaticChildNode } from './jsx'
-export { controlSetup } from './controls'
+export { jsStringLiteral } from './code-text'
+export { controlSetup, mayHaveControls } from './controls'
 export type { PlainOptions, PlainTransformResult } from './plain'
 export { detectPlain, transformPlain } from './plain'
 export { composeMappings } from './source-map-compose'

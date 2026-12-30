@@ -4,15 +4,12 @@
  * the handling of the runtime they need (`controls.ts` in `@pyreon/compiler`), but a
  * script without JSX never gets there, so its lines are written here.
  */
-import { controlSetup } from '@pyreon/compiler'
+import { controlSetup, mayHaveControls } from '@pyreon/compiler'
 import type { ModuleSyntax } from './module-syntax'
-
-/** `'select'`, `"input"`, `styled.textarea`, `{ Field } from '@pyreon/primitives'`: without one of them there is nothing to look for. */
-const NAMES_CONTROL = /['"`.](?:select|input|textarea)\b|\}\s*from\s*['"]@pyreon\//
 
 /** The lines to put at the end of `module`, `''` for most scripts. */
 export function scriptControls(module: ModuleSyntax): string {
-  if (!NAMES_CONTROL.test(module.code) || !module.program) return ''
+  if (!mayHaveControls(module.code) || !module.program) return ''
   const setup = controlSetup(module.program)
 
   return setup && `\n${setup}`

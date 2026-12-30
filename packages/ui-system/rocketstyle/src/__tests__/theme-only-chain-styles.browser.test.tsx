@@ -1,5 +1,6 @@
 /** @jsxImportSource @pyreon/core */
 import { h } from '@pyreon/core'
+import type { Props } from '@pyreon/core'
 import { query } from '@pyreon/test-utils'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 // Side-effect import: registers the unistyle theme engine, which is how the
@@ -7,6 +8,7 @@ import { mountInBrowser } from '@pyreon/test-utils/browser'
 // depending on unistyle.
 import '@pyreon/unistyle'
 import { describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { rocketstyle } from '../index'
 
 /**
@@ -57,9 +59,7 @@ describe('a theme-only rocketstyle chain', () => {
   })
 
   it('leaves pseudo-state groups out of the base declarations', () => {
-    // `hover`/`focus`/`active`/`disabled` are nested theme OBJECTS, not CSS
-    // declarations. Emitting them at the top level would produce garbage
-    // properties, so the default bridge strips them.
+    // The group is a rule of its own state, so it says nothing while the mouse is elsewhere.
     const Card = rocketstyle()({ name: 'PseudoCard', component: 'div' as never }).theme(() => ({
       backgroundColor: '#6b7280',
       hover: { backgroundColor: '#111111' },
@@ -98,5 +98,75 @@ describe('a theme-only rocketstyle chain', () => {
     }))
     const node = mountCard(Card)
     expect(getComputedStyle(node).backgroundImage).toMatch(/^url\(".*\/img\/hero\.png"\)$/)
+  })
+})
+
+// #5376: the groups of the theme apply in the state that the browser knows, and only there.
+describe('the states of a theme-only chain', () => {
+  const [IDLE, HOVER, FOCUS, ACTIVE, DISABLED] = [1, 2, 3, 4, 5].map((n) => `rgb(${n}, 0, 0)`)
+  const theme = {
+    backgroundColor: IDLE,
+    outline: 'none',
+    hover: { backgroundColor: HOVER },
+    focus: { outline: `2px solid ${FOCUS}` },
+    active: { color: ACTIVE },
+    disabled: { backgroundColor: DISABLED },
+  }
+  const show = (component: string, props: Props = {}, provider = false) => {
+    const Themed = rocketstyle()({ name: `States-${component}-${provider}`, component: component as never })
+      .theme(theme as never)
+      .config({ provider } as never)
+    const { container } = mountInBrowser(() =>
+      h('div', { style: 'padding: 40px' }, h('button', { id: 'before' }, 'before'), h(Themed as never, props, 'themed')),
+    )
+
+    return { el: query(container, '[data-rocketstyle]'), before: query(container, '#before') }
+  }
+  const background = (el: Element) => getComputedStyle(el).backgroundColor
+  const outline = (el: Element) => getComputedStyle(el).outlineStyle
+
+  it.each([['a component', false], ['a provider', true]])('%s: the mouse', async (_name, provider) => {
+    const { el, before } = show('button', {}, provider)
+    expect(background(el)).toBe(IDLE)
+    await userEvent.hover(el)
+    expect(background(el)).toBe(HOVER)
+    expect(getComputedStyle(el).color).not.toBe(ACTIVE)
+    await userEvent.hover(before)
+    expect(background(el)).toBe(IDLE)
+  })
+
+  it.each([['a component', false], ['a provider', true]])('%s: a ring for the keyboard, and none for a click', async (_name, provider) => {
+    const { el, before } = show('button', {}, provider)
+    await userEvent.click(el)
+    expect(document.activeElement).toBe(el)
+    expect(outline(el)).toBe('none')
+    await userEvent.click(before)
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(el)
+    expect(outline(el)).toBe('solid')
+  })
+
+  it('active while the button of the mouse is down', async () => {
+    let color = ''
+    const { el } = show('button', { onMouseDown: () => (color = getComputedStyle(el).color) })
+    await userEvent.click(el)
+    expect(color).toBe(ACTIVE)
+    expect(getComputedStyle(el).color).not.toBe(ACTIVE)
+  })
+
+  it.each([
+    ['disabled', 'button', { disabled: true }],
+    ['aria-disabled', 'a', { 'aria-disabled': 'true' }],
+  ])('%s: its look stays under the mouse', async (_name, component, props) => {
+    const { el } = show(component, props)
+    expect(background(el)).toBe(DISABLED)
+    await userEvent.hover(el, { force: true })
+    expect(background(el)).toBe(DISABLED)
+  })
+
+  it('a button in a disabled fieldset is disabled too', () => {
+    const Button = rocketstyle()({ name: 'InFieldset', component: 'button' as never }).theme(theme as never)
+    const { container } = mountInBrowser(() => h('fieldset', { disabled: true }, h(Button as never, null, 'x')))
+    expect(background(query(container, '[data-rocketstyle]'))).toBe(DISABLED)
   })
 })

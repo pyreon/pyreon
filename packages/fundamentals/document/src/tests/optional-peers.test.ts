@@ -60,12 +60,12 @@ describe('binary-format libraries are optional peers, not installed dependencies
     })
   }
 
-  it('every renderer names its install command when the library is absent', () => {
-    // An optional peer is only honest if the failure tells you what to install.
+  it('every renderer loads its library through the check that names the install command', () => {
+    // An optional peer is only honest if the failure tells you what to install (`missing-deps.test.ts`).
     for (const [lib, file] of Object.entries(BINARY_RENDERERS)) {
       const src = readFileSync(join(PKG_ROOT, 'src/renderers', file), 'utf8')
       expect(src, `${file} must lazy-import ${lib}`).toMatch(new RegExp(`import\\(['"]${lib}`))
-      expect(src, `${file} must tell the reader to install ${lib}`).toContain(`bun add ${lib}`)
+      expect(src, `${file} must load ${lib} through loadLibrary`).toMatch(new RegExp(`loadLibrary\\('\\w+', '${lib}', `))
     }
   })
 })

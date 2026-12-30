@@ -9,6 +9,10 @@ export interface Edit {
   readonly start: number
   readonly end: number
   readonly text: string
+  /** The names in `text` that the step made up, by what the author calls each. One written in place of a single name needs no entry. */
+  readonly names?: ReadonlyMap<string, string> | undefined
+  /** The path the author imports from, when `text` imports from another one. */
+  readonly module?: string | undefined
 }
 
 /** A rewriting step: the text it read, and its edits in the order of the text. Without edits, it kept every line in its place. */
@@ -38,11 +42,11 @@ export function withSourceTrace<T>(original: string, compile: () => T): T {
   }
 }
 
-/** `source` with each edit applied. Of two edits that overlap, the one that starts later is applied. */
+/** `source` with each edit applied. Of two edits that overlap, the one that starts later is applied. Texts inserted at one place keep their order, before what replaces the text there. */
 export function applyEdits(source: string, edits: readonly Edit[]): string {
   const applied: Edit[] = []
   let floor = Number.POSITIVE_INFINITY
-  for (const e of [...edits].sort((a, b) => b.start - a.start)) {
+  for (const e of [...edits].reverse().sort((a, b) => b.start - a.start || b.end - a.end)) {
     if (e.end > floor) continue
     applied.push(e)
     floor = e.start
@@ -72,15 +76,22 @@ function note(to: string, step: Step): void {
 /** The offset in `step.from` of `offset` in `text`, which the step wrote. Inside a replacement it is where the replaced text starts. */
 function before(step: Step, text: string, offset: number): number {
   if (step.edits === undefined) return sameLine(step.from, text, offset)
+  const { edit, shift } = editAt(step.edits, offset)
+
+  return edit === undefined ? offset - shift : edit.start
+}
+
+/** The edit that wrote the place `offset`, and how far the edits above it moved the text. */
+function editAt(edits: readonly Edit[], offset: number): { readonly edit: Edit | undefined; readonly shift: number } {
   let shift = 0
-  for (const e of step.edits) {
-    const start = e.start + shift
+  for (const edit of edits) {
+    const start = edit.start + shift
     if (offset < start) break
-    if (offset < start + e.text.length) return e.start
-    shift += e.text.length - (e.end - e.start)
+    if (offset < start + edit.text.length) return { edit, shift }
+    shift += edit.text.length - (edit.end - edit.start)
   }
 
-  return offset - shift
+  return { edit: undefined, shift }
 }
 
 /** The offset in `from` of the line and column that `offset` has in `text`, within the line. */
@@ -96,18 +107,80 @@ function sameLine(from: string, text: string, offset: number): number {
 
 /** The text and the offset the author knows for `offset` of `text`: of the file as written, when the steps lead back to it. */
 function writtenAt(text: string, offset: number): readonly [string, number] {
-  if (trace === undefined) return [text, offset]
   let [current, at] = [text, offset]
-  const seen = new Set<string>()
-  while (current !== trace.original) {
-    const step = trace.steps.get(current)
-    if (step === undefined || seen.has(current)) return [text, offset]
-    seen.add(current)
+  for (const step of stepsBack(text)) {
     at = before(step, current, at)
     current = step.from
   }
 
-  return [current, at]
+  return current === trace?.original ? [current, at] : [text, offset]
+}
+
+/** The steps that wrote `text`, the last one first. */
+function* stepsBack(text: string): Generator<Step> {
+  const seen = new Set<string>()
+  for (let current = text; trace !== undefined && current !== trace.original && !seen.has(current); ) {
+    const step = trace.steps.get(current)
+    if (step === undefined) return
+    seen.add(current)
+    yield step
+    current = step.from
+  }
+}
+
+const NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u
+
+/** The places of `line` where the whole name `name` stands. */
+const placesOf = (name: string, line: string): number[] => {
+  const word = new RegExp(`(?<![\\p{ID_Continue}$])${name.replaceAll('$', '\\$')}(?![\\p{ID_Continue}$])`, 'gu')
+
+  return [...line.matchAll(word)].map((m) => m.index)
+}
+
+/** The name the author wrote for `name`, which stands at `offset` of `text`. */
+export function writtenName(text: string, offset: number, name: string): string {
+  let [current, at, known] = [text, offset, name]
+  for (const step of stepsBack(text)) {
+    if (step.edits === undefined) at = samePlace(step.from, current, at, known)
+    else {
+      const { edit, shift } = editAt(step.edits, at)
+      if (edit === undefined) at -= shift
+      else {
+        const replaced = step.from.slice(edit.start, edit.end)
+        // `title` became `props.title`, `Date` became `Date_`: either way the author wrote one name.
+        known = edit.names?.get(known) ?? (NAME.test(replaced) && placesOf(known, edit.text).length > 0 ? replaced : known)
+        at = edit.start
+      }
+    }
+    current = step.from
+  }
+
+  return known
+}
+
+/** As `sameLine`, for a name: the same one of its places in the line. The line can hold more or less in between. */
+function samePlace(from: string, text: string, offset: number, name: string): number {
+  const start = text.lastIndexOf('\n', offset - 1) + 1
+  const number = placesOf(name, text.slice(start, offset)).length
+  const lineAt = sameLine(from, text, start)
+  const end = from.indexOf('\n', lineAt)
+  const places = placesOf(name, from.slice(lineAt, end === -1 ? undefined : end))
+  const place = places[number] ?? places.at(-1)
+
+  return place === undefined ? sameLine(from, text, offset) : lineAt + place
+}
+
+/** The path the author imports from, for an import of `module` that stands at `offset` of `text`. */
+export function writtenModule(text: string, offset: number, module: string): string {
+  let [current, at] = [text, offset]
+  for (const step of stepsBack(text)) {
+    const edit = step.edits === undefined ? undefined : editAt(step.edits, at).edit
+    if (edit?.module !== undefined) return edit.module
+    at = before(step, current, at)
+    current = step.from
+  }
+
+  return module
 }
 
 /** The 1-based `line:column` in the file as written of `offset` in `text`, a text the compile parsed. */

@@ -61,14 +61,14 @@ describe("the data endpoint: a guard's not-found page is one run", () => {
     expect(runs).toEqual(['root.mw', 'root.enter', 'denier', 'root.loader'])
   })
 
-  it("a refused route whose middleware ran: the bare 404; the page's server loader never sees what it loaded", async () => {
+  it('a parent that refuses: no step of the route inside it runs, and the page is answered without what that would have loaded', async () => {
     const runs: string[] = []
     const routes: RouteRecord[] = [
       {
         path: '/',
         component: C,
         notFoundComponent: C,
-        serverLoader: async () => (runs.push('root.loader'), stores()?.get('doc')),
+        serverLoader: async () => (runs.push('root.loader'), { doc: stores()?.has('doc') ?? false }),
         hasServerLoader: true,
         children: [
           {
@@ -87,12 +87,10 @@ describe("the data endpoint: a guard's not-found page is one run", () => {
       } as RouteRecord,
     ]
     const res = (await createDataEndpointMiddleware(routes)(ctxFor('http://x/_pyreon/data?path=%2Fadmin%2Fusers'))) as Response
-    const body = await res.text()
     expect(res.status).toBe(404)
-    expect(body).not.toContain('TOP-SECRET-DOC')
-    expect(JSON.parse(body)).toEqual({ error: 'not found' })
+    expect(await res.json()).toEqual({ error: 'not found', at: '/', data: { 0: { doc: false } } })
     expect(res.headers.get('Cache-Control')).toBe('private, no-store')
-    expect(runs).toEqual(['users.mw', 'denier'])
+    expect(runs).toEqual(['denier', 'root.loader'])
   })
 
   it('beforeEnter [check, load, check], the second check refuses: the bare 404, no loader runs', async () => {

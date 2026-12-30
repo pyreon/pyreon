@@ -106,7 +106,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'component',
       signature: '<Transition name={name} show={boolean | (() => boolean)} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
       summary:
-        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount; an element that hydration takes over does not enter, because the visitor already sees it. A phase ends when every CSS transition and animation it started, on the element or inside it, has finished; if it started none (no CSS, or CSS that turns motion off for `prefers-reduced-motion`), it ends in the next frame. `onAfterEnter`/`onAfterLeave` fire when each phase settles.',
+        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount; an element that hydration takes over does not enter, because the visitor already sees it. A phase ends when every CSS transition and animation it started, on the element or inside it, has finished; if it started none (no CSS, or CSS that turns motion off for `prefers-reduced-motion`), it ends in the next frame. `onAfterEnter`/`onAfterLeave` fire when each phase settles. While it leaves, the content rests: no text, attribute, list or `effect()` in it runs, so it may read what is gone (`show={() => user() !== null}` around `{user().name}`). A cancelled leave runs once what has missed a change. The class names (`name`, `enterFrom` …) are read when a phase starts.',
       example: `const visible = signal(true)
 
 <Transition name="fade" show={() => visible()}>
@@ -122,6 +122,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
         'Wrapping the child in a `<Show>` — `show` already toggles visibility; a nested `<Show>` double-gates it',
         'Missing CSS classes — `<Transition name="fade">` does nothing without `.fade-enter-active` / `.fade-leave-active` CSS',
         'Passing a `mode` prop — Transition has no `mode`; for sequenced list moves use TransitionGroup',
+        'Putting the direction of the animation into a reactive class on the child — the child rests while it leaves. Put it into `name`, which is read when a phase starts: `name={isForward() ? "slide-left" : "slide-right"}`',
       ],
       seeAlso: ['TransitionGroup', '@pyreon/kinetic'],
     },
@@ -130,7 +131,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'component',
       signature: '<TransitionGroup items={T[] | (() => T[])} by={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
       summary:
-        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `by` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).',
+        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `by` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. An item that leaves rests, as in `<Transition>`: nothing in it runs, so its data may go together with it. `tag` sets the wrapper element (default `"div"`).',
       example: `const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 
 <TransitionGroup
@@ -318,7 +319,7 @@ names.set(["a", "b"]) // selects "b"`,
       kind: 'function',
       signature: 'trackVisitorChanges(): void',
       summary:
-        'Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its `input` and `change` events once the handlers are attached. The compiler emits the call for a module with an `<input>`, a `<textarea>` or a `<select>`, also in `h()`, as `tag="input"`, or for one that makes a component of it: `styled(\'input\')`. A field of `@pyreon/primitives` or of a feature counts too. The `hydrate()` of a compat package turns it on as well. Call it yourself, once before `hydrateRoot()`, in an app that is not compiled, or whose only fields have a tag that is known when the app runs: `<Dynamic component={kind} />`. A development build warns about such a field. An app that only mounts does not carry the code.',
+        'Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its `input` and `change` events once the handlers are attached. The compiler emits the call for a module with an `<input>`, a `<textarea>` or a `<select>`, also in `h()`, as `tag="input"`, or for one that makes a component of it: `styled(\'input\')`. A field of `@pyreon/primitives` or of a feature counts too. A compat package turns it on by itself. Call it yourself, once before `hydrateRoot()`, in an app that is not compiled, or whose only fields have a tag that is known when the app runs: `<Dynamic component={kind} />`. A development build warns about such a field. An app that only mounts does not carry the code.',
       example: `import { h } from "@pyreon/core"
 import { signal } from "@pyreon/reactivity"
 import { hydrateRoot, trackVisitorChanges } from "@pyreon/runtime-dom"
@@ -336,7 +337,7 @@ name() // what the visitor had typed by now`,
         'Expecting a `click` handler to run for a box that was ticked before hydration: listen to `change`',
       ],
       seeAlso: ['hydrateRoot', 'trackSelectOptions'],
-      since: '0.62.0',
+      since: 'next',
     },
     {
       name: '__PYREON_DEVTOOLS__',

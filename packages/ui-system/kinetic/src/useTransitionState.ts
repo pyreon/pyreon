@@ -1,6 +1,6 @@
 import { createRef } from '@pyreon/core'
-import { _keepErrorsIn } from '@pyreon/core/internal'
-import { computed, runUntracked, signal, watch } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
+import { type Followed, followShow } from './follow-show'
 import { showAccessorFrom } from './show-accessor'
 import type { TransitionStage, TransitionStateResult } from './types'
 
@@ -9,7 +9,11 @@ export type UseTransitionState = (options: {
   appear?: boolean | undefined
 }) => TransitionStateResult
 
-const useTransitionState: UseTransitionState = (options) => {
+/**
+ * For the components of kinetic. Their content rests while it leaves, so they say when it `isBuilt`. An element that an app
+ * animates by hand with `useTransitionState` follows `stage()` meanwhile, and does not rest.
+ */
+export const transitionState = (options: Parameters<UseTransitionState>[0]): TransitionStateResult & Pick<Followed, 'isBuilt'> => {
   const appear = options.appear ?? false
   // NOT destructured: `options.show` may be a live getter (a caller passing
   // its own `props` straight through), so it is read per call, never once.
@@ -20,10 +24,6 @@ const useTransitionState: UseTransitionState = (options) => {
   const needsAppear = appear && initialShow
   const stage = signal<TransitionStage>(initialShow ? 'entered' : 'hidden')
   const elementRef = createRef<HTMLElement>()
-  let isInitialMount = true
-  // What is on its way out, or hidden, does not replace the page around it when it fails.
-  let isOut = false
-  _keepErrorsIn(() => isOut)
   let appearTriggered = false
 
   // Ref callback that triggers the appear animation once the element is wired
@@ -35,35 +35,14 @@ const useTransitionState: UseTransitionState = (options) => {
     }
   }
 
-  watch(
-    show,
-    (showVal) => {
-      if (isInitialMount) {
-        isInitialMount = false
-        // appear case is handled by refCallback above
-        return
-      }
-      isOut = !showVal
-
-      // `show` is a computed boolean (`showAccessorFrom`), so each run after the
-      // first is a change of it: to true only when the stage is hidden or
-      // leaving, to false only when it is entering or entered.
-      const currentStage = runUntracked(() => stage())
-      if (showVal && (currentStage === 'hidden' || currentStage === 'leaving')) {
-        stage.set('entering')
-      } else {
-        stage.set('leaving')
-      }
-    },
-    { immediate: true },
-  )
+  const { isBuilt, hide } = followShow(show, stage)
 
   const shouldMount = computed(() => stage() !== 'hidden')
 
   const complete = () => {
     const current = stage()
     if (current === 'entering') stage.set('entered')
-    if (current === 'leaving') stage.set('hidden')
+    if (current === 'leaving') hide()
   }
 
   return {
@@ -75,7 +54,10 @@ const useTransitionState: UseTransitionState = (options) => {
     // it: a plain accessor re-ran the `<Show>` there for an unchanged `true`.
     shouldMount,
     complete,
+    isBuilt,
   }
 }
+
+const useTransitionState: UseTransitionState = transitionState
 
 export default useTransitionState

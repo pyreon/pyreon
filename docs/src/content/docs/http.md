@@ -201,6 +201,44 @@ The live example above uses `@pyreon/http/mock` (see "Testing" below) so the pag
 
 `invalidates` takes **endpoints**, not stringly-typed keys.
 
+### What the key is made of
+
+`endpoint.query(args)` makes the key from the method, the path, `params`, `query` and, since 0.62, the body. So two searches with different bodies are two queries, and a body that reads a signal is sent again when the signal changes:
+
+```ts
+const search = api.endpoint('POST /search', { response: Results })
+
+useQuery(() => search.query({ json: { text: text(), page: page() } }))
+```
+
+The order of the fields in a `json` object makes no difference. `search.key({ json })` is the key of one search. `invalidateQueries` with it also reaches searches whose body has more fields, as with `params` and `query`. `search.key.prefix` matches all of them.
+
+The body is in the key as it is, and a key goes where the answer goes: into the devtools, a persisted cache and the HTML of a page from the server. Send secrets with a mutation, not with a query, or give the key yourself. Do the same for a very large body.
+
+A value that is new each time, such as the time or a random id, gives a new key each time. No stored answer is found then, and the data of a page from the server is loaded once more in the browser. Send such a value as a header, or give the key yourself:
+
+```ts
+useQuery(() =>
+  search.query(
+    { json: { text: text(), sentAt: Date.now() } },
+    { key: () => [...search.key.prefix, { text: text() }] },
+  ),
+)
+```
+
+Headers and cookies are not in the key, and neither is a file, a stream or bytes. When one of them changes the answer, add what makes it different:
+
+```ts
+useQuery(() =>
+  listArticles.query(
+    { headers: { 'accept-language': locale() } },
+    { key: (base) => [...base, { language: locale() }] },
+  ),
+)
+```
+
+A cookie that changes the answer, such as the one of the signed-in user, needs this too. Or call `resetScope('user')` when the user changes: it [empties the cache](/docs/query#signing-out-with-a-mutation).
+
 ## Streaming — Server-Sent Events and NDJSON
 
 `@pyreon/http/stream` reads the wire format from any `ReadableStream<Uint8Array>`
@@ -464,6 +502,7 @@ The client itself is web/Node only — the transport and middleware run on `fetc
 Errors and empty answers behave as the client defines them, on both targets:
 
 - **A non-2xx rejects with `HttpError`.** Every lowered request runs through the client's `throwHttpErrors` check as the outermost layer, after any `use` middleware, so `error.message` is the web's `[Pyreon] <METHOD> <url> — HTTP <status>`, the URL redacted (no query string, fragment or userinfo), and the error is named `ClientError` (4xx), `ServerError` (5xx) or `HttpError`.
+- **A query is stored under its method and URL, without its body.** On the web the body is in the key too. So two searches at one URL that differ only in the body share an answer natively, and a body that reads a signal is not sent again when the signal changes.
 - **An answer without JSON is `undefined`.** A `204`, `205` or `304`, or an empty body: `useFetch` settles with no data, a `useMutation` succeeds with none, and a `useQuery` fails with TanStack's `<queryHash> data is undefined`, the hash written from the web key (`["GET","/users/:id",{"params":{"id":"1"}}]`, including a literal `keyScope`).
 
 The client's middleware crosses too, when the `use` array is a literal the compiler can read:

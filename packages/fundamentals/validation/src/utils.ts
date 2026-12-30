@@ -72,7 +72,7 @@ export function formLevelError<TValues>(err: unknown): Partial<Record<keyof TVal
  * several issues share a path, the first message wins. The record has a null
  * prototype (see {@link emptyErrors}).
  */
-export function issuesToRecord<TValues extends Record<string, unknown>>(
+export function issuesToRecord<TValues extends object>(
   issues: ReadonlyArray<{
     readonly path?: string | ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined
     readonly message: string

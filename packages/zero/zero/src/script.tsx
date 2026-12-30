@@ -2,6 +2,7 @@ import type { Ref, VNodeChild } from '@pyreon/core'
 import { createRef, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _appComponent, safeDomValue } from '@pyreon/core/internal'
 import { isServer, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { useIntersectionObserver } from './utils/use-intersection-observer'
 
 // ─── Script optimization component ─────────────────────────────────────────
@@ -98,6 +99,11 @@ export interface ScriptRenderProps {
  * }
  */
 export function useScript(props: ScriptProps): UseScriptReturn {
+  // Another script is loaded as well: one that has run cannot be taken back.
+  return _lastingWith([useScript, props.src, props.id], props, makeScript)
+}
+
+function makeScript(props: ScriptProps): UseScriptReturn {
   const strategy = props.strategy ?? 'afterHydration'
   const loaded = signal(false)
   const errored = signal(false)

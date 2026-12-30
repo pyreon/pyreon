@@ -87,7 +87,7 @@ export function useField<T = unknown>(name: string): UseFieldResult<T>
  * }
  * ```
  */
-export function useField<TValues extends Record<string, unknown>, K extends keyof TValues & string>(
+export function useField<TValues extends object, K extends keyof TValues & string>(
   form: FormState<TValues>,
   name: K,
 ): UseFieldResult<TValues[K]>

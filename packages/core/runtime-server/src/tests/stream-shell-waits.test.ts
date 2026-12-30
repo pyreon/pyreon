@@ -138,6 +138,8 @@ const STREAM_FUNCTIONS = [
   'inOneString',
   'streamPart',
   'streamSuspenseBoundary',
+  'streamPlace',
+  'placeInHole',
   'suspenseContent',
   'streamFallback',
 ]
@@ -171,7 +173,8 @@ const MARKER = '// shell-wait-scan: boundary-only'
 
 const BOUNDARY_ONLY: Array<[fn: string, prefix: string, reason: string]> = [
   ['suspenseContent', 'raceSuspenseTimeout(', 'the boundary\'s own resolution against its timeout: runs after the shell, or behind the flush of a boundary in place'],
-  ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its place to land: boundary resolution only'],
+  ['placeInHole', 'Promise.race([content, over]', 'the content of a boundary in a hole: runs behind the place it gave the hole'],
+  ['streamPlace', 'untilInDocument(', 'a resolved boundary waiting for its place to land: boundary resolution only'],
 ]
 
 function functionBody(src: string, name: string): string {

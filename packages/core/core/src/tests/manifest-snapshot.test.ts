@@ -111,7 +111,7 @@ describe('gen-docs — core snapshot', () => {
 
   it('renders @pyreon/core to MCP api-reference entries — one per api[] item', () => {
     const record = renderApiReferenceEntries(coreManifest)
-    expect(Object.keys(record).length).toBe(45)
+    expect(Object.keys(record).length).toBe(43)
     // The `@pyreon/core/plain` markers (#5101).
     expect(Object.keys(record)).toContain('core/state / state.raw / state.from')
     expect(Object.keys(record)).toContain('core/derived / derived.from')

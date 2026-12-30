@@ -53,7 +53,7 @@ import {
   setCurrentScope,
 } from '@pyreon/reactivity'
 import { _disposeAll, _hasSubscribers, _isPlainRecord, _ownerScope, _requestOwner, _t } from '@pyreon/reactivity/internal'
-import { hydrateRoot, mount as pyreonMount, trackVisitorChanges } from '@pyreon/runtime-dom'
+import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
 import {
   getCurrentCtx,
   getHookIndex,
@@ -128,6 +128,7 @@ export interface EffectOptions {
 export interface CreateSignalOptions<T> extends EffectOptions {
   equals?: false | ((prev: T, next: T) => boolean)
 }
+
 export type { CreateSignalOptions as MemoOptions, CreateSignalOptions as SignalOptions }
 
 /**
@@ -492,12 +493,14 @@ export function on<S extends (() => unknown) | AccessorArray, V>(
       // Untracked like every later call: Solid's `on` tracks only `deps`.
       prevValue = runUntracked(() => fn(input, undefined, undefined))
       prevInput = input
+
       return prevValue
     }
 
     const result = runUntracked(() => fn(input, prevInput, prevValue))
     prevInput = input
     prevValue = result
+
     return result
   }
 }
@@ -534,6 +537,7 @@ export function onMount(fn: () => void): void {
       if (typeof cleanup === 'function') scope.add(cleanup as () => void)
     }
     ctx.pendingEffects.push({ fn: run, deps: undefined, cleanup: undefined })
+
     return
   }
 
@@ -1150,6 +1154,7 @@ function makeResource<T, S, R>(
     if (request !== last) {
       if (process.env.NODE_ENV !== 'production')
         _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
+
       return
     }
     const ended = running
@@ -1676,9 +1681,6 @@ export function render(code: () => VNodeChild, element: MountableElement): () =>
  * const dispose = hydrate(() => <App />, document.getElementById("app")!)
  */
 export function hydrate(code: () => VNodeChild, element: MountableElement): () => void {
-  // The compiler, which writes this call elsewhere, does not see an app in Solid mode.
-  trackVisitorChanges()
-
   return hydrateRoot(element, code as VNodeChildAccessor)
 }
 
@@ -1720,5 +1722,6 @@ export function SuspenseList(props: {
       '[Pyreon] <SuspenseList revealOrder / tail> is not coordinated in @pyreon/solid-compat: each <Suspense> inside reveals as soon as its own data arrives. Drop the props, or order the reveal yourself with nested <Suspense> boundaries.',
     )
   }
+
   return props.children ?? null
 }

@@ -90,6 +90,7 @@
     "test:e2e:ssg-i18n-prefix": "bunx playwright test --config=e2e-configs/ssg-i18n-prefix.config.ts",
     "test:e2e:zero-islands": "bunx playwright test --config=e2e-configs/zero-islands.config.ts",
     "test:e2e:zero-islands-only": "bunx playwright test --config=e2e-configs/zero-islands-only.config.ts",
+    "test:e2e:zero-page-styles": "bunx playwright test --config=e2e-configs/zero-page-styles.config.ts",
     "test:e2e:zero-hmr": "bunx playwright test --config=e2e-configs/zero-hmr.config.ts",
     "test:e2e:cpa": "bunx playwright test --config=e2e-configs/cpa.config.ts",
     "test:e2e:perf-dashboard": "bunx playwright test --config=e2e-configs/perf-dashboard.config.ts",
@@ -240,6 +241,7 @@
   },
   "overrides": {
     "parse5": "^8.1.1",
+    "css-what": "^8.1.0",
     "@codemirror/view": "6.44.2",
     "@tanstack/query-core": "5.108.6",
     "@tanstack/virtual-core": "3.19.17",
@@ -333,6 +335,18 @@
         "dep": "@pyreon/ansi",
         "code": "prod-import-of-dev-dep",
         "reason": "Same as @pyreon/cli: private workspace package (the shared CLI theme), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/document",
+        "dep": "@pyreon/ansi",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/cli: private workspace package (its `missing-package` module), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/mcp",
+        "dep": "@pyreon/ansi",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/cli: private workspace package (its `missing-package` module), inlined at build, absent from the published output as an import."
       },
       {
         "pkg": "@pyreon/create-zero",

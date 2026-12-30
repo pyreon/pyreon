@@ -14,6 +14,7 @@
 // build with no message.
 
 import { activeRegistries } from './active-registries'
+import { madeIdentifier } from './binding'
 import { rootReceiverName } from './expr-lowering'
 import { mayHaveEffect, reorderChangesEffects } from './expr-utils'
 import { inferType, type InferenceCtx } from './infer-type'
@@ -263,7 +264,7 @@ function callThroughClosure(callee: ExprIR, taken: number, t: FunctionType): Exp
     kind: 'arrow',
     params: names,
     paramTypes: t.params.map((p) => p.type),
-    body: { kind: 'call', callee, args: names.slice(0, taken).map((name) => ({ kind: 'identifier', name })) },
+    body: { kind: 'call', callee, args: names.slice(0, taken).map(madeIdentifier) },
   }
 }
 

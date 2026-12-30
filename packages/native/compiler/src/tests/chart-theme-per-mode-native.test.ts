@@ -4,12 +4,15 @@
 // relative to the provider. The same layering the web provider does.
 import { describe, expect, it } from 'vitest'
 import { chartThemeScope, colorModeScope, CHART_THEMES } from '../../../../fundamentals/charts/src/native-plugin/hosts'
+import { madeElement } from '../binding'
 import type { ExprIR } from '../types'
 
 const lit = (value: string | number): ExprIR => ({ kind: 'literal', value } as ExprIR)
 const obj = (fields: Record<string, string | number>): ExprIR => ({ kind: 'object', fields: Object.entries(fields).map(([name, v]) => ({ name, value: lit(v) })) } as ExprIR)
-const el = (tag: string, attrs: Record<string, ExprIR>): ExprIR & { kind: 'jsx-element' } =>
-  ({ kind: 'jsx-element', tag, attrs: Object.entries(attrs).map(([name, value]) => ({ kind: 'attr', name, value })), children: [] }) as ExprIR & { kind: 'jsx-element' }
+
+const el = (tag: string, attrs: Record<string, ExprIR>) =>
+  madeElement(tag, Object.entries(attrs).map(([name, value]) => ({ kind: 'attr', name, value })), [])
+
 const provider = (attrs: Record<string, ExprIR>) => el('ChartThemeProvider', attrs)
 const colorMode = (mode: string) => el('ColorModeProvider', { mode: lit(mode) })
 

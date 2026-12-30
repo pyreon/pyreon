@@ -23,21 +23,21 @@ import { FORM_INTERNALS } from './use-form'
  * const all = useWatch(form)
  * // all() => { email: '...', password: '...' }
  */
-export function useWatch<TValues extends Record<string, unknown>, K extends keyof TValues & string>(
+export function useWatch<TValues extends object, K extends keyof TValues & string>(
   form: FormState<TValues>,
   name: K,
 ): Signal<TValues[K]>
 
 export function useWatch<
-  TValues extends Record<string, unknown>,
+  TValues extends object,
   K extends (keyof TValues & string)[],
 >(form: FormState<TValues>, names: K): { [I in keyof K]: Signal<TValues[K[I] & keyof TValues]> }
 
-export function useWatch<TValues extends Record<string, unknown>>(
+export function useWatch<TValues extends object>(
   form: FormState<TValues>,
 ): Computed<TValues>
 
-export function useWatch<TValues extends Record<string, unknown>, K extends keyof TValues & string>(
+export function useWatch<TValues extends object, K extends keyof TValues & string>(
   form: FormState<TValues>,
   nameOrNames?: K | K[],
 ): Signal<TValues[K]> | Signal<TValues[K]>[] | Computed<TValues> {

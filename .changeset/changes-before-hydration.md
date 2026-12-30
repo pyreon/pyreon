@@ -5,6 +5,8 @@
 "@pyreon/react-compat": patch
 "@pyreon/preact-compat": patch
 "@pyreon/solid-compat": patch
+"@pyreon/vue-compat": patch
+"@pyreon/svelte-compat": patch
 "@pyreon/zero-content": patch
 ---
 
@@ -14,6 +16,6 @@ The field keeps what the visitor did and gets its `input` and `change` events on
 
 Not carried over: text in a `contenteditable` element, and a handler that only listens to `click`.
 
-Only an app that hydrates and has a form field carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`, also for the fields of our packages: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, the `Field` of a feature, and `<Playground>`.
+Only an app that hydrates and has a form field carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`, also for the fields of our packages: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, the `Field` of a feature, and `<Playground>`. In React, Preact, Vue, Solid and Svelte mode the compat package makes the call, so an app in one of these modes carries the code whenever it hydrates.
 
 Upgrade: none for an app that is compiled or uses a compat package. Manual for one without the compiler, or whose only fields have a tag that is known when the app runs, like `<Dynamic component={kind} />`: call `trackVisitorChanges()` once before `hydrateRoot()`. In development a warning names such a field. A package that is built without the compiler calls it at the top of the module that holds the field.

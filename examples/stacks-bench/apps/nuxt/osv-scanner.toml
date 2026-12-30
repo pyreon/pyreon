@@ -1,0 +1,19 @@
+# Nuxt 4.6.4 has the fixes of these four advisories: GitHub lists them for Nuxt 4 as fixed in 4.6.4 or 4.6.2.
+# Each one also has an entry for Nuxt 3, which got no fix. The OSV database reads that entry without an upper end,
+# so its scanner reports every version of Nuxt 4, the newest one too.
+
+[[IgnoredVulns]]
+id = "GHSA-96x6-fvhx-49hg"
+reason = "Fixed in Nuxt 4.6.4. The entry that matches is the one for Nuxt 3."
+
+[[IgnoredVulns]]
+id = "GHSA-f3x9-2chm-73c8"
+reason = "Fixed in Nuxt 4.6.4. The entry that matches is the one for Nuxt 3."
+
+[[IgnoredVulns]]
+id = "GHSA-hf59-9xwc-2g4p"
+reason = "Fixed in Nuxt 4.6.4. The entry that matches is the one for Nuxt 3."
+
+[[IgnoredVulns]]
+id = "GHSA-vjh5-4x84-xrqp"
+reason = "Fixed in Nuxt 4.6.2. The entry that matches is the one for Nuxt 3."

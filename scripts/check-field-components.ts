@@ -21,11 +21,20 @@ type Node = { type: string; [key: string]: unknown }
 
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && typeof (v as Node).type === 'string'
 const childrenOf = (node: Node): Node[] => Object.values(node).flat().filter(isNode)
+
 /** `<Field />` of the same package, which the compiler's rule does not count without an import from `@pyreon/*`. */
 const usesKnown = (node: Node): boolean =>
   (node.type === 'JSXIdentifier' && FIELD_COMPONENTS.has(node.name as string)) || childrenOf(node).some(usesKnown)
+
 const hasField = (...body: Node[]): boolean =>
   controlSetup({ type: 'Program', body }).includes('trackVisitorChanges') || body.some(usesKnown)
+
+/** The primitives make their elements with `draw(tag, props, …)`: for the compiler's rule it is the `h()` inside of it. */
+function readDrawAsH(node: Node): void {
+  const callee = node.callee as Node | undefined
+  if (node.type === 'CallExpression' && callee?.type === 'Identifier' && callee.name === 'draw') callee.name = 'h'
+  childrenOf(node).forEach(readDrawAsH)
+}
 
 /** Fields that lose nothing, and why. One that is no field any more fails. */
 export const EXEMPT: Record<string, string> = {
@@ -47,6 +56,7 @@ function componentOf(node: Node): string | undefined {
 export function fieldsOf(file: string, code: string): string[] {
   const program = parseSync(file, code).program as unknown as Node
   const body = program.body as Node[]
+  readDrawAsH(program)
   if (!hasField(...body)) return []
   const found = new Set<string>()
   /** Whether a component in `node` makes a field. */

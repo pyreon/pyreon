@@ -1437,7 +1437,7 @@ describe('JS syntax and optional native parity — select value binding (PZ-09)'
   // <select value> is never baked (dead content attribute) and its bind
   // line — static one-time property set AND `_bindDirect` — is deferred
   // past the element's children lines. Both backends must agree on the
-  // skip, the deferral, AND the `escapeJsString`/`escape_js_string`
+  // skip, the deferral, AND the `jsStringLiteral`/`escape_js_string`
   // serialization of the plain-string form.
   test('static plain-string value + static options', () => {
     compare('<select value="b"><option value="a">A</option><option value="b">B</option></select>')
@@ -1466,8 +1466,15 @@ describe('JS syntax and optional native parity — select value binding (PZ-09)'
       ['sig'],
     )
   })
-  test('quote-carrying plain-string value (escapeJsString parity)', () => {
+  test('quote-carrying plain-string value (jsStringLiteral parity)', () => {
     compare(`<select value='a"b'><option/></select>`)
+  })
+  test('`<`, `>` and the two line separators in a value, a key and an attribute of the server', () => {
+    for (const text of ['a<b>c', '</script>', 'one\u2028two\u2029three']) {
+      compare(`<select value="${text}"><option/></select>`)
+      compare(`<ul>{items.map((i) => <li key="${text}">{i}</li>)}</ul>`)
+      compareSsr(`<a href="${text}" className="${text}" title="${text}">x</a>`)
+    }
   })
   test('nested select needs a phase-1 element ref', () => {
     compare('<div><span>x</span><select value="b"><option/></select></div>')
@@ -1517,6 +1524,17 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
     expect(attr).not.toMatch(/, "s"\)/)
     const html = transformJSX_JS(`const A = (p) => <div>{p.a}<span>{p.b}</span></div>`, 'test.tsx', { ssr: true, ssrTemplate: true }).code
     expect(html).not.toMatch(/_esc(Sole)?\([^)]*, "/)
+  })
+  // Nothing that a stream sends later finds a place in these, so what the hole holds is waited for.
+  test('path on child holes in a <template> or an <iframe>', () => {
+    for (const tag of ['template', 'iframe', 'iFrame']) {
+      const source = `const A = (p) => <div>{p.a}<${tag}>{p.b}<g>{p.c}</g></${tag}><Wrap /></div>`
+      compareSsrTemplate(source)
+      const js = transformJSX_JS(source, 'test.tsx', { ssr: true, ssrTemplate: true }).code
+      expect(js).toContain('_esc(p.b, "c")')
+      expect(js).toContain('_escSole(p.c, "c")')
+      expect(js).not.toMatch(/_esc\(p\.a, "/)
+    }
   })
   test('conditional between two string literals bakes both attribute renderings', () => {
     compareSsrTemplate(

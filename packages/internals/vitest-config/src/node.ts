@@ -105,8 +105,8 @@ export function defineNodeConfig(
     /* v8 ignore stop */
   })
 
-  // Test-directory files (setup.ts, fixtures, helpers under `src/**/tests/`)
-  // are test INFRASTRUCTURE, not the system under test. The base config's
+  // Test-directory files (setup.ts, fixtures, helpers under `src/**/tests/` or
+  // `src/**/__tests__/`) are test INFRASTRUCTURE, not the system under test. The base config's
   // default excludes `*.test.{ts,tsx}` but a non-`.test` file like
   // `src/tests/setup.ts` slips through and is measured at 0% — silently
   // dragging the package's statement/line coverage. Exclude the whole test
@@ -115,7 +115,7 @@ export function defineNodeConfig(
   {
     const coverage = base.test?.coverage as { exclude?: string[] } | undefined
     if (coverage) {
-      coverage.exclude = [...(coverage.exclude ?? []), 'src/**/tests/**']
+      coverage.exclude = [...(coverage.exclude ?? []), 'src/**/tests/**', 'src/**/__tests__/**']
     }
   }
 

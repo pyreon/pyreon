@@ -30,7 +30,6 @@ export {
   ErrorBoundaryContext,
   type ErrorBoundaryHandler,
   nearestErrorBoundary,
-  propagateError,
   runWithHooks,
 } from './component'
 export {
@@ -52,6 +51,7 @@ export {
   setContextStackProvider,
 } from './context'
 export { _loadOutsideRequest } from './load-outside-request'
+export { _serverParts } from './server-parts'
 export {
   type PortalHost,
   type PortalListener,
@@ -75,6 +75,7 @@ export {
   safeDomValue,
 } from './url-guard'
 export {
+  _islandAlone,
   _inStillIsland,
   _IslandIds,
   _nextIslandIdPrefix,

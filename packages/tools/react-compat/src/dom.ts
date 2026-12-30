@@ -11,7 +11,7 @@ import type { VNodeChild } from '@pyreon/core'
  */
 import { safeAttrText } from '@pyreon/core/internal'
 import { isServer } from '@pyreon/reactivity'
-import { hydrateRoot as pyreonHydrateRoot, mount, trackVisitorChanges } from '@pyreon/runtime-dom'
+import { hydrateRoot as pyreonHydrateRoot, mount } from '@pyreon/runtime-dom'
 import { endRootOf, hydrateInto, renderInto, type Root, rootOf } from '@pyreon/runtime-dom/compat'
 
 export { createPortal, version } from './index'
@@ -40,9 +40,6 @@ export function hydrateRoot(
   initialChildren: VNodeChild,
   _options?: unknown,
 ): Root {
-  // The compiler, which writes this call elsewhere, does not see an app in React mode.
-  trackVisitorChanges()
-
   return rootOf((view) => pyreonHydrateRoot(container, view), { view: initialChildren })
 }
 
