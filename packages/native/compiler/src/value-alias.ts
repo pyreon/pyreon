@@ -462,7 +462,7 @@ function freeRooted(e: ExprIR, scope: Scopes): boolean {
  * whole block and the blocks inside it, a loop variable or a closure parameter shadows them (and is not judged), and
  * two `let`s of one name in two blocks are two locals.
  */
-function resolveScopes(stmts: readonly StatementIR[]): Scopes {
+export function resolveScopes(stmts: readonly StatementIR[]): Scopes {
   const ids = new WeakMap<ExprIR, string>()
   const decls = new Map<LetStatement, string>()
   const free = new WeakSet<ExprIR>()

@@ -361,6 +361,7 @@ import {
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
+import { keptAsState } from './kept-values'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
@@ -2257,6 +2258,8 @@ let _componentSynth: Map<string, SwiftSynthCtx> = new Map()
  */
 let _propSeededSignals: Set<string> = new Set()
 let _propSeedInits: Map<string, string> = new Map()
+/** Kept values (kept-values.ts) that another initializer reads: the init names them first, so both hold the one value. */
+let _keptReads: Map<string, ExprIR> = new Map()
 /** Set while emitting a model view/action body — the factory's `self`
  * param name. Distinct from `_activePropsParamName` (which also carries it,
  * for the member-expression rewrite) so the signal-READ rewrite below can
@@ -2552,7 +2555,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     c.decls
       .filter(
         (d): d is Extract<DeclIR, { kind: 'value' }> =>
-          d.kind === 'value' && !mutatedVars.has(d.name),
+          d.kind === 'value' && d.kept === undefined && !mutatedVars.has(d.name),
       )
       .map((d) => [d.name, d.expr]),
   )
@@ -2779,7 +2782,9 @@ function emitSwiftComponent(c: ComponentIR): string {
   // (`item.price`) fails `swiftc -typecheck`. Side-effect only — the
   // returned string is discarded; emitSwiftDecl re-resolves to the same
   // (deterministic) synthesized name below.
-  for (const d of c.decls) {
+  // A value that the component keeps is `@State` like a signal (kept-values.ts).
+  const stateDecls = c.decls.map((d) => keptAsState(d, (name) => inferCtx.valueConsts.get(name)))
+  for (const d of stateDecls) {
     if (d.kind === 'signal') swiftType(d.type, synth, d.name)
   }
   // Resolve each debounced binding's seed from the SOURCE signal's own
@@ -2789,11 +2794,13 @@ function emitSwiftComponent(c: ComponentIR): string {
   // valid topological order, so one forward pass with cumulative seeds
   // handles chains (`b = signal(a() * 2); c = signal(b() + 1)`).
   _siblingSignalSeeds = new Map()
+  _keptReads = new Map()
+  const readsKept: string[] = []
   const propNameSet = new Set(c.props.map((p) => p.name))
   {
     const signalsSoFar = new Set<string>()
     const seedable = new Map<string, ExprIR>()
-    for (const d of c.decls) {
+    for (const d of stateDecls) {
       if (d.kind !== 'signal') continue
       let eff = inlineValueConsts(d.initial)
       const refs = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
@@ -2803,7 +2810,11 @@ function emitSwiftComponent(c: ComponentIR): string {
         const next = substituteSiblingRead(eff, n, seed)
         if (next !== null) eff = next
       }
-      const residual = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
+      const unresolved = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
+      const kept = isLayout ? [] : c.decls.flatMap((o) => (o.kind === 'value' && o.kept !== undefined && unresolved.includes(o.name) ? [o] : []))
+      const residual = unresolved.filter((n) => !kept.some((o) => o.name === n))
+      if (kept.length > 0) readsKept.push(d.name, ...kept.map((o) => o.name))
+      for (const o of kept) _keptReads.set(o.name, o.expr)
       if (residual.length > 0) {
         _emitWarnings.push(
           `signal '${d.name}': its initializer reads sibling signal(s) ` +
@@ -2826,12 +2837,12 @@ function emitSwiftComponent(c: ComponentIR): string {
     }
   }
   // Signals seeded from a prop — after sibling substitution, so `b = signal(a() * 2)` with `a = signal(props.x)` is one.
-  _propSeededSignals = new Set()
+  _propSeededSignals = new Set(readsKept)
   _propSeedInits = new Map()
   {
     const propNames = c.props.map((p) => p.name)
     if (c.propsParamName !== undefined) propNames.push(c.propsParamName)
-    for (const d of c.decls) {
+    for (const d of stateDecls) {
       if (d.kind !== 'signal') continue
       const eff = _siblingSignalSeeds.get(d.name) ?? inlineValueConsts(d.initial)
       if (!propNames.some((n) => exprReferencesIdent(eff, n))) continue
@@ -2911,7 +2922,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // needed; a second "does this component use responsive styles?" scanner
   // here would be a parallel implementation free to drift from it.
   const sizeClassSlot = lines.length
-  for (const d of c.decls) {
+  for (const d of stateDecls) {
     // Phase 5b: value consts are body-local `let`s (a stored `let` property
     // can't reference @State at init), emitted just below — skip here.
     if (d.kind === 'value' || pluginDeclFeatures(d)?.lifecycleOnly === true) continue
@@ -2951,7 +2962,8 @@ function emitSwiftComponent(c: ComponentIR): string {
     }
     // Inside init the prop names are the init PARAMETERS, so the initial value reads them directly.
     for (const [name, initial] of _propSeedInits) {
-      lines.push(`    _${swiftIdent(name)} = State(initialValue: ${initial})`)
+      if (_keptReads.has(name)) lines.push(`    let ${swiftIdent(name)} = ${initial}`)
+      lines.push(`    _${swiftIdent(name)} = State(initialValue: ${_keptReads.has(name) ? swiftIdent(name) : initial})`)
     }
     lines.push(`  }`)
   }
@@ -2963,7 +2975,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // ViewBuilder (Swift infers the type; they may read @State properties).
   // Source order preserved so a value const can reference an earlier one.
   for (const d of c.decls) {
-    if (d.kind === 'value') {
+    if (d.kind === 'value' && d.kept === undefined) {
       lines.push(`    ${emitSwiftValueLet(d, 4)}`)
     }
   }
@@ -3677,7 +3689,8 @@ function emitSwiftDecl(
       // (`signal(start)`, `signal(a * 2)`) types through `valueConsts` /
       // signal types in the component ctx. Object literals fall through to
       // the shared struct-name resolution.
-      const t = inferType(effInitial, _exprInferCtx)
+      const seen = [..._keptReads].reduce((e, [name, made]) => substituteIdentifier(e, name, { kind: 'paren', inner: made }) ?? e, effInitial)
+      const t = inferType(seen, _exprInferCtx)
       anno =
         t.kind !== 'unknown'
           ? swiftType(t, synth, d.name)

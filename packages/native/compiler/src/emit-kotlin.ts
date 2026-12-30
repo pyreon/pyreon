@@ -6,6 +6,7 @@
 
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
+import { keptInKotlin } from './kept-values'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
@@ -2058,13 +2059,13 @@ function emitKotlinComponent(c: ComponentIR): string {
   }
   _componentValueConstExprsKotlin = new Map(
     c.decls.flatMap((decl) =>
-      decl.kind === 'value' && !mutatedValueNames.has(decl.name)
+      decl.kind === 'value' && decl.kept === undefined && !mutatedValueNames.has(decl.name)
         ? [[decl.name, decl.expr] as const]
         : [],
     ),
   )
   _activePropsParamName = c.propsParamName
-  _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' ? [d.name] : [])))
+  _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' && d.kept === undefined ? [d.name] : [])))
   // Build the per-component signal-name → enum-type-name map for use
   // at `.set()` call sites — mirrors Swift emit. Note: the type field
   // is read BEFORE emitKotlinDecl runs so the decl emit can see the
@@ -2553,6 +2554,13 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
         ? d.type
         : undefined
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
+
+    if (d.kept !== undefined) {
+      const own = d.type ?? _kotlinExprInferCtx.valueConsts.get(d.name)
+      const element = own?.kind === 'array' ? kotlinType(own.element) : undefined
+
+      return keptInKotlin(d, kotlinIdent(d.name), value, d.type === undefined ? undefined : kotlinType(d.type), element)
+    }
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }

@@ -10,6 +10,7 @@ import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
+import { bindKeptValues, keptValue, startType } from './kept-values'
 import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
@@ -3511,6 +3512,13 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         if (decl !== null && decl.kind === 'value' && containsRenderTimeTimer(decl.expr)) {
           droppedStmtWarnings.push(renderTimeTimerWarning(name, decl.name))
         }
+        // `const seen = new Map()` that a function changes in place: the component keeps the value (kept-values.ts).
+        const kept = decl?.kind === 'value' ? keptValue(decl, body, () => reassignedInClosure(decl.name, body)) : undefined
+        if (kept !== undefined) {
+          ctx.staticExprs?.delete(kept.name)
+          decls.push(kept)
+          continue
+        }
         // A plain `let` that a CLOSURE reassigns is component state in everything but name. As a value-const it
         // emits an immutable `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"),
         // so it becomes the signal-backed `@State`/`mutableStateOf` it behaves as — reads stay bare identifiers.
@@ -3524,7 +3532,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           decls.push({
             kind: 'signal',
             name: decl.name,
-            type: inferTypeFromInitial(decl.expr),
+            type: startType(decl, inferTypeFromInitial(decl.expr)),
             initial: decl.expr,
           })
           continue
@@ -3929,6 +3937,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
   recordDeclinedReads(name, ctx)
+  bindKeptValues(decls, returnExpr)
 
   return { name, props, propsParamName, decls, returnExpr }
 }

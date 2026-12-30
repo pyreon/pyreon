@@ -333,6 +333,8 @@ export type DeclIR =
       name: string
       expr: ExprIR
       /** The declaration's annotation, when written — it steers an object/array literal to its named struct. */ type?: TypeIR
+      /** A function of the component changes the value in place, so the component keeps it (kept-values.ts). `reassigned`: a function also gives the name a new value. */
+      kept?: 'changed' | 'reassigned'
     }
 
 /**
