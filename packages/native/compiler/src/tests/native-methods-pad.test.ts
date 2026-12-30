@@ -36,21 +36,22 @@ const COMPUTEDS = `  const padded = computed(() => name().padStart(5, '0'))
   const trailing = computed(() => name().padEnd(8, ' '))`
 
 describe('JS .padStart / .padEnd → native idiom (single-char/default pad)', () => {
-  it('Swift: manual repeat-and-concat, clamped; typed String', () => {
+  it('Swift: the runtime pad helper; typed String', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'swift' }).code
-    expect(out).toContain('(String(repeating: "0", count: max(0, (5) - name.utf16.count)) + name)')
-    expect(out).toContain('(String(repeating: " ", count: max(0, (8) - name.utf16.count)) + name)')
-    expect(out).toContain('(name + String(repeating: " ", count: max(0, (8) - name.utf16.count)))')
+    expect(out).toContain('pyreonPadStart(name, 5, "0")')
+    expect(out).toContain('pyreonPadStart(name, 8)')
+    expect(out).toContain('pyreonPadEnd(name, 8, " ")')
     expect(out).toContain('private var padded: String')
     expect(out).not.toContain('.padStart(')
     expect(out).not.toContain('.padEnd(')
   })
 
-  it('Kotlin: native padStart/padEnd with Char pad-arg (or default)', () => {
+  it('Kotlin: the runtime pad helper', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'kotlin' }).code
-    expect(out).toContain("name.padStart(5, '0')")
-    expect(out).toContain('name.padStart(8)') // omitted pad → native default space
-    expect(out).toContain("name.padEnd(8, ' ')")
+    // The runtime's helper, not Kotlin's own `padStart` (one `Char`, and it throws for a negative length).
+    expect(out).toContain('pyreonPadStart(name, 5L, "0")')
+    expect(out).toContain('pyreonPadStart(name, 8L)')
+    expect(out).toContain('pyreonPadEnd(name, 8L, " ")')
   })
 
   it.skipIf(!isSwiftcAvailable())('emitted Swift parses on real swiftc', () => {

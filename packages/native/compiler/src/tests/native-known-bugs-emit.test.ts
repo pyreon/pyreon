@@ -193,9 +193,7 @@ describe('2b. arguments JS itself ignores are dropped (and named), never re-emit
 describe('2c. every other uncovered shape of a mapped method is named, on both targets', () => {
   const cases: [string, string][] = [
     ['flat', 'xs().flat(2)'],
-    ['concat', 'xs().concat([1], [2])'],
     ['fill', 'xs().fill(0, 1, 2)'],
-    ['padStart', `s().padStart(5, 'ab')`],
     ['charAt', 's().charAt()'],
     ['at', 'xs().at()'],
     ['replace', `s().replace('a')`],

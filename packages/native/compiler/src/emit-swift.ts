@@ -136,6 +136,7 @@ import {
   classifyDynamicStylingAttr,
   exprHasOptionalLink,
   exprReferencesIdent,
+  isCompoundExpr,
   structShapeKey as rawStructShapeKey,
   literalShapeKey,
   resolveForElementKey,
@@ -374,6 +375,14 @@ import {
   unloweredPropWarning,
 } from './unlowered-props'
 import {
+  concatAsPlus,
+  arrayElementType,
+  concatAppendedText,
+  concatNonStringWarning,
+  concatPart,
+  concatRefusesText,
+  concatTypes,
+  concatUnknownArgWarning,
   ignoredTrailingArgs,
   methodReceiverKind,
   type MethodReceiver,
@@ -892,6 +901,37 @@ function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
 }
 
+/**
+ * Calls whose emitted value is an Optional of its own (`(u?.n).map({ … })`) rather than a link of the chain it was
+ * written in, so the next link has to unwrap it. Keyed by IR node, which the file's IR alone keeps alive.
+ */
+const _swiftOptionalResults = new WeakSet<ExprIR>()
+
+/** Whether a method's receiver is nil when the source's chain is: its own `?.`, or one earlier in the chain. */
+function swiftReceiverIsOptional(receiver: ExprIR, objDot: string): boolean {
+  return objDot === '?.' || exprHasOptionalLink(receiver)
+}
+
+/**
+ * A result built AROUND the receiver of `call` (`f(recv, …)`, `recv + x`), with the source's `?.` kept: a nil receiver
+ * gives nil and nothing in the call runs. `map` is called on the PARENTHESISED chain, where it is `Optional.map`;
+ * inside the chain it would be the string's or the array's own.
+ */
+function swiftAroundReceiver(call: ExprIR & { kind: 'call' }, obj: string, objDot: string, build: (recv: string) => string): string {
+  const receiver = call.callee.kind === 'member' ? call.callee.object : call.callee
+  if (!swiftReceiverIsOptional(receiver, objDot)) return build(obj)
+  _swiftOptionalResults.add(call)
+
+  return `${exprHasOptionalLink(receiver) ? `(${obj})` : obj}.map({ ${build('$0')} })`
+}
+
+/** The pad of `padStart` / `padEnd` as a String: an enum's raw value, and JS's default space for an absent one. */
+function swiftPadText(pad: ExprIR, emitted: string): string {
+  const text = swiftEnumRaw(pad, emitted) ?? emitted
+
+  return typeIsOptional(inferType(pad, _activeInferCtx)) ? `(${text} ?? " ")` : text
+}
+
 /** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
 function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
@@ -1379,6 +1419,60 @@ function swiftLoopBinding(item: string, body: string): string {
   return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(body) ? ident : '_'
 }
 
+/** `3`, `-2.5`: a number Swift gives a type only from its surroundings. */
+function isNumberLiteral(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isNumberLiteral(e.inner)
+  if (e.kind === 'unary') return isNumberLiteral(e.argument)
+
+  return e.kind === 'literal' && typeof e.value === 'number'
+}
+
+/**
+ * The receiver of a method call. A list of number literals with a fraction in it says that it holds Doubles: Swift
+ * looks at the literal and the closure given to the method together, and `x - y` in there fits several types.
+ */
+function swiftCallReceiver(receiver: ExprIR, indent: number): string {
+  const out = emitSwiftExpr(receiver, indent)
+  if (receiver.kind !== 'array' || receiver.elements.length === 0 || !receiver.elements.every(isNumberLiteral)) return out
+  const type = inferType(receiver, _activeInferCtx)
+
+  return type.kind === 'array' && isFloatTypeIR(type.element) ? `(${out} as [Double])` : out
+}
+
+/**
+ * The JS text of one element of `receiver`, as a function of the element's emit: what a `sort()` with no comparator
+ * compares. `undefined` for an element type whose text is not one of the three scalar forms (the caller warns).
+ */
+function swiftDefaultSortKey(receiver: ExprIR): ((x: string) => string) | undefined {
+  const t = inferType(receiver, _activeInferCtx)
+  const el = t.kind === 'array' ? t.element : undefined
+  if (el === undefined) return undefined
+  if (el.kind === 'string') return (x) => x
+  if (el.kind !== 'number' || el.date === true) return undefined
+
+  return el.float === true ? (x) => `pyreonNumberString(${x})` : (x) => `String(${x})`
+}
+
+/**
+ * The `areInIncreasingOrder` closure of `xs.sort(…)` / `xs.toSorted(…)`: the comparator's sign as a Bool, or with no
+ * argument the default order (each element's JS text, by UTF-16 unit). `undefined` for a shape that does not lower (a
+ * block-bodied or named comparator, a default sort over elements with no text key): the caller names it. One owner for
+ * the copying form (`sorted(by:)`), the in-place form and the statement form (`sort(by:)`).
+ */
+function swiftSortOrder(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
+  if (e.callee.kind !== 'member') return undefined
+  if (e.args.length === 0) {
+    const key = swiftDefaultSortKey(e.callee.object)
+
+    return key === undefined ? undefined : `{ ${key('$0')}.utf16.lexicographicallyPrecedes(${key('$1')}.utf16) }`
+  }
+  const cmp = sortComparator(e)
+  if (cmp === undefined) return undefined
+  const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
+
+  return `{ ${ps} in (${emitSwiftExpr(cmp.body, indent)}) < 0 }`
+}
+
 function numericFloatness(e: ExprIR): 'double' | 'int' | 'other' {
   const t = inferType(e, _activeInferCtx)
   // The `Double`/`Float` ALIAS arrives as an unresolved typeRef (a param
@@ -1418,7 +1512,7 @@ function swiftPositionedSearch(
   if (e.callee.kind !== 'member' || e.callee.optional === true) return null
   if (recvKind !== 'array' && recvKind !== 'string') return null
   if (typeIsOptional(inferType(e.callee.object, _activeInferCtx))) return null
-  const obj = emitSwiftExpr(e.callee.object, 0)
+  const obj = swiftCallReceiver(e.callee.object, 0)
   const x = argExprs[0]!
   const posArg = e.args[1]!
   // A fractional position is the web's ToIntegerOrInfinity of it (NaN is 0, ±Infinity saturates): `Int(_:)` trapped.
@@ -1511,7 +1605,8 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'pop') return `${obj}.popLast()`
   if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
 
-  return `{ ${lowered.stmt}; return ${lowered.value!} }()`
+  // Parenthesised: a statement condition that starts with `{` reads as the statement's own block (`if { … }().count > 0`).
+  return `({ ${lowered.stmt}; return ${lowered.value!} }())`
 }
 
 /**
@@ -1523,9 +1618,11 @@ function warnSwiftCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded
   const prop = e.callee.property
   if ((prop !== 'reverse' && prop !== 'sort' && prop !== 'fill') || !copyingShape(e, prop)) return
   if (discarded && prop === 'sort') return
+  // A default sort over elements with no text key does not lower at all: its own arm names it.
+  if (prop === 'sort' && e.args.length === 0 && swiftDefaultSortKey(e.callee.object) === undefined) return
   const root = receiverRootName(e.callee.object)
   if (root === undefined) return
-  const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', discarded, root === _activePropsParamName)
+  const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', { statement: discarded, isProp: root === _activePropsParamName, bare: e.args.length === 0 })
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
@@ -1572,11 +1669,9 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
     case 'fill':
       return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
     case 'sort': {
-      const cmp = sortComparator(c.e)
-      if (cmp === undefined) return undefined
-      const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
+      const order = swiftSortOrder(c.e, c.indent)
 
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+      return order === undefined ? undefined : { stmt: `${obj}.sort(by: ${order})`, value: obj }
     }
     default:
       return undefined
@@ -6552,7 +6647,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
       if (e.callee.kind === 'member') {
-        const obj = emitSwiftExpr(e.callee.object, indent)
+        const obj = swiftCallReceiver(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
         // but every array/string method below hard-coded a plain dot, so the
@@ -6566,7 +6661,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // `find()?.name?.length` regression the member-read comment records).
         // The INDEX form (`${obj}[i]`) is untouched — an optional receiver
         // there needs a different rewrite, left as a named gap.
-        const objDot = e.callee.optional === true ? '?.' : '.'
+        const objDot = e.callee.optional === true || _swiftOptionalResults.has(e.callee.object) ? '?.' : '.'
         const prop = e.callee.property
         // Arguments JS itself ignores (a `thisArg`, any argument to
         // `toUpperCase()` / `trim()` / `reverse()`) — lower the core arity,
@@ -6770,19 +6865,30 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             break
           }
           case 'find':
-            if (e.args.length === 1) {
-              return `${obj}${objDot}first(where: ${argExprs[0]!})`
+          case 'findLast': {
+            // A callback that also takes the INDEX: `enumerated()` pairs, searched from the matching end.
+            const cb = indexedArrayCallback(e.args)
+            if (cb) {
+              const el = swiftIdent(cb.params[0]!)
+              const idx = swiftIdent(cb.params[1]!)
+              // `reversed().first`, not `last`: an enumerated sequence has `last(where:)` only from iOS 26 on.
+              // Parenthesised, so a following `?.n` reads the element and not a member of the pair's `element`.
+              const pairs = prop === 'find' ? 'enumerated()' : 'enumerated().reversed()'
+
+              return `(${obj}${objDot}${pairs}.first(where: ${emitSwiftIndexedClosure(cb, idx, el, indent, e.callee.object)})?.element)`
             }
-            break
-          case 'findLast':
+            if (prop === 'find') {
+              if (e.args.length === 1) return `${obj}${objDot}first(where: ${argExprs[0]!})`
+              break
+            }
             // JS `arr.findLast(pred)` → Swift `last(where:)` (Swift has no
             // `.findLast`). Both return Optional (`T?`) — the inference side
-            // mirrors `.find` (`T | undefined`). Kotlin's `findLast` matches
-            // JS as-is, so no Kotlin mapping.
+            // mirrors `.find` (`T | undefined`).
             if (e.args.length === 1) {
               return `${obj}${objDot}last(where: ${argExprs[0]!})`
             }
             break
+          }
           case 'includes':
             if (e.args.length === 1) {
               return `${obj}${objDot}contains(${argExprs[0]!})`
@@ -6852,8 +6958,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // `ComparisonResult` raw value is -1 / 0 / 1, which is what a sort comparator reads. The locale and
             // options arguments are not lowered (the default locale is what the web uses without them).
             if (e.args.length === 1) {
-              if (objDot === '?.') return `${obj}.map { $0.localizedCompare(${argExprs[0]!}).rawValue }`
-              return `${obj}.localizedCompare(${argExprs[0]!}).rawValue`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${recv}.localizedCompare(${argExprs[0]!}).rawValue`)
             }
             _emitWarnings.push(
               `.localeCompare(…) with a locale or options argument has no native lowering — only \`a.localeCompare(b)\` (the default locale) lowers. Emitting the raw call, which fails to compile.`,
@@ -6866,8 +6971,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               const i = isFloatTypeIR(inferType(e.args[0]!, _activeInferCtx))
                 ? `pyreonSliceIndex(${argExprs[0]!})`
                 : argExprs[0]!
-              if (objDot === '?.') return `${obj}.map { pyreonCharAt($0, ${i}) }`
-              return `pyreonCharAt(${obj}, ${i})`
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonCharAt(${recv}, ${i})`)
             }
             break
           case 'charCodeAt':
@@ -6959,8 +7064,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 const t = inferType(a, _activeInferCtx)
                 return t.kind === 'number' && t.float === true ? `pyreonSliceIndex(${argExprs[i]!})` : argExprs[i]!
               })
-              if (objDot === '?.') return `${obj}.map { pyreonSubstring($0, ${bounds.join(', ')}) }`
-              return `pyreonSubstring(${[obj, ...bounds].join(', ')})`
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonSubstring(${[recv, ...bounds].join(', ')})`)
             }
             break
           }
@@ -6974,20 +7079,16 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // pad would over-pad (Swift `String(repeating:count:)` repeats
             // the WHOLE string, JS truncates to fit) and a dynamic pad can't
             // be length-checked — both fall through to the generic emit.
-            const padArg = e.args[1]
-            const okPad =
-              e.args.length === 1 ||
-              (padArg !== undefined &&
-                padArg.kind === 'literal' &&
-                typeof padArg.value === 'string' &&
-                padArg.value.length === 1)
-            if (e.args.length >= 1 && okPad) {
-              const len = argExprs[0]!
-              const pad = e.args.length >= 2 ? argExprs[1]! : '" "'
-              // The target length is in UTF-16 units, like `.length`.
-              const fill = `String(repeating: ${pad}, count: max(0, (${len}) - ${obj}${objDot}utf16.count))`
+            // The runtime's `pyreonPadStart` / `pyreonPadEnd`: the pad repeated and cut to the gap in UTF-16 units, a
+            // space when omitted, nothing for an empty pad or a length the string already has. A fractional length
+            // truncates as the web does (NaN is 0).
+            if (e.args.length === 1 || e.args.length === 2) {
+              const lenT = inferType(e.args[0]!, _activeInferCtx)
+              const len = lenT.kind === 'number' && lenT.float === true ? `pyreonSliceIndex(${argExprs[0]!})` : argExprs[0]!
+              const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
+              const rest = [len, ...e.args.slice(1).map((a, i) => swiftPadText(a, argExprs[i + 1]!))].join(', ')
 
-              return prop === 'padStart' ? `(${fill} + ${obj})` : `(${obj} + ${fill})`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${fn}(${recv}, ${rest})`)
             }
             break
           }
@@ -6996,12 +7097,43 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // Kotlin's `String.repeat(n)` matches JS as-is.
             if (e.args.length === 1) return `String(repeating: ${obj}, count: ${argExprs[0]!})`
             break
-          case 'concat':
+          case 'concat': {
             // JS `arr.concat(other)` → Swift `arr + other` (immutable
             // concat). Parenthesised so a following `.method()` / operator
             // binds to the whole concatenation, not just `other`.
-            if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
+            // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
+            // the binary operator's own text rule (a number's JS text).
+            const plainArgs = e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')
+            const types = concatTypes(_activeInferCtx)
+            const refuse = (warning: string): string => {
+              if (!_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+
+              return `${obj}${objDot}concat(${argExprs.join(', ')})`
+            }
+            if (recvKind === 'string' && plainArgs) {
+              // Another value's text is not this arm's to decide (`concatNonStringWarning`).
+              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNonStringWarning())
+              if (!swiftReceiverIsOptional(e.callee.object, objDot)) return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+              const text = emitSwiftExpr(concatAppendedText(e.args), indent)
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${recv} + (${text}))`)
+            }
+            // An ARRAY: an array argument is appended element by element, any other value as one element.
+            if (recvKind === 'array' && plainArgs) {
+              const element = arrayElementType(types.typeOf(e.callee.object))
+              const kinds = e.args.map((a) => concatPart(a, element, types))
+              if (kinds.includes(undefined)) return refuse(concatUnknownArgWarning())
+              const parts = argExprs.map((a, i) => (kinds[i] === 'item' ? `[${a}]` : isCompoundExpr(e.args[i]!) ? `(${a})` : a))
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${[recv, ...parts].join(' + ')})`)
+            }
+            if (e.args.length === 1) {
+              const arg = isCompoundExpr(e.args[0]!) ? `(${argExprs[0]!})` : argExprs[0]!
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${recv} + ${arg})`)
+            }
             break
+          }
           case 'fill': {
             // JS `arr.fill(v)` → Swift `Array(repeating: v, count: <n>)`
             // (immutable, render-safe; Swift has no `.fill`). The canonical
@@ -7085,8 +7217,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               // chain). Pre-fix `inferType` returned a `union` for the receiver,
               // `wrap` was null, the lowering was skipped, and the raw `.slice`
               // survived → `value of type 'String' has no member 'slice'`.
-              const optional = e.callee.optional === true
-              const recv = optional ? '$0' : obj
+              const recv = swiftReceiverIsOptional(e.callee.object, objDot) ? '$0' : obj
+              const around = (body: string): string => swiftAroundReceiver(e, obj, objDot, () => body)
               // A bound whose sign is not known at compile time: JavaScript's semantics, from the runtime. A STRING
               // always goes there: its bounds are UTF-16 offsets, and every literal idiom below (`dropFirst`,
               // `suffix`, …) counts Characters.
@@ -7100,7 +7232,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 })
                 // `str.slice()` copies: the runtime needs an explicit start.
                 const body = `pyreonSlice(${[recv, ...(bounds.length === 0 ? ['0'] : bounds)].join(', ')})`
-                return optional ? `${obj}.map { ${body} }` : body
+                return around(body)
               }
               // Negative-index idioms (Swift indices count from the front):
               //   slice(-m)    → suffix(m)    (last m)
@@ -7127,7 +7259,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 // optional itself — a `?.map` would unwrap FIRST and then hit
                 // `Sequence.map`, so `$0` becomes a Character on a `String?`
                 // ("value of type 'String.Element' has no member 'dropFirst'").
-                return optional ? `${obj}.map { ${body} }` : body
+                return around(body)
               }
               if (noNegative) {
                 let body: string | null = null
@@ -7139,7 +7271,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 // optional itself — a `?.map` would unwrap FIRST and then hit
                 // `Sequence.map`, so `$0` becomes a Character on a `String?`
                 // ("value of type 'String.Element' has no member 'dropFirst'").
-                if (body !== null) return optional ? `${obj}.map { ${body} }` : body
+                if (body !== null) return around(body)
               }
             }
             break
@@ -7209,6 +7341,14 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // numeric `flat(depth)` falls through to the generic emit.
             if (e.args.length === 0) return `${obj}${objDot}flatMap { $0 }`
             break
+          case 'findLastIndex':
+            // The last match's index, or JS's `-1` (see `findIndex`).
+            if (e.args.length === 1 && indexedArrayCallback(e.args) === null) {
+              return `(${obj}${objDot}lastIndex(where: ${argExprs[0]!}) ?? -1)`
+            }
+            break
+          // `toReversed` is `reverse` on a copy, and `reversed()` below already returns a new array.
+          case 'toReversed':
           case 'reverse':
             // JS `arr.reverse()` → Swift `Array(reversed())`. JS reverse
             // mutates in place AND returns the array; the native idiom is the
@@ -7269,6 +7409,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           case 'toLowerCase':
             if (e.args.length === 0) return `${obj}${objDot}lowercased()`
             break
+          // `toSorted` is `sort` on a copy, and `sorted(by:)` below already returns a new array.
+          case 'toSorted':
           case 'sort': {
             // JS `arr.sort((a,b) => <numeric>)` → Swift
             // `sorted(by: { a, b in (<numeric>) < 0 })`. A JS comparator
@@ -7290,16 +7432,17 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 )
                 break
               }
-              const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
             }
-            // Every OTHER shape — `sort()` with no comparator above all —
-            // used to break out silently into the verbatim re-emit. `sort` is
-            // MAPPED, so the unmapped-method guard at the fallthrough cannot
-            // see it; the warning has to live in its own case.
-            _emitWarnings.push(
-              unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape'),
-            )
+            // A comparator's sign, or with no comparator the elements AS TEXT by UTF-16 code unit (`[10, 9, 1]` sorts
+            // to `[1, 10, 9]`, `'B'` before `'a'`): `swiftSortOrder`, shared with the in-place forms.
+            {
+              const order = swiftSortOrder(e, indent)
+              if (order !== undefined) return `${obj}${objDot}sorted(by: ${order})`
+            }
+            // Every OTHER shape used to break out silently into the verbatim
+            // re-emit. `sort` is MAPPED, so the unmapped-method guard at the
+            // fallthrough cannot see it; the warning has to live in its own case.
+            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop))
             break
           }
           case 'toLocaleString':
@@ -7526,15 +7669,16 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // masked by an emit-shape-only assertion with no Swift compile
       // proof). Genuinely-optional MID-chain fields still get `?.` via the
       // recvProvablyNonNull arm (their declared union type is visible).
-      const dot = e.optional === true && !recvProvablyNonNull ? '?.' : '.'
+      const object = emitSwiftExpr(e.object, indent)
+      const dot = (e.optional === true && !recvProvablyNonNull) || _swiftOptionalResults.has(e.object) ? '?.' : '.'
       // `<error>.message` on a value typed `Error` (a query / mutation `error()`, an `onError` parameter): a Swift
       // `Error` has no `message`, so the read goes through the emitted accessor the catch-binding rewrite uses — the
       // `LocalizedError` description (`PyreonHttpMessageError` carries the server's message there), as the web reads
       // `error.message`. An optional error maps, so `q.error()?.message` stays `String?`.
       if (e.property === 'message' && isErrorObjectType(recvType)) {
         _needsSwiftThrown = true
-        const obj = emitSwiftExpr(e.object, indent)
-        return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${obj})` : `${obj}.map { ${ERROR_MESSAGE_FN}($0) }`
+
+        return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${object})` : `${object}.map { ${ERROR_MESSAGE_FN}($0) }`
       }
       if (e.property === 'length') {
         // `.utf16.count`, NOT `.count`, for a STRING receiver. Swift's
@@ -7571,10 +7715,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // apart is not worth its false-positive rate; the answer is more type
         // information, which is what the inference fixes in this change
         // actually deliver. See `.agents/rules/anti-patterns.md`.
-        return `${emitSwiftExpr(e.object, indent)}${dot}${suffix}`
+        return `${object}${dot}${suffix}`
       }
 
-      return `${emitSwiftExpr(e.object, indent)}${dot}${swiftIdent(e.property)}`
+      return `${object}${dot}${swiftIdent(e.property)}`
     }
     case 'binary': {
       // JS `+` where EITHER operand is a string is string CONCATENATION —

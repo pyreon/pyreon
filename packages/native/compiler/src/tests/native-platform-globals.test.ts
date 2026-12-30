@@ -121,8 +121,8 @@ function App() {
   const c = computed(() => t()?.title.localeCompare('m') ?? 0)
   return (<Stack><Text>{c()}</Text></Stack>)
 }`
-    expect(emit(src, 'swift').code).toContain('(t?.title.localizedCompare("m").rawValue ?? 0)')
-    expect(emit(src, 'kotlin').code).toContain('?.let { java.text.Collator.getInstance().compare(it, "m").toLong() }')
+    expect(emit(src, 'swift').code).toContain('((t?.title).map({ $0.localizedCompare("m").rawValue }) ?? 0)')
+    expect(emit(src, 'kotlin').code).toContain('?.let { pyreonRecv -> java.text.Collator.getInstance().compare(pyreonRecv, "m").toLong() }')
   })
 })
 

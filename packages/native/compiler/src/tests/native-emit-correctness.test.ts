@@ -98,11 +98,9 @@ export function C() { return <Stack><Text>{String(M["a"] ?? 0)}</Text></Stack> }
 
 describe('an unmapped Array/String method WARNS instead of leaking verbatim', () => {
   const UNMAPPED: Array<[string, string]> = [
-    ['nums().toSorted()', '.toSorted()'],
     ['nums().pop()', '.pop()'],
     ['nums().entries()', '.entries()'],
     ['nums().reduceRight((a: number, b: number) => a + b, 0)', '.reduceRight()'],
-    ['nums().findLastIndex((x: number) => x > 1)', '.findLastIndex()'],
     ['s().codePointAt(0)', '.codePointAt()'],
     ['s().substr(1)', '.substr()'],
     ['s().normalize()', '.normalize()'],

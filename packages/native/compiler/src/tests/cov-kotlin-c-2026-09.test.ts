@@ -608,7 +608,8 @@ export function App() {
     expect(line('a8')).toBe('val a8 = s.charCodeAt()')
     // An argument past `join(separator)` is one JS never reads — dropped, named.
     expect(line('a9')).toBe('val a9 = xs.joinToString(",")')
-    expect(line('a10')).toBe('val a10 = xs.concat(listOf(1L), listOf(2L))')
+    // Several arguments are concatenated in turn.
+    expect(line('a10')).toBe('val a10 = (xs + listOf(1L) + listOf(2L))')
     expect(line('a11')).toBe('val a11 = xs.fill(0L, 1L)')
     expect(line('a12')).toBe('val a12 = xs.at()')
     expect(line('a13')).toBe('val a13 = xs.findIndex()')
@@ -619,7 +620,7 @@ export function App() {
   })
 
   it('every verbatim string/array shape is NAMED (none silent)', () => {
-    for (const m of ['charAt', 'charCodeAt', 'concat', 'fill', 'at', 'findIndex', 'replace']) {
+    for (const m of ['charAt', 'charCodeAt', 'fill', 'at', 'findIndex', 'replace']) {
       expect(outWarnings.some((w) => w.startsWith(`\`.${m}(…)\``) && w.includes('has no Kotlin lowering')), m).toBe(true)
     }
     for (const m of ['some', 'every', 'filter', 'join', 'reverse', 'toUpperCase', 'toLowerCase']) {
