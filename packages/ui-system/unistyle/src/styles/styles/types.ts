@@ -2,74 +2,30 @@ type PropertyValue = string | number | null | undefined
 type Color = string | null | undefined
 type NumberOrText = string | number
 
-/**
- * Names that look like a style key: nothing is written for them. As `never` they
- * are a type error, also where a theme may hold keys of its own.
- */
-interface NoKeys {
-  /** Write `borderTopRadius`. */
-  borderRadiusTop?: never
-  /** Write `borderBottomRadius`. */
-  borderRadiusBottom?: never
-  /** Write `borderLeftRadius`. */
-  borderRadiusLeft?: never
-  /** Write `borderRightRadius`. */
-  borderRadiusRight?: never
-  /** Write `borderTopLeftRadius`. */
-  borderRadiusTopLeft?: never
-  /** Write `borderTopRightRadius`. */
-  borderRadiusTopRight?: never
-  /** Write `borderBottomLeftRadius`. */
-  borderRadiusBottomLeft?: never
-  /** Write `borderBottomRightRadius`. */
-  borderRadiusBottomRight?: never
-  /** Write `borderXWidth`. */
-  borderWidthX?: never
-  /** Write `borderYWidth`. */
-  borderWidthY?: never
-  /** Write `borderTopWidth`. */
-  borderWidthTop?: never
-  /** Write `borderLeftWidth`. */
-  borderWidthLeft?: never
-  /** Write `borderBottomWidth`. */
-  borderWidthBottom?: never
-  /** Write `borderRightWidth`. */
-  borderWidthRight?: never
-  /** Write `borderXStyle`. */
-  borderStyleX?: never
-  /** Write `borderYStyle`. */
-  borderStyleY?: never
-  /** Write `borderTopStyle`. */
-  borderStyleTop?: never
-  /** Write `borderLeftStyle`. */
-  borderStyleLeft?: never
-  /** Write `borderBottomStyle`. */
-  borderStyleBottom?: never
-  /** Write `borderRightStyle`. */
-  borderStyleRight?: never
-  /** Write `borderXColor`. */
-  borderColorX?: never
-  /** Write `borderYColor`. */
-  borderColorY?: never
-  /** Write `borderTopColor`. */
-  borderColorTop?: never
-  /** Write `borderLeftColor`. */
-  borderColorLeft?: never
-  /** Write `borderBottomColor`. */
-  borderColorBottom?: never
-  /** Write `borderRightColor`. */
-  borderColorRight?: never
-  /** No browser has it. Write `'-webkit-line-clamp'`. */
-  lineClamp?: never
-  /** No browser has it. Write `'-webkit-box-orient'`. */
-  boxOrient?: never
-  /** No browser has it. Write `'-webkit-font-smoothing'`. */
-  fontSmooth?: never
-  /** Write the CSS name: `'-webkit-line-clamp'`. */
-  [name: `Webkit${string}`]: never
-  /** Write the CSS name: `'-moz-osx-font-smoothing'`. */
-  [name: `Moz${string}`]: never
+type EdgeSide = 'X' | 'Y' | 'Top' | 'Left' | 'Bottom' | 'Right'
+type CornerSide = Exclude<EdgeSide, 'X' | 'Y'> | `${'Top' | 'Bottom'}${'Left' | 'Right'}`
+
+/** The names of a side before 0.63: `borderWidthTop`, `borderRadiusTopLeft`. */
+type OldNames<Kind extends string, Side extends string> = {
+  [S in Side as `border${Kind}${S}`]?: `border${Kind}${S} draws nothing. Write border${S}${Kind}`
 }
+
+/**
+ * Names that look like a style key, and nothing is written for them. The type is
+ * a sentence, so no value fits, also where a theme may hold keys of its own, and
+ * the error says which key to write. Rocketstyle finds them by `draws nothing`.
+ */
+type NoKeys = OldNames<'Width', EdgeSide> &
+  OldNames<'Style', EdgeSide> &
+  OldNames<'Color', EdgeSide> &
+  OldNames<'Radius', CornerSide> & {
+    lineClamp?: "lineClamp draws nothing. Write '-webkit-line-clamp'"
+    boxOrient?: "boxOrient draws nothing. Write '-webkit-box-orient'"
+    fontSmooth?: "fontSmooth draws nothing. Write '-webkit-font-smoothing'"
+  }
+
+/** `WebkitLineClamp`, but not `Mozart`. */
+type Prefixed = `${'Webkit' | 'Moz'}${Uppercase<string>}${string}`
 
 export interface ITheme extends NoKeys {
   // Special
@@ -691,10 +647,10 @@ export interface ITheme extends NoKeys {
    * (`'-webkit-line-clamp': 3`).
    */
   [name: CssName]: PropertyValue
+  [name: Prefixed]: "A name with a prefix draws nothing. Write the CSS name, such as '-webkit-line-clamp'"
 }
 
 type CssName = `${string}-${string}`
-type Prefixed = `${'Webkit' | 'Moz'}${string}`
 
 // `unknown` for the names with a pattern: a responsive styles callback is handed
 // a theme whose values nobody checked yet (`Record<string, unknown>`).

@@ -1,6 +1,5 @@
 import { cpseRewrite } from '../../cpse'
 import { values } from '../../units'
-import { borderRadius, edge } from '../shorthands'
 import processDescriptor, { namedDeclaration } from './processDescriptor'
 import propertyMap, { type PropertyDescriptor } from './propertyMap'
 import type { ITheme, InnerTheme, Theme } from './types'
@@ -46,10 +45,9 @@ export type Styles = ({
 // static data, so an app that never styles anything does not pay for it.
 
 const descriptorKeys = (d: PropertyDescriptor): readonly string[] => {
-  if (d.kind === 'simple' || d.kind === 'convert') return [d.key]
   if (d.kind === 'special') return d.keys ? [d.id, ...d.keys] : [d.id]
 
-  return Object.values(d.keys)
+  return d.kind === 'convert_fallback' ? d.keys : [d.key]
 }
 
 let keyToIndices: Map<string, number[]> | undefined
@@ -75,6 +73,7 @@ const buildKeyToIndices = (): Map<string, number[]> => {
  * The declarations come out in the order of the theme's keys, as in a
  * stylesheet: what comes later wins. A variant, a state or `extendCss` is merged
  * in after the base look, so it can replace any part of it, a shorthand included.
+ * Only a side wins over its whole in both orders: `paddingTop` over `padding`.
  *
  * Returns a `css` template result, so that makeItResponsive can embed it
  * inside the breakpoint structure. It MUST be wrapped in `css\`...\`` — NOT a
@@ -84,16 +83,14 @@ const buildKeyToIndices = (): Map<string, number[]> => {
  * Each call makes a FRESH array: the result holds onto it by reference, and a
  * shared one would be cleared before the first result is resolved.
  */
-// The curried unit factories depend ONLY on `rootSize` (effectively constant —
-// 16 unless a consumer re-themes it), yet were rebuilt on every styles() call
+// `calc` depends ONLY on `rootSize` (effectively constant — 16 unless a consumer
+// re-themes it), yet was rebuilt on every styles() call
 // (once per breakpoint per cache-missed render). Single-slot memo keyed on
-// `rootSize`: a hit reuses the three closures; a rootSize flip rebuilds them
-// (degrades to the old per-call cost, never wrong). Safe as module state — each
-// closure captures the rootSize it was built for, which is exactly the cache key.
+// `rootSize`: a hit reuses the closure; a rootSize flip rebuilds it (degrades to
+// the old per-call cost, never wrong). Safe as module state — the closure
+// captures the rootSize it was built for, which is exactly the cache key.
 let _cachedRootSize: number | undefined = -1
 let _cachedCalc: (...params: any[]) => any
-let _cachedShorthand: ReturnType<typeof edge>
-let _cachedBorderRadius: ReturnType<typeof borderRadius>
 
 const styles: Styles = ({ theme: t, css, rootSize, extractVars, breakpoint }) => {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('unistyle.styles')
@@ -101,27 +98,21 @@ const styles: Styles = ({ theme: t, css, rootSize, extractVars, breakpoint }) =>
   if (rootSize !== _cachedRootSize) {
     _cachedRootSize = rootSize
     _cachedCalc = (...params: any[]) => values(params, rootSize)
-    _cachedShorthand = edge(rootSize)
-    _cachedBorderRadius = borderRadius(rootSize)
   }
   const calc = _cachedCalc
-  const shorthand = _cachedShorthand
-  const borderRadiusFn = _cachedBorderRadius
 
   const index = (keyToIndices ??= buildKeyToIndices())
-  // `padding` and `paddingX` are read by the same descriptor
+  // `size` and `width` can be read by the same descriptor
   const seen = new Set<number>()
+  // The keys of sides that are written, and where
+  const sides = new Map<string, number>()
 
   // Per-call fragments array — owned by the returned CSSResult.
   const fragments: unknown[] = []
 
   const write = (fragment: ReturnType<typeof processDescriptor>): void => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('unistyle.descriptor')
-    fragments.push(
-      extractVars && typeof fragment === 'string'
-        ? cpseRewrite(fragment, extractVars, breakpoint)
-        : fragment,
-    )
+    fragments.push(fragment)
   }
 
   for (const key of Object.keys(t)) {
@@ -136,8 +127,26 @@ const styles: Styles = ({ theme: t, css, rootSize, extractVars, breakpoint }) =>
     for (const i of at) {
       if (seen.has(i)) continue
       seen.add(i)
-      write(processDescriptor(propertyMap[i]!, t, css, calc, shorthand, borderRadiusFn))
+      const d = propertyMap[i]!
+      const fragment = processDescriptor(d, t, css, calc)
+      write(fragment)
+      if (d.kind !== 'side' || !fragment) continue
+      sides.set(key, fragments.length - 1)
+      // A narrower side that stands before this one goes behind it, and wins.
+      for (const side of d.narrower) {
+        const place = sides.get(side)
+        if (place === undefined) continue
+        sides.set(side, fragments.push(fragments[place]) - 1)
+        fragments[place] = ''
+      }
     }
+  }
+
+  // At the end, when each one has its place: two of them may set the same property, and the later one has its value.
+  if (extractVars) {
+    fragments.forEach((fragment, i) => {
+      if (typeof fragment === 'string') fragments[i] = cpseRewrite(fragment, extractVars, breakpoint)
+    })
   }
 
   return css`

@@ -273,6 +273,10 @@ The side stands where CSS puts it, and the short forms for two sides or two corn
 
 Among these keys the order has no meaning: one side wins over two, and two win over all. `{ borderTopWidth: 0, borderWidth: 1 }` has no line on top. So a variant that sets `borderWidth` keeps the `borderTopWidth` of the base look.
 
+Each key writes its own declaration, so a side stands beside a value with several parts or a keyword: `{ padding: '4px 8px', paddingTop: 2 }`, `{ borderColor: 'red', borderBottomColor: 'inherit' }`. In 0.62 the two were joined to one value, which no browser accepts.
+
+For every other key the later one wins, also where it sets a side: `border` replaces the `borderTopColor` before it, and of `paddingLeft` and `paddingInlineStart` the later one counts.
+
 Since 0.63 these are the only names. The old ones, such as `borderWidthTop`, `borderWidthX` and `borderRadiusTopLeft`, draw nothing: they are a type error, and in development the console says which key to write. `pyreon upgrade` renames them. In 0.62 both names work, and of `borderTopWidth` and `borderWidth` the later one wins.
 
 In development the console also names a key that is a CSS property under a name nobody draws, such as `WebkitLineClamp`. Write the CSS name, `'-webkit-line-clamp'`. A key of your own is never named.

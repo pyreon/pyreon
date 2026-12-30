@@ -4,28 +4,14 @@ import type { ITheme } from './types'
 
 type Key = keyof ITheme
 
-type Side = 'full' | 'x' | 'y' | 'top' | 'left' | 'bottom' | 'right'
-type Corner = Exclude<Side, 'x' | 'y'> | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight'
-
-type EdgeKeys = Record<Side, Key>
-type BorderRadiusKeys = Record<Corner, Key>
-
-type EdgeProperty =
-  | 'inset'
-  | 'margin'
-  | 'padding'
-  | 'border-width'
-  | 'border-style'
-  | 'border-color'
-
 export type PropertyDescriptor =
   /** Written as given. `webkit` also writes the `-webkit-` name, which Safari needs. */
   | { kind: 'simple'; css: string; key: Key; webkit?: boolean }
   /** A length: a plain number gets a unit (rem, or px for line widths). */
   | { kind: 'convert'; css: string; key: Key; unit?: 'px' | undefined }
   | { kind: 'convert_fallback'; css: string; keys: Key[] }
-  | { kind: 'edge'; property: EdgeProperty; keys: EdgeKeys }
-  | { kind: 'border_radius'; keys: BorderRadiusKeys }
+  /** A whole or some of its sides: `css` is what it sets. The `narrower` keys win over it, wherever they stand. */
+  | { kind: 'side'; css: readonly string[]; key: Key; unit?: 'rem' | 'px' | undefined; narrower: readonly Key[] }
   // `keys` lists what a special reads next to the key it is named after. A key
   // that is missing here is not found, and nothing is written for it.
   | { kind: 'special'; id: string; keys?: readonly Key[] }
@@ -57,23 +43,49 @@ const special = (id: string, ...keys: Key[]): PropertyDescriptor => ({ kind: 'sp
  * `borderWidth` + `top` → `borderTopWidth`. `x` and `y` take the same place.
  * The sides of `inset` have no prefix.
  */
-const sideKeys = <S extends string>(key: string, sides: string): Record<S, Key> => {
-  const keys: Record<string, string> = { full: key }
-  for (const side of sides.split(' ')) {
-    keys[side] =
-      key === 'inset' && side.length > 1
-        ? side
-        : key.replace(/^border|$/, `$&${side[0]!.toUpperCase()}${side.slice(1)}`)
-  }
+const sideKey = (key: string, side: string): Key =>
+  (key === 'inset' && side.length > 1
+    ? side
+    : key.replace(/^border|$/, `$&${side[0]!.toUpperCase()}${side.slice(1)}`)) as Key
 
-  return keys as Record<S, Key>
+/** The sides that a name sets, the wide names first. */
+const EDGES = ['x left right', 'y top bottom', 'top', 'left', 'bottom', 'right']
+
+const CORNERS = [
+  'top topLeft topRight',
+  'bottom bottomLeft bottomRight',
+  'left topLeft bottomLeft',
+  'right topRight bottomRight',
+  'topLeft',
+  'topRight',
+  'bottomLeft',
+  'bottomRight',
+]
+
+/** `padding`, `paddingX`, `paddingTop` …: every key writes its own declarations. */
+const sides = (key: string, names: string[], unit?: 'rem' | 'px'): PropertyDescriptor[] => {
+  const all = names.map((text) => {
+    const [name, ...set] = text.split(' ') as [string, ...string[]]
+
+    return { key: sideKey(key, name), set: set.length > 0 ? set : [name] }
+  })
+
+  return [
+    { kind: 'side', css: [camelToKebab(key)], key: key as Key, unit, narrower: all.map((side) => side.key) },
+    ...all.map(
+      (side, i): PropertyDescriptor => ({
+        kind: 'side',
+        css: side.set.map((one) => camelToKebab(sideKey(key, one))),
+        key: side.key,
+        unit,
+        narrower: all
+          .slice(i + 1)
+          .filter((other) => other.set.some((one) => side.set.includes(one)))
+          .map((other) => other.key),
+      }),
+    ),
+  ]
 }
-
-const edge = (key: string): PropertyDescriptor => ({
-  kind: 'edge',
-  property: camelToKebab(key) as EdgeProperty,
-  keys: sideKeys<Side>(key, 'x y top left bottom right'),
-})
 
 /**
  * Every CSS property with a theme key. The order here has no meaning: the
@@ -87,7 +99,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...simple('display position boxSizing float'),
 
   // Inset
-  edge('inset'),
+  ...sides('inset', EDGES, 'rem'),
   ...convert(
     'insetInline insetInlineStart insetInlineEnd insetBlock insetBlockStart insetBlockEnd',
   ),
@@ -107,12 +119,12 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...simple('fieldSizing interpolateSize frameSizing zoom'),
 
   // Spacing
-  edge('margin'),
+  ...sides('margin', EDGES, 'rem'),
   ...convert(
     'marginInline marginInlineStart marginInlineEnd marginBlock marginBlockStart marginBlockEnd',
   ),
   ...simple('marginTrim'),
-  edge('padding'),
+  ...sides('padding', EDGES, 'rem'),
   ...convert(
     'paddingInline paddingInlineStart paddingInlineEnd paddingBlock paddingBlockStart paddingBlockEnd',
   ),
@@ -166,13 +178,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...simple('backgroundRepeat backgroundSize backgroundBlendMode'),
 
   // Borders
-  {
-    kind: 'border_radius',
-    keys: sideKeys<Corner>(
-      'borderRadius',
-      'top bottom left right topLeft topRight bottomLeft bottomRight',
-    ),
-  },
+  ...sides('borderRadius', CORNERS, 'rem'),
   ...convert(
     'borderStartStartRadius borderStartEndRadius borderEndStartRadius borderEndEndRadius borderBlockStartRadius borderBlockEndRadius borderInlineStartRadius borderInlineEndRadius',
   ),
@@ -182,9 +188,9 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...simple(
     'border borderTop borderBottom borderLeft borderRight borderInline borderBlock borderInlineStart borderInlineEnd borderBlockStart borderBlockEnd',
   ),
-  edge('borderWidth'),
-  edge('borderStyle'),
-  edge('borderColor'),
+  ...sides('borderWidth', EDGES, 'px'),
+  ...sides('borderStyle', EDGES),
+  ...sides('borderColor', EDGES),
   ...convert(
     'borderInlineWidth borderInlineStartWidth borderInlineEndWidth borderBlockWidth borderBlockStartWidth borderBlockEndWidth',
     'px',

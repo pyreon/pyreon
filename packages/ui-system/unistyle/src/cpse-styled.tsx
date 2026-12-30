@@ -1,7 +1,7 @@
 import { h } from '@pyreon/core'
 import type { ClassValue, ComponentFn, VNode, VNodeChild } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
-import { buildProps, css, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
+import { buildProps, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
 import { isEmpty } from '@pyreon/ui-core'
 import defaults from './responsive/breakpoints'
 import createMediaQueries from './responsive/createMediaQueries'
@@ -17,13 +17,13 @@ import type { InnerTheme } from './styles/styles/types'
  * For a real rendered component, this makes styling cost **flat in style-value
  * cardinality**:
  *   - the CSS rule is value-agnostic (`gap: var(--u-…)`), so it is
- *     resolved + inserted ONCE per distinct *shape* (NOT per value), cached on
+ *     inserted ONCE per distinct *shape* (NOT per value), cached on
  *     the component definition — N instances with N distinct values share ONE
- *     class and pay ONE `styler.resolve`;
+ *     class and pay no `styler.resolve`;
  *   - the value is delivered per-instance as an inline custom property
  *     (no `styler.resolve`, no rule insert);
  *   - dynamic (signal-driven) values update the inline custom property via a
- *     `renderEffect` — the value-agnostic class is stable, so NO re-resolve.
+ *     `renderEffect` — the value-agnostic class stays while the shape does.
  *
  * RESPONSIVE: array (`padding={[8, 16]}`, mobile-first) and breakpoint-object
  * (`padding={{ sm: 16 }}`) values are supported — each breakpoint emits a
@@ -39,12 +39,10 @@ import type { InnerTheme } from './styles/styles/types'
  */
 /** A single style value: scalar, a mobile-first array, or a breakpoint object. */
 export type ResponsiveValue<T> = T | T[] | Record<string, T>
+
 /** `InnerTheme` with every leaf allowed to be responsive (array / bp-object). */
 export type ResponsiveStyleTheme = {
-  // a key that draws nothing (`never`) has no responsive form either
-  [K in keyof InnerTheme]?: [NonNullable<InnerTheme[K]>] extends [never]
-    ? never
-    : ResponsiveValue<NonNullable<InnerTheme[K]>>
+  [K in keyof InnerTheme]?: ResponsiveValue<NonNullable<InnerTheme[K]>>
 }
 
 export interface CpseStyledProps {
@@ -106,23 +104,48 @@ function expandResponsive(
       put(sorted[0]!, prop, v) // scalar inside a responsive theme → base breakpoint
     }
   }
+
   return perBp
 }
 
+/** What `styles()` embeds in a template, as text: strings, lists of them, and `extendCss` as a function. */
+const written = (value: unknown): string => {
+  if (Array.isArray(value)) return value.map(written).join('')
+  if (typeof value === 'function') return written(value(text))
+
+  return value == null || typeof value === 'boolean' ? '' : String(value)
+}
+
+/** A `css` that joins a template at once. No theme and no props are read in it. */
+const text = (strings: TemplateStringsArray, ...values: unknown[]): string =>
+  strings.reduce((all, part, i) => all + part + written(values[i]), '')
+
+// Two shapes differ in their properties, or in a value that is no custom property
+// (`var(--x)`, an address), so an app can have any number of them.
+const MAX_SHAPES = 500
+
 export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
-  // Per-definition cache: shape-key → value-agnostic className. Because every
-  // rule is value-agnostic, the className depends ONLY on the *shape* (which
-  // properties at which breakpoints), never on values — collapsing N distinct
-  // values to ONE resolve+insert.
+  // Per-definition cache: the rules with their custom properties → className.
+  // The values are not in it, so instances that differ only in them share one.
   const classByShape = new Map<string, string>()
 
-  /**
-   * Compute the per-instance var map (always) and the value-agnostic className
-   * (resolved + inserted only on the first sighting of a shape). Returns both.
-   * `styles({ extractVars })` writes vars synchronously while building fragments,
-   * so vars are ready without the expensive `String(...)` (→ `styler.resolve`)
-   * + insert — those run only on a cache miss.
-   */
+  const classFor = (shape: string, rules: () => string): string => {
+    let className = classByShape.get(shape)
+    // `isLive`: re-insert when the sheet evicted the rule behind the name.
+    if (className === undefined || !sheet.isLive(className)) {
+      const all = normalizeCSS(rules())
+      className = all.length > 0 ? sheet.insert(all) : ''
+      if (classByShape.size >= MAX_SHAPES) classByShape.clear()
+      classByShape.set(shape, className)
+    }
+    // A shape-cache hit skips `insert()`; mark the class used by the
+    // active SSR request (no-op on the client — see `sheet.markUsed`).
+    sheet.markUsed(className)
+
+    return className
+  }
+
+  /** The values of the instance (always), and the class they share (inserted on the first sighting of a shape). */
   const resolve = (
     styleTheme: ResponsiveStyleTheme,
     rootSize: number,
@@ -132,47 +155,30 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
 
     if (!isResponsiveTheme(styleTheme)) {
       // Flat (scalar) fast path.
-      const result = styles({ theme: styleTheme as InnerTheme, css, rootSize, extractVars: vars })
-      const shapeKey = `flat:${Object.keys(styleTheme).sort().join('|')}`
-      let className = classByShape.get(shapeKey)
-      // `isLive`: re-insert when the sheet evicted the rule behind the name.
-      if (className === undefined || !sheet.isLive(className)) {
-        const text = normalizeCSS(String(result))
-        className = text.length > 0 ? sheet.insert(text) : ''
-        classByShape.set(shapeKey, className)
-      }
-      // A shape-cache hit skips `insert()`; mark the class used by the
-      // active SSR request (no-op on the client — see `sheet.markUsed`).
-      sheet.markUsed(className)
-      return { className, vars }
+      const shape: string = styles({ theme: styleTheme as InnerTheme, css: text, rootSize, extractVars: vars })
+
+      return { className: classFor(shape, () => shape), vars }
     }
 
     // Responsive path: per-breakpoint value-agnostic rules + @media wrapping.
     const sorted = sortBreakpoints(breakpoints) as string[]
     const perBp = expandResponsive(styleTheme, sorted)
-    const mq = createMediaQueries({ breakpoints, rootSize, css })
-    const frags: string[] = []
-    const shapeParts: string[] = []
+    const parts: [string, string][] = []
     for (const bp of sorted) {
       const flat = perBp.get(bp)
       if (!flat || Object.keys(flat).length === 0) continue
       // Suffix every breakpoint (incl. base) so each gets a distinct var; the
       // base breakpoint's media wrapper (min-width 0) emits no @media.
-      const decl = String(styles({ theme: flat as InnerTheme, css, rootSize, extractVars: vars, breakpoint: bp }))
-      frags.push(String((mq as Record<string, (s: TemplateStringsArray, ...a: unknown[]) => unknown>)[bp]!`${decl}`))
-      shapeParts.push(`${bp}:${Object.keys(flat).sort().join(',')}`)
+      parts.push([bp, styles({ theme: flat as InnerTheme, css: text, rootSize, extractVars: vars, breakpoint: bp })])
     }
-    const shapeKey = `resp:${shapeParts.join('|')}`
-    let className = classByShape.get(shapeKey)
-    if (className === undefined || !sheet.isLive(className)) {
-      const text = normalizeCSS(frags.join('\n'))
-      className = text.length > 0 ? sheet.insert(text) : ''
-      classByShape.set(shapeKey, className)
-    }
-    // A shape-cache hit skips `insert()`; mark the class used by the
-      // active SSR request (no-op on the client — see `sheet.markUsed`).
-      sheet.markUsed(className)
-      return { className, vars }
+    const shape = parts.map(([bp, rules]) => `${breakpoints[bp]! / rootSize}em:${rules}`).join('|')
+    const className = classFor(shape, () => {
+      const mq = createMediaQueries({ breakpoints, rootSize, css: text }) as Record<string, typeof text>
+
+      return parts.map(([bp, rules]) => mq[bp]!`${rules}`).join('\n')
+    })
+
+    return { className, vars }
   }
 
   return (props: CpseStyledProps): VNode => {
@@ -188,7 +194,10 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
     const first = resolve(getTheme(), rootSize, breakpoints)
     // Merges the class and forwards arbitrary HTML props, live ones included
     // (everything except the reserved CPSE keys).
-    const rest = buildProps(props, first.className, true, (key) => !RESERVED.has(key))
+    // With other values the shape can be another one. Then the class is swapped on
+    // the element below, and a class binding of the user reads the current one.
+    let { className } = first
+    const rest = buildProps(props, isDynamic ? () => className : className, true, (key) => !RESERVED.has(key))
 
     let el: HTMLElement | null = null
     // Browser-only mount plumbing: the ref fires + inline vars patch only on
@@ -210,10 +219,15 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
     }
 
     // Dynamic path: re-extract vars on signal change and patch the inline
-    // custom properties in place. The class is value-agnostic → never re-resolved.
+    // custom properties in place.
     if (isDynamic) {
       renderEffect(() => {
-        applyVars(resolve(getTheme(), rootSize, breakpoints).vars) // tracks the signal
+        const next = resolve(getTheme(), rootSize, breakpoints) // tracks the signal
+        applyVars(next.vars)
+        if (next.className === className) return
+        if (className) el?.classList.remove(className)
+        if (next.className) el?.classList.add(next.className)
+        className = next.className
       })
     }
     /* v8 ignore stop */

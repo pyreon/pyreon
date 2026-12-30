@@ -15,10 +15,9 @@ const render = (theme: Record<string, unknown>): string =>
     .trim()
 
 const mapKeys = propertyMap.flatMap((d): string[] => {
-  if (d.kind === 'simple' || d.kind === 'convert') return [d.key]
   if (d.kind === 'special') return [d.id, ...(d.keys ?? [])]
 
-  return Object.values(d.keys)
+  return d.kind === 'convert_fallback' ? d.keys : [d.key]
 })
 
 describe('the property list and the ITheme type', () => {
@@ -151,26 +150,11 @@ describe('the order of the declarations', () => {
   })
 
   it('writes a declaration once, however many keys it reads', () => {
-    expect(render({ paddingY: 8, paddingX: 16, padding: 0 })).toBe('padding: 0.5rem 1rem;')
+    expect(render({ size: 8, width: 16 })).toBe('width: 1rem; height: 0.5rem;')
   })
 })
 
 describe('the sides of a border and the corners of a radius', () => {
-  it.each([
-    [{ borderWidth: 1, borderTopWidth: 0 }, 'border-width: 0 1px 1px 1px;'],
-    [{ borderYStyle: 'solid', borderLeftStyle: 'none', borderXStyle: 'dotted' }, 'border-style: solid dotted solid none;'],
-    [{ borderColor: 'red', borderBottomColor: 'blue' }, 'border-color: red red blue;'],
-    [{ borderTopRadius: 8, borderTopLeftRadius: 4 }, 'border-top-left-radius: 0.25rem; border-top-right-radius: 0.5rem;'],
-    [{ borderRadius: 8, borderBottomRadius: 0 }, 'border-radius: 0.5rem 0.5rem 0 0;'],
-    [{ paddingTop: 0, padding: 8 }, 'padding: 0 0.5rem 0.5rem 0.5rem;'],
-  ])('%o: the side wins over the whole, in any order', (theme, expected) => {
-    const reversed = Object.fromEntries(Object.entries(theme).reverse())
-    const sorted = (css: string) => css.split('; ').map((d) => d.replace(/;$/, '')).sort()
-
-    expect(sorted(render(theme))).toEqual(sorted(expected))
-    expect(sorted(render(reversed))).toEqual(sorted(expected))
-  })
-
   it('every key stands where CSS puts the side', () => {
     expect(mapKeys.filter((key) => /^border(?:Width|Style|Color|Radius)./.test(key))).toEqual([])
   })
@@ -179,10 +163,9 @@ describe('the sides of a border and the corners of a radius', () => {
     // Short forms and flags of our own. A new one belongs in the docs of `styles()`.
     const own = /^(?:(?:inset|margin|padding)[XY]|border[XY](?:Width|Style|Color)|size|minSize|maxSize|keyframe|fullScreen|hideEmpty|clearFix|extendCss)$/
     const drawn = new Set(
-      propertyMap.flatMap((d): string[] => (d.kind === 'simple' || d.kind === 'convert' || d.kind === 'convert_fallback' ? [d.css] : [])),
+      propertyMap.flatMap((d): readonly string[] => (d.kind === 'side' ? d.css : d.kind === 'special' ? [] : [d.css])),
     )
     const others = mapKeys.filter((key) => !own.test(key) && !drawn.has(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
-    // What is left is written by a shorthand: draw it, and its name is in the text.
     const missing = others.filter((key) => !render({ [key]: 'x' }).includes(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
     // the two corners of a side: `border-top-radius` is a draft, so both are written
     expect([...new Set(missing)].sort()).toEqual(['borderBottomRadius', 'borderLeftRadius', 'borderRightRadius', 'borderTopRadius'])

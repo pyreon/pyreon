@@ -44,8 +44,7 @@ const WITHOUT_KEY =
 const written = new Set(['animation', 'background-image'])
 
 for (const d of propertyMap) {
-  if (d.kind === 'edge') written.add(d.property)
-  else if (d.kind === 'border_radius') written.add('border-radius')
+  if (d.kind === 'side') for (const name of d.css) written.add(name)
   else if (d.kind !== 'special') written.add(d.css)
 }
 

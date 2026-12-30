@@ -122,30 +122,23 @@ export type CheckedDimension<P, CT> = [keyof CT] extends [never]
         MisspeltIn<P extends (...args: any) => infer R ? R : P, CT>,
       ]
 
-/** The keys of a style that `CT` has as `never`: names that draw nothing. */
+/** What `CT` says about the keys of a style that draw nothing: unistyle types them as a sentence with the right key. */
 type RefusedIn<V, CT> = {
-  [K in Extract<keyof V, keyof CT>]: [Exclude<CT[K], undefined>] extends [never] ? K : never
+  // the first line lets `any` and `string` pass: they are values like any other
+  [K in Extract<keyof V, keyof CT>]: string extends CT[K]
+    ? never
+    : Extract<CT[K], `${string} draws nothing. ${string}`>
 }[Extract<keyof V, keyof CT>]
+
+type Refused<P, CT> =
+  | RefusedIn<P, CT>
+  | { [G in Extract<keyof P, PseudoGroup>]: RefusedIn<P[G], CT> }[Extract<keyof P, PseudoGroup>]
 
 /**
  * Refuses a base look with a key that draws nothing, also in a pseudo group.
  * A base look may have any key of its own, so nothing else is checked.
  */
-export type CheckedTheme<P, CT> = [
-  | RefusedIn<P, CT>
-  | { [G in Extract<keyof P, PseudoGroup>]: RefusedIn<P[G], CT> }[Extract<keyof P, PseudoGroup>],
-] extends [never]
-  ? unknown
-  : [
-      'These keys draw nothing',
-      (
-        | RefusedIn<P, CT>
-        | { [G in Extract<keyof P, PseudoGroup>]: RefusedIn<P[G], CT> }[Extract<
-            keyof P,
-            PseudoGroup
-          >]
-      ),
-    ]
+export type CheckedTheme<P, CT> = [Refused<P, CT>] extends [never] ? unknown : Refused<P, CT>
 
 /** The same for what each `.params()` mapper returns. */
 export type CheckedParams<P, CT> = CheckedDimension<
