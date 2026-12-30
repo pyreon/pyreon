@@ -5,9 +5,10 @@
  * alone can name the not-found page of another folder.
  */
 import { lazy } from '@pyreon/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { guardNotFoundPages } from '../guard-not-found'
 import { hydrateLoaderData, serializeLoaderData } from '../loader'
+import { notFoundAt } from '../match'
 import { notFound } from '../not-found'
 import { createRouter } from '../router'
 import { preloadRoute } from '../server-loaders'
@@ -64,7 +65,16 @@ async function everywhere(routesOf: (as: Make, step: Partial<RouteRecord>) => Ro
   return { server: shown(server), browser: shown(browser), click: shown(click), guard: guarded.currentRoute().isNotFound ? shown(guarded) : [] }
 }
 
-const PLACES: { what: string; address: string; routes: (as: Make, step: Partial<RouteRecord>) => RouteRecord[]; expected: string[] }[] = [
+interface Place {
+  what: string
+  address: string
+  routes: (as: Make, step: Partial<RouteRecord>) => RouteRecord[]
+  expected: string[]
+  /** Where a guard in place of the loader stands above another page. */
+  guard?: string[]
+}
+
+const PLACES: Place[] = [
   {
     what: 'a layout around the page',
     address: '/shop/items/9',
@@ -128,14 +138,44 @@ const PLACES: { what: string; address: string; routes: (as: Make, step: Partial<
     routes: (as, step) => [layout(as, 'app', '/', true, [page('/dash')]), { ...layout(as, 'shop', '/shop', true, [page(':id', step)]), alias: '/laden' }],
     expected: ['shop', 'nothing in shop'],
   },
+  {
+    what: 'the site, beside a group whose layout for the same folder has no page',
+    address: '/empty/x',
+    routes: (as, step) => [layout(as, 'site', '/', true, [page('/empty/x', step), { ...layout(as, 'empty', '/empty', true, []), layout: true }])],
+    expected: ['site', 'nothing in site'],
+  },
+  {
+    what: 'a layout without any page, for what its own loader does not find',
+    address: '/empty',
+    routes: (as, step) => [layout(as, 'site', '/', true, [page('/'), { ...layout(as, 'empty', '/empty', true, []), layout: true, ...step }])],
+    expected: ['site', 'empty', 'nothing in empty'],
+    // A guard decides about its own layout too.
+    guard: ['site', 'nothing in site'],
+  },
 ]
 
 describe('what a loader does not find is shown in', () => {
-  it.each(PLACES)('$what', async ({ routes, address, expected }) => {
-    const all = { server: expected, browser: expected, click: expected, guard: expected }
+  // Development names a layout that has no page for its own address.
+  beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
+  afterEach(() => void vi.restoreAllMocks())
+
+  it.each(PLACES)('$what', async ({ routes, address, expected, guard = expected }) => {
+    const all = { server: expected, browser: expected, click: expected, guard }
     expect(await everywhere(routes, address)).toEqual(all)
     expect(await everywhere(routes, address, '/app')).toEqual(all)
   })
+})
+
+it.each<[string, Partial<RouteRecord>, string | null]>([
+  ['a page', {}, '/'],
+  ['a page with an empty list of children', { children: [] }, '/'],
+  ['a layout', { layout: true }, null],
+  ['a layout with an empty list of children', { layout: true, children: [] }, null],
+  ['a route with children', { children: [page('/a')] }, null],
+])('for a page beside it, only the not-found page of a page counts: %s', (_what, more, expected) => {
+  const beside = page('/about')
+  const routes = [page('/', { ...more, notFoundComponent: named('nothing') as never }), beside]
+  expect(notFoundAt([beside], routes)).toBe(expected)
 })
 
 /** mulberry32 */

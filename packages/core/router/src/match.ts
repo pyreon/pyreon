@@ -500,9 +500,12 @@ interface PlacedRecord {
   chain: RouteRecord[]
   /** Its path as the routes write it (`/:lang/`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
   prefix: string
-  /** It is a layout or has children, so its component can hold the not-found page. */
+  /** `holdsPages` of the record, so its component can hold the not-found page. */
   isLayout: boolean
 }
+
+/** A layout, or a route with children: its component stands around other pages. An empty list of children is none. */
+const holdsPages = ({ layout, children }: RouteRecord): boolean => layout === true || !!children?.length
 
 const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
 
@@ -512,7 +515,7 @@ function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath 
     const { path = '', alias = [] } = record
     const children = record.children ?? []
     const chain = [...parents, record]
-    const isLayout = record.layout === true || children.length > 0
+    const isLayout = holdsPages(record)
     // As in `flattenOne`: the path decides for the aliases too whether the parent's comes before them.
     const start = path.startsWith('/') ? '' : parentPath
 
@@ -1470,8 +1473,8 @@ export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[])
   const places = [place, ...above.map(({ path }) => (place = path.startsWith('/') ? path : `${place}/${path}`.replace(/\/+/g, '/')))]
   const found = places
     .flatMap((at) => pagesAbove(index, at).map((page, nth) => ({ ...page, at: nth ? `${at}#${nth}` : at })))
-    // fs-router gives the page of a layout to each page in it too, which is no layout and has no children.
-    .filter(({ chain }) => chain.every((r) => !(r.layout || r.children) || above.includes(r)))
+    // fs-router gives the page of a layout to each page in it too.
+    .filter(({ chain }) => chain.every((r) => !holdsPages(r) || above.includes(r)))
 
   return found.sort(byRank)[0]?.at ?? null
 }
