@@ -62,7 +62,12 @@ class SharedApp {
   imported(from: string, spec: string, name: string): Part | undefined {
     const at = this.home(from, spec, name)
 
-    return at === undefined || this.index?.compiles(at.path) !== true ? undefined : this.file(at.path)?.declared(at.name)
+    return at === undefined ? undefined : this.file(at.path)?.declared(at.name)
+  }
+
+  /** Whether the file at `path` becomes native code. One that does not makes no object natively: an import from it is refused. */
+  isNative(path: string): boolean {
+    return this.index?.compiles(path) ?? true
   }
 
   private home(from: string, spec: string, name: string): { readonly path: string; readonly name: string } | undefined {
@@ -119,7 +124,7 @@ class SharedFile {
     this.program = parsed.program
     this.names = nameTable(this.program)
     this.collect(this.program, undefined)
-    for (const stmt of this.program.body as Node[]) this.collectObjects(stmt)
+    if (app.isNative(path)) for (const stmt of this.program.body as Node[]) this.collectObjects(stmt)
   }
 
   // ─── What the file declares ────────────────────────────────────────────────

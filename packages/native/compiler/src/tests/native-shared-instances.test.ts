@@ -83,6 +83,11 @@ const GIVEN: Record<string, Files> = {
     'index.ts': `export { i18n as texts } from './i18n'`,
     'Page.tsx': PAGE(`import { texts } from './index'`, `texts.t('hello')`),
   },
+  'a part named in a file that is not compiled': {
+    'i18n.tsx': `${I18N}export const i18n = createI18n(${MESSAGES})`,
+    'words.ts': `import { i18n } from './i18n'\nexport const say = i18n.t`,
+    'Page.tsx': PAGE(`import { say } from './words'`, `say('hello')`),
+  },
   'taken apart in the page': {
     'i18n.tsx': `${I18N}export const i18n = createI18n(${MESSAGES})`,
     'Page.tsx': `import { Text } from '@pyreon/primitives'
