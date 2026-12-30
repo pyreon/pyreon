@@ -1,6 +1,6 @@
 // `insert` and `delete` say whether the change is saved. What the storage does not take, because it is full or because the
-// browser blocks it, can still be read until the page is reloaded, and the next change that can be saved saves it too.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+// browser blocks it, can still be read until the page is reloaded, and the next change that leaves room for it saves it too.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDatabase, type PyreonRecord, type UseDatabaseOptions } from '../useDatabase'
 
 const note = (id: string, text: string): PyreonRecord => ({ id, fields: { text } })
@@ -8,6 +8,8 @@ const texts = (records: readonly PyreonRecord[]) => records.map((r) => `${r.id}:
 
 /** `full`: it can be read, and has no room. `blocked`: every call throws. */
 let storage: 'works' | 'full' | 'blocked' = 'works'
+/** The longest text that a storage which works takes. */
+let limit = Infinity
 let disk = new Map<string, string>()
 let count = 0
 let notes = ''
@@ -16,6 +18,19 @@ const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
 
 const useStorage = (descriptor: PropertyDescriptor) =>
   Object.defineProperty(globalThis, 'localStorage', { ...descriptor, configurable: true })
+
+/** Random numbers that are the same in every run. */
+const mulberry32 = (seed: number) => {
+  let state = seed
+
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
+  }
+}
 
 const refuse = (name: string): never => {
   throw new DOMException(name, name)
@@ -29,10 +44,11 @@ beforeEach(() => {
   // What a page remembers outlives a test, so each has a collection of its own.
   notes = `saved-${++count}`
   storage = 'works'
+  limit = Infinity
   disk = new Map()
   const fake: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
     getItem: (name) => (storage === 'blocked' ? refuse('SecurityError') : (disk.get(name) ?? null)),
-    setItem: (name, value) => (storage === 'works' ? void disk.set(name, value) : refuse('QuotaExceededError')),
+    setItem: (name, value) => (storage === 'works' && value.length <= limit ? void disk.set(name, value) : refuse('QuotaExceededError')),
     removeItem: (name) => void disk.delete(name),
   }
   useStorage({ value: fake })
@@ -122,6 +138,111 @@ describe.each(HANDLES)('a full storage, records of %s', (_whose, options) => {
     storage = 'works'
     expect(db.delete(notes, '1')).toBe(true)
     expect(saved()).toEqual(['2:two'])
+  })
+
+  describe('while a large record waits', () => {
+    const large = 'x'.repeat(500)
+    const length = () => disk.get(`pyreon:db:${notes}`)!.length
+
+    /** One record of 100 characters and one of 20 are saved, and there is room for 20 more. */
+    const almostFull = () => {
+      const db = useDatabase(options)
+      db.insert(notes, note('old', 'o'.repeat(100)))
+      db.insert(notes, note('other', 'p'.repeat(20)))
+      limit = length() + 20
+      expect(db.insert(notes, note('large', large))).toBe(false)
+
+      return db
+    }
+
+    it('a record can be deleted to make room', () => {
+      const db = almostFull()
+      expect(db.delete(notes, 'old')).toBe(true)
+      expect(saved()).toEqual([`other:${'p'.repeat(20)}`])
+      expect(db.all(notes).map((r) => r.id)).toEqual(['other', 'large'])
+    })
+
+    it('a record can get a smaller value', () => {
+      const db = almostFull()
+      expect(db.insert(notes, note('old', 'short'))).toBe(true)
+      expect(saved()).toEqual(['old:short', `other:${'p'.repeat(20)}`])
+      expect(db.get(notes, 'large')).toEqual(note('large', large))
+    })
+
+    it('a small one can be inserted once there is room', () => {
+      const db = almostFull()
+      expect(db.insert(notes, note('small', 'small'))).toBe(false)
+      expect(db.delete(notes, 'other')).toBe(true)
+      // It waited, and went along.
+      expect(saved()).toEqual([`old:${'o'.repeat(100)}`, 'small:small'])
+      expect(db.insert(notes, note('b', ''))).toBe(true)
+      expect(db.all(notes).map((r) => r.id)).toEqual(['old', 'small', 'b', 'large'])
+    })
+
+    it('it is saved with the first change that leaves room for it', () => {
+      const db = almostFull()
+      db.delete(notes, 'old')
+      limit = length() + 600
+      expect(db.insert(notes, note('other', 'changed'))).toBe(true)
+      expect(saved()).toEqual(['other:changed', `large:${large}`])
+    })
+
+    it('what another tab saved since stays', () => {
+      const db = almostFull()
+      otherTabWrites(note('old', 'o'.repeat(100)), note('theirs', 'from there'))
+      expect(db.delete(notes, 'old')).toBe(true)
+      expect(saved()).toEqual(['theirs:from there'])
+    })
+
+    it('one that is deleted before it was saved leaves nothing to look at', () => {
+      const db = almostFull()
+      for (let i = 0; i < 50; i++) {
+        expect(db.insert(notes, note(`${i}`, large))).toBe(false)
+        expect(db.delete(notes, `${i}`)).toBe(true)
+      }
+      const parse = vi.spyOn(JSON, 'parse')
+      expect(db.count(notes)).toBe(3)
+      // The collection and the large one.
+      expect(parse).toHaveBeenCalledTimes(2)
+      parse.mockRestore()
+    })
+  })
+
+  it('any order of changes in a storage with little room', () => {
+    const seen = new Set<string>()
+    const mine = notes
+    for (let seed = 1; seed <= 300; seed++) {
+      notes = `${mine}-${seed}`
+      limit = 400
+      const next = mulberry32(seed)
+      const db = useDatabase(options)
+      const model = new Map<string, string>()
+      const steps: string[] = []
+      for (let step = 0; step < 15; step++) {
+        const id = 'abcde'[Math.floor(next() * 5)]!
+        const before = new Map((JSON.parse(disk.get(`pyreon:db:${notes}`) ?? '[]') as PyreonRecord[]).map((r) => [r.id, r.fields.text!]))
+        const isDelete = next() < 0.35
+        const text = isDelete ? undefined : 'x'.repeat(Math.floor(next() * 260))
+        const answer = text === undefined ? db.delete(notes, id) : db.insert(notes, note(id, text))
+        steps.push(`${id} ${text?.length ?? 'gone'}: ${answer}`)
+        const after = new Map((JSON.parse(disk.get(`pyreon:db:${notes}`) ?? '[]') as PyreonRecord[]).map((r) => [r.id, r.fields.text!]))
+        const why = steps.join(', ')
+        if (isDelete && !model.has(id)) expect(answer, why).toBe(false)
+        else {
+          // `true` is said of what is in the storage, and only of that.
+          expect(answer, why).toBe(after.get(id) === text)
+          // What needs no more room than before is always saved.
+          if (before.has(id) && (text ?? '').length <= before.get(id)!.length) expect(answer, why).toBe(true)
+        }
+        if (text === undefined) model.delete(id)
+        else model.set(id, text)
+        expect(new Map(db.all(notes).map((r) => [r.id, r.fields.text])), why).toEqual(model)
+        for (const [other, value] of after) if (other !== id && before.get(other) !== value) expect(value, why).toBe(model.get(other))
+      }
+      seen.add(steps.join())
+    }
+    // Different ones, not only many.
+    expect(seen.size).toBe(300)
   })
 
   it('keeps what another tab writes in between', () => {

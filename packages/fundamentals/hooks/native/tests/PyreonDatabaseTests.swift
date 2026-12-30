@@ -21,6 +21,7 @@ enum PyreonDatabaseTests {
         survivesACorruptFile()
         screensDoNotDropEachOthersRecords()
         aFileThatIsGoneIsAnEmptyCollection()
+        aFileThatHasComeBackIsReadAgain()
         onDiskFormatMatchesKotlinBytes()
         print("[PyreonDatabaseTests] all assertions passed")
     }
@@ -168,6 +169,31 @@ enum PyreonDatabaseTests {
             expect(list.insert("notes", PyreonRecord(id: "3")), "the directory is made again")
             expect(list.all("cities").isEmpty, "every collection is empty")
             expect(ids(FileDatabaseBackend(directory: place)) == ["3"], "only what is new is written")
+        }
+    }
+
+    // A memory card that was taken out and put in again.
+    static func aFileThatHasComeBackIsReadAgain() {
+        withDirectory { dir in
+            let place = dir.appendingPathComponent("db")
+            let away = dir.appendingPathComponent("away")
+            let db = FileDatabaseBackend(directory: place)
+            db.insert("notes", PyreonRecord(id: "1"))
+
+            try? FileManager.default.moveItem(at: place, to: away)
+            expect(ids(db) == [], "nothing is read while it is gone")
+            try? FileManager.default.moveItem(at: away, to: place)
+            expect(db.insert("notes", PyreonRecord(id: "2")), "saved")
+            expect(ids(FileDatabaseBackend(directory: place)) == ["1", "2"], "nothing is written over")
+
+            try? FileManager.default.moveItem(at: place, to: away)
+            try? "in the way".write(to: place, atomically: true, encoding: .utf8)
+            expect(!db.insert("notes", PyreonRecord(id: "3")), "not saved while it is gone")
+            try? FileManager.default.removeItem(at: place)
+            try? FileManager.default.moveItem(at: away, to: place)
+            expect(ids(db) == ["1", "2", "3"], "what was inserted meanwhile goes on top")
+            expect(db.delete("notes", id: "1"), "saved")
+            expect(ids(FileDatabaseBackend(directory: place)) == ["2", "3"], "all of it is saved")
         }
     }
 

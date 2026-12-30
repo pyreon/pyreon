@@ -52,8 +52,8 @@ export interface UseDatabaseResult {
    * Insert or replace by `id`. `true`: the record is saved. `false`: it is not,
    * because the storage is full or blocked. It can still be read until the page
    * is reloaded or the app is closed, and the next change of the collection that
-   * can be saved saves it too. If another tab saves the same record first, that
-   * one counts.
+   * leaves room for it saves it too. If another tab saves the same record first,
+   * that one counts.
    */
   insert(collection: string, record: PyreonRecord): boolean
   /** Fetch by id, or `null` when absent (native returns an Optional). */
@@ -144,37 +144,93 @@ function readCollection(key: string, options: UseDatabaseOptions): PyreonRecord[
   }
   if (held === undefined || held.refused.size === 0) return records
   // Another tab may have written in between, so the changes go on top one by one.
-  const byId = new Map(records.map((r) => [r.id, r]))
-  for (const [id, { text, isLast, over }] of held.refused) {
+  const byId = recordsById(records)
+  for (const [id, change] of held.refused) {
     // What another tab saved since for the same record is newer.
-    if (over !== textOf(records, id)) {
-      held.refused.delete(id)
-      continue
-    }
-    if (text === null || isLast) byId.delete(id)
-    if (text !== null) byId.set(id, JSON.parse(text) as PyreonRecord)
+    if (change.over === textOf(byId.get(id))) apply(byId, id, change)
+    else held.refused.delete(id)
   }
 
   return [...byId.values()]
 }
 
-/** A record as JSON, or `null` when there is none. */
-function textOf(records: readonly PyreonRecord[], id: string): string | null {
-  const record = records.find((r) => r.id === id)
+const recordsById = (records: readonly PyreonRecord[]): Map<string, PyreonRecord> => new Map(records.map((r) => [r.id, r]))
 
-  return record === undefined ? null : JSON.stringify(record)
+/** A record as JSON, or `null` when there is none. */
+const textOf = (record: PyreonRecord | undefined): string | null => (record === undefined ? null : JSON.stringify(record))
+
+function apply(byId: Map<string, PyreonRecord>, id: string, { text, isLast }: Refused): void {
+  if (text === null || isLast) byId.delete(id)
+  if (text !== null) byId.set(id, JSON.parse(text) as PyreonRecord)
 }
 
-/** What the storage holds for `id`. When it cannot be read: what this page knew of it. */
+/**
+ * What the storage holds for `id`. When it cannot be read: what this page knew
+ * of it. A page that has written nothing knows nothing, so once the storage can
+ * be read again the record in it counts, and the change does not.
+ */
 function storedText(key: string, id: string, held: Held | undefined): string | null {
   try {
-    return textOf(parseCollection(globalThis.localStorage.getItem(key)), id)
+    return textOf(recordsById(parseCollection(globalThis.localStorage.getItem(key))).get(id))
   } catch {
     const earlier = held?.refused.get(id)
 
-    return earlier === undefined ? textOf(parseCollection(held?.text), id) : earlier.over
+    return earlier === undefined ? textOf(recordsById(parseCollection(held?.text)).get(id)) : earlier.over
   }
 }
+
+/** Throws when the storage does not take it. `false`: another tab signed the user of this page out, and it is about to start over. */
+function save(key: string, text: string, perUser: boolean | undefined): boolean {
+  const store = globalThis.localStorage
+  const write = (): void => store.setItem(key, text)
+  if (perUser === false) write()
+
+  return perUser === false || _claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)
+}
+
+/**
+ * All that waits is too much, so only the change of `id` goes on top of what the
+ * storage holds: a record that is deleted to make room is gone for good, also
+ * while a larger one still waits. What fits into the room it leaves goes along.
+ * Those that are saved leave `waiting`.
+ */
+function saveAlone(key: string, id: string, waiting: Map<string, Refused>, perUser: boolean | undefined): boolean {
+  const change = waiting.get(id)!
+  // Deleted before it got into the storage: there is nothing to remember.
+  const wasNeverIn = change.text === null && change.over === null
+  if (wasNeverIn) waiting.delete(id)
+  let isSaved = false
+  try {
+    // Throws when it is blocked.
+    const before = globalThis.localStorage.getItem(key)
+    if (wasNeverIn) return true
+    // Nothing else waits: that was the write that did not work.
+    if (waiting.size === 1) return false
+    const byId = recordsById(parseCollection(before))
+    const write = (): boolean => save(key, JSON.stringify([...byId.values()]), perUser)
+    apply(byId, id, change)
+    if (!write()) return false
+    isSaved = waiting.delete(id)
+    let room = lengthOf(change.over) - lengthOf(change.text)
+    const fitting = [...waiting].filter(([other, one]) => {
+      const needs = lengthOf(one.text) - lengthOf(one.over)
+      if (needs > room) return false
+      room -= needs
+      apply(byId, other, one)
+
+      return true
+    })
+    // The storage held as much before, so it takes this. If not, they go on waiting.
+    if (fitting.length > 0 && write()) for (const [other] of fitting) waiting.delete(other)
+  } catch {
+    // Full, or it cannot be read.
+  }
+
+  return isSaved
+}
+
+/** In the storage, with the comma. */
+const lengthOf = (text: string | null): number => (text === null ? 0 : text.length + 1)
 
 /** Store `records`, in which `record` is new or changed, or the one with this `id` is gone. The answer: is it saved? */
 function writeCollection(key: string, records: PyreonRecord[], id: string, record: PyreonRecord | null, options: UseDatabaseOptions): boolean {
@@ -184,31 +240,26 @@ function writeCollection(key: string, records: PyreonRecord[], id: string, recor
   if (isServer) return false
   const text = JSON.stringify(records)
   const { perUser } = options
+  const held = memory.get(key)
+  const waiting = new Map(held?.refused)
+  let isSaved = true
   try {
-    const store = globalThis.localStorage
-    const write = (): void => store.setItem(key, text)
-    if (perUser === false) write()
-    // Another tab signed the user of this page out: this page is about to start over.
-    else if (!_claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)) return false
+    if (!save(key, text, perUser)) return false
     // `records` was read with the earlier changes on top, so those are saved too.
-    memory.set(key, { text, refused: new Map(), perUser })
-
-    return true
+    waiting.clear()
   } catch {
     // Full, blocked, or there is none. It costs the change its place in the storage, never the page.
-    const held = memory.get(key)
-    const refused = new Map(held?.refused)
-    const earlier = refused.get(id)
-    const over = storedText(key, id, held)
+    const earlier = waiting.get(id)
     const wasDeleted = earlier?.text === null
+    const change = { text: record && JSON.stringify(record), isLast: wasDeleted || earlier?.isLast === true, over: storedText(key, id, held) }
     // Its place in the map is the order in which it is put on top.
-    if (record === null || wasDeleted) refused.delete(id)
-    if (record === null) refused.set(id, { text: null, isLast: false, over })
-    else refused.set(id, { text: JSON.stringify(record), isLast: wasDeleted || earlier?.isLast === true, over })
-    memory.set(key, { text, refused, perUser })
-
-    return false
+    if (record === null || wasDeleted) waiting.delete(id)
+    waiting.set(id, change)
+    isSaved = saveAlone(key, id, waiting, perUser)
   }
+  memory.set(key, { text, refused: waiting, perUser })
+
+  return isSaved
 }
 
 export interface UseDatabaseOptions {

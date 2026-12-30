@@ -72,7 +72,7 @@ public struct PyreonRecord: Sendable, Equatable {
 public protocol PyreonDatabaseBackend {
     /// Insert or replace a record in `collection` (upsert by `record.id`).
     /// Returns whether it is saved, as on the web. A record that could not be
-    /// saved stays readable, and the next change that can be saved saves it too.
+    /// saved stays readable, and the next change that leaves room for it saves it too.
     func insert(_ collection: String, _ record: PyreonRecord) -> Bool
     /// Fetch a record by id, or `nil` if absent.
     func get(_ collection: String, id: String) -> PyreonRecord?
@@ -246,12 +246,15 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// launch is known, and it goes on top of the file once that can be read.
     private func load(_ collection: String) -> Bool {
         let url = fileURL(collection)
-        // The app has deleted the file, so nothing of the collection comes back.
-        if known.saved.contains(collection), !fileManager.fileExists(atPath: url.path) { forget(collection) }
+        let isSaved = fileManager.fileExists(atPath: url.path)
+        if isSaved != known.saved.contains(collection) {
+            // The app has deleted the file, so nothing of the collection comes back.
+            // Or there is one that was never read, or that was gone and has come back.
+            if isSaved { known.loaded.remove(collection) } else { forget(collection) }
+        }
         if known.loaded.contains(collection) { return true }
         var ids: [String] = []
         var records: [String: PyreonRecord] = [:]
-        let isSaved = fileManager.fileExists(atPath: url.path)
         if isSaved {
             let data: Data
             do {
@@ -365,7 +368,7 @@ public final class PyreonDatabase {
 
     /// Insert or replace a record (upsert by id). Returns whether it is saved:
     /// false when the disk is full, for example. The record can still be read
-    /// until the app is closed, and the next change that can be saved saves it.
+    /// until the app is closed, and the next change that leaves room for it saves it.
     @discardableResult
     public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
         backend.insert(collection, record)

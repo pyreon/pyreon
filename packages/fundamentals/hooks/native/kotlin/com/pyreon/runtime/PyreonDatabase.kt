@@ -68,7 +68,7 @@ public data class PyreonRecord(
 public interface PyreonDatabaseBackend {
     /** Insert or replace a record in [collection] (upsert by `record.id`).
      * Returns whether it is saved, as on the web. A record that could not be
-     * saved stays readable, and the next change that can be saved saves it too. */
+     * saved stays readable, and the next change that leaves room for it saves it too. */
     public fun insert(collection: String, record: PyreonRecord): Boolean
 
     /** Fetch a record by id, or null if absent. */
@@ -345,8 +345,12 @@ public class FileDatabaseBackend private constructor(
      * launch is known, and it goes on top of the file once that can be read. */
     private fun load(collection: String): Boolean {
         val file = fileFor(collection)
-        // The app has deleted the file, so nothing of the collection comes back.
-        if (collection in known.saved && !file.exists()) forget(collection)
+        val isSaved = file.exists()
+        if (isSaved != (collection in known.saved)) {
+            // The app has deleted the file, so nothing of the collection comes back.
+            // Or there is one that was never read, or that was gone and has come back.
+            if (isSaved) known.loaded.remove(collection) else forget(collection)
+        }
         if (collection in known.loaded) return true
         val ids = mutableListOf<String>()
         val records = mutableMapOf<String, PyreonRecord>()
@@ -354,7 +358,6 @@ public class FileDatabaseBackend private constructor(
             if (record.id !in records) ids.add(record.id)
             records[record.id] = record
         }
-        val isSaved = file.exists()
         if (isSaved) {
             val text = try {
                 file.readText()
@@ -456,7 +459,7 @@ public class PyreonDatabase(private val backend: PyreonDatabaseBackend) {
 
     /** Insert or replace a record (upsert by id). Returns whether it is saved:
      * false when the disk is full, for example. The record can still be read
-     * until the app is closed, and the next change that can be saved saves it. */
+     * until the app is closed, and the next change that leaves room for it saves it. */
     public fun insert(collection: String, record: PyreonRecord): Boolean = backend.insert(collection, record)
 
     /** Fetch a record by id, or null. */

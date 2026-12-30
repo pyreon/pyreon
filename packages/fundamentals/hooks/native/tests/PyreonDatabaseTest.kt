@@ -288,6 +288,34 @@ fun testAFileThatIsGoneIsAnEmptyCollection() {
     }
 }
 
+fun testAFileThatHasComeBackIsReadAgain() {
+    // A memory card that was taken out and put in again.
+    val dir = tempDbDir("back")
+    val place = File(dir, "db")
+    val away = File(dir, "away")
+    fun ids(backend: FileDatabaseBackend): List<String> = backend.all("notes").map { it.id }
+    try {
+        val db = FileDatabaseBackend(place)
+        db.insert("notes", PyreonRecord("1"))
+
+        check(place.renameTo(away)) { "setup" }
+        check(ids(db).isEmpty()) { "nothing is read while it is gone" }
+        check(away.renameTo(place)) { "setup" }
+        check(db.insert("notes", PyreonRecord("2"))) { "saved" }
+        check(ids(FileDatabaseBackend(place)) == listOf("1", "2")) { "nothing is written over" }
+
+        check(place.renameTo(away)) { "setup" }
+        place.writeText("in the way")
+        check(!db.insert("notes", PyreonRecord("3"))) { "not saved while it is gone" }
+        check(place.delete() && away.renameTo(place)) { "setup" }
+        check(ids(db) == listOf("1", "2", "3")) { "what was inserted meanwhile goes on top" }
+        check(db.delete("notes", "1")) { "saved" }
+        check(ids(FileDatabaseBackend(place)) == listOf("2", "3")) { "all of it is saved" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 fun testFileBackendRejectsPathTraversal() {
     // A collection name is app data. "../escape" must land inside the
     // backend's own directory, not walk out of it.
@@ -378,6 +406,7 @@ fun main() {
     testFileBackendDoesNotWriteOverAFileItCannotRead()
     testScreensOfAnAppDoNotDropEachOthersRecords()
     testAFileThatIsGoneIsAnEmptyCollection()
+    testAFileThatHasComeBackIsReadAgain()
     testFileBackendRejectsPathTraversal()
     testFileBackendSurvivesCorruptFile()
     testOnDiskFormatMatchesSwiftBytes()

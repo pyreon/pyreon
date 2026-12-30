@@ -3,7 +3,7 @@
 "@pyreon/native-compiler": patch
 ---
 
-`useDatabase()` says whether a change is saved, on the web, iOS and Android. `insert()` answers `true` when the record is saved and `false` when the storage is full or blocked; before, it returned nothing. `delete()` answers `true` when the record was there and is gone for good. A change that is not saved can still be read until the page is reloaded or the app is closed, and the next change of the same collection that can be saved saves it too, unless another tab has saved a newer record with that id.
+`useDatabase()` says whether a change is saved, on the web, iOS and Android. `insert()` answers `true` when the record is saved and `false` when the storage is full or blocked; before, it returned nothing. `delete()` answers `true` when the record was there and is gone for good. A change that is not saved can still be read until the page is reloaded or the app is closed, and the next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id.
 
 On the web, a stored record without `fields` is read as one that has none, as on iOS and Android.
 
