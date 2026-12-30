@@ -113,6 +113,7 @@ export const preferIsServer: Rule = {
 
       // `!==` / `!=` → "X is defined" → client. `===` / `==` → "X is undefined" → server.
       const isDefinedCheck = op === '!==' || op === '!='
+
       return isDefinedCheck ? 'isClient' : 'isServer'
     }
 

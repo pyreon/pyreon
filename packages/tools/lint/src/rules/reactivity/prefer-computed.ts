@@ -33,6 +33,7 @@ export const preferComputed: Rule = {
               'Effect contains a single `.set()` — consider using `computed()` instead for derived values.',
             span: getSpan(node),
           })
+
           return
         }
 
@@ -52,6 +53,7 @@ export const preferComputed: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

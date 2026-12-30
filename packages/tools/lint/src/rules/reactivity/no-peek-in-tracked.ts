@@ -31,6 +31,7 @@ export const noPeekInTracked: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

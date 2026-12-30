@@ -35,6 +35,7 @@ export const noAndConditional: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

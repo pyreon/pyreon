@@ -255,5 +255,6 @@ export function formatRuleState(state: RuleState, opts: TermChoice = {}): string
       ? verdict(t, 'ok', 'WILL RUN', [`severity: ${state.severity}`])
       : verdict(t, 'err', 'WILL NOT RUN', [`severity: ${state.severity}`, plural(state.reasons.length, 'reason')]),
   )
+
   return lines.join('\n')
 }

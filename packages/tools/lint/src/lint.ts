@@ -50,8 +50,10 @@ function matchesPatterns(
     for (const pattern of include) {
       if (filePath.includes(pattern)) return true
     }
+
     return false
   }
+
   return true
 }
 

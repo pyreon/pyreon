@@ -116,6 +116,7 @@ export function hostCollectGarbage(): (() => Promise<void>) | undefined {
   const g = globalThis as { Bun?: { gc?: (full: boolean) => unknown }; gc?: () => void }
   const sweep = g.Bun?.gc ? () => g.Bun!.gc!(true) : typeof g.gc === 'function' ? g.gc : undefined
   if (!sweep) return undefined
+
   return async () => {
     sweep()
     // ONE yield. Two and four were measured and are both slower: the settle
@@ -201,6 +202,7 @@ export function sizeOfGraph(reactivity: Record<string, unknown>): number {
   const activate = reactivity.activateReactiveDevtools
   if (typeof activate === 'function') activate()
   const getGraph = reactivity.getReactiveGraph as () => { nodes: readonly unknown[] }
+
   return getGraph().nodes.length
 }
 
@@ -249,6 +251,7 @@ function describe(err: unknown): string {
       return where ? `${message} (${where})` : message
     }
   }
+
   return String(err)
 }
 
@@ -334,6 +337,7 @@ export function mountScenario(
   }
 
   let disposed = false
+
   return {
     container,
     errors,
@@ -395,5 +399,6 @@ export function driveInteractions(scenario: MountedScenario, limit = 12): number
     scenario.click(next)
     clicks++
   }
+
   return clicks
 }

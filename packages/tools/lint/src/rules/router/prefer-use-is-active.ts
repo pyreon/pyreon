@@ -32,6 +32,7 @@ export const preferUseIsActive: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

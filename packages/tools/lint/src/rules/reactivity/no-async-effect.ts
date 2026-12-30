@@ -80,6 +80,7 @@ export const noAsyncEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

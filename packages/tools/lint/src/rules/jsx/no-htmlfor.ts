@@ -23,6 +23,7 @@ export const noHtmlFor: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

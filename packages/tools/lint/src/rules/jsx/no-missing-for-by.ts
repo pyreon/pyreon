@@ -38,6 +38,7 @@ export const noMissingForBy: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

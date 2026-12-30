@@ -56,6 +56,7 @@ export const noSignalInLoop: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

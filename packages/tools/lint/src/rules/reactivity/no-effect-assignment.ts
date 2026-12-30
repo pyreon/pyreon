@@ -42,6 +42,7 @@ export const noEffectAssignment: Rule = {
               'Effect contains a single `.update()` — consider using `computed()` for derived values.',
             span: getSpan(node),
           })
+
           return
         }
 
@@ -61,6 +62,7 @@ export const noEffectAssignment: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

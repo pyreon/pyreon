@@ -34,6 +34,7 @@ export const noThemeOutsideProvider: Rule = {
       if (node?.id?.type !== 'Identifier') return false
       const init = node.init
       if (init?.type !== 'ArrowFunctionExpression' && init?.type !== 'FunctionExpression') return false
+
       return HOOK_NAME.test(node.id.name)
     }
 
@@ -79,6 +80,7 @@ export const noThemeOutsideProvider: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

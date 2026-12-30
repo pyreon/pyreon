@@ -32,6 +32,7 @@ export const noInlineStyleObject: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

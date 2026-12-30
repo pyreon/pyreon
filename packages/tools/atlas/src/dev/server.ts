@@ -273,6 +273,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
 
   await server.listen()
   const bound = (server as { resolvedUrls?: { local?: string[] } }).resolvedUrls?.local?.[0]
+
   return {
     url: bound ?? `http://localhost:${options.port ?? 5210}/`,
     components: entries.length,

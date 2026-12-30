@@ -30,6 +30,7 @@ export const noNestedEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

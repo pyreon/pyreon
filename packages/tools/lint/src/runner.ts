@@ -44,6 +44,7 @@ function seedFromSettings(
     seeded ??= { ...own }
     ;(seeded as Record<string, unknown>)[key] = (settings as Record<string, unknown>)[key]
   }
+
   return seeded ?? own
 }
 
@@ -121,6 +122,7 @@ function mergeCallbacks(allCallbacks: VisitorCallbacks[]): Record<string, (node:
       }
     }
   }
+
   return merged
 }
 
@@ -413,6 +415,7 @@ export function lintFile(
   filtered.push(...directives.problems)
 
   filtered.sort((a, b) => a.span.start - b.span.start)
+
   return { filePath, diagnostics: filtered }
 }
 

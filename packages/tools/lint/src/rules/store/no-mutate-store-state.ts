@@ -90,6 +90,7 @@ export const noMutateStoreState: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

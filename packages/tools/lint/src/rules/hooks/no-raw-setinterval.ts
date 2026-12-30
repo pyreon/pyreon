@@ -51,6 +51,7 @@ export const noRawSetInterval: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

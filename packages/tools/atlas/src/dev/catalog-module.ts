@@ -48,6 +48,7 @@ export function linkableArgs(args: Record<string, unknown>): Record<string, unkn
   for (const [key, value] of Object.entries(args)) {
     if (JSON.stringify(value, catalogReplacer) === JSON.stringify(value)) out[key] = value
   }
+
   return out
 }
 
@@ -67,6 +68,7 @@ export function uniqueIds(names: readonly string[]): string[] {
     const base = slugify(name)
     const n = seen.get(base) ?? 0
     seen.set(base, n + 1)
+
     return n === 0 ? base : `${base}-${n + 1}`
   })
 }
@@ -100,6 +102,7 @@ export function toWorkbenchControl(
     ...(control.source ? { source: control.source } : {}),
     ...(addedAt ? { addedAt } : {}),
   }
+
   return { ...toControlShape(control, seeded), ...meta }
 }
 
@@ -143,6 +146,7 @@ function toControlShape(control: PropControl, seeded: unknown): WorkbenchControl
   // preview took `data: ''` as "render this" and showed a record of dashes
   // instead of requesting its data.
   const fallback = typeof seeded === 'string' ? seeded : control.kind === 'unknown' ? undefined : ''
+
   return { key: control.name, label, type: 'text', default: control.defaultValue ?? fallback, ...(control.required ? { required: true } : {}) }
 }
 
@@ -293,6 +297,7 @@ export function sortEntries(
     const order = pageFor(entry.component, options.pages)?.order
     return typeof order === 'number' && Number.isFinite(order) ? order : Number.POSITIVE_INFINITY
   }
+
   return entries
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => {
@@ -302,6 +307,7 @@ export function sortEntries(
       const oa = orderOf(a.entry)
       const ob = orderOf(b.entry)
       if (oa !== ob) return oa - ob
+
       return a.index - b.index
     })
     .map((e) => e.entry)
@@ -539,6 +545,7 @@ export function generateCatalogModule(
           s.source === 'authored' && options.configPath
             ? `__authored(${lit(key)}, ${lit(component.name)}, ${lit(s.name)}, ${JSON.stringify(s.args, catalogReplacer)})`
             : JSON.stringify(linkableArgs(s.args))
+
         return `{ id: ${lit(s.id)}, name: ${lit(s.name)}, source: ${lit(s.source)}, args: ${args}, verdict: ${lit(verdict)} }`
       })
       lines.push(`      scenarios: [${items.join(', ')}],`)
@@ -636,6 +643,7 @@ export function generateCatalogModule(
     lines.push('}')
   }
   lines.push('')
+
   return lines.join('\n')
 }
 

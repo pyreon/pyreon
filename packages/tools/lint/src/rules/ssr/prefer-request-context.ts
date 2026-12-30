@@ -53,6 +53,7 @@ export const preferRequestContext: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

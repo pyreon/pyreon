@@ -50,6 +50,7 @@ export const noSubmitWithoutValidation: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

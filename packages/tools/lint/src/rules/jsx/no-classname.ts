@@ -23,6 +23,7 @@ export const noClassName: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

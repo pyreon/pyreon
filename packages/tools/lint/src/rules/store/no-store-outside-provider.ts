@@ -52,6 +52,7 @@ export const noStoreOutsideProvider: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

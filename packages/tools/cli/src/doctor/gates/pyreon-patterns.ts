@@ -99,6 +99,7 @@ const buildExemptPaths = (cwd: string): Map<string, string[]> => {
       out.set(code, ep.filter((e): e is string => typeof e === 'string' && e.length > 0))
     }
   }
+
   return out
 }
 

@@ -172,6 +172,7 @@ export async function createModuleLoader(
             if (importer && configFiles.has(importer)) {
               return resolveFromWorkspace(id, workspaceDirs)
             }
+
             return undefined
           },
         }
@@ -280,6 +281,7 @@ function quietLogger(): Record<string, unknown> {
     if (!verbose) return
     console[level === 'info' ? 'log' : level](msg)
   }
+
   return {
     info: emit('info'),
     warn: emit('warn'),
@@ -360,6 +362,7 @@ export async function loadRuntime(
     if (typeof h !== 'function' || typeof mount !== 'function') return undefined
     const gc = hostCollectGarbage()
     const hasRegistry = typeof reactivity.getReactiveGraph === 'function'
+
     return {
       h: h as MountRuntime['h'],
       mount: mount as MountRuntime['mount'],
@@ -418,6 +421,7 @@ function ssrHalf(
   ) {
     return {}
   }
+
   return {
     renderToString: renderToString as NonNullable<MountRuntime['renderToString']>,
     hydrateRoot: hydrateRoot as NonNullable<MountRuntime['hydrateRoot']>,
@@ -500,6 +504,7 @@ export async function loadComponent(
   if (typeof candidate !== 'function') {
     return { reason: `${source} has no callable export named "${name}"` }
   }
+
   return { component: candidate as ComponentRef }
 }
 

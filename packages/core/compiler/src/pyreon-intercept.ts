@@ -1089,6 +1089,7 @@ function detectSignalWriteAsCall(ctx: DetectContext, node: ts.CallExpression): v
       `${callee.text}()`,
       false,
     )
+
     return
   }
   const after = `${callee.text}.set(${node.arguments.map((a) => getNodeText(ctx, a)).join(', ')})`

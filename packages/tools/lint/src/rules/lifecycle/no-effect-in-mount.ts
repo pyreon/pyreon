@@ -49,6 +49,7 @@ export const noEffectInMount: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

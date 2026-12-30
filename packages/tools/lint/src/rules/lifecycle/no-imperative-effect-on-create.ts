@@ -89,6 +89,7 @@ function isIIFE(node: any): boolean {
   if (!node || node.type !== 'CallExpression') return false
   let callee = node.callee
   if (callee?.type === 'ParenthesizedExpression') callee = callee.expression
+
   return (
     callee?.type === 'ArrowFunctionExpression' || callee?.type === 'FunctionExpression'
   )
@@ -203,6 +204,7 @@ export function findImperativePattern(
       if (found) return found
     }
   }
+
   return null
 }
 
@@ -275,6 +277,7 @@ export const noImperativeEffectOnCreate: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

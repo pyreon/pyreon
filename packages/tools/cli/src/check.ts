@@ -157,6 +157,7 @@ async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit
     } else {
       await writeOut(renderCheckEmpty(createTerm(), fromGit, skipped))
     }
+
     return 0
   }
 
@@ -308,6 +309,7 @@ export function renderCheckText(t: Term, run: CheckRun): string {
       elapsed,
     ]),
   )
+
   return lines.join('\n')
 }
 

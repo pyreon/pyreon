@@ -8,6 +8,7 @@ import { lintFile } from '../runner'
 
 const ID = 'pyreon/no-window-in-ssr'
 const HEAD = `import { isClient, isServer } from '@pyreon/reactivity'\n`
+
 const reported = (code: string): string[] =>
   lintFile('/p/src/a.ts', HEAD + code, allRules, { rules: { [ID]: 'error' } })
     .diagnostics.filter((d) => d.ruleId === ID)

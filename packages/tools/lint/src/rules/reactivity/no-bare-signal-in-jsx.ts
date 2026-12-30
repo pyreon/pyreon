@@ -94,6 +94,7 @@ export const noBareSignalInJsx: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

@@ -32,6 +32,7 @@ export const noRawAddEventListener: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

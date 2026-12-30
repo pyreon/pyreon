@@ -36,6 +36,7 @@ export const overlayA11y: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

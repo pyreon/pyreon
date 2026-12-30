@@ -29,6 +29,7 @@ function containsJSXReturn(node: any, allowH = false): boolean {
       }
     }
   }
+
   return false
 }
 
@@ -46,6 +47,7 @@ function getDestructuredNames(pattern: any): string[] {
       names.push(prop.key.name)
     }
   }
+
   return names
 }
 
@@ -169,6 +171,7 @@ export const noPropsDestructure: Rule = {
         functionDepth--
       },
     }
+
     return callbacks
   },
 }
@@ -189,6 +192,7 @@ function unwrapInitializer(expr: any): any {
   ) {
     e = e.expression
   }
+
   return e
 }
 

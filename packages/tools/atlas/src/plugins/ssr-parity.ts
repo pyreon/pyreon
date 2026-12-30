@@ -149,6 +149,7 @@ export function canonicalInnerHtml(root: Element): string {
       else el.setAttribute(a.name, a.value)
     }
   }
+
   return clone.innerHTML
 }
 
@@ -411,6 +412,7 @@ export function ssrParityPlugin(options: SsrParityOptions = {}): AtlasPlugin {
       )
       const parity = withSuppressedRequests(result, requests)
       if (warnings.length === 0) return { ssrParity: parity }
+
       return {
         ssrParity: {
           ...parity,

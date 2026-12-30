@@ -29,6 +29,7 @@ export const preferCx: Rule = {
               'String concatenation in `class` attribute — use `cx()` for cleaner class composition.',
             span: getSpan(expr),
           })
+
           return
         }
 
@@ -42,6 +43,7 @@ export const preferCx: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

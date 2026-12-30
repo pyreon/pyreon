@@ -81,6 +81,7 @@ export function normalizeAlias(
       .filter((e): e is AliasEntry => Boolean(e) && typeof e.replacement === 'string')
       .map((e) => ({ find: e.find, replacement: abs(e.replacement) }))
   }
+
   return Object.entries(alias as Record<string, string>)
     .filter(([, v]) => typeof v === 'string')
     .map(([find, replacement]) => ({ find, replacement: abs(replacement) }))

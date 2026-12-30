@@ -45,6 +45,7 @@ export const noRawLocalStorage: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

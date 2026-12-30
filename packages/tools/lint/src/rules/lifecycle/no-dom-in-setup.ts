@@ -59,6 +59,7 @@ export const noDomInSetup: Rule = {
         (test.left.argument.name === 'document' || test.left.argument.name === 'window')
       )
         return true
+
       return false
     }
     // `if (isServer) return|throw` / `if (!isClient) return|throw` — the canonical
@@ -77,6 +78,7 @@ export const noDomInSetup: Rule = {
         test.argument.name === 'isClient'
       )
         return true
+
       return false
     }
     function isEarlyReturnDocumentGuard(stmt: any): boolean {
@@ -88,6 +90,7 @@ export const noDomInSetup: Rule = {
       if (isTerminator(c)) return true
       if (c?.type === 'BlockStatement' && c.body.length === 1 && isTerminator(c.body[0]))
         return true
+
       return false
     }
     // Per-function depth bumps from early-return guards — popped on exit.
@@ -145,6 +148,7 @@ export const noDomInSetup: Rule = {
         if (isSafeContextCall(node)) safeDepth--
       },
     }
+
     return callbacks
   },
 }

@@ -50,6 +50,7 @@ export const noUnregisteredField: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

@@ -74,6 +74,7 @@ export const noSignalLeak: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

@@ -31,6 +31,7 @@ export const noMountInEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

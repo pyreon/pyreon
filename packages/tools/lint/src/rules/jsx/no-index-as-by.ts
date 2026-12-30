@@ -66,6 +66,7 @@ export const noIndexAsBy: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

@@ -135,6 +135,7 @@ function exprKey(node: any): string | null {
   ) {
     return exprKey(node.expression)
   }
+
   return null
 }
 
@@ -152,6 +153,7 @@ function rootIdent(node: any): string | null {
   ) {
     return rootIdent(node.expression)
   }
+
   return null
 }
 
@@ -197,6 +199,7 @@ function matchArrayIsArrayChildrenTernary(
   const altElems = alt.elements ?? []
   if (altElems.length !== 1) return null
   if (exprKey(altElems[0]) !== testArgKey) return null
+
   return { key: testArgKey }
 }
 
@@ -222,6 +225,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         if (frame.unwrappedSources.has(key)) return true
         if (frame.safeIdents.has(root)) return true
       }
+
       return false
     }
 
@@ -240,6 +244,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         const target = stack[i]!.boundIterationTargets.get(name)
         if (target !== undefined) return target
       }
+
       return null
     }
 
@@ -283,6 +288,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         if (frame.unwrappedSources.has(key)) return true
         if (frame.safeIdents.has(root)) return true
       }
+
       return false
     }
 
@@ -300,6 +306,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         (litSide?.type === 'Literal' && litSide.value) ||
         (litSide?.type === 'StringLiteral' && litSide.value)
       if (litValue !== 'function') return null
+
       return exprKey(typeofSide.argument)
     }
 
@@ -342,6 +349,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
           scope.safeIdents.add(name)
           const sourceKey = exprKey(init.arguments[0])
           if (sourceKey) scope.unwrappedSources.add(sourceKey)
+
           return
         }
 

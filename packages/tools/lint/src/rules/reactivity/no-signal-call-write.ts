@@ -72,6 +72,7 @@ export const noSignalCallWrite: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

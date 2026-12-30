@@ -597,6 +597,7 @@ async function scanProject(
             .list()
             .map((c) => (c.loadError ? missingRuntimeMessage(c.loadError) : undefined))
             .find((m) => m !== undefined)
+
         return message ? { runtimeError: message } : {}
       })(),
       ...frameworkWarningsOf(scenarios),
@@ -627,6 +628,7 @@ async function scanProject(
       writeAtomic(result.catalogPath, JSON.stringify(graph.toJSON(), catalogReplacer, 2))
       writeAtomic(result.guidePath, result.guide)
     }
+
     return result
   }
 }
@@ -708,6 +710,7 @@ export function frameworkWarningsOf(
     }
   }
   if (byMessage.size === 0) return {}
+
   return {
     frameworkWarnings: [...byMessage].map(([message, ids]) => ({ message, scenarios: [...ids].sort() })),
   }
@@ -723,6 +726,7 @@ export function formatFrameworkWarnings(
     const more = w.scenarios.length > 3 ? ` +${w.scenarios.length - 3} more` : ''
     lines.push(`  ▲ ${w.message}`, `    in ${shown}${more}`)
   }
+
   return lines
 }
 
@@ -883,6 +887,7 @@ Usage: atlas <command> [dir] [options]
 function out(text: string): void {
   process.stdout.write(text)
 }
+
 /**
  * The dual-instance refusal notice, with the two resolved copies named.
  *
@@ -900,6 +905,7 @@ export function formatDualInstanceNotice(detail: string | undefined): string {
         .map((line) => `    ${line}`)
         .join('\n')}\n`
     : ''
+
   return (
     `atlas: Atlas and this project hold DIFFERENT copies of the Pyreon framework, ` +
     `so nothing was mounted — every scenario is reported as unverified.\n` +
@@ -995,6 +1001,7 @@ export function positionalArgs(args: readonly string[]): string[] {
     }
     positional.push(arg)
   }
+
   return positional
 }
 
@@ -1062,6 +1069,7 @@ export function validateArgs(cmd: string, args: readonly string[]): string | und
     const hint = cmd === 'verify' ? ' The project directory is given with --cwd <dir>.' : ''
     return `unexpected argument ${extra.map((e) => `"${e}"`).join(', ')}.${hint}`
   }
+
   return undefined
 }
 
@@ -1077,6 +1085,7 @@ function sourceOf(graph: CatalogGraph, projectDir: string): (scenarioId: string)
     const rel = relative(process.cwd(), resolve(base, c.source)) || c.source
     for (const sc of c.scenarios) byScenario.set(sc.id, rel)
   }
+
   return (id) => byScenario.get(id)
 }
 
@@ -1276,6 +1285,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           )}\n`,
         )
       }
+
       return code
     }
     // Under --check only the failures the baseline did not already have count.
@@ -1316,9 +1326,11 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       }
       err(`  ${et.dim('Run')} atlas verify <Component> ${et.dim('to re-check one component on its own.')}\n`)
       verdictOf({})
+
       return emitJson(1)
     }
     verdictOf({})
+
     return emitJson(0)
   }
 
@@ -1352,6 +1364,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (result.focusError) {
       if (json) out(`${JSON.stringify({ ok: false, error: result.focusError }, null, 2)}\n`)
       else problem('error', result.focusError)
+
       return 1
     }
 
@@ -1408,6 +1421,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           })}\n`,
         )
       }
+
       return code
     }
 
@@ -1445,8 +1459,10 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           `${report.scenarios} scenario(s), none of which a check could examine: see the reasons above`,
         )
       }
+
       return finish(1)
     }
+
     return finish(0)
   }
 
@@ -1603,6 +1619,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       out(`atlas dev: ${handle.components} component(s) → ${handle.url}\n`)
       // Resolve never: the server owns the process until interrupted.
       await new Promise<void>(() => {})
+
       return 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
@@ -1628,6 +1645,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `${result.path} already exists (it is hand-edited — your wrapper, theme and authored scenarios live there).`,
         'pass --force to overwrite it',
       )
+
       return 1
     }
     if (result.kind === 'nothing-found') {
@@ -1636,6 +1654,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `found no components under ${result.searched}, and no workspace packages containing any.`,
         'point it somewhere else: atlas init <dir>',
       )
+
       return 1
     }
 
@@ -1652,6 +1671,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `\nNo story files: components, controls and scenarios are derived from your\n` +
         `source. Run \`atlas dev\` to see them.\n`,
     )
+
     return 0
   }
 
@@ -1719,6 +1739,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             `those views will report themselves unavailable on the built site.\n`,
         )
       }
+
       return 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
@@ -1727,6 +1748,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
 
   problem('error', `unknown command "${cmd}".`, 'run `atlas --help` for the list of commands')
+
   return 1
 }
 

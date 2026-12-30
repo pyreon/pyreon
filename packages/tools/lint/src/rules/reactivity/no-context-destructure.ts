@@ -41,6 +41,7 @@ export const noContextDestructure: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

@@ -159,6 +159,7 @@ function parseValueFlag(arg: string, nextArg: string | undefined, result: CliArg
   if (arg) {
     result.paths.push(arg)
   }
+
   return 0
 }
 
@@ -240,6 +241,7 @@ export async function runCli(argv: string[]): Promise<number | null> {
     const isFolder = statSync(given, { throwIfNoEntry: false })?.isDirectory()
     const state = explainRuleState(args.whyOff, { config, filePath: isFolder ? join(given, 'package.json') : given })
     console.log(formatRuleState(state))
+
     return state.found ? 0 : 1
   }
 
@@ -267,6 +269,7 @@ export async function runCli(argv: string[]): Promise<number | null> {
       ignore: args.ignorePath,
       format: args.format,
     })
+
     return null // long-running — keep the process alive
   }
 

@@ -37,6 +37,7 @@ export const noEffectInFor: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

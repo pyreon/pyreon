@@ -59,6 +59,7 @@ export const toastA11y: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
