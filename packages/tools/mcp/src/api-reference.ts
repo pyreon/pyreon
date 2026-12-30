@@ -11842,6 +11842,7 @@ const spin = keyframes\`from { transform: rotate(0) } to { transform: rotate(360
 const Spinner = styled("div")\`animation: \${spin} 1s linear infinite;\``,
     notes: 'Tagged-template returning a `KeyframesResult` whose string form is the GENERATED, content-hashed `@keyframes` animation NAME (`pyr-kf-<hash>`). Reference it inside a `css` / `styled` template as the `animation-name` value. The `@keyframes` rule is injected (deduped via FNV-1a) IMMEDIATELY, when `keyframes` is called — not when a component first uses it — and any function interpolation inside it is resolved against an EMPTY props object (no theme, no component props). See also: css, styled.',
     mistakes: `- Expecting a CSS class — \`keyframes\` yields an animation-NAME token, used as the \`animation\` / \`animation-name\` value, not a class applied to an element
+- Writing a \`@keyframes\` rule inside a \`css\` / \`styled\` template — it lands inside the rule of the class, where browsers ignore it. Make it with \`keyframes\` and interpolate the result
 - Defining \`keyframes\` inside the render body per mount — define once at module scope so the hashed rule is injected once and reused
 - Reading the theme inside a \`keyframes\` interpolation (\`\${(p) => p.theme.x}\`) — keyframes resolve at call time against \`{}\`, so there is no \`theme\`; put theme-dependent values in the \`styled\` / \`css\` template that references the animation`,
   },

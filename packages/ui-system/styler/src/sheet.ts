@@ -163,6 +163,9 @@ const VARS_ATTR = 'data-pyreon-vars'
 /** The rules of a streamed page, one element for each part that has some. */
 const STREAMED = `style[data-pyreon-stream]:not([${VARS_ATTR}])`
 const DEFAULT_MAX_CACHE_SIZE = 10000
+/** At-rules that count only at the top level of a stylesheet (group 1), at the start of a statement. */
+const IGNORED_IN_A_RULE =
+  /(?:^|[;{}])\s*@((?:-\w+-)?keyframes|font-face|property|counter-style|font-feature-values|font-palette-values|position-try|view-transition|page|import|namespace)(?![\w-])/i
 
 /** The server writes a `<style>`. A static page can have the CSS in a file. */
 type RootVarsElement = HTMLStyleElement | HTMLLinkElement
@@ -926,6 +929,14 @@ export class StyleSheet {
     ) {
       found.push(
         "'content-visibility: auto' without 'contain-intrinsic-size' — the browser estimates the off-screen box height then corrects it on render, shifting content below (CLS). Add 'contain-intrinsic-size: auto <height>'",
+      )
+    }
+    const ignored = IGNORED_IN_A_RULE.exec(cssText)?.[1]
+    if (ignored) {
+      found.push(
+        ignored.endsWith('keyframes')
+          ? `'@${ignored}', which browsers ignore inside the rule of a component — make the animation with keyframes\`…\` and write its result into 'animation'`
+          : `'@${ignored}', which browsers ignore inside the rule of a component — write it in createGlobalStyle\`…\``,
       )
     }
     if (found.length === 0) return
