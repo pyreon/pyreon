@@ -4192,8 +4192,8 @@
       "warnings": 0
     },
     "golden-fixture:nil-arguments.tsx|swift": {
-      "sha": "5f68bcd6cd4c92f017a62f16df9131212debece0b4994ebfba56b63e25cec08c",
-      "bytes": 4586,
+      "sha": "4c055ec4e247f7c51f0dafc63e98e53fa6739f7e74b86bf4a7e4896a39b010d5",
+      "bytes": 4602,
       "warnings": 0
     },
     "golden-fixture:nil-arguments.tsx|kotlin": {
