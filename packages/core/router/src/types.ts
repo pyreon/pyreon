@@ -1225,7 +1225,8 @@ export interface RouterInstance extends Router {
   _cancel(): void
   /**
    * Load the page at the current path in the state of the first load, its error
-   * page included: for `resetScope()`, which took it away, and for `_enter()`.
+   * page included: for `resetScope()`, which took it away, for `_enter()`, and
+   * when a navigation has ended since with nothing shown.
    * Never rejects.
    */
   _visit(): Promise<NavigationResult>
@@ -1235,7 +1236,7 @@ export interface RouterInstance extends Router {
    * every navigation.
    */
   _enter(): void
-  /** Set while nothing is shown (after `resetScope()`, or by `_enter()`): called when a navigation has ended and none runs. */
+  /** Set by `resetScope()` while nothing is shown: called when a navigation has ended and none runs. */
   _onIdle?: (() => void) | undefined
   /** How many `<RouterProvider>` show this router: the last one that leaves destroys it. */
   _providers: number

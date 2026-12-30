@@ -1238,25 +1238,6 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * The last navigation has ended and nothing was ever shown, so there is no page to stay on (#5495): RouterView shows
-   * the error state, for what the navigation threw (`failed`) or because its steps refused it. Not in a document that
-   * is about to go.
-   */
-  function endFirst(failed?: { error: unknown }): void {
-    if (!isClient || !initialGate.peek() || initialError.peek() || isLeaving) return
-    const path = router._lastNavPath ?? initialPath
-    if (process.env.NODE_ENV !== 'production' && !failed) {
-      // oxlint-disable-next-line no-console
-      console.warn(
-        `[Pyreon Router] The first page "${path}" was refused, and there is no page to stay on. Return where to go instead, from the guard or route middleware: return '/login'. Without the server's HTML on the page, <RouterView> shows the route's errorComponent, or a short message. See https://pyreon.dev/docs/router#a-first-page-that-is-refused`,
-      )
-    }
-    // Also not the one that the server drew.
-    router._shows = undefined
-    initialError.set(failed ?? { error: new Error('[Pyreon Router] The page was refused'), path, isRefused: true })
-  }
-
-  /**
    * The ONE reporter of a failed navigation: one the router gives up on (its
    * code did not load, a guard threw, a Back/Forward step threw), a failed
    * `revalidate()`, and one the framework starts and nobody awaits
@@ -2755,22 +2736,46 @@ export function createRouter<TNames extends string = string>(
     _chain = chain
   }
 
-  /** The ONE end of navigation `gen`, however it ended; `failed`: what it threw. */
-  function endNavigation(gen: number, failed: { error: unknown } | undefined): void {
-    // Before the count: who follows that one asks `_busy()`.
-    if (gen === _navGen) _idleGen = gen
-    loadingSignal.update((n) => n - 1)
+  /**
+   * The ONE end of a navigation (`gen`), however it ended; `failed`: what it threw.
+   * When nothing was ever shown there is no page to stay on (#5495): the first page is asked for again, and one that
+   * was asked for (`isFirst`) shows the error state, for what it threw or because its steps refused it. Not in a
+   * document that is about to go, and not while no provider shows the router: the next one loads the page (`_enter`).
+   */
+  function endNavigation(gen: number, isFirst: boolean, failed?: { error: unknown }): void {
     if (_stepGen === gen) _stepGen = -1
-    if (gen !== _navGen) return
-    // Whoever waits for the end loads a page itself.
-    if (router._onIdle) router._onIdle()
-    else if (isClient && gen !== firstGen && initialGate.peek() && !initialError.peek() && !isLeaving && firstRuns++ < 10) {
-      // Nobody left the first page, before its steps had answered: they are asked again.
-      // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
-      _answerInitial?.({ kind: 'superseded' })
-      _initialNav = router._lastNavPath = null
-      startInitialNavigation().catch(() => {})
-    } else endFirst(failed)
+    if (gen === _navGen) {
+      // Before the count: who follows that one asks `_busy()`.
+      _idleGen = gen
+      // A reset that waits for the end loads a page itself, a moment later.
+      const next = router._onIdle
+      next?.()
+      if (isClient && (isFirst || !next) && initialGate.peek() && !initialError.peek() && !isLeaving && !router._destroyed) {
+        if (!isFirst && firstRuns++ < 10) {
+          // Nobody left the first page, before its steps had answered. After a provider had left, it is the page that was there then.
+          if (_isEmptied) void router._visit()
+          else {
+            // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
+            _answerInitial?.({ kind: 'superseded' })
+            _initialNav = router._lastNavPath = null
+            startInitialNavigation().catch(() => {})
+          }
+        } else {
+          const path = router._lastNavPath ?? initialPath
+          if (process.env.NODE_ENV !== 'production' && !failed) {
+            // oxlint-disable-next-line no-console
+            console.warn(
+              `[Pyreon Router] The first page "${path}" was refused, and there is no page to stay on. Return where to go instead, from the guard or route middleware: return '/login'. Without the server's HTML on the page, <RouterView> shows the route's errorComponent, or a short message. See https://pyreon.dev/docs/router#a-first-page-that-is-refused`,
+            )
+          }
+          // Also not the one that the server drew.
+          router._shows = undefined
+          initialError.set(failed ?? { error: new Error('[Pyreon] The page was refused'), path, isRefused: true })
+        }
+      }
+    }
+    // Last: whoever hears of it finds everything as it stays.
+    loadingSignal.update((n) => n - 1)
   }
 
   async function navigate(
@@ -2821,6 +2826,11 @@ export function createRouter<TNames extends string = string>(
     // commit, a cancel, a supersede, a redirect (the redirect's own
     // navigation has counted itself by then), and a throw from any step.
     loadingSignal.update((n) => n + 1)
+    // A fresh document's first navigation, which loads its first page (zero
+    // starts so, with the fragment of the URL), and the redirects that follow
+    // it. Not a redirect hop (`hops`), even when it started while the initial
+    // pipeline ran, and not a click on the link of a page that is shown.
+    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isUrl(path, initialPath))
     let failed: { error: unknown } | undefined
     try {
       const to = resolvePage(path, routes)
@@ -2830,14 +2840,8 @@ export function createRouter<TNames extends string = string>(
       // The route at the path even while nothing is approved (the guards and
       // the in-place check see the records the URL resolves to).
       const from = pageGone() ? START_ROUTE : routeAtPath()
-      // A fresh document's first navigation, which loads its first page (zero
-      // starts so, with the fragment of the URL), and the redirects that follow
-      // it. Not a redirect hop (`hops`), even when it started while the initial
-      // pipeline ran, and not a click on the link of a page that is shown.
-      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isUrl(path, initialPath))
       if (coldStart) {
         to._coldStart = true
-        // It loads the first page: when it is refused, nothing asks a second time.
         firstGen = gen
       }
       // A cold-start replay of the URL on screen after the initial navigation
@@ -2911,7 +2915,7 @@ export function createRouter<TNames extends string = string>(
       failed = { error }
       throw error
     } finally {
-      endNavigation(gen, failed)
+      endNavigation(gen, coldStart, failed)
     }
   }
 
@@ -3082,19 +3086,10 @@ export function createRouter<TNames extends string = string>(
     throw result.error
   }
 
-  async function runInitialPipeline(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome> {
+  async function initialSteps(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome> {
     // The initial navigation is depth 0 of its chain: a guard that `push()`es
     // starts depth 1 (#5112).
     _chainDepth = 0
-    try {
-      return await initialSteps(to, gen)
-    } finally {
-      if (gen === _navGen) _idleGen = gen
-      if (_stepGen === gen) _stepGen = -1
-    }
-  }
-
-  async function initialSteps(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome> {
     const alive = _lifeOf(router)
     const from = initialFrom ?? START_ROUTE
 
@@ -3162,32 +3157,31 @@ export function createRouter<TNames extends string = string>(
     }
     loadingSignal.update((n) => n + 1)
     const gen = ++_navGen
-    const ended: Promise<InitialNavigationOutcome> = runInitialPipeline(to, gen).then(async (outcome) => {
-      loadingSignal.update((n) => n - 1)
-      if (outcome.kind === 'redirect' && isOver(gen, { action: 'redirect', target: outcome.target })) return { kind: 'superseded' }
-      if (outcome.kind === 'redirect' && isClient) {
-        // The browser is AT the guarded URL — replace it, never push.
-        await applyRedirect(outcome.target, true, 1, true)
-      } else if (outcome.kind === 'superseded') {
-        // A newer navigation took over; it clears the gate when it commits.
-        // If it has already committed, the gate is already clear.
-      }
-      // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
-      // the gate set: there is no approved route to show. `preloadComponents` turns a server redirect into
-      // the HTTP redirect.
-      if (gen === _navGen) endFirst()
+    const ended = (async (): Promise<InitialNavigationOutcome> => {
+      try {
+        const outcome = await initialSteps(to, gen)
+        // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
+        // the gate set: there is no approved route to show. `preloadComponents`
+        // turns a server redirect into the HTTP redirect. After 'superseded' a
+        // newer navigation clears it when it commits.
+        if (outcome.kind !== 'redirect') return outcome
+        if (isOver(gen, { action: 'redirect', target: outcome.target })) return { kind: 'superseded' }
+        // The browser is AT the guarded URL: replace it, never push.
+        if (isClient) await applyRedirect(outcome.target, true, 1, true)
 
-      return outcome
-    }, (err: unknown) => {
-      // The initial pipeline threw: the gate stays SHUT (nothing of the route
-      // renders unguarded). The ONE exit for every such throw — on the client
-      // the app hears of it (`onError`, the console), never a silent blank
-      // route; on the server it propagates (`preloadRoute` → an error
-      // response).
-      loadingSignal.update((n) => n - 1)
-      if (isClient) firstNavigationFailed(err, initialPath, true, 'preparation')
-      throw err
-    })
+        return outcome
+      } catch (err) {
+        // The initial pipeline threw: the gate stays SHUT (nothing of the route
+        // renders unguarded). The ONE exit for every such throw: on the client
+        // the app hears of it (`onError`, the console), never a silent blank
+        // route; on the server it propagates (`preloadRoute` → an error
+        // response).
+        if (isClient) navigationFailed(err, initialPath, true, 'preparation')
+        throw err
+      } finally {
+        endNavigation(gen, true)
+      }
+    })()
     _initialEnd = ended
     _initialNav = new Promise((resolve, reject) => {
       _answerInitial = resolve
@@ -3233,27 +3227,15 @@ export function createRouter<TNames extends string = string>(
       initialError.set(null)
       isLeaving = false
 
-      return navigate(path, true, 0, { coldStart: true })
-        .catch((err: unknown) => navigationFailed(err, path, true, 'unawaited'))
-        .then((result) => {
-          // A reset waits for the end of it, too.
-          if (result !== 'superseded') endFirst()
-
-          return result
-        })
+      return navigate(path, true, 0, { coldStart: true }).catch((err: unknown) => navigationFailed(err, path, true, 'unawaited'))
     },
     _enter() {
       router._destroyed = false
       // A navigation since has shown a page already.
       if (!initialGate.peek()) return
-      // Whoever waits here loads the page itself: a reset, which counts how often.
-      if (router._onIdle) return
-      if (_navGen === _idleGen) return void router._visit()
-      // One of the app is on its way (`push()`, then the provider): it goes first, and what it ends with is shown.
-      router._onIdle = () => {
-        router._onIdle = undefined
-        if (!router._destroyed && initialGate.peek() && !initialError.peek()) void router._visit()
-      }
+      // A reset that waits loads the page itself, and counts how often. One of the app that is on its way (`push()`, then
+      // the provider) goes first, too: when nothing is shown at its end, `endNavigation` does this.
+      if (!router._onIdle && _navGen === _idleGen) void router._visit()
     },
     _providers: 0,
     _currentRoute: currentRoute,
