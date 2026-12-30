@@ -33,7 +33,7 @@ export interface ModuleScan {
   isImportedReference(node: AstNode, module: string, imported: string): boolean
   /** The statically-known string an argument denotes — a literal, or a module-scope `const` holding one — else `null`. */
   staticString(node: AstNode | null | undefined): string | null
-  /** A named import owned by a constant provider, including unresolved vocabulary entries. */
+  /** A named import owned by a constant provider, including unresolved vocabulary entries. `node` is one of the file: an import has its package's name there, also when the author gave it another. */
   constant(
     node: AstNode,
   ):
