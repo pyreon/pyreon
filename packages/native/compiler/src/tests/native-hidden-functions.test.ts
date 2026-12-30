@@ -39,12 +39,25 @@ export function App() { return <Card compact={${given}} /> }
 `
 
 describe('a prop or a key that hides a function of a runtime', () => {
-  it.each(TARGETS)('stops the build where the component uses the function [%s]', (target) => {
-    for (const source of [
-      withChart('props: { compact: boolean }', "props.compact ? 'a' : 'b'", 'true'),
-      withChart('{ compact }: { compact: boolean }', "compact ? 'a' : 'b'", 'true'),
-      withChart('props: { compact: (n: number) => string }', 'props.compact(1)', "(n) => 'own' + n"),
-    ]) expect(() => emit(source, target)).toThrow('The prop `compact` of `Card` hides the function `short` that it uses')
+  const CARDS = [
+    withChart('props: { compact: boolean }', "props.compact ? 'a' : 'b'", 'true'),
+    withChart('{ compact }: { compact: boolean }', "compact ? 'a' : 'b'", 'true'),
+    withChart('props: { compact: (n: number) => string }', 'props.compact(1)', "(n) => 'own' + n"),
+  ]
+
+  it('stops the build for iOS where the component uses the function', () => {
+    for (const source of CARDS) expect(() => emit(source, 'swift')).toThrow('The prop `compact` of `Card` hides the function `short` that it uses')
+  })
+
+  it('leaves Kotlin the function that is handed on, which no prop is', () => {
+    for (const source of CARDS) expect(emit(source, 'kotlin')).toMatch(/::compact\b(?!_)/)
+  })
+
+  it.skipIf(!isKotlincAvailable())('compiles for Android where it is handed on beside the prop', () => {
+    for (const source of CARDS) {
+      const result = validateKotlin(emit(source, 'kotlin'))
+      expect(result.ok, result.ok ? '' : String(result.error)).toBe(true)
+    }
   })
 
   const STORE = `const useCart = defineStore('cart', () => {
@@ -134,6 +147,20 @@ export function App() { return <Bar text="abc" run={${given}} /> }
 `
     expect(() => emit(source('(work: () => void) => void', '(work) => work()'), 'kotlin')).toThrow('The prop `run` of `Bar` hides the function `run` that it uses')
     expect(emit(source('(text: string) => void', '(text) => console.log(text)'), 'kotlin')).toContain('run { val __pyRecv = text;')
+  })
+
+  it('counts the block after the arguments of a call for Android', () => {
+    const source = (remember: string, given: string): string => `export function Bar(props: { remember: ${remember} }) {
+  const seen = new Map<string, number>()
+  const known = computed(() => seen.has('a'))
+  return <Text>{known() ? 'a' : 'b'}</Text>
+}
+export function App() { return <Bar remember={${given}} /> }
+`
+    expect(() => emit(source('(key: string, make: () => void) => void', '(key) => console.log(key)'), 'kotlin')).toThrow('The prop `remember` of `Bar` hides the function `remember` that it uses')
+    for (const [remember, given] of [['(key: string) => void', '(key) => console.log(key)'], ['(key: string, times: number) => void', '(key, times) => console.log(key)']] as const) {
+      expect(emit(source(remember, given), 'kotlin')).toContain('by remember(seen) { derivedStateOf {')
+    }
   })
 
   it.skipIf(!canTypecheck)('compiles beside the runtime for iOS', () => {
