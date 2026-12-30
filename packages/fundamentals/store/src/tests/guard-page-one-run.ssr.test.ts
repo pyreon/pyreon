@@ -56,7 +56,7 @@ const writesThenDenies = (name: string) => (): never => {
 }
 
 const cases: Record<string, Case> = {
-  // The root's middleware and beforeEnter and a global guard approve; the
+  // A global guard and the root's middleware and beforeEnter approve; the
   // leaf's beforeEnter writes, then denies.
   "a route's beforeEnter": {
     routes: [
@@ -70,9 +70,9 @@ const cases: Record<string, Case> = {
       },
     ],
     beforeEach: [() => (mark('g0'), true)],
-    marks: ['root.mw', 'root.enter', 'DENIER', 'g0'],
+    marks: ['g0', 'root.mw', 'root.enter', 'DENIER'],
   },
-  // The same, the leaf's middleware writes, then denies (before any beforeEnter).
+  // The same, the leaf's middleware writes, then denies.
   "a route's middleware": {
     routes: [
       {
@@ -85,8 +85,7 @@ const cases: Record<string, Case> = {
       },
     ],
     beforeEach: [() => (mark('g0'), true)],
-    // The root's beforeEnter had not run: it runs once, for the page.
-    marks: ['root.mw', 'DENIER', 'root.enter', 'g0'],
+    marks: ['g0', 'root.mw', 'root.enter', 'DENIER'],
   },
   // The first global guard writes, then denies; the one after it approves.
   // (A layout-less not-found page: a global guard has no layout above it.)

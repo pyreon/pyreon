@@ -12,7 +12,7 @@
  * `_bind` is compiler ABI (compiled code imports it) and stays on the main
  * `@pyreon/reactivity` entry.
  */
-export type { KeepingEffect } from './effect'
+export type { KeepingEffect, PagePart } from './effect'
 export { _isFlowControl, _markFlowControl } from './flow-control'
 export {
   _abortOwnerFrame,
@@ -64,6 +64,7 @@ export {
   _disposeAll,
   _hasRequestOwnerReader,
   _lasting,
+  _lastingWith,
   _onRequestOwnerReader,
   _ownerScope,
   _ownRequestSource,
@@ -74,6 +75,7 @@ export {
   _unbound,
   type CallbackBinder,
 } from './scope'
+export { _lastingOn } from './lasting-on'
 // Server only: one value per request (see ./request-computeds).
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
 export { _isPlainRecord } from './mergeable'
@@ -88,8 +90,15 @@ export {
   _muteRunner,
   _openBatch,
   _ownContent,
+  _placeOf,
+  _readers,
+  _reportLater,
   _restoreRunner,
   _waits,
+  type Answer,
+  type LazyNotify,
+  type LazyTarget,
+  type Owner,
   type QueuedEffect,
 } from './batch'
 export {
@@ -150,3 +159,4 @@ export {
   type TransferPart,
   type TransferProducer,
 } from './transfer'
+export { _contentOf, _endRest, _rest, _wake } from './rest'

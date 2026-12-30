@@ -38,4 +38,16 @@ describe('commands shown to users', () => {
     texts.set('package.json description', description)
     expect([...texts].filter(([, text]) => UNSCOPED.test(text)).map(([file]) => file)).toEqual([])
   })
+
+  it('names the prop of `<Link>` as the router does: `to`', () => {
+    const dirs = ['src', 'templates'].map((dir) => join(PKG, dir))
+    const files = dirs
+      .flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile() && /\.(tsx?|md)$/.test(entry.name) && !entry.parentPath.includes('tests'))
+      .map((entry) => join(entry.parentPath, entry.name))
+    expect(files.length).toBeGreaterThan(50)
+    const old = [...files, join(PKG, 'README.md')].filter((file) => /<Link\s+href/.test(readFileSync(file, 'utf8')))
+    expect(old).toEqual([])
+    expect(helpText()).toContain('<Link to>')
+  })
 })

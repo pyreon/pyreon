@@ -36,10 +36,9 @@
  */
 
 import type { EmitContext, KotlinEmitContext, SwiftEmitContext } from './emit-context'
-import type { ComponentIR, ExprIR, ExtDecl, JsxElementIR, TypeIR } from './types'
+import type { ComponentIR, ExprIR, ExtDecl, JsxElementIR, MemberExprIR, TypeIR } from './types'
 
 export type CallExprIR = Extract<ExprIR, { kind: 'call' }>
-export type MemberExprIR = Extract<ExprIR, { kind: 'member' }>
 
 /** A call or a member read whose chain is rooted at a binding one of the plugin's declarations created. */
 export type ReceiverSite =

@@ -41,7 +41,7 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'host-headers-plugin.ts': () => hostHeadersPlugin({ mode: 'spa' }),
   'unheard-errors-plugin.ts': () => unheardErrorsPlugin(),
   // `zero()` brings the plugins of the two lines above along; they are counted there.
-  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr' })).filter((p) => !['pyreon-zero-host-headers', 'pyreon-zero-unheard-errors'].includes(p.name)),
+  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr', favicon: false })).filter((p) => !['pyreon-zero-host-headers', 'pyreon-zero-unheard-errors'].includes(p.name)),
 }
 
 /**

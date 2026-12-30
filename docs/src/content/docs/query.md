@@ -238,7 +238,7 @@ const user = useQuery(() => ({
 | `refetchOnReconnect` | `true` | Loads old data again when the network is back |
 | `retry` | `3` | How often a failed request is tried again. Also `false`, or a function |
 | `retryDelay` | 1 s, 2 s, 4 s … up to 30 s | How long to wait before the next try |
-| `throwOnError` | `false` | `true` gives a failure to the nearest `ErrorBoundary`. Also a function: [Errors for a Boundary](#errors-for-a-boundary) |
+| `throwOnError` | `false` | Since 0.62: `true` gives a failure to the nearest `ErrorBoundary`. Also a function: [Errors for a Boundary](#errors-for-a-boundary) |
 | `select` | | Picks or changes what the component gets |
 | `placeholderData` | | Shown until the data arrives, and not kept in the cache |
 | `initialData` | | Put into the cache as if it had been loaded |
@@ -453,7 +453,7 @@ export function ArchiveButton(props: { postId: number }) {
 }
 ```
 
-`mutate()` never throws an error; read it from `isError()` and `error()`, or let [a boundary](#errors-for-a-boundary) show it. When your code has to wait for the answer, use `mutateAsync()`. It returns a promise that fails when the request fails:
+`mutate()` never throws an error; read it from `isError()` and `error()`, or since 0.62 let [a boundary](#errors-for-a-boundary) show it. When your code has to wait for the answer, use `mutateAsync()`. It returns a promise that fails when the request fails:
 
 ```ts
 async function archiveAndLeave(id: number) {
@@ -1433,6 +1433,8 @@ export const Account = () => (
   </ErrorBoundary>
 )
 ```
+
+Since 0.62. In 0.61 `throwOnError` does nothing, so read `isError()` and `error()` in the component, and load again with `refetch()`.
 
 The boundary gets the error after the last retry. A reload in the background that fails counts too, and the fallback then takes the place of data that was already on the page. A function decides for each error. This one keeps the old data:
 

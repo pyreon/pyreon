@@ -12,12 +12,12 @@ let _current: LifecycleHooks | null = null
 
 /**
  * The hooks of a component that registered none — shared by every such
- * component instead of one `{ mount, unmount, update, error }` object each
+ * component instead of one `{ mount, unmount }` object each
  * (28 B retained per instance, for the lifetime of the component). Frozen, so
  * a write that skipped `_writableHooks()` throws instead of leaking across
  * components.
  */
-export const EMPTY_HOOKS: LifecycleHooks = /* @__PURE__ */ Object.freeze({ mount: null, unmount: null, update: null, error: null }) as LifecycleHooks
+export const EMPTY_HOOKS: LifecycleHooks = /* @__PURE__ */ Object.freeze({ mount: null, unmount: null }) as LifecycleHooks
 
 /**
  * "Inside a component setup, no hook registered yet". A setup frame starts
@@ -25,7 +25,7 @@ export const EMPTY_HOOKS: LifecycleHooks = /* @__PURE__ */ Object.freeze({ mount
  * (`_writableHooks`), so a component that registers nothing never allocates
  * one. Truthy, so "is a component rendering?" checks still see it.
  */
-export const PENDING_HOOKS: LifecycleHooks = /* @__PURE__ */ Object.freeze({ mount: null, unmount: null, update: null, error: null }) as LifecycleHooks
+export const PENDING_HOOKS: LifecycleHooks = /* @__PURE__ */ Object.freeze({ mount: null, unmount: null }) as LifecycleHooks
 
 export function setCurrentHooks(hooks: LifecycleHooks | null) {
   _current = hooks
@@ -33,7 +33,7 @@ export function setCurrentHooks(hooks: LifecycleHooks | null) {
 
 /** The current frame's hooks for WRITING — materialises a pending frame. */
 function _writableHooks(): LifecycleHooks | null {
-  if (_current === PENDING_HOOKS) _current = { mount: null, unmount: null, update: null, error: null }
+  if (_current === PENDING_HOOKS) _current = { mount: null, unmount: null }
   return _current
 }
 
@@ -156,39 +156,5 @@ export function onUnmount(fn: () => void) {
   if (_h) {
     if (_h.unmount === null) _h.unmount = []
     _h.unmount.push(fn)
-  }
-}
-
-/**
- * Register a callback to run after each reactive update.
- */
-export function onUpdate(fn: () => void) {
-  warnOutsideSetup('onUpdate')
-  const _h = _writableHooks()
-  if (_h) {
-    if (_h.update === null) _h.update = []
-    _h.update.push(fn)
-  }
-}
-
-/**
- * Register an error handler for this component subtree.
- *
- * When an error is thrown during rendering or in a child component,
- * the nearest `onErrorCaptured` handler is called with the error.
- * Return `true` to mark the error as handled and stop propagation.
- *
- * @example
- * onErrorCaptured((err) => {
- *   setError(String(err))
- *   return true // handled — don't propagate
- * })
- */
-export function onErrorCaptured(fn: (err: unknown) => boolean | undefined) {
-  warnOutsideSetup('onErrorCaptured')
-  const _h = _writableHooks()
-  if (_h) {
-    if (_h.error === null) _h.error = []
-    _h.error.push(fn)
   }
 }

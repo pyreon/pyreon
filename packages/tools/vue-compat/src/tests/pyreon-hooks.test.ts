@@ -3,7 +3,7 @@
  * Pyreon's hooks (`onMount`, `effect()`, and `useHead` or `useQuery`, which are made of them). The hooks of the layer keep
  * what they made as long as the component lives.
  */
-import { createContext, Dynamic, ErrorBoundary, nativeCompat, onMount, onUnmount, onUpdate, provide, useContext, type VNodeChild } from '@pyreon/core'
+import { createContext, Dynamic, ErrorBoundary, nativeCompat, onMount, onUnmount, provide, useContext, type VNodeChild } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
@@ -111,30 +111,6 @@ describe("Pyreon's own hooks in a Vue component", () => {
     await changes(2)
     expect(root.textContent).toBe('run 2, none')
     for (const spy of warnings) expect(spy).not.toHaveBeenCalled()
-    stop()
-  })
-
-  it('call onUpdate() after an effect of the run', async () => {
-    const Updates = (): VNodeChild => {
-      const n = ref(0)
-      change = () => {
-        n.value++
-      }
-      effect(() => {
-        log.push(`effect ${outside()}`)
-      })
-      onUpdate(() => {
-        log.push('update')
-      })
-
-      return jsx('p', { children: String(n.value) })
-    }
-    const stop = mount(jsx(Updates, {}), root)
-    await changes(2)
-    log = []
-    outside.set(1)
-    await wait()
-    expect(log).toEqual(['effect 1', 'update'])
     stop()
   })
 })

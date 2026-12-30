@@ -21,9 +21,9 @@
  * leaked context frames — same defensive shape as the existing
  * "Link edge cases" specs in router.test.ts.
  */
-import { h, popContext } from '@pyreon/core'
+import { createRef, h, popContext } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createRouter, Link, RouterProvider } from '../index'
+import { createRouter, Link, type LinkProps, RouterProvider, useLink } from '../index'
 import { setActiveRouter } from '../router'
 import type { RouteRecord, Router } from '../types'
 
@@ -376,5 +376,30 @@ describe('Link composes user event handlers', () => {
     anchor?.dispatchEvent(new FocusEvent('focus', { bubbles: true }))
     expect(entered).toBe(1)
     expect(focused).toBe(1)
+  })
+
+  test.each([
+    ['<Link>', Link],
+    ['a component built on useLink()', (props: LinkProps) => h('a', { ref: useLink(props).ref }, props.children)],
+  ])('%s hands its element to a ref, and takes it back', (_name, component) => {
+    clearRouterEnv()
+    setActiveRouter(makeRouter({ routes, mode: 'history', url: '/' }) as never)
+    for (const prefetch of ['intent', 'viewport'] as const) {
+      const el = container()
+      const calls: unknown[] = []
+      const box = createRef<HTMLAnchorElement>()
+      const end = mount(
+        h('p', null,
+          h(component, { to: '/settings', prefetch, ref: (a: unknown) => calls.push(a) }, 'one'),
+          h(component, { to: '/settings', prefetch, ref: box }, 'two')),
+        el,
+      )
+      const [one, two] = el.querySelectorAll('a')
+      expect(calls).toEqual([one])
+      expect(box.current).toBe(two)
+      end()
+      expect(calls).toEqual([one, null])
+      expect(box.current).toBe(null)
+    }
   })
 })

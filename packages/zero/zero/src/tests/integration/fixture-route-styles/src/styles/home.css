@@ -1,0 +1,8 @@
+.home {
+  --from-home: 1;
+  order: 3;
+}
+
+.home::before {
+  background: url('../texture.svg');
+}

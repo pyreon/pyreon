@@ -1,6 +1,6 @@
 /**
  * Contract — cleanup, ownership, scopes and disposal (design §1.6: C11, C12,
- * C14, C17, C19, C20).
+ * C14, C17, C19).
  *
  * Public API only. `setSnapshotCapture`, `renderEffect`, `_bind` and
  * `_noopDispose` are exports the design keeps with their signatures
@@ -291,33 +291,5 @@ describe('C19 — re-runs restore the setup-time context snapshot', () => {
     s.set(1)
     expect(seen.sort()).toEqual(['bind:setup', 'effect:setup', 'render:setup'])
     expect(current).toBe('later') // restored after each run
-  })
-})
-
-describe('C20 — onUpdate hooks fire in a microtask after re-runs, never after the first run', () => {
-  test('C20: no hook after the first run; one microtask hook per tick of re-runs', async () => {
-    const s = signal(0)
-    const scope = effectScope()
-    let hooks = 0
-    scope.addUpdateHook(() => hooks++)
-    scope.runInScope(() => {
-      effect(() => {
-        s()
-      })
-      effect(() => {
-        s()
-      })
-    })
-    await Promise.resolve()
-    expect(hooks).toBe(0)
-    s.set(1)
-    s.set(2)
-    expect(hooks).toBe(0) // not synchronous
-    await Promise.resolve()
-    expect(hooks).toBe(1)
-    scope.dispose()
-    s.set(3)
-    await Promise.resolve()
-    expect(hooks).toBe(1)
   })
 })

@@ -32,6 +32,7 @@ async function added(code: string, { id = '/app/src/styles.ts', ssr = false, opt
 
 const OPTIONS = '\nimport { trackSelectOptions as _$trackSelectOptions } from "@pyreon/runtime-dom";\n_$trackSelectOptions();\n'
 const LIMITS = '\nimport { trackInputLimits as _$trackInputLimits } from "@pyreon/runtime-dom";\n_$trackInputLimits();\n'
+const FIELD = 'import { trackVisitorChanges as _$trackVisitorChanges } from "@pyreon/runtime-dom";\n_$trackVisitorChanges();\n'
 const SELECT = "import { styled } from '@pyreon/styler'\nexport const Select = styled('select')`color: red;`\n"
 
 describe('a script that makes a control', () => {
@@ -41,12 +42,15 @@ describe('a script that makes a control', () => {
     ["h('select')", "export const pick = (props) => h('select', props)", OPTIONS],
     ['rocketstyle', "export const Select = rocketstyle()({ name: 'Select', component: 'select' })", OPTIONS],
     ['a range', "export const Volume = Base.attrs({ tag: 'input', type: 'range' })", LIMITS],
+    ["styled('input')", "export const Input = styled('input')`color: red;`", '\n'],
+    ['styled.textarea', 'export const Area = styled.textarea`color: red;`', '\n'],
+    ['a field of @pyreon/primitives that is passed on', "export { Field } from '@pyreon/primitives'", '\n'],
   ])('%s', async (_name, code, lines) => {
-    expect(await added(code)).toBe(lines)
+    expect(await added(code)).toBe(lines + FIELD)
   })
 
   it.each(['/app/src/styles.js', '/app/src/styles.mjs', '/app/src/styles.mts', '/packages/ui/src/styles.ts'])('in %s', async (id) => {
-    expect(await added(SELECT, { id })).toBe(OPTIONS)
+    expect(await added(SELECT, { id })).toBe(OPTIONS + FIELD)
   })
 })
 
@@ -54,7 +58,6 @@ describe('nothing is added', () => {
   it.each([
     ['for another word', "emit('select'); track({ kind: 'select' })"],
     ['for a comment', "// styled('select')"],
-    ['for a styled input', "export const Input = styled('input')`color: red;`"],
     ['for another tag', "export const Box = styled('div')`color: red;`"],
     ['to a script that does not parse', "const = styled('select')"],
   ])('%s', async (_name, code) => {

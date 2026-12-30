@@ -40,7 +40,7 @@ export function GraphChart(props: GraphChartProps): VNode {
     },
     layout: (box, _measure, theme) => ({ layout: layoutGraph(readNodes(), readLinks(), box, opts(theme)), box }),
     animates: true,
-    render: (g, _measure, theme, progress) => renderGraph(g.layout, g.box, { ...opts(theme), progress }),
+    render: (g, measure, theme, progress) => renderGraph(g.layout, g.box, { ...opts(theme), progress }, measure),
     select: (g, px, py) => {
       props.onSelect?.(hitGraph(g.layout, px, py))
       props.onSelectIndex?.(hitGraphIndex(g.layout, px, py))
@@ -61,6 +61,7 @@ export function GraphChart(props: GraphChartProps): VNode {
       const node = g.layout.nodes[i]
       if (node === undefined) return null
       const r = node.radius + 3.0
+
       return { x: node.at.x - r, y: node.at.y - r, w: r * 2.0, h: r * 2.0 }
     },
     a11y: (g, m) => ({

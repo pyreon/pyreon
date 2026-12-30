@@ -2,11 +2,11 @@
 // hashed from it, is unchanged). A plugin with an IR pass runs on a `structuredClone` of the module, and every real
 // build loads one (the charts plugin's `prepareIR`), so a table the clone does not carry loses its facts before the
 // emitters read them: a typed nil local emitted `var u = nil` again, with every test that went through the
-// first-party plugins failing. `irSideTable` registers a table; `carryIrSideTables` maps it onto the clone.
+// first-party plugins failing. `irSideTable` registers a table; `cloneIr` maps it onto the copy.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { carryIrSideTables, irSideTable } from '../source-location'
+import { cloneIr, irSideTable } from '../source-location'
 
 const SRC = join(__dirname, '..')
 
@@ -20,8 +20,7 @@ describe('IR side tables survive a plugin pass clone', () => {
     const module = { body: [stmt, assign], other: new Map([['k', stmt]]) }
     marked.add(stmt)
     writes.set(stmt, [value])
-    const copy = structuredClone(module)
-    carryIrSideTables(module, copy)
+    const copy = cloneIr(module)
     const [copiedStmt, copiedAssign] = copy.body as [typeof stmt, typeof assign]
     expect(marked.has(copiedStmt)).toBe(true)
     expect(marked.has(copy.other.get('k')!)).toBe(true)

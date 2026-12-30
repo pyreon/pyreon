@@ -1,3 +1,4 @@
+import { boundIdentifier, parsedBinding } from '@pyreon/native-compiler/plugin-api'
 import type {
   AstNode,
   CallRecognizer,
@@ -161,8 +162,8 @@ export const recognizeFieldArray: CallRecognizer = (_call, ctx) => {
   return { type: ARRAY_TYPE, payload: { initial } }
 }
 
-const formArg = (arg: AnyNode | undefined): string | undefined =>
-  arg?.type === 'Identifier' ? (arg.name as string) : undefined
+const formArg = (arg: AnyNode | undefined): ExprIR | undefined =>
+  arg?.type === 'Identifier' ? boundIdentifier(arg.name as string, parsedBinding(arg)) : undefined
 
 /**
  * `useWatch(form, 'email')` — a computed reading one form value. Lowers to the same read as `form.values.email`, so it
@@ -186,7 +187,7 @@ export const recognizeWatch: CallRecognizer = (_call, ctx) => {
   }
   const read: ExprIR = {
     kind: 'member',
-    object: { kind: 'member', object: { kind: 'identifier', name: form }, property: 'values' },
+    object: { kind: 'member', object: form, property: 'values' },
     property: field.value,
   }
 
@@ -231,13 +232,13 @@ export const recognizeFormState: CallRecognizer = (_call, ctx) => {
 
       return {
         kind: 'call',
-        callee: { kind: 'member', object: { kind: 'identifier', name: form }, property: flag },
+        callee: { kind: 'member', object: { ...form }, property: flag },
         args: [],
       }
     }
     if (node.kind === 'identifier' && node.name === param) unsupported ??= param
 
-    return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, rewrite(v)]))
+    return { ...node, ...Object.fromEntries(Object.entries(node).map(([k, v]) => [k, rewrite(v)])) }
   }
   const body = rewrite(ctx.expr(fn.body)) as ExprIR
   if (unsupported !== undefined) {

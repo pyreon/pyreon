@@ -1,4 +1,4 @@
-import { _b, _reportLater, _waits, type OwnerToBe, type QueuedEffect } from './batch'
+import { type Answer, _b, _reportLater, _waits, type OwnerToBe, type QueuedEffect } from './batch'
 import { isServer } from './environment'
 import { _isFlowControl } from './flow-control'
 import {
@@ -227,7 +227,8 @@ export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => bo
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err, part, pass) => {
+/** `at`: where a computed was read that has no reader (see `_b.x`). */
+export const _errorHandler: (...error: [...Parameters<ErrorListener>, at?: Answer]) => void = (err, part, pass, at) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
   // failing run or to whoever was reading the failing computed, an effect it
@@ -247,11 +248,16 @@ export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err
   _c.o = false
   _c.c = null
   try {
-    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
-    // 1. User-set or default direct handler.
+    // 0. Everything that shows it is on its way out (./rest).
+    if (_b.l?.(part)) return
+    // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
+    // 2. The error boundary around it, which reports what it takes.
+    if (!isTaken && part && _b.x?.(err, part, at)) return
+    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
+    // 3. User-set or default direct handler.
     if (!isTaken) (_userErrorHandler ?? _defaultErrorHandler)(err)
-    // 2. Global telemetry bridge (installed by @pyreon/core's
+    // 4. Global telemetry bridge (installed by @pyreon/core's
     //    registerErrorHandler). Forwards effect errors into reportError so
     //    Sentry/Datadog wiring captures them alongside component errors.
     // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
@@ -330,10 +336,6 @@ export function effect(
     }
   }
 
-  // Capture the scope at creation time — remains correct during future re-runs
-  // even after setCurrentScope(null) has been called post-setup.
-  // Not `getCurrentScope()`: that PINS the scope (see scope.ts).
-  const scope = _currentScope()
   // Capture the context owner + hook at SETUP; re-runs restore it before
   // invoking fn (see the module header).
   const snapshot = _c.s ? _c.s.capture() : null
@@ -368,13 +370,13 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
-    if (mode & 1) {
+    if (mode & 1 && _b.q === null) {
       if (mode & 4) {
         mode |= 8
         return
       }
       mode |= 4
-    } else if (_waits((run as QueuedEffect)._o, run)) return
+    } else if (_waits((run as QueuedEffect)._o, run, snapshot)) return
     // Most effects hold nothing to tear down between runs; skip the call.
     if (mode === 0 && (innerEffects || cleanups || cleanup)) {
       runCleanup()
@@ -416,7 +418,11 @@ export function effect(
     } catch (err) {
       // Kept content that was not finished is never shown: end it below.
       end = (mode & 2) !== 0
-      _errorHandler(err, run, disposed ? undefined : (run as QueuedEffect)._vg)
+      const pass = (run as QueuedEffect)._vg
+      const tell = () => _errorHandler(err, run, disposed ? undefined : pass)
+      // A boundary shows it only when the effect is still there after the update.
+      if (_b.x) _reportLater(tell)
+      else tell()
     } finally {
       _b.o = owner
       // What this run registered is APPENDED, never assigned: an effect that
@@ -439,11 +445,8 @@ export function effect(
       // collected above, so this one check covers them all.
       if (disposed || end) runCleanup()
       if (disposed) cleanupLocalDeps(deps, run)
-      // Notify scope after each reactive re-run (not the initial synchronous run)
-      // so onUpdate hooks fire after the DOM has settled. In the `finally`: the
-      // first run is over too when the app's error handler throws.
-      if (mode & 1) mode &= ~5
-      else scope?.notifyEffectRan()
+      // In the `finally`: the first run is over too when the app's error handler throws.
+      mode &= ~5
     }
   }
   // What the sources call, and the identity they know this effect by.
@@ -832,7 +835,7 @@ export function _bind(fn: () => void): () => void {
   const run: QueuedEffect = _bound((): void => {
     // Not live: a sibling disposed it during the flush that queued it, or its
     // first run is still going on (see `runAgain`).
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
@@ -840,7 +843,7 @@ export function _bind(fn: () => void): () => void {
 
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
     try {
       _inContext(snapshot, fn)
@@ -919,7 +922,7 @@ export function _bind(fn: () => void): () => void {
  * Lightweight effect for DOM render bindings.
  *
  * Differences from `effect()`: no error handler (errors propagate naturally),
- * no onUpdate notification, no onCleanup collection, no inner-effect window.
+ * no onCleanup collection, no inner-effect window.
  * Re-runs use the same verify-mode dep reuse but skip that ceremony entirely.
  *
  * It DOES auto-register its disposer with the current `EffectScope`, so
@@ -968,7 +971,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   const body = () => {
     // Not live: see `_bind`.
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
@@ -976,7 +979,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     // What this run creates is content of the same owner.
     const outer = _b.o
     _b.o = owner

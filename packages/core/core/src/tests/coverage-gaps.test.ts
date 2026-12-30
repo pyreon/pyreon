@@ -7,7 +7,7 @@
 
 import { effect, signal } from '@pyreon/reactivity'
 import { describe, expect, it, vi } from 'vitest'
-import { popErrorBoundary, propagateError, pushErrorBoundary } from '../component'
+import { popErrorBoundary, pushErrorBoundary } from '../component'
 import { createContext, provide, useContext } from '../context'
 import { _setupVisibleTrigger, Defer } from '../defer'
 import { ErrorBoundary } from '../error-boundary'
@@ -16,29 +16,7 @@ import { jsx } from '../jsx-runtime'
 import { onMount } from '../lifecycle'
 import { _wrapSpread } from '../props'
 import { Match, Switch } from '../show'
-import type { ComponentFn, LifecycleHooks, Props, VNode } from '../types'
-
-describe('component — propagateError handler that handles (component.ts === true)', () => {
-  it('stops at the first handler returning true', () => {
-    let secondCalled = false
-    const hooks = {
-      error: [() => true, () => ((secondCalled = true), false)],
-    } as unknown as LifecycleHooks
-    expect(propagateError(new Error('x'), hooks)).toBe(true)
-    expect(secondCalled).toBe(false) // short-circuited
-  })
-
-  it('returns false when no handler handles', () => {
-    const hooks = { error: [() => false] } as unknown as LifecycleHooks
-    expect(propagateError(new Error('y'), hooks)).toBe(false)
-  })
-})
-
-describe('component — propagateError with no error hooks (component.ts !hooks.error)', () => {
-  it('returns false when the component has no error handlers', () => {
-    expect(propagateError(new Error('z'), {} as unknown as LifecycleHooks)).toBe(false)
-  })
-})
+import type { ComponentFn, Props, VNode } from '../types'
 
 describe('component — popErrorBoundary identity removal (component.ts handler path)', () => {
   it('no-arg form pops the top without throwing on an empty stack', () => {
