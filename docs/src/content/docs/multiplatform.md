@@ -1704,8 +1704,8 @@ every warning; treat any warning as "this construct is outside v1."
 | anonymous object types in props | synthesize named structs (`UserPage`+`params` → `UserPageParam`); declared structs win on structural match |
 | generics beyond the recognized hooks' `<T>` slots | NOT supported |
 
-**Statements (function/computed bodies)**: every statement below gives the
-value it gives on the web, or the build stops with its line and what to write
+**Statements (function/computed bodies)**: since 0.63 every statement below gives
+the value it gives on the web, or the build stops with its line and what to write
 instead. None is left out.
 
 - **Loops**: `for`, `for…of`, `for…in`, `while`, `do…while`, with labels,
@@ -1716,7 +1716,9 @@ instead. None is left out.
   of the list it counts over.
 - **`for…of`** takes a pattern (`for (const { id } of rows)`) and walks over
   pairs: a `Map`, `list.entries()`, `Object.entries(record)`. **`for…in`** walks
-  over the keys of a `Record<string, …>` or of an object of a known type.
+  over the keys of a `Record<string, …>` or of an object of a known type, also one
+  that is written out in the function. `Object.keys`, `Object.values` and
+  `Object.entries` take the same objects.
 - **Assignment**: `=`, `+=` and every other operator (`**=`, `??=`, `||=`,
   `&&=`, the bit operators), also as a value (`while ((x = next()) > 0)`,
   `a = b = 0`) and to a pattern (`[a, b] = [b, a]`).
