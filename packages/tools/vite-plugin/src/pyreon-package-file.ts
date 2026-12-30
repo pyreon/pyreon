@@ -47,3 +47,17 @@ export function isPyreonPackageFile(
 
   return result
 }
+
+/** The name of the package a module belongs to, by the closest package.json that has one. */
+export function packageNameOf(id: string): string {
+  for (let dir = dirname(id.split('?')[0]!); ; dir = dirname(dir)) {
+    const file = pathJoin(dir, 'package.json')
+    try {
+      const { name } = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf-8')) as { name?: unknown }) : {}
+      if (typeof name === 'string') return name
+    } catch {
+      return ''
+    }
+    if (dirname(dir) === dir) return ''
+  }
+}

@@ -188,6 +188,23 @@ describe('an app with a server of Pyreon in its project carries it', () => {
   })
 })
 
+describe('a copy of Pyreon in the file of another package', () => {
+  // A widget that takes over a page itself: built as a library, with all of Pyreon in one file.
+  const WIDGET = "import { hydrateRoot } from '@pyreon/runtime-dom'\nimport { App } from './app'\nexport const start = (root) => hydrateRoot(root, <App />)\n"
+
+  it.each([true, false])('keeps it (minified: %s)', async (minify) => {
+    const [widget] = await chunksOf({ files: { 'src/main.tsx': WIDGET }, vite: { build: { minify, lib: { entry: 'src/main.tsx', formats: ['es'], fileName: 'widget' } } } })
+    const files = {
+      'node_modules/widget/package.json': '{ "name": "widget", "type": "module", "main": "index.js" }',
+      'node_modules/widget/index.js': widget!.code,
+      'src/main.tsx': `${MOUNT}import { start } from 'widget'\nstart(document.querySelector('aside'))\n`,
+    }
+
+    expect(widget!.code).toContain('__PYREON_HYDRATES__')
+    expect(await codeOf({ files })).toContain(QUEUE)
+  })
+})
+
 describe('in doubt it stays in', () => {
   const builds: Record<string, Project> = {
     'no minifier, which would take it out': { vite: { build: { minify: false } } },
