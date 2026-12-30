@@ -196,6 +196,25 @@ describe('the timeline', () => {
     expect(root.querySelector('.pcal-tl-row:last-child .pcal-tl-block')!.getAttribute('data-key')).toMatch(/^Loose:/)
   })
 
+  // An hour of a day of 24 hours is 12 px wide, less than the 52 px a bar takes when it can.
+  it('a short event ends where the next one of its lane starts, and is wider when there is room', () => {
+    const hour = (id: string, at: number) => ev(id, `2026-11-18T${at}:00`, `2026-11-18T${at + 1}:00`, { resourceId: 'a' })
+    const list = signal([hour('First', 12), hour('Next', 13), hour('Alone', 18)])
+    const { root } = make({ view: 'timeline', events: () => list(), resources: () => rooms })
+    const box = (id: string): DOMRect => root.querySelector(`.pcal-tl-block[data-key^="${id}:"]`)!.getBoundingClientRect()
+    expect(box('Next').top).toBe(box('First').top)
+    expect(box('First').width).toBeGreaterThan(8)
+    expect(box('First').right).toBeLessThanOrEqual(box('Next').left + 0.1)
+    expect([box('Next').width, box('Alone').width]).toEqual([52, 52])
+
+    // The next one moves to the last hour on show: there is room again for the first, and the bar of the last ends with its row.
+    const lane = root.querySelector<HTMLElement>('.pcal-tl-lane')!
+    const last = [...lane.querySelectorAll<HTMLElement>('.pcal-tl-cell')].at(-1)!.dataset.date
+    list.set([hour('First', 12), ev('Next', `${last}T23:00`, `${last}T23:59`, { resourceId: 'a' }), hour('Alone', 18)])
+    expect(box('First').width).toBe(52)
+    expect(box('Next').right).toBeLessThanOrEqual(lane.getBoundingClientRect().right + 0.1)
+  })
+
   it('there is no Unassigned row when every event has a resource', () => {
     const { root } = make({ view: 'timeline', events: () => list.filter((e) => e.resourceId !== undefined), resources: () => rooms })
     expect(root.querySelectorAll('.pcal-tl-row')).toHaveLength(3)

@@ -42,9 +42,11 @@ import {
   bindPolymorphicText,
   mountChild,
   _bindProp,
+  trackVisitorChanges,
 } from '../index'
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _bind,
   renderEffect,
@@ -79,7 +81,8 @@ const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
 function stripImports(code: string): string {
-  return code.replace(/^import\s+.*$/gm, '').trim()
+  // The module-level call for a form field runs ahead of the expression; it returns undefined.
+  return code.replace(/^import\s+.*$/gm, '').replace(/^(_\$track\w+\(\));$/gm, '$1 ||').trim()
 }
 
 /**

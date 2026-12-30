@@ -466,6 +466,12 @@ A multi-statement arrow keeps its statements in `stmts` and an empty-literal `bo
 
 ---
 
+### PMTC: a copy of IR that drops what the parser left on it.
+
+A node keeps facts beside its fields: what its name stands for (a symbol key, `binding.ts`), where it was written (weak side tables, `source-location.ts`). `structuredClone`, a JSON round trip and a rebuild from `Object.entries` return a node that looks the same and has lost them, and no type or snapshot says so. Copy with `cloneIr`; make a node with `madeIdentifier` / `madeElement`, or take over the binding of the node it replaces. Lock: `plugin-boundary.test.ts` (no plain copy in the compiler or a plugin), `binding.test.ts` (every name of the golden sources still has its binding at the emitters).
+
+---
+
 ### PMTC: a same-named native primitive with a narrower or different contract
 
 A lowering inherits the native primitive's rounding, units, locale and nullability, and the result compiles and silently differs on one target. Look up the primitive's contract; do not infer from the name. Instances: Kotlin's `String.substring` throws for a bound past the end or `start > end` where JS clamps and swaps (`title.substring(0, 10)` crashed Android; the generated chart engine's date formatter threw near the end of every pattern) — `pyreonSubstring`; Swift's `map`/`filter`/`reduce` are `rethrows`, so a throwing callback propagates, and lowering it to `fatalError` made iOS alone terminate (`RETHROWING_ARRAY_METHODS`).

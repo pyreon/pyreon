@@ -491,7 +491,7 @@ const needsNode = ({ program }: RouteSource): boolean =>
   list(program.body).some((st) => st.type === 'ImportDeclaration' && st.importKind !== 'type' && ((st.source as { value: string }).value).startsWith('node:'))
 
 /** What the language has itself, which a script uses without giving anything to other scripts. */
-const OF_THE_LANGUAGE = /^(?:undefined|NaN|Infinity|Array|Object|String|Number|Boolean|BigInt|Symbol|Map|Set|WeakMap|WeakSet|Date|RegExp|Math|JSON|Intl|Promise|\w*Error|parseInt|parseFloat|isNaN|isFinite|(?:en|de)codeURI(?:Component)?)$/
+const OF_THE_LANGUAGE = /^(?:undefined|NaN|Infinity|Array|Object|String|Number|Boolean|BigInt|Symbol|Map|Set|WeakMap|WeakSet|Date|RegExp|Math|JSON|Intl|Promise|\w*Error|parseInt|parseFloat|isNaN|isFinite|structuredClone|(?:en|de)codeURI(?:Component)?)$/
 
 const isPrototype = (node: AnyNode): boolean => /^(?:prototype|__proto__)$/.test(readName(node) ?? '')
 

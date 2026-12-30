@@ -14,6 +14,7 @@ import { Fragment, h } from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { _replayReads, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import { INSERTION, isPlainFunction } from '@pyreon/runtime-dom/compat'
 import { currentInstance } from './current'
 import { capturesErrors, guardedHook } from './errors'
@@ -21,6 +22,10 @@ import { wrapComponent } from './instance'
 import { isRef, type Ref } from './reactive'
 
 export { Fragment }
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Vue mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 /**
  * What to mount for a component of the app: the wrapper, so that it lives as

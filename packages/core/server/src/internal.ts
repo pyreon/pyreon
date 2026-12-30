@@ -22,6 +22,7 @@ export {
 export { _canonicalBase } from './canonical-pathname'
 export { isPromiseLike as _isPromiseLike } from './once-per-request'
 export { _logSafe } from './log-safe'
+export { stylesheetLinks as _stylesheetLinks } from './client-styles'
 export { _guardedInBuild } from './guarded-in-build'
 export { hasRouteGate } from './route-gate'
 export { _canCopyResponse, _copyResponse } from '@pyreon/runtime-server/internal'
@@ -47,3 +48,5 @@ export {
 export type { ServerParts } from './server-parts'
 export { _serverParts, _withServerParts } from './server-parts'
 export { _renderForStore } from './stored-query'
+export { processTemplate as _processTemplate } from './html'
+export { withTemplateSlots as _withTemplateSlots } from './template-slots'

@@ -1,9 +1,9 @@
 // Web implementation of `<Toggle>` — boolean toggle (checkbox).
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { ToggleProps } from '../types/input'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { DISABLED_STYLE } from './base-style'
+import { draw, valueOf } from './passthrough'
 
 /**
  * `<Toggle>` — boolean toggle.
@@ -22,38 +22,18 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  * that want toggle-switch chrome style the input via the passthrough
  * `class` / `style` props OR wrap with a custom rendering layer.
  */
-export const Toggle = (props: ToggleProps): VNode => {
-  // Same reactive-prop-read pattern as Field — defer the `props.value`
-  // read into the thunk so the reactive binding tracks correctly when
-  // the compiler emits the prop as a `_rp(() => signal())` getter.
-  // See Field.tsx for the full reasoning.
-  const getValue = (): boolean => {
-    const v = props.value
-    if (typeof v === 'function') return (v as () => boolean)()
-    return v as boolean
-  }
-  const onChange = (e: Event) => {
-    const target = e.target as HTMLInputElement
-    props.onChange(target.checked)
-  }
-  const style: Record<string, string> = {
-    cursor: props.disabled ? 'not-allowed' : 'pointer',
-  }
-  if (props.disabled) style.opacity = '0.5'
-
-  // Pyreon's renderer handles `checked` as a reactive prop when it's a
-  // function — same shape Field uses for `value`.
-  const attrs: Record<string, unknown> = {
-    ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-    type: 'checkbox',
-    // W3C Switch pattern: a checkbox with role="switch" is announced as an
-    // on/off switch (the native `checked` maps to aria-checked) — matching
-    // the iOS Toggle / Android Switch this lowers to on native targets.
-    role: 'switch',
-    checked: getValue,
-    onChange,
-    style: mergePassthroughStyle(style, props),
-  }
-  if (props.disabled) attrs.disabled = true
-  return h('input', attrs)
-}
+export const Toggle = (props: ToggleProps): VNode =>
+  draw('input', props, {
+    style: () => ({ cursor: 'pointer', ...(props.disabled && DISABLED_STYLE) }),
+    attrs: (bind) => ({
+      type: 'checkbox',
+      // W3C Switch pattern: a checkbox with role="switch" is announced as an
+      // on/off switch (the native `checked` maps to aria-checked) — matching
+      // the iOS Toggle / Android Switch this lowers to on native targets.
+      role: 'switch',
+      // An accessor always: `value` may be one itself.
+      checked: () => valueOf(props.value),
+      disabled: bind('disabled', (disabled) => disabled || undefined),
+      onChange: (e: Event) => props.onChange((e.target as HTMLInputElement).checked),
+    }),
+  })

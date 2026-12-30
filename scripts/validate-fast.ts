@@ -10,6 +10,7 @@
  *   - check-docs-content-drops (a docs page renders with text MISSING)
  *   - check-multiplatform-matrix (matrix headline drifted from its own table)
  *   - gen-native-crossing-table (per-package native crossing table drifted from the coverage registry)
+ *   - gen-package-reexports (a package passes on another set of exports than the native compiler's table says)
  *   - check-changeset-required (no changeset for published-pkg source change)
  *   - check-diagnose-catalog (a new or edited user-visible message no ERROR_PATTERNS entry explains)
  *   - check-no-major-changesets (a `major` bump needs APPROVED_MAJOR in scripts/major-release.ts)
@@ -190,6 +191,8 @@ const GATES: Gate[] = [
   // Σ(weight × fraction) — the page once carried three disagreeing self-ratings.
   { name: 'check-multiplatform-matrix', cmd: 'bun scripts/check-multiplatform-matrix.ts' },
   { name: 'gen-native-crossing-table', cmd: 'bun scripts/gen-native-crossing-table.ts --check' },
+  // Which package declares each export the packages pass on: the native compiler lowers an export by it.
+  { name: 'gen-package-reexports', cmd: 'bun packages/native/compiler/scripts/gen-package-reexports.ts --check' },
   { name: 'check-no-legacy-playground', cmd: 'bun scripts/check-no-legacy-playground.ts' },
   { name: 'check-changeset-required', cmd: 'bun scripts/check-changeset-required.ts' },
   // A new or edited user-visible message in framework source needs a matching
@@ -214,6 +217,8 @@ const GATES: Gate[] = [
   // entry crashes a clean install on load (the @pyreon/ambient / @pyreon/core failure). Reads lib/, like check-bundle-budgets.
   { name: 'check-app-components', cmd: 'bun scripts/check-app-components.ts' },
   { name: 'check-declared-imports', cmd: 'bun scripts/check-declared-imports.ts' },
+  // The compiler knows the components of our packages that are a form field by name.
+  { name: 'check-field-components', cmd: 'bun scripts/check-field-components.ts' },
   { name: 'check-declarations', cmd: 'bun scripts/check-declarations.ts' },
   { name: 'check-esm-only', cmd: 'bun scripts/check-esm-only.ts' },
   // `pending`, `error`, `by`, `dispose`, `…Ms`: what one package calls a thing, all of them do.

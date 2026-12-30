@@ -14,6 +14,7 @@
  *
  * A name that is called without arguments stays as it is: the emitters write `{ save() }` for it.
  */
+import { madeIdentifier } from './binding'
 import { typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import { unparenExpr } from './render-slots'
 import { walkScoped } from './scope-resolve'
@@ -121,7 +122,7 @@ export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: Handler
   let isAsync = false
   let choice: string | undefined
   const call = (callee: ExprIR): StatementIR[] => {
-    const args = params.slice(0, argumentsTaken(callee, params.length, scope)).map((name): ExprIR => ({ kind: 'identifier', name }))
+    const args = params.slice(0, argumentsTaken(callee, params.length, scope)).map(madeIdentifier)
     choice ??= stateRead(callee, scope)
 
     return [{ kind: 'expr', expr: { kind: 'call', callee, args, ...(typeIsOptional(scope.infer(callee)) ? { optional: true } : {}) } }]
@@ -177,7 +178,7 @@ function inlined(fn: Arrow, params: readonly string[], slot: HandlerSlot): State
   const bound = fn.params.slice(0, params.length).map((name, i): StatementIR => {
     const type = fn.paramTypes?.[i] ?? slot[i]
 
-    return { kind: 'let', name, expr: { kind: 'identifier', name: params[i]! }, ...(type === undefined ? {} : { declaredType: type }) }
+    return { kind: 'let', name, expr: madeIdentifier(params[i]!), ...(type === undefined ? {} : { declaredType: type }) }
   })
   if (fn.stmts !== undefined && fn.stmts.length > 0) return [...bound, ...fn.stmts]
 

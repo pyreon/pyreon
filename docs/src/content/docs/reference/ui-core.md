@@ -78,7 +78,7 @@ const InvertedSection = () => (
 | [`compose`](#compose-function) | function | Right-to-left function composition — `compose(f, g, h)(x)` is `f(g(h(x)))`. |
 | [`resolveSlot`](#resolveslot-function) | function | Resolves a slot prop (`beforeContent`, `afterContent`, `content` — the pattern `@pyreon/elements`' Element/Text/List use… |
 | [`isPyreonComponent`](#ispyreoncomponent-function) | function | Detects whether a function value is a Pyreon COMPONENT (framework-marked via `IS_ROCKETSTYLE`/`PYREON__COMPONENT`, or… |
-| [`render`](#render-function) | function | A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean)… |
+| [`render`](#render-function) | function | A flexible one-shot renderer for content props: text, numbers, arrays and fragments pass through unchanged, a component… |
 | [`HTML_TAGS / HTML_TEXT_TAGS`](#html_tags-html_text_tags-constant) | constant | The two tag allowlists `@pyreon/elements`' Element/Text bases dispatch on: `HTML_TAGS` is every recognized host tag… |
 | [`resolveCssVariables`](#resolvecssvariables-function) | function | The single defaulted view of `config.cssVariables` — every CSS-variables-mode consumer (`<PyreonUI>`, rocketstyle's… |
 | [`hoistNonReactStatics`](#hoistnonreactstatics-function) | function | Copies non-framework static properties (walking the prototype chain) from `source` onto `target` — the Pyreon equivalent… |
@@ -382,7 +382,7 @@ isPyreonComponent(rocketstyle(Element))  // true — IS_ROCKETSTYLE marker
 render(content?: ComponentFn | string | VNodeChild | VNodeChild[] | ((props) => VNodeChild), attachProps?): VNodeChild
 ```
 
-A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean) and arrays pass through unchanged, a component function is mounted via `h(content, attachProps)`, a render-prop function is called with `attachProps`, and an already-built VNode passes through. `key` is stripped out of `attachProps` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning).
+A flexible one-shot renderer for content props: text, numbers, arrays and fragments pass through unchanged, a component function is mounted via `h(content, attachProps)`, a render-prop function is called with `attachProps`, and an element gets `attachProps` as well. What the element sets itself stays: the classes are joined, the styles are merged with its own value on top, and both refs and both handlers of an event are called, its own first. That holds for an element of `h()`, for a compiled one, and on the server. `null`, `undefined`, `false` and `''` give `null`. `key` is stripped out of `attachProps` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning).
 
 **Example**
 
@@ -393,6 +393,7 @@ const SaveIcon = (props: { size: number }) => <svg width={props.size} />
 
 render('Save') // text and arrays pass through
 render(SaveIcon, { size: 16 }) // a component gets the props
+render(<b class="own">x</b>, { class: 'hot' }) // <b class="own hot">x</b>
 ```
 
 **Common mistakes**

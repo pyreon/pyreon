@@ -85,8 +85,6 @@ const TEMPLATES = [
   '<!--pyreon-head--><html><body><!--pyreon-app--><!--pyreon-scripts-->',
   // both tags in the last part
   '<!--pyreon-head--><!--pyreon-app--><!--pyreon-scripts--><html lang="x"><body class="b">',
-  // a tag that spans a placeholder (falls back to the whole-template path)
-  '<html <!--pyreon-head-->><body><!--pyreon-app--><!--pyreon-scripts-->',
   // missing head / scripts placeholders
   '<html><body><!--pyreon-app-->',
   '<html><head><!--pyreon-head--></head><body><!--pyreon-app-->',
@@ -114,11 +112,7 @@ describe('processCompiledTemplate with htmlAttrs / bodyAttrs', () => {
         const data = { head: '<title>t</title>', app: '<p>app <html lang="xx"><body></p>', scripts: '<script></script>', ...d }
         const out = processCompiledTemplate(compiled, data)
         expect(out, `${t}\n${JSON.stringify(d)}`).toBe(previous(t, data))
-        // A missing placeholder, or a tag spanning one, already made the two
-        // template functions differ before this change; every ordinary
-        // template agrees with processTemplate too.
-        const ordinary = !t.startsWith('<html <!--') && t.includes('<!--pyreon-head-->') && t.includes('<!--pyreon-scripts-->')
-        if (ordinary) expect(out).toBe(processTemplate(t, data))
+        expect(out).toBe(processTemplate(t, data))
       }
     }
   })

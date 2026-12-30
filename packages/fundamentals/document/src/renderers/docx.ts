@@ -8,6 +8,7 @@ import type {
   DocTableColumn,
 } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '../nodes'
+import { loadLibrary } from './library'
 
 /**
  * DOCX renderer — lazy-loads the 'docx' npm package on first use.
@@ -405,14 +406,7 @@ function renderButtonOrQuote(ctx: DocxCtx, n: DocNode): void {
 
 export const docxRenderer: DocumentRenderer = {
   async render(node: DocNode, options?: RenderOptions): Promise<Uint8Array> {
-    let docx: typeof import('docx')
-    try {
-      docx = await import('docx')
-    } catch {
-      throw new Error(
-        '[@pyreon/document] DOCX renderer requires "docx" package. Install it: bun add docx (or npm/pnpm/yarn)',
-      )
-    }
+    const docx = await loadLibrary('DOCX', 'docx', () => import('docx'))
     const children: unknown[] = []
     let listCounter = 0
     const rtl = options?.direction === 'rtl'

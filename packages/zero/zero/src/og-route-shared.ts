@@ -4,6 +4,7 @@
  * bundle. Kept free of `@pyreon/*` runtime imports so loading it into the
  * Vite plugin process never registers a second framework instance.
  */
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import { inTurn, type Patience } from './draw-svg'
 
 /** Configuration for route-level OG images (`zero({ routeOg })`). */
@@ -80,11 +81,13 @@ export async function rasterizeOgSvg(svg: string, width: number, height: number,
   try {
     const mod = (await import('sharp')) as unknown as { default?: SharpLike }
     sharp = mod.default ?? (mod as unknown as SharpLike)
-  } catch {
+  } catch (error) {
+    if (!isPackageMissing(error, 'sharp')) throw error
     throw new Error(
       '[Pyreon] Route `og` images need the optional peer `sharp` to rasterize SVG to PNG. ' +
         'Install it: `bun add sharp` (or npm/pnpm/yarn), not as a dev dependency: the server draws the image of an SSR or ISR route. ' +
         'Remove the route\'s `og` export to skip OG generation.',
+      { cause: error },
     )
   }
   return await inTurn(() => sharp(Buffer.from(svg)).resize(width, height, { fit: 'fill' }).png().toBuffer(), patience)

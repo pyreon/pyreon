@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
-import { controlSetup } from '../controls'
+import { controlSetup, FIELD_COMPONENTS, mayHaveControls } from '../controls'
 import { transformJSX_JS } from '../jsx'
 
 type Native = (code: string, file: string, ssr: boolean, known: null) => { code: string }
@@ -27,6 +27,9 @@ try {
 
 const CALL = /^import \{ (\w+) as _\$\1 \} from "@pyreon\/runtime-dom";\n_\$\1\(\);\n/gm
 
+/** Of any field; see `visitor-changes-emit.test.ts`. */
+const FOR_ANY_FIELD = 'trackVisitorChanges'
+
 /** The functions the module `source` calls, after both backends agreed on its code. */
 function hooks(source: string): string[] {
   const { code } = transformJSX_JS(source, 'a.tsx')
@@ -37,7 +40,7 @@ function hooks(source: string): string[] {
     expect(server).not.toContain('_$track')
   }
 
-  return [...code.matchAll(CALL)].map((m) => m[1]!)
+  return [...code.matchAll(CALL)].map((m) => m[1]!).filter((name) => name !== FOR_ANY_FIELD)
 }
 
 const OPTIONS = ['trackSelectOptions']
@@ -152,5 +155,25 @@ describe('controlSetup: the lines for a script that is not compiled', () => {
 
   it('are none without a control', () => {
     expect(setup("export const Box = styled('div')``\nemit('select', [, null])")).toBe('')
+  })
+
+  // A script is parsed only when `mayHaveControls` says so: a source it misses loses its lines.
+  it.each([
+    "export const Select = styled('select')``",
+    'export const Area = styled.textarea``',
+    'const tag = "input"\nexport const F = Base.attrs({ tag: "input" })',
+    'export const F = Base.attrs({ tag: `select` })',
+    ...[...FIELD_COMPONENTS].map((name) => `export { ${name} } from '@pyreon/new'`),
+  ])('may be there: %s', (source) => {
+    expect(setup(source)).not.toBe('')
+    expect(mayHaveControls(source)).toBe(true)
+  })
+
+  it.each([
+    "import { signal } from '@pyreon/reactivity'\nexport const count = signal(0)",
+    "import { Field } from './ui'\nexport const A = Field",
+    "export const Box = styled('div')``",
+  ])('are not looked for: %s', (source) => {
+    expect(mayHaveControls(source)).toBe(false)
   })
 })

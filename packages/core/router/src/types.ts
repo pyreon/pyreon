@@ -1118,6 +1118,11 @@ export interface RouterInstance extends Router {
    * `matched[]` to render. Reset to 0 by RouterProvider.
    */
   _viewDepth: number
+  /**
+   * What each RouterView shows, by its route: set by a server that asks for it
+   * before it renders (`_shownRoutes`), absent in a browser.
+   */
+  _views?: Map<RouteRecord, { readonly boundaryErrored: boolean }> | undefined
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
