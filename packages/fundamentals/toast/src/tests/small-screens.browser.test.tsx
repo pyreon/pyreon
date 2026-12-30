@@ -63,6 +63,20 @@ describe('toasts on a small screen', () => {
     expect(box.left).toBeCloseTo(320 - box.right, 0)
   })
 
+  it.each([
+    ['top-left', 26],
+    ['bottom-center', 70],
+    ['top-right', 94],
+  ] as const)('%s: the width and the margin of the app win, and the side stays', async (position, begin) => {
+    const sheet = document.createElement('style')
+    sheet.textContent = '.pyreon-toast-container { width: 200px; margin: 10px; }'
+    document.head.prepend(sheet)
+
+    const { left, width } = (await show('Saved', position)).getBoundingClientRect()
+    sheet.remove()
+    expect([left, width]).toEqual([begin, 200])
+  })
+
   it('a long text is there as a whole', async () => {
     const element = await show(`${SENTENCE} `.repeat(5))
     expect(element.scrollHeight).toBe(element.clientHeight)

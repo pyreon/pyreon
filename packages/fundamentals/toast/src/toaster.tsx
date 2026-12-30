@@ -46,17 +46,14 @@ function readLabel(value: string | (() => string) | undefined, fallback: string)
 /** `offset` from an edge, or more where the device needs it: a notch, the bar at the bottom of a phone. */
 const inset = (edge: string): string => `${edge}: max(var(--pyreon-toast-offset), env(safe-area-inset-${edge}, 0px));`
 
-/**
- * The stack is as wide as its widest toast, and never wider than the screen
- * without the two offsets: it has both edges, and its margin decides the side.
- */
+/** Only the place is written on the element. The width is in the stylesheet, where a rule of the app wins. */
 function getContainerStyle(position: ToastPosition, gap: number, offset: number): string {
   const [vertical, horizontal] = position.split('-') as [string, string]
-  const margin = horizontal === 'left' ? '0 auto 0 0' : horizontal === 'center' ? '0 auto' : '0 0 0 auto'
+  const side = horizontal === 'center' ? 'left: 50%; transform: translateX(-50%);' : inset(horizontal)
 
   return (
-    `--pyreon-toast-offset: ${offset}px; gap: ${gap}px; ${inset(vertical)} ${inset('left')} ${inset('right')}` +
-    ` width: fit-content; margin: ${margin};${vertical === 'top' ? '' : ' flex-direction: column-reverse;'}`
+    `--pyreon-toast-offset: ${offset}px; gap: ${gap}px; ${inset(vertical)} ${side}` +
+    (vertical === 'top' ? '' : ' flex-direction: column-reverse;')
   )
 }
 

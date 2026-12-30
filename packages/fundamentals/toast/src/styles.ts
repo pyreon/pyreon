@@ -3,6 +3,8 @@
  * Injected into the DOM once when the Toaster component mounts.
  *
  * It has no comments, because an app would load them:
+ * - The stack is as wide as its widest toast, and never wider than the screen without
+ *   the two offsets. `:where()` lets every rule of the app win, wherever it stands.
  * - A toast is never higher than the screen: a longer one scrolls. `margin-block:
  *   auto` centers the text, and lets it begin at the top when it scrolls.
  * - `max-height` is far above the height of most toasts, so its way to 0 starts fast.
@@ -15,6 +17,11 @@ export const toastStyles = /* css */ `
   pointer-events: none;
   display: flex;
   flex-direction: column;
+}
+
+:where(.pyreon-toast-container) {
+  width: max-content;
+  max-width: calc(100% - 2 * max(var(--pyreon-toast-offset, 16px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
 }
 
 .pyreon-toast {
