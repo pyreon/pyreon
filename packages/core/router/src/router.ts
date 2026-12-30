@@ -2212,7 +2212,7 @@ export function createRouter<TNames extends string = string>(
   let firstLoad: Promise<void> | undefined
   /** The turn (`_navGen`) the loaders of the first page last started in. */
   let firstGen: number | undefined
-  /** How often they have started. */
+  /** How often they have started, or the page was asked for again, since a navigation committed. */
   let firstRuns = 0
   /** `isReady()`: one promise, however often it is asked. */
   let ready: Promise<void> | undefined
@@ -2375,6 +2375,7 @@ export function createRouter<TNames extends string = string>(
       // Any committed navigation supersedes the initial one: the route on
       // screen is now one the pipeline approved.
       _commitCount++
+      firstRuns = 0
       // Unless a view says more: a layout that stays can show an error.
       router._shows ??= 'page'
       // The `from` a later data request for this route sends (see
