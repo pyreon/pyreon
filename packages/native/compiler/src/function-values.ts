@@ -84,11 +84,14 @@ export function functionTypeOf(e: ExprIR, ctx: InferenceCtx, infer: Infer): Type
   return type.kind === 'function' || (type.kind === 'union' && partsOf(type).fn !== undefined) ? type : undefined
 }
 
+type NilType = Extract<TypeIR, { kind: 'null' | 'undefined' }>
+const isNil = (type: TypeIR): type is NilType => type.kind === 'null' || type.kind === 'undefined'
+
 /** The function and the nils of a type; no function where it holds something else too. */
-function partsOf(type: TypeIR): { fn: FunctionType | undefined; nils: TypeIR[] } {
+function partsOf(type: TypeIR): { fn: FunctionType | undefined; nils: NilType[] } {
   const branches = type.kind === 'union' ? type.branches : [type]
-  const nils = branches.filter((b) => b.kind === 'null' || b.kind === 'undefined')
-  const [fn, ...others] = branches.filter((b) => !nils.includes(b))
+  const nils = branches.filter(isNil)
+  const [fn, ...others] = branches.filter((b) => !isNil(b))
 
   return { fn: fn?.kind === 'function' && others.length === 0 ? fn : undefined, nils }
 }
@@ -102,7 +105,7 @@ function eitherFunction(sides: readonly [ExprIR, ExprIR], ctx: InferenceCtx, inf
     if (type === undefined) return undefined
     const parts = partsOf(type)
     // `f ?? g` has the nil of `f` no more.
-    if (!(isFilled && i === 0)) for (const n of parts.nils) nils.add(n.kind as 'null' | 'undefined')
+    if (!(isFilled && i === 0)) for (const n of parts.nils) nils.add(n.kind)
     if (parts.fn === undefined) continue
     fn = fn === undefined || JSON.stringify(fn) === JSON.stringify(parts.fn) ? parts.fn : ANY_FUNCTION
   }
