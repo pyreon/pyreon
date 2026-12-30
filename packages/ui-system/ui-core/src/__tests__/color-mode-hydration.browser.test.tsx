@@ -186,20 +186,27 @@ describe('a page from the server on a dark system', () => {
     watching.disconnect()
   })
 
-  it('a read in setup or in onMount has the mode of the browser, so it is not light for ever', () => {
+  it('a read in setup or in onMount has the mode of the browser, so it is not light for ever', async () => {
     const seen: string[] = []
+    const drawn: string[] = []
     const Once: ComponentFn = () => {
       const mode = useColorMode()
       const ui = useContext(context)
       const look = (): void => void seen.push(mode(), ui().mode)
       look()
-      onMount(look)
+      onMount(() => {
+        look()
+        effect(() => void drawn.push(mode()))
+      })
 
       return h('p', null, mode)
     }
     const host = page('<p>light</p>', () => h(PyreonUI, { theme, mode: 'system' }, h(Once, null)))
     expect(host.textContent).toBe('light')
     expect(seen).toEqual(['dark', 'dark', 'dark', 'dark'])
+    await Promise.resolve()
+    expect(host.textContent).toBe('dark')
+    expect(drawn).toEqual(['dark'])
   })
 })
 

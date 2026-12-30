@@ -96,9 +96,10 @@ function afterWalk(): void {
  * that hydrates later as well (an island, a lazy component), where the rest of
  * the page has the browser's value already.
  *
- * A read that nothing repeats, in the setup of a component or in `onMount`, gets
- * the browser's value at once: it would keep the server's for ever. It asks no
- * cache, which can hold the server's until the walk is over.
+ * A read that nothing repeats, in the setup of a component, gets the browser's
+ * value at once: it would keep the server's for ever. So does every read between
+ * the walk and that change, in `onMount`: it asks no cache, which can still hold
+ * the server's.
  *
  * `derive` works the value out, `now` is the same with a cache in front of it.
  *
@@ -108,7 +109,7 @@ export function _hydratesAsServed<T>(derive: () => T, now: () => T = derive): ()
   return () => {
     if (_view !== null) return derive()
     const walking = _suspenseHydrating()
-    if (_t.e === null && (walking || _afterWalk !== null)) return inView('browser', derive)
+    if (walking ? _t.e === null : _afterWalk !== null) return inView('browser', derive)
     const value = now()
     if (!walking) return value
     const served = runUntracked(() => inView('server', derive))
