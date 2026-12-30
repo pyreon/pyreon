@@ -45,7 +45,7 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
     'a colour',
     '<Text>a <Text color="danger">b</Text> c</Text>',
     `Text("\\(Text(verbatim: "a "))\\(Text(verbatim: "b").foregroundColor(${DANGER}))\\(Text(verbatim: " c"))")`,
-    'Text(text = buildAnnotatedString { append("a ") run { pushStyle(SpanStyle(color = MaterialTheme.colors.error)) append("b") pop() } append(" c") })',
+    'Text(text = buildAnnotatedString { append("a ") run { pushStyle(SpanStyle(color = Color(0xFFDC2626))) append("b") pop() } append(" c") })',
   ],
   [
     'a weight, in a heading',
@@ -63,13 +63,13 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
     'a run in a run',
     '<Text>a <Text weight="bold">b <Text size="lg" color="danger">c</Text></Text></Text>',
     `Text("\\(Text(verbatim: "a "))\\(Text("\\(Text(verbatim: "b "))\\(Text(verbatim: "c").foregroundColor(${DANGER}).font(.system(size: 20, weight: .bold)))").fontWeight(.bold))")`,
-    'append("a ") run { pushStyle(SpanStyle(fontWeight = FontWeight.Bold)) append("b ") run { pushStyle(SpanStyle(color = MaterialTheme.colors.error, fontSize = 20.sp)) append("c") pop() } pop() }',
+    'append("a ") run { pushStyle(SpanStyle(fontWeight = FontWeight.Bold)) append("b ") run { pushStyle(SpanStyle(color = Color(0xFFDC2626), fontSize = 20.sp)) append("c") pop() } pop() }',
   ],
   [
     'a prop that follows a signal',
     '<Text>a <Text color={on() ? "danger" : "primary"}>b</Text></Text>',
     `.foregroundColor((on ? ${DANGER} : ${PRIMARY}))`,
-    'pushStyle(SpanStyle(color = (if (on) MaterialTheme.colors.error else MaterialTheme.colors.primary)))',
+    'pushStyle(SpanStyle(color = (if (on) Color(0xFFDC2626) else Color(0xFF2563EB))))',
   ],
   [
     'a condition',
