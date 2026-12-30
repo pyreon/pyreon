@@ -6,11 +6,7 @@ import attrs from '@pyreon/attrs'
 import type { VNode, VNodeChild } from '@pyreon/core'
 import * as coolgrid from '@pyreon/coolgrid'
 import * as elements from '@pyreon/elements'
-import { createContext as preactContext } from '@pyreon/preact-compat'
-import * as preact from '@pyreon/preact-compat/hooks'
-import { jsx as preactJsx } from '@pyreon/preact-compat/jsx-runtime'
-import * as react from '@pyreon/react-compat'
-import { jsx as reactJsx } from '@pyreon/react-compat/jsx-runtime'
+import type * as react from '@pyreon/react-compat'
 import * as rocket from '@pyreon/rocketstyle'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
@@ -18,7 +14,7 @@ import * as styler from '@pyreon/styler'
 import { query } from '@pyreon/test-utils'
 import * as core from '@pyreon/ui-core'
 import { theme } from '@pyreon/ui-theme'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const { Col, Container, Row } = coolgrid
 const { Element, Iterator, List, Overlay, OverlayProvider, Portal, Text, Util } = elements
@@ -26,11 +22,21 @@ const { rocketstyle } = rocket
 
 type Props = Record<string, unknown>
 type Make = (type: unknown, props: Props, key?: string) => VNodeChild
-type Hooks = Pick<typeof react, 'useContext' | 'useEffect' | 'useId' | 'useState'>
+type Layer = Pick<typeof react, 'createContext' | 'useContext' | 'useEffect' | 'useId' | 'useState'> & { jsx: Make }
 
-const layers: [string, Make, Hooks, typeof react.createContext][] = [
-  ['React', reactJsx as Make, react, react.createContext],
-  ['Preact', preactJsx as Make, preact as unknown as Hooks, preactContext as unknown as typeof react.createContext],
+/** The layer that is loaded last is the one that the framework asks. So each is loaded in front of its tests. */
+const layers: [string, () => Promise<Layer>][] = [
+  ['React', async () => {
+    const { jsx } = await import('@pyreon/react-compat/jsx-runtime')
+
+    return { ...(await import('@pyreon/react-compat')), jsx: jsx as Make }
+  }],
+  ['Preact', async () => {
+    const { createContext } = await import('@pyreon/preact-compat')
+    const { jsx } = await import('@pyreon/preact-compat/jsx-runtime')
+
+    return { ...(await import('@pyreon/preact-compat/hooks')), createContext, jsx } as unknown as Layer
+  }],
 ]
 
 const Styled = styler.styled(Element as never)`color: red;`
@@ -98,22 +104,28 @@ it('each component of these packages has a place in the list', () => {
     .flatMap((exports) => Object.entries(exports))
     .filter(([name, value]) => /^[A-Z][a-z]/.test(name) && typeof value === 'function')
     .map(([name]) => name)
-  const tested = places(reactJsx as Make, () => null, null).map(([name]) => name.split(' ')[0])
+  const tested = places(() => null, () => null, null).map(([name]) => name.split(' ')[0])
   expect(names.length).toBeGreaterThan(10)
   expect(names.filter((name) => !tested.includes(name))).toEqual([])
 })
 
-describe.each(layers)('in a %s app', (_, jsx, { useContext, useEffect, useId, useState }, createContext) => {
-  const Round = createContext(-1)
+describe.each(layers)('in a %s app', (_, load) => {
+  let layer: Layer
+  let Round: react.Context<number>
+  beforeAll(async () => {
+    layer = await load()
+    Round = layer.createContext(-1)
+  })
+  const jsx: Make = (type, props, key) => layer.jsx(type, props, key)
   let made = 0
   let log: string[] = []
 
   /** A component of the app with a field. It says which one it is, and what it gets from the app in this render. */
   const Panel = ({ text }: { text?: string }) => {
-    const [own] = useState(() => ++made)
-    const id = useId()
-    const round = useContext(Round)
-    useEffect(() => {
+    const [own] = layer.useState(() => ++made)
+    const id = layer.useId()
+    const round = layer.useContext(Round)
+    layer.useEffect(() => {
       log.push(`+${own}`)
 
       return () => log.push(`-${own}`)
@@ -128,7 +140,7 @@ describe.each(layers)('in a %s app', (_, jsx, { useContext, useEffect, useId, us
     log = []
     let next = (): void => {}
     const App = () => {
-      const [n, setN] = useState(0)
+      const [n, setN] = layer.useState(0)
       next = () => setN(n + 1)
 
       return jsx(Round.Provider, { value: n, children: jsx(core.PyreonUI, { theme, children: jsx('main', { children: view(n) }) }) })
