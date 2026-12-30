@@ -231,8 +231,10 @@ interface ParseCtx {
   declinedReads?: { readonly name: string; readonly message: string; readonly reasons: readonly string[] }[] | undefined
   /** What cannot lower, raised per target where the emit reaches it (`Refusal`, refusals.ts). */
   refusals: Refusal[]
-  /** The service hooks that are called outside a declaration (`[usePayments()]`). */
-  hooksAsValues: Set<string>
+  /** The hooks that are called outside a declaration (`[usePayments()]`), each with its call as a message says it. */
+  hooksAsValues: Map<string, string>
+  /** The initializers of declarations whose hook call the plugin has not lowered, and said why. */
+  declinedCalls: WeakSet<object>
   /**
    * Next index for a destructured callback parameter's synthesized name (`__pN`). Unique per file, so a nested
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
@@ -533,7 +535,8 @@ function parsePyreonClassic(
     helperFns: [],
     moduleItems: [],
     refusals: [],
-    hooksAsValues: new Set(),
+    hooksAsValues: new Map(),
+    declinedCalls: new WeakSet(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -985,7 +988,7 @@ function parsePyreonClassic(
     aliasImports,
     typeImports,
     helperFns: ctx.helperFns,
-    refusals: [...ctx.refusals, ...[...ctx.hooksAsValues].map(hookAsValue)],
+    refusals: [...ctx.refusals, ...[...ctx.hooksAsValues].map(([hook, call]) => hookAsValue(hook, call))],
     warnings: ctx.warnings,
     ...(ctx.ownNames.size > 0 ? { ownNames: ctx.ownNames } : {}),
     ...(guardReads !== undefined ? { guardReads } : {}),
@@ -2895,7 +2898,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     helperFns: [],
     moduleItems: [],
     refusals: [],
-    hooksAsValues: new Set(),
+    hooksAsValues: new Map(),
+    declinedCalls: new WeakSet(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -5428,6 +5432,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       return null
     }
     if (spec !== undefined) return declFromSpec(recognized.owner, name, spec, init, ctx)
+    if (ctx.warnings.length > reported) ctx.declinedCalls.add(init)
   }
   // Phase 4 — `const scheme = useColorScheme()` from `@pyreon/hooks`
   // → platform-native dark-mode read. No arguments. NO runtime port
@@ -5642,14 +5647,26 @@ function recordHelperRefusal(name: string, fn: AnyNode, helper: DeclIR | undefin
   if (message !== undefined) ctx.refusals.push({ names: [name], message, reasons: [] })
 }
 
-/**
- * A service hook lowers where a component declares what it gives (`const payments = usePayments()`). Called anywhere else,
- * in a list, an argument, a branch or a handler, its bare name would be in the output, and nothing native has it.
- */
-function hookAsValue(hook: string): Refusal {
-  const name = hook.charAt(3).toLowerCase() + hook.slice(4)
+/** Whether `name` is a hook that native code has only where a component calls it itself: a service, or a hook of a plugin. */
+function isComponentHook(name: string): boolean {
+  const { calls, patternCalls, statementCalls } = activeRegistries().calls
 
-  return { names: [hook], message: `\`${hook}()\` is called inside other code, and native code has what a hook gives only under a name of its own. Declare it in the component, \`const ${name} = ${hook}()\`, and use \`${name}\` there.`, reasons: [] }
+  return findService(name) !== undefined || (/^use[A-Z]/.test(name) && (calls.has(name) || patternCalls.has(name) || statementCalls.has(name)))
+}
+
+/**
+ * A hook lowers where a component declares what it gives (`const payments = usePayments()`), or, when it gives nothing, as
+ * a statement of the component (`useHotkey(…)`). Called anywhere else, in a list, an argument, a branch or a handler, its
+ * bare name would be in the output, and nothing native has it.
+ */
+function hookAsValue(hook: string, call: string): Refusal {
+  const { calls, statementCalls } = activeRegistries().calls
+  const name = hook.charAt(3).toLowerCase() + hook.slice(4)
+  const why = statementCalls.has(hook) && !calls.has(hook)
+    ? `it gives nothing in native code. Call it in the component, as a statement of its own: \`${call}\`.`
+    : `native code has what a hook gives only under a name of its own. Declare it in the component, \`const ${name} = ${call}\`, and use \`${name}\` there.`
+
+  return { names: [hook], message: `\`${call}\` is called inside other code, and ${why}`, reasons: [] }
 }
 
 const useName = (name: string): string => `use${name.charAt(0).toUpperCase()}${name.slice(1)}`
@@ -9156,7 +9173,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         parsedCallee.kind === 'identifier' ? functionIrName(parsedCallee.name) : undefined
       const callee =
         irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee))
-      if (callee.kind === 'identifier' && findService(callee.name) !== undefined) ctx.hooksAsValues.add(callee.name)
+      if (callee.kind === 'identifier' && isComponentHook(callee.name) && !ctx.declinedCalls.has(node)) ctx.hooksAsValues.set(callee.name, `${callee.name}(${node.arguments.length > 0 ? '…' : ''})`)
       const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
       const [each] = args
       if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {

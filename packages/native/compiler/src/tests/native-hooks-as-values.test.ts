@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
 
 /**
- * A service hook gives native code something only where a component declares it (`const payments = usePayments()`). Called
+ * A hook gives native code something only where a component declares it (`const payments = usePayments()`). Called
  * inside other code, it stops the build with the declaration to write, and never leaves its bare name in the output (#5338).
  */
 
 const app = (body: string, view: string): string => `import { signal } from '@pyreon/reactivity'
-import { usePayments, useShare as useSend } from '@pyreon/hooks'
+import { usePayments, useShare as useSend, useToggle } from '@pyreon/hooks'
+import { useQuery } from '@pyreon/query'
+import { useHotkey } from '@pyreon/hotkeys'
+import { useParams } from '@pyreon/router'
+import { useStorage } from '@pyreon/storage'
 import { Button, Stack, Text, Web } from '@pyreon/primitives'
 const show = (x: unknown): string => 'a'
 export function App() { ${body}; return ${view} }`
@@ -23,9 +27,31 @@ const INSIDE: Record<string, [body: string, view: string]> = {
   'a handler': [`const buy = () => { const pay = usePayments(); pay.purchase('pro') }`, button('buy()')],
 }
 
-describe.each(['swift', 'kotlin'] as const)('%s: a service hook inside other code', (target) => {
+describe.each(['swift', 'kotlin'] as const)('%s: a hook inside other code', (target) => {
   it.each(Object.entries(INSIDE))('%s stops the build with what to write', (_, [body, view]) => {
     expect(() => transform(app(body, view), { target })).toThrow('[Pyreon] `usePayments()` is called inside other code, and native code has what a hook gives only under a name of its own. Declare it in the component, `const payments = usePayments()`, and use `payments` there.')
+  })
+
+  it.each([
+    ['useStorage', `const xs = [useStorage('name', 'a')]`, '<Text>{xs.length}</Text>'],
+    ['useQuery', 'const n = 1', `<Text>{show(useQuery<string[]>(() => ({ queryKey: ['a'], queryFn: () => fetch('/a').then((r) => r.json()) })))}</Text>`],
+    ['useToggle', 'const n = 1', button('useToggle(true).toggle()')],
+    ['useParams', `const text = show(useParams())`, '<Text>{text}</Text>'],
+  ])('a hook of any package stops it: %s', (hook, body, view) => {
+    const name = hook.charAt(3).toLowerCase() + hook.slice(4)
+
+    const call = hook === 'useParams' ? 'useParams()' : `${hook}(…)`
+
+    expect(() => transform(app(body, view), { target })).toThrow(`\`${call}\` is called inside other code, and native code has what a hook gives only under a name of its own. Declare it in the component, \`const ${name} = ${call}\``)
+  })
+
+  it.each([
+    ['in a list', `const xs = [useHotkey('mod+s', () => {})]`, '<Text>{xs.length}</Text>'],
+    ['declared', `const off = useHotkey('mod+s', () => {})`, '<Text>{show(off)}</Text>'],
+    ['in a handler', 'const n = 1', button(`useHotkey('mod+s', () => {})`)],
+  ])('a hook that gives nothing stops it %s, and the message has the statement to write', (_, body, view) => {
+    expect(() => transform(app(body, view), { target })).toThrow('`useHotkey(…)` is called inside other code, and it gives nothing in native code. Call it in the component, as a statement of its own: `useHotkey(…)`.')
+    expect(() => transform(app(`useHotkey('mod+s', () => {})`, '<Text>a</Text>'), { target })).not.toThrow()
   })
 
   it('the message has the name of the import', () => {
