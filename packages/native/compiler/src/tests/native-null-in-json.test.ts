@@ -10,12 +10,14 @@ import { validateKotlin, validateSwiftWithStubs } from '../validate'
 import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
 
 const CORPUS = `
+type Int = number
+type Double = number
 type Inner = { note: string | null }
 type Kind = 'list-view' | 'grid'
 type Row = {
   text: string | null
-  count: number | null
-  part: number | null
+  count: Int | null
+  part: Double | null
   on: boolean | null
   kind: Kind | null
   inner: Inner | null
@@ -57,7 +59,7 @@ describe('null in JSON', () => {
 
   it.each(['swift', 'kotlin'] as const)('%s builds without a warning', (target) => {
     const { code, warnings } = emitCorpus(CORPUS, target)
-    expect(warnings.filter((w) => !w.includes('lowers to an INTEGER'))).toEqual([])
+    expect(warnings).toEqual([])
     expect(target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)).toMatchObject({ ok: true })
   })
 
@@ -67,7 +69,7 @@ describe('null in JSON', () => {
     expect(swift).toContain('@PyreonNullableISODate var at: Double? = nil')
     expect(swift).toContain('\n  var left: String? = nil')
     expect(swift).toContain('@PyreonOptionalISODate var leftDate: Double? = nil')
-    expect(swift).toContain('\n  var open: String? = nil')
+    expect(swift).toContain('\n  var `open`: String? = nil')
     const kotlin = emitCorpus(CORPUS, 'kotlin').code
     expect(kotlin).toContain('@EncodeDefault var text: String? = null')
     expect(kotlin).toContain('@EncodeDefault @Serializable(with = PyreonDateSerializer::class) var at: Double? = null')
