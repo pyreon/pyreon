@@ -118,6 +118,9 @@ function isWrittenFor(slot: TypeIR, value: ExprIR, ctx: InferenceCtx): boolean {
   return enumName === undefined ? isLiteralOfStruct(unwrapOptionalType(slot), value, ctx) : spellsEnumCase(value, enumName, ctx)
 }
 
+/** The first operand, where the choice reads it twice. */
+const LEFT = 'pyreonLeft'
+
 /** `e` as the choice between its operands, or null when it is no value (see `logicalValueType`) or has no test natively. */
 export function logicalValue(logical: Logical, ctx: InferenceCtx): LogicalValue | null {
   const e = firstOperandFirst(logical)
@@ -125,9 +128,8 @@ export function logicalValue(logical: Logical, ctx: InferenceCtx): LogicalValue 
   if (type === undefined) return null
   const leftType = inferType(e.left, ctx)
   const isBoth = e.op === '&&'
-  const name = isBoth ? '__and' : '__or'
   const isFree = isNarrowablePath(e.left, ctx.propsParamName, ctx)
-  const once = { name, value: e.left, type: leftType }
+  const once = { name: LEFT, value: e.left, type: leftType }
   // Never there (`maybe()` that returns only `null` or `undefined`): `&&` gives it, and `||` gives the other operand after it.
   if (nilOnlyKind(leftType) !== undefined) return isBoth ? { choice: e.left, type } : { choice: e.right, type, bound: isFree ? undefined : { ...once, name: '_' } }
   if (!isBoth && falsyPart(leftType)?.length === 0) return { choice: e.left, type }
@@ -135,7 +137,7 @@ export function logicalValue(logical: Logical, ctx: InferenceCtx): LogicalValue 
   // The first operand decides by itself, and reading it does nothing: a literal, or the name of an object.
   if (test?.kind === 'constant') return { choice: (test.value === test.truthy) === isBoth ? e.right : e.left, type }
   if (test === null) return null
-  const read: ExprIR = isFree ? e.left : madeIdentifier(name)
+  const read: ExprIR = isFree ? e.left : madeIdentifier(LEFT)
   const choice: ExprIR = isBoth ? { kind: 'ternary', cond: read, then: e.right, otherwise: absentOf(leftType) ?? read } : { kind: 'ternary', cond: read, then: read, otherwise: e.right }
 
   return { choice, type, bound: isFree ? undefined : once }

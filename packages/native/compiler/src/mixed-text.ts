@@ -81,9 +81,9 @@ export function mixedValue(written: ExprIR, ctx: InferenceCtx, place: MixedPlace
   const isTrue = e.op === '||'
   const known = left.kind !== 'boolean' ? undefined : place === 'value' ? literal(isTrue) : literal(place === 'child' ? '' : String(isTrue))
   const isFree = known !== undefined || canReadTwice(e.left, ctx)
-  const read: ExprIR = isFree ? e.left : madeIdentifier('__value')
-  const bound = isFree ? undefined : { name: '__value', value: e.left, type: left }
-  const inner = isFree ? ctx : { ...ctx, locals: new Map(ctx.locals).set('__value', left) }
+  const read: ExprIR = isFree ? e.left : madeIdentifier('pyreonValue')
+  const bound = isFree ? undefined : { name: 'pyreonValue', value: e.left, type: left }
+  const inner = isFree ? ctx : { ...ctx, locals: new Map(ctx.locals).set('pyreonValue', left) }
   if (e.op === '??') return choiceOf(isPresent(read), partOf(read, { ...inner, locals: withPresent(read, left, inner) }, place), partOf(e.right, ctx, place), bound)
   if (known === undefined && truthTest(read, inner) === null) return null
   const kept = known ?? partOf(read, inner, place)

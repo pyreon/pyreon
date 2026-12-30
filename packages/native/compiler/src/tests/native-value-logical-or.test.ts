@@ -48,7 +48,7 @@ describe('Swift', () => {
     expect(out.warnings).toEqual([])
     expect(out.code).toContain('(!(name).isEmpty ? name : "anon")')
     expect(out.code).toContain('(count != 0 ? count : 1)')
-    expect(out.code).toContain('{ () -> Double in let __or = pyreonToNumber(v); return pyreonTruthy(__or) ? __or : Double(0) }()')
+    expect(out.code).toContain('{ () -> Double in let pyreonLeft = pyreonToNumber(v); return pyreonTruthy(pyreonLeft) ? pyreonLeft : Double(0) }()')
     // The parsed value widens the signal to Double, as a bare `qty.set(Number(v))` does.
     expect(out.code).toContain('@State private var qty: Double = 1.0')
   })
@@ -70,7 +70,7 @@ describe('Kotlin', () => {
     expect(out.warnings).toEqual([])
     expect(out.code).toContain('(if ((name).isNotEmpty()) name else "anon")')
     expect(out.code).toContain('(if (count != 0L) count else 1L)')
-    expect(out.code).toContain('(pyreonToNumber(v)).let { __or -> if (pyreonTruthy(__or)) __or else (0L).toDouble() }')
+    expect(out.code).toContain('(pyreonToNumber(v)).let { pyreonLeft -> if (pyreonTruthy(pyreonLeft)) pyreonLeft else (0L).toDouble() }')
   })
 
   it.skipIf(!isKotlincAvailable())('compiles', () => {

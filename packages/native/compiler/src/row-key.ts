@@ -19,6 +19,6 @@ export function keyOfRowIsAny(row: TypeIR | undefined, by: ExprIR | undefined, c
   return by.kind === 'arrow' && param !== undefined && isAny(inferType(by.body, withRow(param, row, ctx)))
 }
 
-const ROW = madeIdentifier('__row')
+const ROW = madeIdentifier('pyreonRow')
 
 const withRow = (name: string, row: TypeIR, ctx: InferenceCtx): InferenceCtx => ({ ...ctx, locals: new Map(ctx.locals).set(name, row) })

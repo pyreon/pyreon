@@ -34,7 +34,7 @@ export function searchOfAny(e: Extract<ExprIR, { kind: 'call' }>, ctx: Inference
   if (search === undefined || !(value.kind === 'literal' || isNarrowablePath(value, ctx.propsParamName, ctx))) return null
   const list = inferType(e.callee.object, ctx)
   if (list.kind !== 'array' || !isAny(list.element)) return null
-  const element = '__element'
+  const element = 'pyreonElement'
 
   return {
     ...e,
