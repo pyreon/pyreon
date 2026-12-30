@@ -180,6 +180,8 @@ export interface QueuedEffect {
   _ag?: boolean
   /** A listener that the application gave to `subscribe()` or `direct()`. Its own code decides what a call does. */
   _l?: true
+  /** It only asks somebody for something, such as a turn (`_asksOnly`). */
+  _as?: true
   /** Dev only: its name or place, for the warning about an endless loop. */
   _label?: string
 }
@@ -1089,6 +1091,33 @@ export function _muteRunner(runner: () => void): number {
 /** Pair of {@link _muteRunner}. */
 export function _restoreRunner(runner: () => void, prev: number): void {
   ;(runner as QueuedEffect)._eq = prev as EQ
+}
+
+/** @internal The effect that runs changes nothing itself: see {@link _tellAskers}. */
+export function _asksOnly(): void {
+  ;(_t.e as QueuedEffect)._as = true
+}
+
+/**
+ * @internal In the middle of a batch: tell those who only ask for something (`_asksOnly`) of what has changed until now. Everything
+ * else, such as what is bound to the page, waits for the end of the batch.
+ */
+export function _tellAskers(): void {
+  // A flush gets to them itself, and only it knows which computeds are still needed.
+  if (_b.f !== 0) return
+  for (let i = 0; i < recomputeQueue.length; i++) {
+    const refresh = recomputeQueue[i]!
+    refresh._rq = 0
+    attempt(refresh)
+  }
+  clearQueue(recomputeQueue)
+  for (let i = 0; i < curEffects.length; i++) {
+    const run = curEffects[i]!
+    if (!run._as || run._eq !== EQ.Cur) continue
+    // Its entry stays, and finds it idle.
+    run._eq = EQ.Idle
+    attempt(run)
+  }
 }
 
 export function enqueuePendingNotification(notify: () => void): void {
