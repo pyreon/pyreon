@@ -13,7 +13,8 @@ import type { RouteRecord } from '../types'
 const user = signal<{ name: string; age: number } | null>(null)
 
 /** `<p>{read()}</p>`, as the compiler writes it. */
-const text = (read: ReturnType<typeof computed>): VNodeChild => _tpl('<p> </p>', (root) => _bindText(read, root.firstChild as Text))
+const text = (read: ReturnType<typeof computed>) =>
+  _tpl('<p> </p>', (root) => _bindText(read, root.firstChild as Text)) as unknown as VNodeChild
 
 const Profile = (): VNodeChild => {
   const name = computed(() => user()!.name)
