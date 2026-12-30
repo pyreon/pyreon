@@ -19,11 +19,13 @@
  * (`source-trace.ts`).
  */
 import { isAbsolute, resolve } from 'node:path'
+import { isBuiltInTag } from './canonical-primitives'
 import { kotlinIdent, localBase, swiftIdent } from './identifier-safety'
+import { KOTLIN_RESERVED_NAMES } from './kotlin-reserved-names'
 import { type ModuleIndex, pathKey } from './module-index'
 import { parseModule } from './module-language'
 import { applyEdits } from './source-trace'
-import { type RenamedBindings, Renamer } from './swift-reserved-rename'
+import { isSwiftReservedName, type RenamedBindings, Renamer } from './swift-reserved-rename'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -180,11 +182,35 @@ function declarationOf(path: string, name: string, index: ModuleIndex, seen = ne
   return imported && follow(imported)
 }
 
-/** The name native code would have for a type `name` if the app had no other: no character it cannot hold, and no word of the language. */
-function nativeName(name: string, target: string): string {
-  const base = localBase(name)
+/** The layouts of Compose that a model of an app can share its name with: a call of the one is no call of the other, but for `takesBlock`. */
+const KOTLIN_LAYOUTS: ReadonlySet<string> = new Set(['Box', 'Column', 'Row'])
 
-  return (target === 'swift' ? swiftIdent(base) : kotlinIdent(base)) === base ? base : `${base}_`
+const isKotlinName = (name: string): boolean => KOTLIN_RESERVED_NAMES.has(name) || /^P(?:yreon|YREON_)/.test(name)
+
+/**
+ * The name native code would have for a type `name` if the app had no other: no character it cannot hold, no word of the
+ * language, and in Kotlin no name of the platform and its runtimes. Swift's own names come after (`swift-reserved-rename.ts`).
+ */
+function nativeName(name: string, target: string, takesBlock = false): string {
+  const base = localBase(name)
+  const isFree = target === 'swift' ? swiftIdent(base) === base : kotlinIdent(base) === base && (!isKotlinName(base) || (KOTLIN_LAYOUTS.has(base) && !takesBlock))
+
+  return isFree ? base : `${base}_`
+}
+
+/** Whether a component, a function or a constant cannot be called `name`: the compiler writes an element of that name, or Kotlin has it. */
+const isReservedValue = (name: string, target: string): boolean => (target === 'kotlin' ? isKotlinName(name) || isBuiltInTag(name) : isBuiltInTag(name) && !isSwiftReservedName(name))
+
+const FUNCTION_TYPES: ReadonlySet<string> = new Set(['TSFunctionType', 'TSMethodSignature'])
+
+/** Whether `Row { … }` can be a call of the class that a type is in Kotlin: its last member is a function, and it has no other that a call must give. */
+function takesBlock(d: Node): boolean {
+  const members = (d.body?.body ?? withoutMarks(d.typeAnnotation)?.members) as Node[] | undefined
+  if (members === undefined || d.type === 'TSEnumDeclaration') return false
+  const last = members.at(-1)
+  if (last === undefined) return (d.extends?.length ?? 0) > 0
+
+  return FUNCTION_TYPES.has((last.typeAnnotation?.typeAnnotation ?? last).type) && members.slice(0, -1).every((member) => member.optional === true)
 }
 
 /** `roots`, and every file of the app that one of them reaches. */
