@@ -352,7 +352,7 @@ function mentions(source: string, names: ReadonlySet<string>): boolean {
 export function typeNamesNote({ authors, declared }: TypeRename): string {
   if (declared.length === 0) return ''
 
-  return `// Pyreon: ${declared.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}. Each type of an app has one name in native code (type-names.ts).\n`
+  return `// Pyreon: ${declared.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).\n`
 }
 
 /** `message` with the author's names. */

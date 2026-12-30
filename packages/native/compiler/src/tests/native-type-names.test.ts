@@ -172,7 +172,7 @@ describe('each type of an app has one native name', () => {
     }
     for (const target of TARGETS) {
       const { code, warnings } = compile(files, target)['A.tsx']!
-      expect(code).toContain('// Pyreon: `Mode$` → `Mode_`.')
+      expect(code).toContain('// Pyreon: `Mode$` → `Mode_`:')
       expect(warnings.join('\n')).toContain('Mode$')
       expect(warnings.join('\n')).not.toContain('Mode_')
     }
@@ -207,6 +207,7 @@ function anyApp(seed: number): Files {
   const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
   const files: Files = {}
   const exports = new Map<string, string[]>()
+  const withCard = pick(['a', 'b', 'c', ''])
   for (const file of ['a', 'b', 'c']) {
     const lines: string[] = []
     const own: string[] = []
@@ -233,7 +234,7 @@ function anyApp(seed: number): Files {
       if (isExported) out.push(name)
       lines.push(`${isExported ? 'export ' : ''}${pick([`interface ${name} { ${file}: string }`, `type ${name} = { ${file}: number }`, `enum ${name} { ${file} = '${file}' }`])}`)
     }
-    if (!taken.has('Card') && next(2) === 0) lines.push('export function Card() { return null }')
+    if (!taken.has('Card') && file === withCard) lines.push('export function Card() { return null }')
     files[`/app/${file}.tsx`] = `${lines.join('\n')}\n`
     exports.set(file, out)
   }
