@@ -41,9 +41,12 @@ const asWritten = (state: State, node: { type: string; name: string; children: [
   ]
 }
 
-/** What is inside a component or a tag, without it. */
-const inside: Handler = (state, node: { name: string | null }) =>
-  node.name === 'script' || node.name === 'style' ? undefined : state.all(node as never)
+/** What is inside a component or a tag, without it. A line break stays one. */
+const inside: Handler = (state, node: { name: string | null }) => {
+  if (node.name === 'script' || node.name === 'style') return undefined
+
+  return node.name === 'br' ? element('br', []) : state.all(node as never)
+}
 
 /** `{'<'}` is how a page writes a character that starts a tag. Any other expression needs the page. */
 const literal: Handler = (_state, node: { data?: { estree?: { body: Array<{ expression?: { value?: unknown } }> } } }) => {

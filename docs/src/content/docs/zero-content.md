@@ -254,7 +254,7 @@ Hidden body content.
 
 ### GFM extras
 
-remark-gfm is on, so tables, task lists, strikethrough, autolinks, and footnotes all work and emit native markup:
+remark-gfm is on, so tables, task lists, strikethrough, autolinks, and footnotes all work and emit native markup. Two tildes strike a text out, `~~like this~~`; a single one is a tilde, as in `~86%`:
 
 ```md
 | Feature   | Status |

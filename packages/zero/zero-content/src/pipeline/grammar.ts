@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMdx from 'remark-mdx'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
+import { remarkReferences } from './remark-plugins/references'
 
 /**
  * How a Markdown text is read. A page and the body of a feed item are read with
@@ -26,6 +27,7 @@ export function grammar(mdx: boolean) {
     // so the option costs nothing and removes a whole class of silent damage.
     .use(remarkGfm, { singleTilde: false })
     .use(remarkDirective)
+    .use(remarkReferences)
 
   return mdx ? base.use(remarkMdx) : base
 }
