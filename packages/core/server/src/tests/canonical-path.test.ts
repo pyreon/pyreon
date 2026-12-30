@@ -117,6 +117,15 @@ describe('_otherSpellings', () => {
     expect(at('/docs/%40a%2F%40b/', '/app')).toEqual(['/app/docs/%40a%2F%40b/', '/app/docs/@a/@b/', '/docs/@a/@b/'])
   })
 
+  it('in the name of a page or a layout, too', () => {
+    const named: RouteRecord[] = [page('acme', '/docs/@acme'), { path: '/@team', component: () => null, children: [page('member', ':id')] }, page('cafe', '/café')]
+    const spellings = (path: string) => _otherSpellings(new URL(ORIGIN + path), named, '').map((url) => url.pathname)
+    expect(spellings('/docs/%40acme')).toEqual(['/docs/@acme'])
+    expect(spellings('/%40team/%40ada/')).toEqual(['/@team/@ada/'])
+    // These have one way to be written, or are no page.
+    for (const path of ['/docs/@acme', '/caf%C3%A9', '/@team/ada', '/docs/%40other']) expect(spellings(path), path).toEqual([])
+  })
+
   it('outside the base: the same path under it', () => {
     expect(at('/admin', '/app')).toEqual(['/app/admin'])
     expect(at('/application', '/app')).toEqual(['/app/application'])
@@ -141,13 +150,13 @@ describe('_otherSpellings', () => {
 
 describe('createHandler: the path middleware sees is the path the router routes', () => {
   const App = () => h(RouterView, null)
-  const run = async (path: string, options: { base?: string; method?: string; middleware?: Middleware[] } = {}) => {
+  const run = async (path: string, options: { base?: string; method?: string; middleware?: Middleware[]; routes?: RouteRecord[] } = {}) => {
     renders = []
     const seen: string[] = []
     const { base, method = 'GET', middleware = [] } = options
     const handler = createHandler({
       App,
-      routes,
+      routes: options.routes ?? routes,
       middleware: [(ctx) => void seen.push(ctx.path), ...middleware],
       ...(base ? { base } : {}),
     })
@@ -200,6 +209,14 @@ describe('createHandler: the path middleware sees is the path the router routes'
     const outside = await run('/admin?x=1', { base: '/app' })
     expect(outside.seen).toEqual(['/admin?x=1', '/app/admin?x=1'])
     expect(outside.renders).toEqual(['admin {}'])
+  })
+
+  it('a page is found by its name, however the URL writes it, and the middleware sees the name', async () => {
+    const named = [page('acme', '/docs/@acme'), page('cafe', '/café')]
+    const plain = await run('/docs/%40acme', { routes: named })
+    expect([plain.res.status, plain.seen, plain.renders]).toEqual([200, ['/docs/%40acme', '/docs/@acme'], ['acme {}']])
+    const accent = await run('/caf%C3%A9', { routes: named })
+    expect([accent.res.status, accent.seen, accent.renders]).toEqual([200, ['/caf%C3%A9'], ['cafe {}']])
   })
 
   it('a base with escapes is read in its canonical form', async () => {

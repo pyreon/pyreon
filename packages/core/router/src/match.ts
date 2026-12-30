@@ -202,7 +202,7 @@ export function stringifyQuery(query: Record<string, string>): string {
  * Avoids repeated split()/filter()/startsWith(":") on hot paths.
  */
 interface CompiledSegment {
-  /** Original segment string */
+  /** The segment as it is written; a name as `_readPath` reads it */
   raw: string
   /** true if this segment is a `:param` */
   isParam: boolean
@@ -280,7 +280,7 @@ function compileSegment(raw: string): CompiledSegment {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
 
-  return { raw, isParam: false, isSplat: false, isOptional: false, paramName: '' }
+  return { raw: _readPath(raw, true), isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
 function compileRoute(route: RouteRecord): CompiledRoute {
@@ -550,7 +550,7 @@ function makeTrieNode(): NotFoundTrieNode {
 }
 
 function insertNotFoundEntry(root: NotFoundTrieNode, entry: NotFoundEntry, isLayout: boolean): void {
-  const segments = pathSegments(entry.fullPath)
+  const segments = pathSegments(_readPath(entry.fullPath, true))
   let node = root
   for (const seg of segments) {
     let next = node.children.get(seg)
@@ -635,7 +635,7 @@ function findInTrie(
   let bestLayout: NotFoundEntry | null = trie.layout
   let bestPage: NotFoundEntry | null = trie.page
   let node = trie
-  const segments = pathSegments(urlPath)
+  const segments = pathSegments(_readPath(urlPath))
   for (const seg of segments) {
     const next = node.children.get(seg)
     if (!next) break
@@ -1011,7 +1011,7 @@ function matchPatternSegment(
     return 'continue'
   }
 
-  return pp === pt ? 'continue' : 'fail'
+  return _readPath(pp, true) === _readPath(pt) ? 'continue' : 'fail'
 }
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
@@ -1076,7 +1076,7 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
   return false
 }
 
-/** Try to match a flattened route against path parts.
+/** Try to match a flattened route against path parts. `names`: the same parts as `_readPath` reads them.
  *
  * `params` is lazy-initialized — the previous shape allocated `{}` BEFORE
  * the segment loop, wasted on every candidate that ultimately fails on a
@@ -1090,8 +1090,9 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
 function matchFlattened(
   f: FlattenedRoute,
   pathParts: string[],
-  pathLen: number,
+  names: string[],
 ): Record<string, string> | null {
+  const pathLen = pathParts.length
   if (!isSegmentCountCompatible(f, pathLen)) return null
 
   let params: Record<string, string> | null = null
@@ -1113,7 +1114,7 @@ function matchFlattened(
     if (seg.isParam) {
       if (params === null) params = {}
       params[seg.paramName] = decodeSafe(pt)
-    } else if (seg.raw !== pt) {
+    } else if (seg.raw !== names[i]) {
       return null
     }
   }
@@ -1125,12 +1126,12 @@ function matchFlattened(
 function searchCandidates(
   candidates: FlattenedRoute[],
   pathParts: string[],
-  pathLen: number,
+  names: string[],
 ): MatchResult | null {
   for (let i = 0; i < candidates.length; i++) {
     const f = candidates[i]
     if (!f) continue
-    const params = matchFlattened(f, pathParts, pathLen)
+    const params = matchFlattened(f, pathParts, names)
     if (params) {
       // Carry the pre-merged `f.meta` (computed ONCE at flatten time, byte-for-
       // byte equal to `mergeMeta(f.matchedChain)`) so the dynamic-route paths in
@@ -1380,40 +1381,26 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       }
     }
   } else {
-    // General lane: %-encoded / `//` / trailing-slash paths — split-based
-    // matching with per-segment decode, exactly as before the fast lane.
+    // General lane: %-encoded, `//` and trailing-slash paths. Names
+    // are compared as `_readPath` reads them, params come from the parts as sent.
     const pathParts = splitPath(cleanPath)
-    const pathLen = pathParts.length
-
-    if (pathLen > 0) {
-      const first = pathParts[0] as string
-      const bucket = index.segmentMap[first]
-      if (bucket) {
-        const match = searchCandidates(bucket, pathParts, pathLen)
-        if (match) {
-          return {
-            path: cleanPath,
-            params: match.params,
-            query,
-            hash,
-            matched: match.matched,
-            meta: match.meta,
-            search: searchAt(match.searches, query),
-          }
-        }
-      }
-    }
-
-    const dynMatch = searchCandidates(index.dynamicFirst, pathParts, pathLen)
-    if (dynMatch) {
+    const names = splitPath(_readPath(cleanPath))
+    // A page without params goes first here too, as it does under its plain address.
+    const own = index.staticMap[`/${names.join('/')}`]
+    const bucket = index.segmentMap[names[0]!]
+    const match =
+      (own && searchCandidates([own], pathParts, names)) ??
+      (bucket && searchCandidates(bucket, pathParts, names)) ??
+      searchCandidates(index.dynamicFirst, pathParts, names)
+    if (match) {
       return {
         path: cleanPath,
-        params: dynMatch.params,
+        params: match.params,
         query,
         hash,
-        matched: dynMatch.matched,
-        meta: dynMatch.meta,
-        search: searchAt(dynMatch.searches, query),
+        matched: match.matched,
+        meta: match.meta,
+        search: searchAt(match.searches, query),
       }
     }
 
@@ -1493,9 +1480,10 @@ const notFoundRoute = (at: ResolvedRoute, matched: RouteRecord[]): ResolvedRoute
 export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
   const index = buildRouteIndex(routes)
   const parts = splitPath(path)
+  const names = splitPath(_readPath(path))
   // Not one that refuses the address itself: it may be the route this is about.
-  const rest = [...(index.segmentMap[parts[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
-  const { params, matched } = searchCandidates(rest, parts, parts.length) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
+  const rest = [...(index.segmentMap[names[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
+  const { params, matched } = searchCandidates(rest, parts, names) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
 
   return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes, index)
 }

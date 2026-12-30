@@ -19,6 +19,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
+  _readPath,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -790,15 +791,15 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
 
 /** Match current path segments against a pattern that may contain `:param` segments. */
 function matchSegments(current: string, pattern: string, exact: boolean): boolean {
-  const cs = current.split('/').filter(Boolean)
+  const cs = _readPath(current).split('/').filter(Boolean)
   const ps = pattern.split('/').filter(Boolean)
   if (exact) {
     if (cs.length !== ps.length) return false
-    return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
+    return ps.every((seg, i) => seg.startsWith(':') || _readPath(seg, true) === cs[i])
   }
   if (ps.length > cs.length) return false
 
-  return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
+  return ps.every((seg, i) => seg.startsWith(':') || _readPath(seg, true) === cs[i])
 }
 
 /**
@@ -3635,10 +3636,10 @@ function normalizeBase(raw: string): string {
 /** Strip the base prefix from a full URL path. Returns the app-relative path. */
 function stripBase(path: string, base: string): string {
   if (!base) return path
-  if (path === base || path === `${base}/`) return '/'
-  if (path.startsWith(`${base}/`)) return path.slice(base.length)
+  const segments = path.split('/')
+  const { length } = base.split('/')
 
-  return path
+  return _readPath(segments.slice(0, length).join('/')) === _readPath(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */

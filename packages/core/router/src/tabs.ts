@@ -2,7 +2,7 @@ import { h, provide } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, signal, untrack } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
-import { resolvePage } from './match'
+import { _readPath, resolvePage } from './match'
 import { ViewScopeContext, viewScopeOf } from './tab-context'
 import type { ResolvedRoute, RouteRecord, Router, RouterInstance, RouterTab } from './types'
 
@@ -77,7 +77,7 @@ export function routerTabs(tabs: RouterTab[]): RouterTabs {
 
 function pathSegments(path: string): string[] {
   const end = path.search(/[?#]/)
-  return (end === -1 ? path : path.slice(0, end)).split('/').filter(Boolean)
+  return _readPath(end === -1 ? path : path.slice(0, end)).split('/').filter(Boolean)
 }
 
 const findTab = (tabs: readonly RouterTab[], name: string | undefined): RouterTab | undefined =>

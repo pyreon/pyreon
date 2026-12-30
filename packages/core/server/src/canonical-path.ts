@@ -20,8 +20,8 @@
  *
  * Some spellings of one page are not reduced, because each is a usual way to
  * write it: a path outside the app's `base` (a proxy may have removed it); a
- * character a URL may carry as it is or encoded, in a param (`@` as links are
- * typed, `%40` as `encodeURIComponent` writes it); and `%2F` in a catch-all
+ * character a URL may carry as it is or encoded (`@` as links are typed, `%40`
+ * as `encodeURIComponent` writes it); and `%2F` in a catch-all
  * param (the router joins the decoded segments with `/`). Middleware runs for
  * the path as sent and as the router reads it ({@link _otherSpellings},
  * {@link _forEachUrl}).
@@ -125,14 +125,15 @@ export function _pagePattern(path: string, routes: RouteRecord[]): string | null
 }
 
 /**
- * `path` (without the base) as the router reads the params in it: a character
- * a URL may carry either way as itself, and `%2F` in a catch-all param as `/`.
- * `path` itself when it is a page without params, or no page.
+ * `path` (without the base) as the router reads it: a character a URL may
+ * carry either way as itself, and `%2F` in a catch-all param as `/`. `path`
+ * itself when it is no page.
  */
 function asRouted(path: string, routes: RouteRecord[]): string {
   if (!path.includes('%')) return path
-  const pattern = segmentsOf(_pagePattern(path, routes) ?? '')
-  if (!pattern.some((s) => s.startsWith(':'))) return path
+  const page = _pagePattern(path, routes)
+  if (page === null) return path
+  const pattern = segmentsOf(page)
   // `:slug*`: every segment from its place on belongs to the param.
   const catchAll = pattern.findIndex((s) => s.startsWith(':') && s.endsWith('*'))
 
@@ -149,8 +150,8 @@ function asRouted(path: string, routes: RouteRecord[]): string {
 
 /**
  * The other URLs under which the router serves the page at `url` (canonical):
- * the same path under `base` when `url` is outside it, and with its params as
- * the router reads them (`%40` as `@`, a catch-all param's `%2F` as `/`).
+ * the same path under `base` when `url` is outside it, and as the router reads
+ * it (`%40` as `@`, a catch-all param's `%2F` as `/`).
  * Empty for nearly every request. A rule written for one of them has to hold
  * for all, so an entry runs its middleware for each.
  *
