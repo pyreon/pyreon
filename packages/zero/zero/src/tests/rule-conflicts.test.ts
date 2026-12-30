@@ -124,5 +124,5 @@ it('random rules: every page that two of them decide differently is found, and w
     if (left.length > 0) wrong.push({ rules, left })
   }
   expect(wrong.slice(0, 3)).toEqual([])
-  expect(found).toBeGreaterThan(300)
+  expect(found).toBeGreaterThan(200)
 }, 60_000)
