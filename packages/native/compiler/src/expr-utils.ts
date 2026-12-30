@@ -853,7 +853,7 @@ export function typeShapeKey(
       // Sorted so branch ORDER never changes the key.
       return `union<${t.branches.map((b) => typeShapeKey(b, resolve, seen)).sort().join('|')}>`
     case 'function':
-      return `fn(${t.params.map((p) => typeShapeKey(p.type, resolve, seen)).join(',')})=>${typeShapeKey(t.returnType, resolve, seen)}`
+      return `(${t.params.map((p) => typeShapeKey(p.type, resolve, seen)).join(',')})=>${typeShapeKey(t.returnType, resolve, seen)}`
     default:
       return t.kind
   }
