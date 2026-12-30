@@ -36,6 +36,8 @@ export interface LinkedOptions<T> {
 interface LinkedFn<T> extends LinkedSignal<T> {
   _c: Computed<T>
   _m: Signal<{ v: T } | undefined>
+  /** The computed that runs the source, when the source is a plain function. */
+  _f: Computed<unknown> | undefined
 }
 
 // Shared methods (assigned, not per-instance closures), like `signal`.
@@ -53,6 +55,7 @@ function update<T>(this: LinkedFn<T>, fn: (current: T) => T): void {
 }
 function dispose<T>(this: LinkedFn<T>): void {
   this._c.dispose()
+  this._f?.dispose()
 }
 
 /**
@@ -69,8 +72,8 @@ function dispose<T>(this: LinkedFn<T>): void {
  *
  * The source is compared with `Object.is`: a recomputation that yields the
  * same source value keeps a local override. A write is the newest value until
- * the source changes again. A source that builds a new array or object each time
- * drops every write: put it in a `computed()` and link to that.
+ * the source changes again, and it does not run the source: a source that builds
+ * a new array or object each time keeps a write until something it reads changes.
  *
  * @example
  * const options = signal(['a', 'b'])
@@ -97,11 +100,21 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
+  // A plain function runs in a computed of its own, so that a write does not run
+  // it again: a new array each time would look like a changed source. A signal
+  // or a computed keeps its value by itself. The box tells a source that is
+  // `undefined` from one that has only thrown so far.
+  const boxed = (): { v: S } => ({ v: source() })
+  const own = 'direct' in source ? undefined : computed(boxed)
+  const from: () => { v: S } | undefined = own ?? boxed
   let state: { source: S; value: T; consumed: { v: T } | undefined } | undefined
 
   const evaluate: StatefulFn<T> = () => {
-    const s = source()
+    const now = from()
     const m = manual()
+    // Nothing but errors from the source so far, and they are reported already.
+    if (now === undefined) return m?.v as T
+    const s = now.v
     if (state === undefined || !Object.is(s, state.source)) {
       // An override written since the last evaluation is the previous value:
       // `set` settles the source before writing, so it belongs to the previous
@@ -133,6 +146,7 @@ export function linked<S, T>(
   const read = (() => c()) as LinkedFn<T>
   read._c = c
   read._m = manual
+  read._f = own
   read.peek = peek
   read.set = set
   read.update = update
