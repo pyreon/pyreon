@@ -952,10 +952,10 @@ fun fixed(places: Long): (Double) -> String {
       val s = "${pyreonNumberString(r)}"
       val dot = s.indexOf(".").toLong()
       if (dot < 0L) {
-        return "${s}.${"0".repeat((p).toInt())}"
+        return "${s}.${"0".repeat(pyreonLength(p))}"
       }
       val decimals = pyreonSub(pyreonSub(s.length.toLong(), dot), 1L)
-      return if (decimals >= p) s else "${s}${"0".repeat((pyreonSub(p, decimals)).toInt())}"
+      return if (decimals >= p) s else "${s}${"0".repeat(pyreonLength(pyreonSub(p, decimals)))}"
     }
   }
 
@@ -971,7 +971,7 @@ fun percent(places: Long = 0L): (Double) -> String {
 
 fun padded(v: Double, width: Long): String {
     val s = "${pyreonNumberString(pyreonRound(v))}"
-    return if (s.length.toLong() >= width) s else "${"0".repeat((pyreonSub(width, s.length.toLong())).toInt())}${s}"
+    return if (s.length.toLong() >= width) s else "${"0".repeat(pyreonLength(pyreonSub(width, s.length.toLong())))}${s}"
   }
 
 fun formatDate(ms: Double, pattern: String): String {
@@ -1619,11 +1619,11 @@ fun arcPolygon(center: PyreonChartPt, outerR: Double, innerR: Double, start: Dou
     val sweep = Math.abs(end - start)
     val steps = Math.max((2L).toDouble(), Math.ceil((sweep / TAU) * 64.0))
     val pts: MutableList<PyreonChartPt> = mutableListOf()
-    for (i in 0L..Math.floor(steps).toInt()) {
+    for (i in 0L..pyreonLastTurn(steps, inclusive = true)) {
       pts.add(pointOnCircle(center, outerR, start + (sweep * i) / steps))
     }
     if (innerR > 0.0) {
-      for (i in Math.floor(steps).toInt() downTo 0L) {
+      for (i in pyreonFirstTurn(steps, down = true) downTo 0L) {
         pts.add(pointOnCircle(center, innerR, start + (sweep * i) / steps))
       }
     } else {
@@ -3081,7 +3081,7 @@ fun sausagePolygon(center: PyreonChartPt, outer: Double, inner: Double, lo: Doub
     }
     val sweep = hi - lo
     val steps = Math.max((2L).toDouble(), Math.ceil((sweep / (kotlin.math.PI * 2.0)) * 64.0))
-    for (i in 0L..Math.floor(steps).toInt()) {
+    for (i in 0L..pyreonLastTurn(steps, inclusive = true)) {
       val a = lo + (sweep * i) / steps
       pts.add(PyreonChartPt(x = center.x + Math.cos(a) * r, y = center.y + Math.sin(a) * r))
     }
@@ -3090,7 +3090,7 @@ fun sausagePolygon(center: PyreonChartPt, outer: Double, inner: Double, lo: Doub
       val phi = hi + (kotlin.math.PI * i) / (capSteps).toDouble()
       pts.add(PyreonChartPt(x = c1.x + Math.cos(phi) * dr, y = c1.y + Math.sin(phi) * dr))
     }
-    for (i in Math.floor(steps).toInt() downTo 0L) {
+    for (i in pyreonFirstTurn(steps, down = true) downTo 0L) {
       val a = lo + (sweep * i) / steps
       pts.add(PyreonChartPt(x = center.x + Math.cos(a) * r0, y = center.y + Math.sin(a) * r0))
     }
@@ -3863,7 +3863,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       val cut = span * progress
       val whole = Math.floor(cut)
       val outPts: MutableList<PyreonChartPt> = mutableListOf()
-      for (i in 0L..Math.floor(whole).toInt()) {
+      for (i in 0L..pyreonLastTurn(whole, inclusive = true)) {
         outPts.add(pts[(i).toInt()])
       }
       val frac = cut - whole
@@ -6575,7 +6575,7 @@ fun ribbonPolygon(layout: ChordLayout, r: ChordRibbon, progress: Double): List<P
     val pts: MutableList<PyreonChartPt> = mutableListOf()
     val sSweep = r.sourceEnd - r.sourceStart
     val sSteps = Math.max((2L).toDouble(), Math.ceil((Math.abs(sSweep) / CHORD_TAU) * 64.0))
-    for (i in 0L..Math.floor(sSteps).toInt()) {
+    for (i in 0L..pyreonLastTurn(sSteps, inclusive = true)) {
       pts.add(pointOnCircle(c, inner, r.sourceStart + (sSweep * i) / sSteps))
     }
     val a = pointOnCircle(c, inner, r.sourceEnd)
@@ -6585,7 +6585,7 @@ fun ribbonPolygon(layout: ChordLayout, r: ChordRibbon, progress: Double): List<P
     }
     val tSweep = r.targetEnd - r.targetStart
     val tSteps = Math.max((2L).toDouble(), Math.ceil((Math.abs(tSweep) / CHORD_TAU) * 64.0))
-    for (i in 0L..Math.floor(tSteps).toInt()) {
+    for (i in 0L..pyreonLastTurn(tSteps, inclusive = true)) {
       pts.add(pointOnCircle(c, inner, r.targetStart + (tSweep * i) / tSteps))
     }
     val a2 = pointOnCircle(c, inner, r.targetEnd)
@@ -7210,7 +7210,7 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
       }
     }
     var itF = 0.0
-    for (it in 0L until Math.ceil(iterations).toInt()) {
+    for (it in 0L..pyreonLastTurn(iterations, inclusive = false)) {
       val alpha = 0.99 - itF * (0.99 / (if (iterations > 1.0) iterations else 1.0))
       for (pass in 0L until 2L) {
         val forward = pass == 0L

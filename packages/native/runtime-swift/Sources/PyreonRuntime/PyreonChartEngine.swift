@@ -3980,10 +3980,10 @@ public func fixed(_ places: Int) -> (Double) -> String {
       let s = "\(pyreonNumberString(r))"
       let dot = pyreonIndexOf(s, ".")
       if dot < 0 {
-        return "\(s).\(String(repeating: "0", count: p))"
+        return "\(s).\(String(repeating: "0", count: pyreonLength(p)))"
       }
       let decimals = pyreonSub(pyreonSub(s.utf16.count, dot), 1)
-      return decimals >= p ? s : "\(s)\(String(repeating: "0", count: pyreonSub(p, decimals)))"
+      return decimals >= p ? s : "\(s)\(String(repeating: "0", count: pyreonLength(pyreonSub(p, decimals))))"
     }
   }
 
@@ -3999,7 +3999,7 @@ public func percent(_ places: Int = 0) -> (Double) -> String {
 
 public func padded(_ v: Double, _ width: Int) -> String {
     let s = "\(pyreonNumberString(pyreonRound(Double(v))))"
-    return s.utf16.count >= width ? s : "\(String(repeating: "0", count: pyreonSub(width, s.utf16.count)))\(s)"
+    return s.utf16.count >= width ? s : "\(String(repeating: "0", count: pyreonLength(pyreonSub(width, s.utf16.count))))\(s)"
   }
 
 public func formatDate(_ ms: Double, _ pattern: String) -> String {
@@ -4647,11 +4647,11 @@ public func arcPolygon(_ center: PyreonChartPt, _ outerR: Double, _ innerR: Doub
     let sweep = abs(end - start)
     let steps = max(2, ceil(Double((sweep / TAU) * 64.0)))
     var pts: [PyreonChartPt] = []
-    for i in stride(from: 0, through: Int(ceil(Double(steps))), by: 1) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(steps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(center, outerR, start + (sweep * Double(i)) / steps))
     }
     if innerR > 0.0 {
-      for i in stride(from: Int(floor(Double(steps))), through: 0, by: -1) {
+      for i in stride(from: pyreonFirstTurn(Double(steps), down: true), through: 0, by: -1) {
         pts.append(pointOnCircle(center, innerR, start + (sweep * Double(i)) / steps))
       }
     } else {
@@ -6109,7 +6109,7 @@ public func sausagePolygon(_ center: PyreonChartPt, _ outer: Double, _ inner: Do
     }
     let sweep = hi - lo
     let steps = max(2, ceil(Double((sweep / (Double.pi * 2.0)) * 64.0)))
-    for i in stride(from: 0, through: Int(ceil(Double(steps))), by: 1) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(steps), inclusive: true), by: 1) {
       let a = lo + (sweep * Double(i)) / steps
       pts.append(PyreonChartPt(x: center.x + cos(Double(a)) * r, y: center.y + sin(Double(a)) * r))
     }
@@ -6118,7 +6118,7 @@ public func sausagePolygon(_ center: PyreonChartPt, _ outer: Double, _ inner: Do
       let phi = hi + (Double.pi * Double(i)) / Double(capSteps)
       pts.append(PyreonChartPt(x: c1.x + cos(Double(phi)) * dr, y: c1.y + sin(Double(phi)) * dr))
     }
-    for i in stride(from: Int(floor(Double(steps))), through: 0, by: -1) {
+    for i in stride(from: pyreonFirstTurn(Double(steps), down: true), through: 0, by: -1) {
       let a = lo + (sweep * Double(i)) / steps
       pts.append(PyreonChartPt(x: center.x + cos(Double(a)) * r0, y: center.y + sin(Double(a)) * r0))
     }
@@ -6893,7 +6893,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let cut = Double(span) * progress
       let whole = floor(Double(cut))
       var outPts: [PyreonChartPt] = []
-      for i in stride(from: 0, through: Int(ceil(Double(whole))), by: 1) {
+      for i in stride(from: 0, through: pyreonLastTurn(Double(whole), inclusive: true), by: 1) {
         outPts.append(pts[i])
       }
       let frac = cut - whole
@@ -9599,7 +9599,7 @@ public func ribbonPolygon(_ layout: ChordLayout, _ r: ChordRibbon, _ progress: D
     var pts: [PyreonChartPt] = []
     let sSweep = r.sourceEnd - r.sourceStart
     let sSteps = max(2, ceil(Double((abs(sSweep) / CHORD_TAU) * 64.0)))
-    for i in stride(from: 0, through: Int(ceil(Double(sSteps))), by: 1) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(sSteps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(c, inner, r.sourceStart + (sSweep * Double(i)) / sSteps))
     }
     let a = pointOnCircle(c, inner, r.sourceEnd)
@@ -9609,7 +9609,7 @@ public func ribbonPolygon(_ layout: ChordLayout, _ r: ChordRibbon, _ progress: D
     }
     let tSweep = r.targetEnd - r.targetStart
     let tSteps = max(2, ceil(Double((abs(tSweep) / CHORD_TAU) * 64.0)))
-    for i in stride(from: 0, through: Int(ceil(Double(tSteps))), by: 1) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(tSteps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(c, inner, r.targetStart + (tSweep * Double(i)) / tSteps))
     }
     let a2 = pointOnCircle(c, inner, r.targetEnd)
@@ -10234,7 +10234,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
       }
     }
     var itF = 0.0
-    for _ in 0..<Swift.max(0, Int(ceil(Double(iterations)))) {
+    for _ in stride(from: 0, through: pyreonLastTurn(Double(iterations), inclusive: false), by: 1) {
       let alpha = 0.99 - itF * (0.99 / (iterations > 1.0 ? iterations : 1.0))
       for pass in 0..<2 {
         let forward = pass == 0
