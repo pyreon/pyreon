@@ -6026,8 +6026,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const argT = inferType(arg, _activeInferCtx)
         if (isFloatTypeIR(argT)) return `pyreonNumberString(${text})`
         if (argT.kind === 'array') return swiftArrayText(argT, asReceiver(arg, text))
+        // A struct has no `String(…)` of its own.
+        const isStruct = ['typeRef', 'object'].includes(normalizeNumericAlias(argT).kind)
 
-        return `String(${text})`
+        return `String(${isStruct ? 'describing: ' : ''}${text})`
       }
       if (
         e.callee.kind === 'member' &&
