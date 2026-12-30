@@ -1245,12 +1245,12 @@ function placesOf(keys: ListKey[], raws: string[], path: string): (row: number) 
   // One that shows nothing has no key, and the server left it out.
   const shown = keys.filter((key) => typeof key !== 'symbol')
   const other = texts.findIndex((text, row) => text !== String(shown[row]))
-  const warn = (browser: string, server: string): void => warnHydrationMismatch('tag', browser, server, path)
+  const differs = (browser: string, server: string): void => warnHydrationMismatch('tag', browser, server, path)
   if (shown.length === texts.length) {
     // The usual case: the same rows in the same order.
     if (other < 0 && shown.length === keys.length) return (row) => row
-    if (other >= 0) warn(`row ${String(shown[other])}`, `row ${texts[other]}`)
-  } else warn(`${shown.length} rows`, `${texts.length} rows`)
+    if (other >= 0) differs(`row ${String(shown[other])}`, `row ${texts[other]}`)
+  } else differs(`${shown.length} rows`, `${texts.length} rows`)
   const places = new Map(keys.map((key, at) => [String(key), at]))
 
   return (row) => places.get(texts[row] as string)
