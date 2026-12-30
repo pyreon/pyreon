@@ -100,7 +100,8 @@ describe('an export that is known by its name', () => {
       walk(file, (node, source) => {
         if (node.type !== 'BinaryExpression' || !/^[!=]==$/.test(node.operator)) return
         const [value, compared] = node.left.type === 'Literal' ? [node.right, node.left] : [node.left, node.right]
-        const text = source.slice(value.start, value.end)
+        // Not `typeof callee === 'string'`.
+        const text = value.type === 'UnaryExpression' ? '' : source.slice(value.start, value.end)
         if (compared.type === 'Literal' && typeof compared.value === 'string' && /^[a-z]\w*$/.test(compared.value) && /(?:callee\)?\??\.name(?: as string\))?|callee|calleeName)$/i.test(text)) names.add(compared.value)
       })
     }
