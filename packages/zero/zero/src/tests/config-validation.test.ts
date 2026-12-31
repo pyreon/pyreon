@@ -27,7 +27,12 @@ describe('zero() config validation', () => {
   it('`ssg.withoutMiddleware` is a list of patterns, and none of them is for every page', () => {
     for (const good of [['/'], ['/docs/**', '/team/*'], ['/**/print'], ['/*', '/*/*'], []]) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: good } })).not.toThrow()
     for (const bad of [true, '/docs', ['docs'], [1], null]) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: bad } })).toThrow(/must be a list of path patterns/)
-    for (const all of ['/**', '/**/**', '/**/', '/**/*', '/*/**', '//']) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', all] } })).toThrow(/does not take a pattern for every page/)
+    for (const all of ['/**', '/**/**', '/**/', '/**/*', '/*/**', '//', '/**/index.html']) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', all] } })).toThrow(/does not take a pattern for every page/)
+    // Its patterns are made like the keys of `routeRules`.
+    for (const [pattern, needed] of [['/shop/:id', '/shop/*'], ['/docs/[...path]', '/docs/**'], ['/docs/%2A', '/docs/*']] as const) {
+      expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', pattern] } })).toThrow(`\`ssg.withoutMiddleware["${pattern}"]\` has the name of a parameter or a \`*\` inside a name.`)
+      expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', pattern] } })).toThrow(`Write "${needed}".`)
+    }
   })
 
   it('reports every problem in one error', () => {
