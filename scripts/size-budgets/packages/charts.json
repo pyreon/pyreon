@@ -2,10 +2,10 @@
   "package": "@pyreon/charts",
   "bundle": 111390,
   "imports": {
-    "chart-line": 46637,
+    "chart-line": 48451,
     "chart-map": 31407,
-    "chart-pie": 29647,
-    "plot-minimal": 46809,
+    "chart-pie": 30467,
+    "plot-minimal": 48605,
     "plot-svg": 23652
   }
 }
