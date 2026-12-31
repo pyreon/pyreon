@@ -54,6 +54,17 @@ describe('the path of a route', () => {
     expect(pathOf(path, routes)).toBe(path)
   })
 
+  it.each([
+    ['//', '/'],
+    ['/%61bout', '/about'],
+    ['//about/', '/about'],
+    ['/caf%C3%A9', '/café'],
+    ['/%40me/a%20b/', '/@me/a b'],
+    ['/users/%C3%A9', '/users/:id'],
+  ])('%s is the page %s', (address, page) => {
+    expect(resolveRoute(address, routes).matched.map((record) => record.path)).toEqual([page])
+  })
+
   it('leaves what a param is as it was sent', () => {
     expect(resolveRoute('/users/a%2Fb', routes).params).toEqual({ id: 'a/b' })
     expect(resolveRoute('/users/50%', routes).params).toEqual({ id: '50%' })

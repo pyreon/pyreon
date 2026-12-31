@@ -1271,6 +1271,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   const plainLength = staticMatch ? 0 : scanCleanPath(sentPath)
   let cleanPath = sentPath
   if (plainLength < 0) {
+    // The lookup again: `//` is the page `/`, which the lanes below do not have.
     cleanPath = _readPath(sentPath).replace(/\/{2,}/g, '/')
     staticMatch = index.staticMap[cleanPath]
   }
