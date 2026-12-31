@@ -476,8 +476,8 @@ export function _rpd<T>(
   t[REACTIVE_PROP] = true
   // `direct`/`peek` are METHODS on the signal (they read `this`), so they are
   // re-targeted, not copied — a copied reference would run against the thunk.
-  const direct = sig.direct as ((fn: () => void) => () => void) | undefined
-  if (direct !== undefined) t.direct = (fn: () => void) => direct.call(sig, fn)
+  const direct = sig.direct as ((fn: () => void, isBinding?: true) => () => void) | undefined
+  if (direct !== undefined) t.direct = (fn: () => void, isBinding?: true) => direct.call(sig, fn, isBinding)
   const peek = sig.peek as (() => T) | undefined
   if (peek !== undefined) t.peek = () => peek.call(sig)
   Object.defineProperty(t, '_v', { get: () => sig._v, configurable: true })

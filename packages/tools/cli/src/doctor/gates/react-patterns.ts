@@ -11,6 +11,8 @@
  * `--fix` mode delegates to `migrateReactCode` and reports BOTH the
  * applied changes (as `info` findings) AND any residual diagnostics
  * the migration didn't auto-resolve.
+ *
+ * In an app on a compat layer only the files written for Pyreon are read.
  */
 
 import * as fs from 'node:fs'
@@ -21,6 +23,7 @@ import {
   hasReactPatterns,
   migrateReactCode,
 } from '@pyreon/compiler/analyze'
+import { compatLayerOf } from '@pyreon/lint/internal'
 
 import type { Finding, GateResult } from '../types'
 import { emptyScanResult } from '../utils/empty-scan'
@@ -68,6 +71,8 @@ export const runReactPatternsGate = async (
       continue
     }
     if (!hasReactPatterns(code)) continue
+    // A compat layer runs this file: its React is what the app is written in, and `--fix` must not rewrite it.
+    if (compatLayerOf(file, code)) continue
 
     const relPath = path.relative(ws.repoRoot, file)
 

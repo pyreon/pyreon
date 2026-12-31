@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRouter, redirect, safeRedirectLocation } from '../index'
-import { _redirectForRouter } from '../redirect'
+import { _asDocument, _redirectForRouter } from '../redirect'
 import { setActiveRouter } from '../router'
 
 const Page = (): null => null
@@ -118,5 +118,24 @@ describe('_redirectForRouter', () => {
 
   it.each(['/login', '/app/login', '/application', '/', '/app/caf\u00e9?a=1'])('%s ends where the `Location` header leads', async (target) => {
     expect(await browserGoesTo(_redirectForRouter(target, '/app'), '/app', 'loader')).toBe(safeRedirectLocation(target, '/app'))
+  })
+})
+
+describe('_asDocument', () => {
+  it('is the whole address on the web', () => {
+    expect(_asDocument('/app/login?a=1#top')).toBe(`${window.location.origin}/app/login?a=1#top`)
+    // Never another host, whatever the path starts with.
+    expect(new URL(_asDocument('//other.test/x') as string).origin).toBe(window.location.origin)
+  })
+
+  it('goes there itself in an app shell, where a redirect does not lead', () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { origin: 'tauri://localhost', assign })
+    try {
+      expect(_asDocument('/static')).toBe(false)
+      expect(assign.mock.calls).toEqual([['/static']])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

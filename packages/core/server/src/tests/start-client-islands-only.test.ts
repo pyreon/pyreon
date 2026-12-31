@@ -69,7 +69,7 @@ describe('startClient — islands-only pages', () => {
     const cleanup = startClient({ App, routes, islandsOnly: islandsOnlyPages(() => () => {}) })
     await vi.waitFor(() => expect(document.querySelector('#to-static')).not.toBeNull())
     query<HTMLAnchorElement>(document, '#to-static').click()
-    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/static?x=1#top'))
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(`${window.location.origin}/static?x=1#top`))
     // The router stayed where it was: the islands-only route never rendered client-side.
     expect(document.querySelector('#static')).toBeNull()
     expect(document.querySelector('#home')).not.toBeNull()
@@ -77,15 +77,12 @@ describe('startClient — islands-only pages', () => {
   })
 
   it('the guard leaves app routes and the current path alone', () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { assign })
     const { guard } = islandsOnlyPages(() => () => {})
     const route = (path: string, hydrate?: string) =>
       ({ path, query: {}, hash: '', params: {}, matched: [], meta: hydrate ? { hydrate } : {} }) as never
     expect(guard(route('/about'), route('/'))).toBeUndefined()
     expect(guard(route('/static', 'islands'), route('/static', 'islands'))).toBeUndefined()
-    expect(guard(route('/static', 'islands'), route('/'))).toBe(false)
-    expect(assign).toHaveBeenCalledTimes(1)
+    expect(guard(route('/static', 'islands'), route('/'))).toBe(`${window.location.origin}/static`)
   })
 
   it('without the option, a marked page starts the app and warns in dev', async () => {

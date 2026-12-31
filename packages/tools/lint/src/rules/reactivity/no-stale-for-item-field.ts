@@ -547,6 +547,7 @@ export const noStaleForItemField: Rule = {
     category: 'reactivity',
     description:
       'A keyed `<For>` row reads a field of its item while this file replaces items under the same key — on the web the row keeps the first value (iOS/Android redraw). Read the live value by key through a call, or give the field its own signal.',
+    about: ['For'],
     severity: 'error',
     fixable: false,
     schema: { exemptPaths: 'string[]' },
