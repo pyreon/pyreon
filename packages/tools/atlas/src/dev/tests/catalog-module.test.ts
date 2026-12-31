@@ -247,7 +247,7 @@ describe('the project wrapper (atlas.config.ts)', () => {
     // context would let it shadow the workbench's RECORDING instance — the
     // Roles panel would silently audit nothing.
     expect(code).toContain("import { PermissionsProvider as __Perms } from '@pyreon/permissions'")
-    expect(code).toContain('h(__Perms, { value: ctx.can }, h(Comp, __p, ...__c))')
+    expect(code).toContain('h(__Perms, { value: ctx.can }, h(__app(Comp), __p, ...__c))')
   })
 
   it('emits NO config import when no wrapper exists', () => {
@@ -256,7 +256,7 @@ describe('the project wrapper (atlas.config.ts)', () => {
     const code = generateCatalogModule([entry()], { root: '/p/src' })
     expect(code).not.toContain('__config')
     expect(code).not.toContain('__wrapper')
-    expect(code).toContain('return h(Comp, __p, ...__c)')
+    expect(code).toContain('return h(__app(Comp), __p, ...__c)')
   })
 })
 
@@ -421,7 +421,7 @@ describe('content seed in the generated module', () => {
     // then the control values — the order the content plugin verified in.
     expect(code).toContain('const merged = __merge({"children":"Button"}, {}, props)')
     expect(code).toContain('const { props: __p, children: __c } = __content(merged, h)')
-    expect(code).toContain('return h(Comp, __p, ...__c)')
+    expect(code).toContain('return h(__app(Comp), __p, ...__c)')
   })
 
   it('emits an empty seed — not a missing one — for a component without content', () => {
