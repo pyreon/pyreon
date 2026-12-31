@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type BenchSuite,
   bench,
@@ -264,6 +264,13 @@ describe('per-op data streams under adaptive warmup', () => {
 
   beforeAll(() => configureScenarioRun({ captureDomShapes: true, gateOnly: false }))
   afterAll(() => configureScenarioRun({ captureDomShapes: false, gateOnly: false }))
+
+  // The clock stands still, so every arm warms up for the same number of
+  // iterations and `extraIterations` is the whole difference between two arms.
+  // With a real clock both can end up in step, and then there is none.
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+  })
 
   it('arms with different warmup counts build the same DOM in every timed op', async () => {
     const a = await runArm('A', 0)
