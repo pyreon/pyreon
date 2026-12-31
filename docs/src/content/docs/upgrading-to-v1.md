@@ -2138,7 +2138,7 @@ In development, the console says when pages are not stored for one of these reas
 
 **What changed.** A page without its own mode is rendered per request when a layout above it has a `loader`, a `guard` or `middleware`.
 
-**By hand,** when you want such a page prerendered, declare it: `export const renderMode = 'ssg'`, or a line in `routeRules`. A prerendered page is served as a file, so middleware does not run for it, and a guard runs once, during the build. The build prints a warning that names these pages.
+**By hand,** when you want such a page prerendered, declare it: `export const renderMode = 'ssg'`, or a line in `routeRules`. A prerendered page is served as a file, so middleware does not run for it, and a guard runs once, during the build. Since 0.63 the build stops at such a page with middleware until `ssg.withoutMiddleware` names it, and prints a warning that names the pages with a guard.
 
 #### Purge cached HTML once
 

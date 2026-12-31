@@ -757,7 +757,7 @@ $ vite build           # adapter defaults to node
 $ node dist/index.js   # http server; honors $PORT (default 3000)
 ```
 
-The emitted server serves static + prerendered files first, falling through to the SSR handler. Routes declaring `renderMode = 'ssg'` are listed in `server/_pyreon-ssg-paths.json` and served straight from disk (no SSR render); a missing file falls through to SSR gracefully.
+The emitted server serves static + prerendered files first, falling through to the SSR handler. Routes declaring `renderMode = 'ssg'` are listed in `server/_pyreon-ssg-paths.json` and served straight from disk (no SSR render), a slash at the end of the address or not; a missing file falls through to SSR gracefully.
 
 ### Bun (self-host)
 
