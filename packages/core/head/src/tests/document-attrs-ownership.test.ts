@@ -304,6 +304,7 @@ describe('start-tag reader and tokenizer edge cases', () => {
 
   it('an unterminated declaration or end tag, or a <plaintext>, ends the scan', () => {
     expect(applyDocumentAttrs('<html></p <body>', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}></p <body>`)
+    expect(applyDocumentAttrs('<html></p', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}></p`)
     expect(applyDocumentAttrs('<html><!doctype', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}><!doctype`)
     expect(applyDocumentAttrs('<html><plaintext><body>', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}><plaintext><body>`)
     expect(applyDocumentAttrs('<html> no more tags', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}> no more tags`)

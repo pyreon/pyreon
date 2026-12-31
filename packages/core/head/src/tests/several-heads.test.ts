@@ -154,6 +154,11 @@ describe('a value of a tag that is no text', () => {
     expect(written()).toEqual(['2 EUR', '12', '12'])
   })
 
+  it('and says that there is none leaves the tag empty', () => {
+    show(own({ script: [{ type: 'text/plain', children: false as unknown as string }] }))
+    expect(written()).toEqual([''])
+  })
+
   it('and that throws from the start does not stop the write of the other heads', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const title = signal('Page')
@@ -387,6 +392,40 @@ it('a provider whose child throws while the page starts keeps no tag of the serv
   expect(document.head.querySelector('meta[name="author"]')).toBe(null)
   expect(head()).toEqual(SENT)
   log.mockRestore()
+})
+
+it('what the server wrote for the page stays when the head of an island writes', () => {
+  document.head.innerHTML = '<meta name="author" content="Ada" data-pyreon-head="meta-name-author">'
+  document.documentElement.setAttribute('lang', 'en')
+  document.documentElement.setAttribute('data-pyreon-head-attrs', 'lang')
+  const sent = query(document.head, 'meta')
+  const context = createHeadContext()
+  context.island = 'data-pyreon-head-island'
+  show(h(HeadProvider, { context }, h(Says, { head: { title: 'Island', bodyAttrs: { id: 'island' } } })))
+  expect([document.title, document.body.id]).toEqual(['Island', 'island'])
+  expect(query(document.head, 'meta')).toBe(sent)
+  expect(document.documentElement.getAttribute('lang')).toBe('en')
+})
+
+it('a title without a text, which code added to a context by hand, is empty', () => {
+  document.title = 'Before'
+  const context = createHeadContext()
+  context.add(Symbol(), { tags: [{ tag: 'title', key: 'title' }] })
+  show(h(HeadProvider, { context }, h(Says, { head: { meta: [{ name: 'author', content: 'Ada' }] } })))
+  expect(document.title).toBe('')
+})
+
+it('a production build writes the same, and what the older head said is back', () => {
+  vi.stubEnv('NODE_ENV', 'production')
+  try {
+    show(own(PAGE))
+    const end = show(own({ title: 'Mail', htmlAttrs: { lang: 'cs' } }))
+    expect(head()).toEqual(['Mail', ...SENT.slice(1, 3), 'cs', 'light'])
+    end()
+    expect(head()).toEqual(SENT)
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
 
 it('a render on the server in the same process writes nothing into the document', async () => {
