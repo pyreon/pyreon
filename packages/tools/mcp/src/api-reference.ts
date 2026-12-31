@@ -1049,7 +1049,8 @@ declare const user: AsyncLike<{ name: string }>
     mistakes: `- \`<For each={list}>\` with a value read once (a destructured array, \`items.peek()\`) — the list never updates; pass the signal itself (\`each={items}\`) or a call the compiler tracks (\`each={items()}\`)
 - \`<For each={items()} key={...}>\` — use \`by\` not \`key\` (JSX reserves \`key\` for VNode reconciliation)
 - \`{items().map(...)}\` without a \`key\` on each row — an unkeyed \`.map()\` re-creates every row on each change; use \`<For by>\` (or give each row a \`key\`)
-- \`<For each={items()} by={index}>\` — using array index as key defeats the reconciler; use a stable identity like \`item.id\``,
+- \`<For each={items()} by={index}>\` — using array index as key defeats the reconciler; use a stable identity like \`item.id\`
+- Private data in a key — the keys of a \`<For>\` and of a keyed \`.map()\` are in the HTML of a server; use an id`,
   },
 
   'core/Suspense': {
@@ -4108,8 +4109,8 @@ configureStoreIsolation(setStoreRegistryProvider)`,
     signature: 'decodeKeyFromMarker(encoded: string): string',
     example: `import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 
-decodeKeyFromMarker("a%2Db") // "a-b"`,
-    notes: `Inverse of the internal For-list key encoder. \`<For>\` SSR carries each item's key in a comment — on the closing marker (\`<!--/pyreon-for:k0 k1 …-->\`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item \`<!--k:KEY-->\` marker from the first row of any other shape on; the encoder URL-encodes the key and replaces every \`-\` with \`%2D\` so a user-supplied key can never form \`-->\` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. \`decodeKeyFromMarker\` reverses that. The keys are read at hydration: \`<For>\` adoption matches each server row to the client key before reusing its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.`,
+decodeKeyFromMarker("a%2D%2Db") // "a--b"`,
+    notes: `Inverse of the internal For-list key encoder. \`<For>\` SSR, and that of a keyed \`.map()\` in an accessor, carries each item's key in a comment — on the closing marker (\`<!--/pyreon-for:k0 k1 …-->\`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item \`<!--k:KEY-->\` marker from the first row of any other shape on; the encoder writes a plain key (letters, digits, \`_\`, \`.\`, \`:\`, with single dashes between them, so also a UUID) as it is; every other key is URL-encoded, each \`-\` as \`%2D\`. So a user-supplied key can never form \`-->\` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. \`decodeKeyFromMarker\` reverses that. The keys are read at hydration: hydration finds the client's item of each server row by its key and reuses its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.`,
     mistakes: '- Assuming the runtime consumes this — it does not yet; it exists for forward-compat / devtools symmetry with the marker encoder',
   },
   // <gen-docs:api-reference:end @pyreon/runtime-server>
