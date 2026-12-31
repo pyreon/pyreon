@@ -24,6 +24,9 @@
  * fixed in the plain-mode hardening) would otherwise make a golden hash a
  * coin flip rather than a lock.
  *
+ * And it looks for a name that only the compiler uses while it reads a file (`own-names.ts`): one that is left in an
+ * output, in a message or in the parse of a file, in any spelling, fails the gate.
+ *
  * A diff here is not necessarily a bug: an intentional emit change updates the
  * golden with `--update`, and the diff of `native-golden.json` in the PR is
  * the review surface. A refactor PR must show NO golden diff.
@@ -40,7 +43,7 @@ import { fileURLToPath } from 'node:url'
 
 // `import.meta.dir` is Bun-only; tests import these scripts under vitest, so derive it portably.
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-import { transform } from './native-first-party-plugins'
+import { parse, transform } from './native-first-party-plugins'
 import type { TargetLanguage } from '../packages/native/compiler/src/types'
 import { REGISTRY } from './check-native-coverage'
 
@@ -185,6 +188,18 @@ export interface CompiledCorpus {
   digests: Record<string, GoldenEntry>
   outputs: Record<string, string>
   nondeterministic: string[]
+  /** The entries that `hasUnfinishedName`. */
+  unfinished: string[]
+}
+
+/** Whether `value`, or a text anywhere in it, has the end of an own name (`own-names.ts`) as it is or as a later step spelled it: `batch__pyOwn`, `BatchPyOwnType`. */
+export function hasUnfinishedName(value: unknown, seen: Set<object> = new Set()): boolean {
+  if (typeof value === 'string') return /py_?own/i.test(value)
+  if (typeof value !== 'object' || value === null || seen.has(value)) return false
+  seen.add(value)
+  const parts = value instanceof Map ? [...value].flat() : value instanceof Set ? [...value] : Object.values(value)
+
+  return parts.some((part) => hasUnfinishedName(part, seen))
 }
 
 /**
@@ -203,23 +218,35 @@ function compileOrError(source: string, target: (typeof TARGETS)[number], filena
   }
 }
 
+/** What a tool reads of a source. One that is refused has its message in the outputs. */
+function parseOrNothing({ source, filename }: CorpusSource): unknown {
+  try {
+    return parse(source, filename)
+  } catch {
+    return undefined
+  }
+}
+
 export function compileCorpus(corpus: readonly CorpusSource[]): CompiledCorpus {
   assertUniqueCorpusKeys(corpus)
   const digests: Record<string, GoldenEntry> = {}
   const outputs: Record<string, string> = {}
   const nondeterministic: string[] = []
+  const unfinished: string[] = []
   for (const c of corpus) {
+    if (hasUnfinishedName(parseOrNothing(c))) unfinished.push(c.key)
     for (const target of TARGETS) {
       const key = `${c.key}|${target}`
       const first = compileOrError(c.source, target, c.filename)
       const second = compileOrError(c.source, target, c.filename)
       const d1 = digestResult(first)
       if (d1.sha !== digestResult(second).sha) nondeterministic.push(key)
+      if (hasUnfinishedName(first)) unfinished.push(key)
       digests[key] = d1
       outputs[key] = first.code
     }
   }
-  return { digests, outputs, nondeterministic }
+  return { digests, outputs, nondeterministic, unfinished }
 }
 
 function main(): number {
@@ -238,6 +265,13 @@ function main(): number {
     console.error(
       `[check-native-golden] NON-DETERMINISTIC emit (two compiles of the same source differ):\n  ${compiled.nondeterministic.join('\n  ')}\n` +
         'An emitter is leaking module-level state between calls. Reset it per emit; a golden hash is meaningless until this is fixed.',
+    )
+    return 1
+  }
+  if (compiled.unfinished.length > 0) {
+    console.error(
+      `[check-native-golden] a name that only the compiler uses is left in:\n  ${compiled.unfinished.join('\n  ')}\n` +
+        'A step makes a text out of the name of a declaration. Give it the name that the author wrote: `authorsNames(name)`.',
     )
     return 1
   }

@@ -11,7 +11,7 @@
 //   - the module's own value exports (`exportedValueNames`): `export default <identifier>`, `export default function`,
 //     `export { a }`, and a re-export `export { b } from`, which declares nothing here.
 import { describe, expect, it } from 'vitest'
-import { compareBuildPaths, createModuleIndex, exportedValueNames } from '../module-index'
+import { AS_WRITTEN, compareBuildPaths, createModuleIndex, exportedValueNames } from '../module-index'
 import { parseSync } from 'oxc-parser'
 import { transformOrRefusal } from './first-party-plugins'
 
@@ -103,6 +103,40 @@ export function App() {
       expect(built['/app/src/App.tsx']![target].warnings.filter((w) => w.includes('namespace import')), target).toEqual([])
     }
   })
+
+  const UI = `import { Heading, Text } from '@pyreon/primitives'
+export { signal as cell } from '@pyreon/reactivity'
+export const Label = Text
+export function Card() { return <Heading>card</Heading> }
+`
+  const through = (imports: string, body: string, files: Record<string, string> = {}) =>
+    build({ '/app/src/ui.tsx': UI, ...files, '/app/src/App.tsx': `import { Stack } from '@pyreon/primitives'\n${imports}\nexport function App() { const n = ui.cell(1); return <Stack>${body}</Stack> }\n` })['/app/src/App.tsx']!
+  const PASSED_ON = { '/app/src/all.ts': "export * as ui from './ui'" }
+
+  it.each([
+    ['import * as ui', "import * as ui from './ui'", {}],
+    ['export * as ui', "import { ui } from './all'", PASSED_ON],
+  ])('what a file passes on from a package is the package\'s, read through `%s`', (_what, imports, files) => {
+    const { swift, kotlin } = through(imports, '<ui.Label>{n()}</ui.Label>', files)
+    expect([...swift.warnings, ...kotlin.warnings]).toEqual([])
+    expect(swift.code).toContain('@State private var n: Int = 1')
+    expect(swift.code).toMatch(/\bText\(/)
+    expect(kotlin.code).toMatch(/\bText\(/)
+  })
+
+  it('names only the members that the app declares', () => {
+    const { swift } = through("import * as ui from './ui'", '<ui.Label>{n()}</ui.Label><ui.Card />')
+    expect(swift.warnings).toEqual([expect.stringContaining("read here as `ui.Card`; an app's files compile into one Swift module")])
+    expect(through("import { ui } from './all'", '<ui.Label>{n()}</ui.Label><ui.Card />', PASSED_ON).swift.warnings).toEqual([expect.stringContaining('re-exports the namespace import `ui`')])
+  })
+
+  it('a package itself, passed on whole', () => {
+    const built = build({
+      '/app/src/all.ts': "export * as ui from '@pyreon/primitives'",
+      '/app/src/App.tsx': "import { ui } from './all'\nexport function App() { return <ui.Text>a</ui.Text> }\n",
+    })
+    for (const target of ['swift', 'kotlin'] as const) expect(built['/app/src/App.tsx']![target].warnings, target).toEqual([])
+  })
 })
 
 describe('the types a sibling component names travel once', () => {
@@ -166,16 +200,15 @@ describe('compareBuildPaths', () => {
 describe('the module index itself', () => {
   it('a sibling whose parse throws is simply not known (and is not parsed twice)', () => {
     const index = createModuleIndex({ readModule: (p) => (p === '/x.tsx' ? 'export const a = 1' : undefined) })
-    const view = { key: 'v', rewrite: (t: string) => t, written: (name: string) => name }
     let calls = 0
     const parse = () => {
       calls++
       throw new Error('boom')
     }
-    expect(index.program('/x.tsx', view, parse)).toBeUndefined()
-    expect(index.program('/x.tsx', view, parse)).toBeUndefined()
+    expect(index.program('/x.tsx', AS_WRITTEN, parse)).toBeUndefined()
+    expect(index.program('/x.tsx', AS_WRITTEN, parse)).toBeUndefined()
     expect(calls).toBe(1)
-    expect(index.program('/missing.tsx', view, parse)).toBeUndefined()
+    expect(index.program('/missing.tsx', AS_WRITTEN, parse)).toBeUndefined()
     expect(calls).toBe(1)
   })
 })
