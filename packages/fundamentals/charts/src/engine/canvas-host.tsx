@@ -397,7 +397,11 @@ export interface CanvasHostProps {
   updateDelay?: Double
   /** The entrance's easing curve, 0..1 → 0..1. Default cubic ease-out. */
   enterEasing?: (t: Double) => Double
-  /** The update tween's easing curve. Default cubic ease-out. */
+  /**
+   * The update tween's easing curve, default cubic ease-out. It shapes a tween
+   * that starts from rest; one that takes over from a running tween moves
+   * already, and goes on with the default.
+   */
   updateEasing?: (t: Double) => Double
   /** Morph updates even when the family or item count changes. Opt-in. */
   universalTransition?: boolean
@@ -720,10 +724,14 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
   let tweenTo: DrawCmd[] | null = null
   let tweenT = 1.0
   let tweenFrame = 0
+  // The running tween took over from one that had moved. A curve that starts
+  // slowly would never get past its start in a chart that changes in every frame.
+  let tookOver = false
   const tweenTime = tweenClock()
   const startTween = (): void => {
     const duration = props.updateDuration ?? theme().updateMs
     const delay = props.updateDelay ?? 0.0
+    tookOver = tweenFrame !== 0 && (tookOver || tweenT > 0.0)
     tweenTime.start(tweenFrame !== 0)
     cancelFrame(tweenFrame)
     const tick = (now: number): void => {
@@ -742,7 +750,7 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
   /** The family commands to show right now: the tween's frame, else the last full frame. */
   const transitionFrame = (from: DrawCmd[], to: DrawCmd[], t: Double): DrawCmd[] =>
     props.universalTransition === true ? universalTweenCmds(from, to, t) : tweenCmds(from, to, t)
-  const shownFamily = (): DrawCmd[] => (tweenFrom !== null && tweenTo !== null && tweenT < 1.0 ? transitionFrame(tweenFrom, tweenTo, (props.updateEasing ?? easeOutCubic)(tweenT)) : (lastFamily ?? []))
+  const shownFamily = (): DrawCmd[] => (tweenFrom !== null && tweenTo !== null && tweenT < 1.0 ? transitionFrame(tweenFrom, tweenTo, ((tookOver ? undefined : props.updateEasing) ?? easeOutCubic)(tweenT)) : (lastFamily ?? []))
 
   /**
    * Chrome first, then the family in what is left. The title and a wrapped
@@ -877,7 +885,7 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
       const transitionable = lastFamily !== null && (sameCmdShape(lastFamily, family) || props.universalTransition === true)
       if (enabled && transitionable && lastFamily !== null && !cmdsEqual(lastFamily, family)) {
         // Retarget a running tween from where it is; start one from the last frame otherwise.
-        tweenFrom = tweenFrom !== null && tweenTo !== null && tweenT < 1.0 ? transitionFrame(tweenFrom, tweenTo, (props.updateEasing ?? easeOutCubic)(tweenT)) : lastFamily
+        tweenFrom = shownFamily()
         tweenTo = family
         lastFamily = family
         startTween()

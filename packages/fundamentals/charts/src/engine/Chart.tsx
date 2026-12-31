@@ -831,6 +831,8 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       coreTweenT = 1.0
       coreTweenFrom = null
       coreTweenTo = null
+      // Shown as it is: the next morph starts from this picture.
+      lastCoreCmds = cmds
 
       return cmds
     }
