@@ -1,0 +1,114 @@
+/**
+ * The names that a file declares itself, and where each of them counts.
+ *
+ * `const { window } = config` makes `window` a name of the file, but only in the block that declares it. A rule about a
+ * browser global needs both halves: no report for the file's own name, and no silence for the global next to it.
+ */
+import { visitorKeys } from 'oxc-parser'
+
+interface Place {
+  start: number
+  end: number
+}
+
+const FUNCTIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+
+/** A declaration of its name in the block around it. `let`, `const`, `var` and imports hold patterns or lists instead. */
+const NAMED_DECLARATIONS: ReadonlySet<string> = new Set([
+  'FunctionDeclaration',
+  'ClassDeclaration',
+  'TSEnumDeclaration',
+  'TSModuleDeclaration',
+  'TSImportEqualsDeclaration',
+])
+
+/** What declares its own name inside itself only: `const f = function history() { … }`. */
+const NAMED_EXPRESSIONS: ReadonlySet<string> = new Set(['FunctionExpression', 'ClassExpression'])
+
+const BLOCKS: ReadonlySet<string> = new Set([
+  'BlockStatement',
+  'StaticBlock',
+  'TSModuleBlock',
+  'ForStatement',
+  'ForInStatement',
+  'ForOfStatement',
+  'CatchClause',
+  ...FUNCTIONS,
+  ...NAMED_EXPRESSIONS,
+])
+
+const contains = (place: Place, node: Place): boolean => node.start >= place.start && node.end <= place.end
+
+/** Calls `found` with every name that a pattern declares: `{ a, b: [c], ...d }` → `a`, `c`, `d`. */
+function eachName(pattern: any, found: (name: string) => void): void {
+  switch (pattern?.type) {
+    case 'Identifier':
+      return found(pattern.name)
+    case 'AssignmentPattern':
+      return eachName(pattern.left, found)
+    case 'RestElement':
+      return eachName(pattern.argument, found)
+    case 'TSParameterProperty':
+      return eachName(pattern.parameter, found)
+    case 'ArrayPattern':
+      return pattern.elements.forEach((element: any) => eachName(element, found))
+    case 'ObjectPattern':
+      return pattern.properties.forEach((property: any) => eachName(property.value ?? property, found))
+  }
+}
+
+/** Types only, gone when the code runs: `declare const window: …`, `declare global { … }`, and a signature with no body. */
+const isErased = (node: any): boolean =>
+  node.declare === true || node.type === 'TSDeclareFunction' || node.type === 'TSEmptyBodyFunctionExpression'
+
+/** The block that a node opens, or null. The value of a `switch` is outside the block of its cases. */
+function blockOf(node: any): Place | null {
+  if (node.type === 'SwitchStatement') return { start: node.cases[0]?.start ?? node.end, end: node.end }
+
+  return BLOCKS.has(node.type) ? node : null
+}
+
+/**
+ * Finds where a file declares one of `wanted` itself. The answer says of an identifier whether it is the file's own name.
+ * A name counts in its whole block, also in a function above the declaration, as in the language.
+ */
+export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier: any) => boolean {
+  const places = new Map<string, Place[]>()
+  const erased: Place[] = []
+
+  const declare = (place: Place, patterns: any[]): void => {
+    for (const pattern of patterns)
+      eachName(pattern, (name) => {
+        if (!wanted.has(name)) return
+        const known = places.get(name)
+        if (known) known.push(place)
+        else places.set(name, [place])
+      })
+  }
+
+  const visit = (node: any, around: Place, aroundVar: Place): void => {
+    if (isErased(node)) return void erased.push(node)
+
+    if (node.type === 'ImportDeclaration') declare(around, node.specifiers.map((s: any) => s.local))
+    else if (node.type === 'VariableDeclaration')
+      declare(node.kind === 'var' ? aroundVar : around, node.declarations.map((d: any) => d.id))
+    else if (NAMED_DECLARATIONS.has(node.type)) declare(around, [node.id])
+    else if (NAMED_EXPRESSIONS.has(node.type)) declare(node, [node.id])
+    else if (node.type === 'CatchClause') declare(node, [node.param])
+    if (FUNCTIONS.has(node.type)) declare(node, node.params)
+
+    const inside = blockOf(node) ?? around
+    for (const key of visitorKeys[node.type] ?? []) {
+      // A `var` belongs to the body: the default of a parameter does not see it.
+      const opensVar = node.type === 'TSModuleBlock' || (key === 'body' && FUNCTIONS.has(node.type))
+      const child = node[key]
+      for (const next of Array.isArray(child) ? child : [child])
+        if (next) visit(next, inside, opensVar ? (Array.isArray(child) ? node : next) : aroundVar)
+    }
+  }
+  visit(program, program, program)
+
+  return (identifier) =>
+    (places.get(identifier.name)?.some((place) => contains(place, identifier)) ?? false) ||
+    erased.some((place) => contains(place, identifier))
+}
