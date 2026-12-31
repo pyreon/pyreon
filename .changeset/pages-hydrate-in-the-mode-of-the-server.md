@@ -10,7 +10,9 @@ A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI
 
 On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
 
-Upgrade: manual, where the mode is read once in the body of a component, and in a zero app that shows `resolvedColorMode()` without `initColorMode()`. A read in the body has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
 
 ```tsx
 const mode = useColorMode()

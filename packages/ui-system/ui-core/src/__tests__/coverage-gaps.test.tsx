@@ -1,4 +1,4 @@
-import { h, useColorMode } from '@pyreon/core'
+import { h } from '@pyreon/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../config'
 

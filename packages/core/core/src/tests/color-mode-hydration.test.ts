@@ -24,11 +24,13 @@ g.MutationObserver = class {
   constructor(tell: () => void) {
     observed = tell
   }
+
   observe(): void {}
 }
 
 /** Writes on `<html>`, which its observer hears in a microtask: one for all writes until then. */
 let told = false
+
 const writeOnHtml = (declared: string): void => {
   scheme = declared
   if (told) return
