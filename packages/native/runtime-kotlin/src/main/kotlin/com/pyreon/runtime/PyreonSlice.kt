@@ -47,6 +47,24 @@ public fun pyreonSubstring(s: String, start: Long, end: Long? = null): String {
 }
 
 /**
+ * The pad `padStart` / `padEnd` add: `pad` repeated and cut to `length - s.length` UTF-16 units. Nothing when the
+ * string is already that long or the pad is empty. The web throws a `RangeError` past its longest string (2^29
+ * units); here nothing is added. Kotlin's own `padStart` throws for a negative length and takes one `Char`.
+ */
+internal fun pyreonPadFill(s: String, length: Long, pad: String): String {
+    val gap = length - s.length
+    if (gap <= 0 || pad.isEmpty() || length > 536_870_888L) return ""
+    val n = gap.toInt()
+    return pad.repeat(n / pad.length + 1).take(n)
+}
+
+/** JavaScript's `str.padStart(length, pad?)`. */
+public fun pyreonPadStart(s: String, length: Long, pad: String = " "): String = pyreonPadFill(s, length, pad) + s
+
+/** JavaScript's `str.padEnd(length, pad?)`. */
+public fun pyreonPadEnd(s: String, length: Long, pad: String = " "): String = s + pyreonPadFill(s, length, pad)
+
+/**
  * JavaScript's `str.split(separator, limit?)` for a string separator. An EMPTY separator splits into UTF-16 code units
  * (`"a🙂".split("")` is three elements); Kotlin's own `split("")` adds an empty string at each end. An empty receiver
  * split by `""` is `[]`. A negative limit means no limit. (Twin of `PyreonSlice.swift`.)

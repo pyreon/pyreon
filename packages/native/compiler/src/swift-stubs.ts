@@ -2026,6 +2026,8 @@ public func pyreonAt<T>(_ xs: [T?], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T], _ i: Double) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T?], _ i: Double) -> T? { nil }
 public func pyreonIndexOf(_ s: String, _ search: String, _ from: Int = 0) -> Int { 0 }
+public func pyreonPadStart(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
+public func pyreonPadEnd(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
 public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> Bool { false }
 public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) -> Bool { false }
 public final class PyreonDatabase {

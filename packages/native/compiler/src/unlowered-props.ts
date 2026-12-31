@@ -223,14 +223,11 @@ export function nonBooleanLogicalWarning(
 export const UNMAPPED_ARRAY_METHODS: readonly string[] = [
   'copyWithin',
   'entries',
-  'findLastIndex',
   'keys',
   'pop',
   'reduceRight',
   'shift',
   'splice',
-  'toReversed',
-  'toSorted',
   'toSpliced',
   'unshift',
   'values',
@@ -249,14 +246,11 @@ export const UNMAPPED_STRING_METHODS: readonly string[] = [
 const UNMAPPED_METHOD_REMEDY: Readonly<Record<string, string>> = {
   copyWithin: 'build the result with `.map()` or a `<For>`-friendly derivation',
   entries: 'use `.map((v, i) => …)`, whose index form DOES lower',
-  findLastIndex: 'reverse the search, or use `.findIndex()` on a reversed copy',
   keys: 'use `.map((v, i) => i)`',
   pop: 'read `xs[xs.length - 1]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   reduceRight: 'use `.reduce()` over a reversed copy — note the callback arg ORDER differs on Kotlin',
   shift: 'read `xs[0]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   splice: 'use `.filter()` / `.slice()` to build the new array',
-  toReversed: 'use `.reverse()`, which lowers on both targets',
-  toSorted: 'use `.sort((a, b) => …)` with an explicit comparator — JS `sort()` with no comparator compares as STRINGS, which no native sort does',
   toSpliced: 'use `.filter()` / `.slice()` to build the new array',
   unshift: 'build the new array explicitly (`[x, ...xs]`) — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   values: 'iterate the array directly',
@@ -296,15 +290,14 @@ export function unmappedMethodWarning(
  * even a "faithful" mapping to `sorted()` would answer differently from the
  * web — which is why this warns rather than lowering.
  */
-export function unloweredSortWarning(reason: 'no-comparator' | 'shape'): string {
+export function unloweredSortWarning(reason: 'no-comparator' | 'shape', method: 'sort' | 'toSorted' = 'sort'): string {
   const head =
     reason === 'no-comparator'
-      ? '`.sort()` with no comparator does not lower to iOS or Android'
-      : '`.sort(…)` with this comparator shape does not lower to iOS or Android'
+      ? `\`.${method}()\` with no comparator over elements that are not strings or numbers does not lower to iOS or Android`
+      : `\`.${method}(…)\` with this comparator shape does not lower to iOS or Android`
   return (
     `${head} — the emit falls through verbatim and will not compile. Pass a 2-parameter ` +
-    `expression comparator (\`.sort((a, b) => a - b)\`). Note JS \`sort()\` with no comparator ` +
-    `compares elements as STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`), which no native sort ` +
-    `does — so the comparator is required for the two platforms to agree with the web anyway.`
+    `expression comparator (\`.${method}((a, b) => a - b)\`). With no comparator JS compares the elements as ` +
+    `STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`); that order lowers for an array of strings or numbers only.`
   )
 }

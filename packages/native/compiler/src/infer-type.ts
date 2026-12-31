@@ -2524,6 +2524,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'concat':
             case 'slice':
             case 'reverse':
+            case 'toReversed':
+            case 'toSorted':
             case 'sort':
               // `.sort(cmp)` keeps the element type (Swift `.sorted(by:)` /
               // Kotlin `.sortedWith` both return the same array). It was
@@ -2600,6 +2602,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               return { kind: 'union', branches: [objType.element, { kind: 'undefined' }] }
             case 'indexOf':
             case 'findIndex':
+            case 'findLastIndex':
             case 'lastIndexOf':
               return { kind: 'number' }
             case 'join':
