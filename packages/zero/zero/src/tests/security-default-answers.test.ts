@@ -233,6 +233,23 @@ describe('framing per route', () => {
     for (const path of ['/%61pi/%zz', '/caf%C3%A9/menu', '/caf%C3%A9/%zz']) expect([path, await xfo(path)]).toEqual([path, null])
   })
 
+  it('an exact key wins over a pattern, also for the file its page is served from', async () => {
+    const exact: ZeroConfig = {
+      ...STRING,
+      routeRules: {
+        '/**': { frame: false },
+        '/': { frame: 'deny' },
+        '/docs/**': { frame: false },
+        '/docs/*': { frame: false },
+        '/docs': { frame: 'same-origin' },
+      },
+    }
+    const xfo = async (path: string) => (await app(exact)(request(path))).headers.get('x-frame-options')
+    for (const path of ['/', '/index.html', '/?x=1']) expect([path, await xfo(path)]).toEqual([path, 'DENY'])
+    for (const path of ['/docs', '/docs/', '/docs.html', '/docs/index.html']) expect([path, await xfo(path)]).toEqual([path, 'SAMEORIGIN'])
+    for (const path of ['/docs/intro', '/docs/intro/index.html', '/about']) expect([path, await xfo(path)]).toEqual([path, null])
+  })
+
   it('an encoded slash gets the stricter of its two readings', async () => {
     const files: ZeroConfig = {
       ...STRING,

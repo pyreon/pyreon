@@ -26,6 +26,8 @@ export const FRAMEWORK_CALL_RESULTS: Readonly<Record<string, LoweredResult>> = O
   useSecureStorage: 'value',
   useMap: 'value',
   useAuth: 'value',
+  useClipboard: 'value',
+  useGeolocation: 'value',
   useToggle: 'value',
   useCounter: 'value',
   useDebouncedValue: 'value',

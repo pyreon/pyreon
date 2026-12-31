@@ -198,6 +198,8 @@ export interface GuardNotFoundState {
   readonly path: string
   /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). `/#1` is the second closest above `/`. */
   readonly at: string
+  /** A static build makes this page: nobody has asked the guards of its layouts yet. */
+  readonly isNew?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */

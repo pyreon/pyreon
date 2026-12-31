@@ -10,11 +10,16 @@ import { _slot, h } from '../index'
 describe('_slot', () => {
   it('wraps a plain value in an accessor that returns it unchanged', () => {
     const vnode = h('b', null, 'x')
-    for (const v of ['s', 0, null, undefined, false, vnode, ['a', vnode]]) {
+    for (const v of ['s', 0, null, undefined, false, vnode]) {
       const acc = _slot(v)
       expect(typeof acc).toBe('function')
       expect(acc()).toBe(v)
     }
+  })
+
+  it('hands a list on as the one item of another: it is no list of rows', () => {
+    const list = ['a', h('b', { key: 1 }, 'x')]
+    expect(_slot(list)()).toEqual([list])
   })
 
   it('passes a function value through, so it renders as one range', () => {

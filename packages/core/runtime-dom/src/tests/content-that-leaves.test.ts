@@ -25,6 +25,12 @@ const ReadsBehindEager = () => { const n = computed(name); const same = computed
 const ReadsInEffect = () => { const n = computed(name); effect(() => { log.push(n()) }); return <p>effect</p> }
 const ReadsInSpread = () => { const n = computed(name); return <p {...{ title: () => n() }}>spread</p> }
 const ReadsInLiveSpread = () => { const n = computed(name); const attrs = () => ({ title: () => n(), lang: user() ? 'en' : 'cs' }); return <p {...attrs()} id="a">spread</p> }
+const ReadsInTernary = () => { const n = computed(() => name() === 'Ann'); return <div>{n() ? <p>yes</p> : <p>no</p>}</div> }
+const ReadsInAnd = () => { const n = computed(() => name() === 'Ann'); return <div>{n() && <p>yes</p>}</div> }
+const ShowsText = (props) => <p>{props.value}</p>
+const ShowsAttribute = (props) => <p title={props.value}>given</p>
+const GivesText = () => { const n = computed(name); return <ShowsText value={n()} /> }
+const GivesAttribute = () => { const n = computed(name); return <ShowsAttribute value={n()} /> }
 const Inner = () => { onUnmount(() => { log.push('unmount') }); return <p>{name()}</p> }`
 
 /** All of them read `user().name`, and that fails when nobody is there. */
@@ -39,6 +45,8 @@ const CONTENTS: Record<string, string> = {
   'a spread': '<p {...{ title: user().name }}>spread</p>',
   'a content accessor': '<div>{() => <p>{user().name}</p>}</div>',
   'a list': '<ul><For each={() => [user().name, "x"]} by={(c) => c}>{(c) => <li>{c}</li>}</For></ul>',
+  'a keyed map': '<ul>{user().name.split("").map((c) => <li key={c}>{c}</li>)}</ul>',
+  'HTML': '<p dangerouslySetInnerHTML={{ __html: user().name }} />',
   'a condition': '<div><Show when={() => user().name}><p>{user().name}</p></Show></div>',
   'a ternary': '<div>{user().name === "Ann" ? <p>yes</p> : <p>no</p>}</div>',
   'a Match': '<div><Switch><Match when={() => user().name}><p>match</p></Match></Switch></div>',
@@ -50,6 +58,10 @@ const CONTENTS: Record<string, string> = {
   'a computed in an effect': '<ReadsInEffect />',
   'a computed in a function of a spread': '<ReadsInSpread />',
   'a computed in a spread of its own': '<ReadsInLiveSpread />',
+  'a computed in a ternary': '<ReadsInTernary />',
+  'a computed in an && condition': '<ReadsInAnd />',
+  'a computed given to a component that shows it': '<GivesText />',
+  'a computed given to a component, in an attribute': '<GivesAttribute />',
   'a component': '<div><Inner /></div>',
 }
 
@@ -215,6 +227,33 @@ for (const [where, wrap] of Object.entries(IN)) {
       w.other.set(2)
       w.box.clear!()
       expect(host.querySelector('p')?.textContent).toBe('Saved')
+    })
+
+    const SHOWS: Record<string, string> = {
+      'a ternary': '<div>{message() ? <p>Saved</p> : <p>Nothing</p>}</div>',
+      'an && condition': '<div>{message() && <p>Saved</p>}</div>',
+      'a condition in a component that got it': '<Shows value={message()} />',
+    }
+    it.each(Object.keys(SHOWS).flatMap((what) => [[what, true], [what, false]] as const))('%s whose test is a signal stays too, its condition hears of the change first: %s', (what, first) => {
+      const more = `const message = signal('Saved'); box.clear = () => message.set(''); box.back = () => { message.set('Saved'); other.set(1) }
+        const Shows = (props) => <div>{props.value ? <p>Saved</p> : <p>Nothing</p>}</div>`
+      const w = start(wrap(SHOWS[what]!, first ? "message() !== ''" : "other() === 1 || message() !== ''"), more)
+      const before = content()
+      w.other.set(2)
+      w.box.clear!()
+      expect(content()).toBe(before)
+      expect(host.querySelector('p')?.textContent).toBe('Saved')
+      w.box.back!()
+      expect(content()).toBe(before)
+    })
+
+    it('a condition shows what is there now when the leave is cancelled', () => {
+      const w = start(wrap('<div>{isOn() ? <p>on</p> : <p>off</p>}</div>', 'other() === 1'), 'const isOn = signal(true); box.off = () => isOn.set(false)')
+      w.other.set(2)
+      w.box.off!()
+      expect(host.querySelector('p')?.textContent).toBe('on')
+      w.other.set(1)
+      expect(host.querySelector('p')?.textContent).toBe('off')
     })
 
     it('runs once after a cancel, however much changed in the meantime', () => {

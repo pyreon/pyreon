@@ -318,7 +318,7 @@ type RouteRecord<TPath extends string = string> = {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the checked `search`; on a route without one, path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and, since 0.62, in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `notFoundMeta` | `RouteMeta` | Route metadata of the page that `notFoundComponent` shows, over that of its layouts |
 | `layout` | `boolean` | Since 0.63: the component is only the frame of the `children`. The route's own address is a page only when a child has it, and else not found. `@pyreon/zero` sets it for a `_layout.tsx`. Without it a route with a component is a page at its own address as well, for example a list with an empty place beside it |
@@ -3039,7 +3039,7 @@ When navigating to a URL with a hash fragment (e.g., `/docs#installation`), the 
 
 ## Route Error Boundaries
 
-The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or something on the page fails in a later update, the error component is shown instead:
+The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or (since 0.62) something on the page fails in a later update, the error component is shown instead:
 
 ```tsx
 {

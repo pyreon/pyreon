@@ -16,6 +16,7 @@ import { createRequestPipeline } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import { pageWindow } from './route-revalidate'
+import { ruleProblems } from './rule-conflicts'
 import type { PipelineParts, ZeroServerParts } from './server-parts'
 import { withPageCacheControl } from './page-cache-control'
 import { warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
@@ -264,10 +265,11 @@ const NO_PAGES: PagePurges = {
 // TS2883 ("cannot be named without a reference to …").
 export function createServer(options: CreateServerOptions): ZeroServer {
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkMiddleware(__ZERO_CONFIG_CODE__, options)
-  const merged = mergeServerConfig(
-    typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
-    options.config,
-  )
+  const built = typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined
+  const merged = mergeServerConfig(built, options.config)
+  // The build has checked its own rules. Those of the server entry are seen here first, unless they are the same.
+  const [problem] = JSON.stringify(merged.routeRules) === JSON.stringify(built?.routeRules) ? [] : ruleProblems(merged.routeRules)
+  if (problem !== undefined) throw new Error(`[Pyreon] ${problem}`)
   // Every request path is compared with `base` as text, in canonical form.
   const config = merged.base === undefined ? merged : { ...merged, base: _canonicalBase(merged.base) }
 
