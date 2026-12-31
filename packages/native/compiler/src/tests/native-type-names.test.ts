@@ -258,17 +258,21 @@ const doubled = (box: Box): number => { const Cell = 2; const other: Box = { wid
 export function Inside() { return <Text>{doubled({ width: 4 })}</Text> }`,
       'ui.ts': `export { Text as Label } from '@pyreon/primitives'
 export type { Label as LabelData } from './models'`,
-      'Named.tsx': `import { Label, type LabelData } from './ui'
+      'Named.tsx': `${HEAD}import type { LabelData } from './ui'
 const labelOf = (data: LabelData): string => data.title
-export function Named() { return <Label>{labelOf({ title: 'x' })}</Label> }`,
+export function Named() { return <Text>{labelOf({ title: 'x' })}</Text> }`,
       'parts.ts': `export { Text as Caption } from '@pyreon/primitives'`,
       'all.ts': `export * from './parts'
 export type { Caption as CaptionData } from './models'`,
-      'Star.tsx': `import { Caption, type CaptionData } from './all'
+      'Star.tsx': `${HEAD}import type { CaptionData } from './all'
 const captionOf = (data: CaptionData): string => data.title
-export function Star() { return <Caption>{captionOf({ title: 'x' })}</Caption> }`,
+export function Star() { return <Text>{captionOf({ title: 'x' })}</Text> }`,
+      'Shown.tsx': `import { Stack } from '@pyreon/primitives'
+import { Caption } from './all'
+import { Label } from './ui'
+export function Shown() { return <Stack><Caption>x</Caption><Label>y</Label></Stack> }`,
     },
-    types: both({ 'Grid.tsx': ['Row_models'], 'Inside.tsx': ['Cell_models'], 'Named.tsx': ['Label_models'], 'Star.tsx': ['Caption_models'] }),
+    types: both({ 'Grid.tsx': ['Row_models'], 'Inside.tsx': ['Cell_models'], 'Named.tsx': ['Label_models'], 'Star.tsx': ['Caption_models'], 'Shown.tsx': [] }),
   },
   'a type and the second constant of a declaration': {
     files: {
@@ -420,8 +424,8 @@ function random(seed: number): (below: number) => number {
 const NAMES = ['Row', 'Row$', 'Row_', 'Row_b', 'open', 'val', 'Ítem', 'Card']
 
 /**
- * A file that passes an element of a package and one of the types of `exports` on, and one that reads both, from there
- * or from the package, with no `as`.
+ * A file that passes an element of a package and one of the types of `exports` on, and one that reads the type, with that
+ * element, one of the package itself or none, and no `as`.
  */
 function barrelAndReader(files: Files, exports: ReadonlyMap<string, string[]>, next: (below: number) => number): void {
   const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
@@ -431,7 +435,8 @@ function barrelAndReader(files: Files, exports: ReadonlyMap<string, string[]>, n
   const lines = [`export { ${pick([element, `Text as ${element}`])} } from '@pyreon/coolgrid'`]
   if (type !== undefined) lines.push(...pick([[`export type { ${type} as Entry } from './${from}'`], [`import type { ${type} as Entry } from './${from}'`, 'export type { Entry }']]))
   files['/app/d.tsx'] = `${(next(2) === 0 ? lines : lines.reverse()).join('\n')}\n`
-  files['/app/e.tsx'] = `import { ${element} } from '${pick(['@pyreon/coolgrid', './d'])}'\n${type === undefined ? '' : "import type { Entry } from './d'\nexport const useEntry = (x: Entry): Entry[] => [x]\n"}`
+  const beside = pick([`import { ${element} } from './d'\n`, `import { ${pick(['Row', 'Card'])} } from '@pyreon/coolgrid'\n`, ''])
+  files['/app/e.tsx'] = `${beside}${type === undefined ? '' : "import type { Entry } from './d'\nexport const useEntry = (x: Entry): Entry[] => [x]\n"}`
 }
 
 /** Three files that declare, import and pass on types under a few names that get in each other's way, a barrel, and a file that reads from it. */
