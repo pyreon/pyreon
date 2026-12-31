@@ -24,7 +24,6 @@ import { basename, isAbsolute, resolve } from 'node:path'
 import { kotlinIdent, localBase, swiftIdent } from './identifier-safety'
 import { rebase } from './inline-hooks'
 import { type ModuleIndex, pathKey } from './module-index'
-import { parseModule } from './module-language'
 import { type Declaration, type NameTable, nameTable } from './name-table'
 import { applyEdits } from './source-trace'
 import { type RenamedBindings, Renamer } from './swift-reserved-rename'
@@ -113,13 +112,13 @@ function passedOnAs(source: string): string[] {
 const canCallOtherwise = (source: string, hasDefault: boolean, names: ReadonlySet<string>): boolean =>
   RENAMES.test(source) || NAMESPACE_IMPORTS.test(source) || source.search(IMPORT_TYPES) >= 0 || (hasDefault && DEFAULT_IMPORTS.test(source)) || (names.size > 0 && mentions(source, names))
 
-function programOf({ path, source }: AppFile): Node | undefined {
-  const parsed = parseModule(path, source)
+function programOf({ path, source }: AppFile, index: ModuleIndex): Node | undefined {
+  const { errors, program } = index.parsed(path, source)
 
-  return parsed.errors.some((e: Node) => e.severity !== 'Warning') ? undefined : parsed.program
+  return errors.some((e: Node) => e.severity !== 'Warning') ? undefined : program
 }
 
-const statementsOf = (file: AppFile): readonly Node[] => programOf(file)?.body ?? []
+const statementsOf = (file: AppFile, index: ModuleIndex): readonly Node[] => programOf(file, index)?.body ?? []
 
 const nameOf = (id: Node): string => (id.name ?? id.value) as string
 
@@ -199,7 +198,7 @@ function declaredBy(body: readonly Node[]): FileNames {
 const keyOf = (path: string, name: string): string => `${pathKey(path)}#${name}`
 
 /** The names of the app's file at `path`. */
-const namesAt = (path: string, index: ModuleIndex): FileNames => index.memo(`names-at\0${pathKey(path)}`, () => declaredBy(statementsOf({ path, source: index.readModule(path) ?? '' })))
+const namesAt = (path: string, index: ModuleIndex): FileNames => index.memo(`names-at\0${pathKey(path)}`, () => declaredBy(statementsOf({ path, source: index.readModule(path) ?? '' }, index)))
 
 /** The file of the app that `spec` names in the file at `path`. */
 const moduleOf = (path: string, spec: string, index: ModuleIndex): string | undefined => (index.isAppImport(path, spec) ? index.resolve(path, spec)?.path : undefined)
@@ -397,7 +396,7 @@ function hasForAnother(name: string, path: string, table: NameTable, index: Modu
 /** The types that a file reads under another name than the native one, and has that one for something else. They give way. */
 function givingWay(files: readonly AppFile[], target: string, index: ModuleIndex): TypeRead[] {
   return files.flatMap((file) => {
-    const program = programOf(file)
+    const program = programOf(file, index)
     if (program === undefined) return []
     let table: NameTable | undefined
 
@@ -419,7 +418,7 @@ interface FileText {
  * The files in which a type has a name that comes twice in the app, is no native one or is one of `taken`, parsed. The text
  * answers for almost every app.
  */
-function filesToName(texts: readonly FileText[], target: string, taken: ReadonlySet<string>): { readonly path: string; readonly names: FileNames }[] {
+function filesToName(texts: readonly FileText[], target: string, taken: ReadonlySet<string>, index: ModuleIndex): { readonly path: string; readonly names: FileNames }[] {
   const times = new Map<string, number>()
   for (const { types } of texts) for (const name of types) times.set(nativeName(name, target), (times.get(nativeName(name, target)) ?? 0) + 1)
   const isType = (name: string): boolean => times.has(nativeName(name, target))
@@ -428,7 +427,7 @@ function filesToName(texts: readonly FileText[], target: string, taken: Readonly
 
   return texts
     .filter(({ types, values }) => [...types].some((name) => nativeName(name, target) !== name || isShared(nativeName(name, target))) || [...values].some(isType))
-    .map(({ file }) => ({ path: file.path, names: declaredBy(statementsOf(file)) }))
+    .map(({ file }) => ({ path: file.path, names: declaredBy(statementsOf(file, index)) }))
 }
 
 function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex): TypeNames {
@@ -438,7 +437,7 @@ function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex
   const unlike = new Set([...passedOn, ...texts.flatMap(({ types }) => [...types].filter((name) => nativeName(name, target) !== name))])
   const yielding = givingWay(files.filter(({ source }) => canCallOtherwise(source, hasDefault, unlike)), target, index)
   const without = new Set(yielding.map(({ path, name }) => keyOf(path, name)))
-  const parsed = filesToName(texts, target, new Set(yielding.map(({ name }) => nativeName(name, target))))
+  const parsed = filesToName(texts, target, new Set(yielding.map(({ name }) => nativeName(name, target))), index)
   const byName = new Map<string, OneType[]>()
   for (const { path, names } of parsed) {
     for (const [name, isExported] of names.types) {
@@ -690,7 +689,7 @@ export interface TypeRename {
 export function withNativeTypeNames(source: string, filename: string | undefined, names: TypeNames, index: ModuleIndex): TypeRename | undefined {
   if (!canCallOtherwise(source, names.hasDefault, names.others)) return undefined
   const file = fileAt(source, filename)
-  const program = programOf(file)
+  const program = programOf(file, index)
   if (program === undefined) return undefined
   const at: Others['at'] = (path, name) => {
     const found = declarationOf(path, name, index)
