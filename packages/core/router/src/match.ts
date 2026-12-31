@@ -62,6 +62,26 @@ function safeDecodeURIComponent(raw: string): string {
 }
 
 /**
+ * `path`, or one segment of a path, as names are compared: `/caf%c3%a9` is
+ * `/café`. Inside a segment `/` and `%` stay escapes, so `a%2Fb` is one name
+ * and never two. A segment that does not decode counts as it is written.
+ *
+ * `isName`: the path of a route or a rule, not an address. An accent can be a
+ * character of its own there, as in the names of files on a Mac: it is brought
+ * into the form that addresses have (NFC). An address is read as it came.
+ *
+ * @internal
+ */
+export const _readPath = (path: string, isName = false): string =>
+  isName || path.includes('%')
+    ? path.replace(/[^/]+/g, (segment) => {
+        const text = safeDecodeURIComponent(segment)
+
+        return (isName ? text.normalize('NFC') : text).replace(/[%/]/g, encodeURIComponent)
+      })
+    : path
+
+/**
  * Decode a query component: `+` → space (per application/x-www-form-urlencoded),
  * then URI-decode. A malformed escape reads as `URLSearchParams` reads it, so
  * `to.query`, a loader's `request.url` and a URL cell agree on every address.
@@ -182,7 +202,7 @@ export function stringifyQuery(query: Record<string, string>): string {
  * Avoids repeated split()/filter()/startsWith(":") on hot paths.
  */
 interface CompiledSegment {
-  /** Original segment string */
+  /** The segment as it is written; a name as `_readPath` reads it */
   raw: string
   /** true if this segment is a `:param` */
   isParam: boolean
@@ -260,7 +280,7 @@ function compileSegment(raw: string): CompiledSegment {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
 
-  return { raw, isParam: false, isSplat: false, isOptional: false, paramName: '' }
+  return { raw: _readPath(raw, true), isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
 function compileRoute(route: RouteRecord): CompiledRoute {
@@ -498,7 +518,7 @@ interface RouteIndex {
 interface PlacedRecord {
   /** The record with its parents, outermost first. */
   chain: RouteRecord[]
-  /** Its path as the routes write it (`/:lang/`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
+  /** Its path (`/:lang/`, names as in `partsOf`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
   prefix: string
   /** `holdsPages` of the record, so its component can hold the not-found page. */
   isLayout: boolean
@@ -508,6 +528,13 @@ interface PlacedRecord {
 const holdsPages = ({ layout, children }: RouteRecord): boolean => layout === true || !!children?.length
 
 const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
+
+/**
+ * The parts of a path as they are compared here: a name as `_readPath` reads it. Only in the path of a route
+ * (`isRoute`) does a `:` start a parameter, so at the start of a name it is written `%3A`.
+ */
+const partsOf = (path: string, isRoute: boolean): string[] =>
+  splitPath(path).map((part) => (isRoute && part.startsWith(':') ? part : _readPath(part, isRoute).replace(/^:/, '%3A')))
 
 /** Every record at its path and at each `alias`, in the order of `routes`. */
 function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
@@ -520,7 +547,7 @@ function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath 
     const start = path.startsWith('/') ? '' : parentPath
 
     return [path, alias].flat().flatMap((at) => {
-      const prefix = withSlashes(`${start}/${at}`)
+      const prefix = withSlashes([start, ...partsOf(at, true)].join('/'))
 
       return [{ chain, prefix, isLayout }, ...placed(children, chain, prefix)]
     })
@@ -932,7 +959,7 @@ function matchPatternSegment(
     return 'continue'
   }
 
-  return pp === pt ? 'continue' : 'fail'
+  return _readPath(pp, true) === _readPath(pt) ? 'continue' : 'fail'
 }
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
@@ -997,7 +1024,7 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
   return false
 }
 
-/** Try to match a flattened route against path parts.
+/** Try to match a flattened route against path parts. `names`: the same parts as `_readPath` reads them.
  *
  * `params` is lazy-initialized — the previous shape allocated `{}` BEFORE
  * the segment loop, wasted on every candidate that ultimately fails on a
@@ -1011,8 +1038,9 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
 function matchFlattened(
   f: FlattenedRoute,
   pathParts: string[],
-  pathLen: number,
+  names: string[],
 ): Record<string, string> | null {
+  const pathLen = pathParts.length
   if (!isSegmentCountCompatible(f, pathLen)) return null
 
   let params: Record<string, string> | null = null
@@ -1034,7 +1062,7 @@ function matchFlattened(
     if (seg.isParam) {
       if (params === null) params = {}
       params[seg.paramName] = decodeSafe(pt)
-    } else if (seg.raw !== pt) {
+    } else if (seg.raw !== names[i]) {
       return null
     }
   }
@@ -1046,12 +1074,12 @@ function matchFlattened(
 function searchCandidates(
   candidates: FlattenedRoute[],
   pathParts: string[],
-  pathLen: number,
+  names: string[],
 ): MatchResult | null {
   for (let i = 0; i < candidates.length; i++) {
     const f = candidates[i]
     if (!f) continue
-    const params = matchFlattened(f, pathParts, pathLen)
+    const params = matchFlattened(f, pathParts, names)
     if (params) {
       // Carry the pre-merged `f.meta` (computed ONCE at flatten time, byte-for-
       // byte equal to `mergeMeta(f.matchedChain)`) so the dynamic-route paths in
@@ -1301,40 +1329,26 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       }
     }
   } else {
-    // General lane: %-encoded / `//` / trailing-slash paths — split-based
-    // matching with per-segment decode, exactly as before the fast lane.
+    // General lane: %-encoded, `//` and trailing-slash paths. Names
+    // are compared as `_readPath` reads them, params come from the parts as sent.
     const pathParts = splitPath(cleanPath)
-    const pathLen = pathParts.length
-
-    if (pathLen > 0) {
-      const first = pathParts[0] as string
-      const bucket = index.segmentMap[first]
-      if (bucket) {
-        const match = searchCandidates(bucket, pathParts, pathLen)
-        if (match) {
-          return {
-            path: cleanPath,
-            params: match.params,
-            query,
-            hash,
-            matched: match.matched,
-            meta: match.meta,
-            search: searchAt(match.searches, query),
-          }
-        }
-      }
-    }
-
-    const dynMatch = searchCandidates(index.dynamicFirst, pathParts, pathLen)
-    if (dynMatch) {
+    const names = splitPath(_readPath(cleanPath))
+    // A page without params goes first here too, as it does under its plain address.
+    const own = index.staticMap[`/${names.join('/')}`]
+    const bucket = index.segmentMap[names[0]!]
+    const match =
+      (own && searchCandidates([own], pathParts, names)) ??
+      (bucket && searchCandidates(bucket, pathParts, names)) ??
+      searchCandidates(index.dynamicFirst, pathParts, names)
+    if (match) {
       return {
         path: cleanPath,
-        params: dynMatch.params,
+        params: match.params,
         query,
         hash,
-        matched: dynMatch.matched,
-        meta: dynMatch.meta,
-        search: searchAt(dynMatch.searches, query),
+        matched: match.matched,
+        meta: match.meta,
+        search: searchAt(match.searches, query),
       }
     }
 
@@ -1362,7 +1376,7 @@ const _toldAlone = new WeakSet<RouteRecord>()
 function reportLayoutAlone(path: string, routes: RouteRecord[]): void {
   const index = notFoundIndexOf(routes)
   const layouts = (index.layouts ??= new Map(placed(routes).flatMap(({ chain, prefix }) => (chain.at(-1)!.layout ? [[prefix, chain.at(-1)!]] : []))))
-  const parts = splitPath(path)
+  const parts = partsOf(path, false)
   const place = goDown(index, parts).find((end) => layouts.has(end) && splitPath(end).length === parts.length)
   const layout = place && layouts.get(place)
   if (!layout || _toldAlone.has(layout)) return
@@ -1409,7 +1423,7 @@ function unmatched(
 export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
   const at = guard ? guard.at : notFoundAt(route.matched, routes)
 
-  return shown(notFoundRoute({ ...route, _guard: guard }, (at !== null && notFoundPage(routes, at)?.matched) || []), routes)
+  return shown(notFoundRoute({ ...route, _guard: guard }, (at !== null && notFoundPage(routes, at, true)?.matched) || []), routes)
 }
 
 /** `matched` at the address of `at`. Its layouts read the search like on any other page. */
@@ -1431,9 +1445,10 @@ const notFoundRoute = (at: ResolvedRoute, matched: RouteRecord[]): ResolvedRoute
 export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
   const index = buildRouteIndex(routes)
   const parts = splitPath(path)
+  const names = splitPath(_readPath(path))
   // Not one that refuses the address itself: it may be the route this is about.
-  const rest = [...(index.segmentMap[parts[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
-  const { params, matched } = searchCandidates(rest, parts, parts.length) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
+  const rest = [...(index.segmentMap[names[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
+  const { params, matched } = searchCandidates(rest, parts, names) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
 
   return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes)
 }
@@ -1451,9 +1466,9 @@ const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRe
   ...(notFoundMeta && { meta: notFoundMeta }),
 })
 
-/** The records with a `notFoundComponent` at `path` and above it, the closest one first. */
-const pagesAbove = (index: NotFoundIndex, path: string): PlacedRecord[] =>
-  goDown(index, splitPath(path))
+/** The records with a `notFoundComponent` at the path of `parts` and above it, the closest one first. */
+const pagesAbove = (index: NotFoundIndex, parts: readonly string[]): PlacedRecord[] =>
+  goDown(index, parts)
     .flatMap(startsOf)
     .flatMap((start) => index.pages.get(start) ?? [])
     .sort(byRank)
@@ -1472,7 +1487,7 @@ export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[])
   let place = '/'
   const places = [place, ...above.map(({ path }) => (place = path.startsWith('/') ? path : `${place}/${path}`.replace(/\/+/g, '/')))]
   const found = places
-    .flatMap((at) => pagesAbove(index, at).map((page, nth) => ({ ...page, at: nth ? `${at}#${nth}` : at })))
+    .flatMap((at) => pagesAbove(index, partsOf(at, true)).map((page, nth) => ({ ...page, at: at.replace(/#/g, '%23') + (nth ? `#${nth}` : '') })))
     // fs-router gives the page of a layout to each page in it too.
     .filter(({ chain }) => chain.every((r) => !holdsPages(r) || above.includes(r)))
 
@@ -1487,14 +1502,15 @@ export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[])
  * One at `/de` is for `/de` and `/de/unknown`, and not for `/desk`. One at
  * `/:lang` is for `/fr/unknown`. One at `/` is for every address.
  *
+ * `isRoute`: the path of a route, as `notFoundAt` gives it, and not an address.
  * `/de#1` asks for the second closest one above `/de`, `/de#2` for the third,
  * and a number that is too high for the last one.
  */
-function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteRecord[]; params: Record<string, string> } | null {
+function notFoundPage(routes: RouteRecord[], path: string, isRoute = false): { matched: RouteRecord[]; params: Record<string, string> } | null {
   const index = notFoundIndexOf(routes)
   const [place = '', nth = 0] = path.split('#')
   const parts = splitPath(place)
-  const pages = pagesAbove(index, place)
+  const pages = pagesAbove(index, partsOf(place, isRoute))
   const found = pages[+nth] ?? pages.at(-1)
   if (!found) return null
   const { chain, prefix, isLayout } = found

@@ -179,11 +179,11 @@ describe('a throwing guard or middleware on the server fails closed', () => {
     }
   })
 
-  it('a guard that THROWS redirect() on the server redirects, like a loader', async () => {
+  it('a guard that THROWS redirect() on the server redirects with its status, like a loader', async () => {
     const warn = quietWarn()
     try {
       const router = createRouter({
-        routes: routes(() => redirect('/login')),
+        routes: routes(() => redirect('/login', 303)),
         url: '/admin',
         mode: 'history',
       })
@@ -191,7 +191,9 @@ describe('a throwing guard or middleware on the server fails closed', () => {
         () => null,
         (e: unknown) => e,
       )
-      expect(getRedirectInfo(err)?.url).toBe('/login')
+      expect(getRedirectInfo(err)).toEqual({ url: '/login', status: 303 })
+      // An answer, not a failure: development has nothing to say.
+      expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }

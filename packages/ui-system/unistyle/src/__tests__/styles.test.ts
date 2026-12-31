@@ -69,14 +69,14 @@ describe('styles', () => {
     expect(result).toContain('2rem')
   })
 
-  it('edge property: margin generates margin shorthand', () => {
+  it('side property: margin', () => {
     // margin 16 / 16 = 1rem
     const result = styles({ theme: { margin: 16 }, css: mockCss, rootSize: 16 })
     expect(result).toContain('margin:')
     expect(result).toContain('1rem')
   })
 
-  it('edge property: padding', () => {
+  it('side property: padding', () => {
     const result = styles({ theme: { padding: 8 }, css: mockCss, rootSize: 16 })
     expect(result).toContain('padding:')
     expect(result).toContain('0.5rem')
@@ -163,7 +163,7 @@ describe('Tier 1: key→index lookup correctness', () => {
       paddingRight: 12,
       borderRadius: 4,
       borderColor: '#ddd',
-      borderWidthTop: 1,
+      borderTopWidth: 1,
       lineHeight: 1.5,
       cursor: 'pointer',
     }
@@ -179,21 +179,14 @@ describe('Tier 1: key→index lookup correctness', () => {
     expect(output).toContain('line-height: 1.5;')
     // Unit conversion: 14px fontSize, 8px padding
     expect(output).toContain('font-size:')
-    expect(output).toContain('padding:')
+    expect(output).toContain('padding-top: 0.5rem;')
     expect(output).toContain('border-radius:')
     expect(output).toContain('border-color: #ddd;')
   })
 
-  it('handles edge properties (margin/padding shorthand)', () => {
-    const theme = {
-      margin: 16,
-      marginTop: 8,
-      padding: 12,
-    }
-    const result = styles({ theme, css: mockCss, rootSize: 16 })
-    const output = String(result)
-    expect(output).toContain('margin')
-    expect(output).toContain('padding')
+  it('handles a whole and its side', () => {
+    const result = styles({ theme: { margin: 16, marginTop: 8, padding: 12 }, css: mockCss, rootSize: 16 })
+    expect(String(result).replace(/\s+/g, ' ')).toMatch(/margin: 1rem;[ ,]*margin-top: 0\.5rem;[ ,]*padding: 0\.75rem;/)
   })
 
   it('handles convert_fallback properties (width/size)', () => {
