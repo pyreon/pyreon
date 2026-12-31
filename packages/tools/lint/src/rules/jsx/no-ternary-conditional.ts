@@ -13,6 +13,8 @@ export const noTernaryConditional: Rule = {
     optIn: true,
     severity: 'warn',
     fixable: false,
+    // `<Show>` is Solid's too. The other frameworks have none.
+    notInCompat: ['react', 'preact', 'vue', 'svelte'],
   },
   create(context) {
     let jsxExpressionDepth = 0
@@ -33,6 +35,7 @@ export const noTernaryConditional: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

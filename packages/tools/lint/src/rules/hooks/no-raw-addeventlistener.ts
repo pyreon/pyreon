@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 
 export const noRawAddEventListener: Rule = {
   meta: {
@@ -8,6 +9,9 @@ export const noRawAddEventListener: Rule = {
     description: 'Suggest useEventListener() instead of raw .addEventListener() calls.',
     severity: 'info',
     fixable: false,
+    // `useEventListener` works in a component of a layer too, once for each run of its body.
+    // What the framework has for this is right there, so there is nothing to suggest.
+    notInCompat: COMPAT_LAYERS,
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
@@ -28,6 +32,7 @@ export const noRawAddEventListener: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

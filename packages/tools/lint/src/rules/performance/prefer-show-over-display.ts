@@ -13,6 +13,8 @@ export const preferShowOverDisplay: Rule = {
     optIn: true,
     severity: 'info',
     fixable: false,
+    // `<Show>` is Solid's too. The other frameworks have none.
+    notInCompat: ['react', 'preact', 'vue', 'svelte'],
   },
   create(context) {
     const callbacks: VisitorCallbacks = {
@@ -47,6 +49,7 @@ export const preferShowOverDisplay: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
