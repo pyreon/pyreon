@@ -68,6 +68,8 @@ function blockOf(node: any): Place | null {
   return BLOCKS.has(node.type) ? node : null
 }
 
+const childrenOf = (node: any): any[] => (visitorKeys[node.type] ?? []).flatMap((key) => node[key] ?? []).filter(Boolean)
+
 /**
  * Finds where a file declares one of `wanted` itself. The answer says of an identifier whether it is the file's own name.
  * A name counts in its whole block, also in a function above the declaration, as in the language.
@@ -77,13 +79,14 @@ export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier
   const erased: Place[] = []
 
   const declare = (place: Place, patterns: any[]): void => {
-    for (const pattern of patterns)
+    for (const pattern of patterns) {
       eachName(pattern, (name) => {
         if (!wanted.has(name)) return
         const known = places.get(name)
         if (known) known.push(place)
         else places.set(name, [place])
       })
+    }
   }
 
   const visit = (node: any, around: Place, aroundVar: Place): void => {
@@ -95,15 +98,14 @@ export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier
     else if (NAMED_DECLARATIONS.has(node.type)) declare(around, [node.id])
     else if (NAMED_EXPRESSIONS.has(node.type)) declare(node, [node.id])
     else if (node.type === 'CatchClause') declare(node, [node.param])
-    if (FUNCTIONS.has(node.type)) declare(node, node.params)
+    const isFunction = FUNCTIONS.has(node.type)
+    if (isFunction) declare(node, node.params)
 
     const inside = blockOf(node) ?? around
-    for (const key of visitorKeys[node.type] ?? []) {
+    const forVar = node.type === 'TSModuleBlock' ? node : aroundVar
+    for (const child of childrenOf(node)) {
       // A `var` belongs to the body: the default of a parameter does not see it.
-      const opensVar = node.type === 'TSModuleBlock' || (key === 'body' && FUNCTIONS.has(node.type))
-      const child = node[key]
-      for (const next of Array.isArray(child) ? child : [child])
-        if (next) visit(next, inside, opensVar ? (Array.isArray(child) ? node : next) : aroundVar)
+      visit(child, inside, isFunction && child === node.body ? child : forVar)
     }
   }
   visit(program, program, program)
