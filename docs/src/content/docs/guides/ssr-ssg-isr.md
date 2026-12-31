@@ -55,7 +55,7 @@ zero({
 })
 ```
 
-`*` matches one path segment, `**` matches any depth (including zero). Matching is most-specific-first (exact path > more segments > `*` over `**`). Precedence: **route-file `export const renderMode` > `routeRules` > app `mode`.** An impossible combo (e.g. a rule declaring `'ssr'` inside a `mode: 'ssg'` app) fails the build exactly like a route-file declaration would, naming the offending rule.
+`*` matches one path segment, `**` matches any depth (including zero). Matching is most-specific-first: an exact key wins over a pattern, and between patterns, the one with more segments that are named or `*` wins (`**` does not count). So with `'/'` and `'/**'` the home page has the rule of `'/'`. To be sure about a page, write its exact address: it always wins. Precedence: **route-file `export const renderMode` > `routeRules` > app `mode`.** An impossible combo (e.g. a rule declaring `'ssr'` inside a `mode: 'ssg'` app) fails the build exactly like a route-file declaration would, naming the offending rule.
 
 ### `mode: 'auto'` (EXPERIMENTAL) — infer per route from exports
 
