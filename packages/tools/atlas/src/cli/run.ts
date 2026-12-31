@@ -68,6 +68,7 @@ import {
   workspacePackageDirs,
   mergeAlias,
   normalizeAlias,
+  otherLayersWarning,
   projectAlias,
   classifyLoadErrors,
   formatBrokenImports,
@@ -128,8 +129,10 @@ export interface ScanResult {
    * comes to render a component the scan could not load.
    */
   alias?: readonly { find: string | RegExp; replacement: string }[]
-  /** Set when the project's vite config exists but could not be read. */
+  /** Set when the project's vite config exists but could not be read, so its aliases and its compat layer are not known. */
   aliasWarning?: string
+  /** Set when components of packages with another compat layer than this run ran in it: see `otherLayersWarning`. */
+  layerWarning?: string
   /** scenarios nothing examined. Not a pass; most scenarios are here today. */
   unverified: number
   guide: string
@@ -343,7 +346,7 @@ async function scanProject(
   // itself loaded THROUGH this loader, so its own `alias` cannot be known yet.
   const discoveredAlias = await projectAlias(resolve(cwd))
   let loader: ModuleLoader | undefined = mount
-    ? await createModuleLoader(resolve(cwd), packages, discoveredAlias.alias)
+    ? await createModuleLoader(resolve(cwd), packages, discoveredAlias.alias, discoveredAlias.compat)
     : undefined
   // The project's own config. ALWAYS loaded — not only when mounting.
   //
@@ -366,7 +369,7 @@ async function scanProject(
   const alias = mergeAlias(discoveredAlias.alias, explicitAlias)
   if (loader && explicitAlias.length > 0) {
     await loader.close()
-    loader = await createModuleLoader(resolve(cwd), packages, alias)
+    loader = await createModuleLoader(resolve(cwd), packages, alias, discoveredAlias.compat)
     // The config is RE-LOADED through the replacement. A module loader owns
     // its own module graph, so everything the first load returned — `wrapper`,
     // `theme`, authored `scenarios`, `projects`, presets — was instantiated in
@@ -566,6 +569,9 @@ async function scanProject(
       readSource: (file) => readFileSync(file, 'utf8'),
     }).map((entry) => ({ ...entry, file: relative(cwd, entry.file) }))
 
+    // A scan that mounts nothing says nothing that a layer changes.
+    const layerWarning = mount ? await otherLayersWarning(resolve(cwd), producing, discoveredAlias.compat) : undefined
+
     const result: ScanResult = {
       components: graph.size(),
       scenarios: scenarios.length,
@@ -597,6 +603,7 @@ async function scanProject(
             .list()
             .map((c) => (c.loadError ? missingRuntimeMessage(c.loadError) : undefined))
             .find((m) => m !== undefined)
+
         return message ? { runtimeError: message } : {}
       })(),
       ...frameworkWarningsOf(scenarios),
@@ -616,6 +623,7 @@ async function scanProject(
       ...(focusNote ? { focusNote } : {}),
       ...(alias.length > 0 ? { alias } : {}),
       ...(discoveredAlias.warning ? { aliasWarning: discoveredAlias.warning } : {}),
+      ...(layerWarning ? { layerWarning } : {}),
     }
 
     if (options.write !== false && graph.size() > 0) {
@@ -627,6 +635,7 @@ async function scanProject(
       writeAtomic(result.catalogPath, JSON.stringify(graph.toJSON(), catalogReplacer, 2))
       writeAtomic(result.guidePath, result.guide)
     }
+
     return result
   }
 }
@@ -708,6 +717,7 @@ export function frameworkWarningsOf(
     }
   }
   if (byMessage.size === 0) return {}
+
   return {
     frameworkWarnings: [...byMessage].map(([message, ids]) => ({ message, scenarios: [...ids].sort() })),
   }
@@ -723,6 +733,7 @@ export function formatFrameworkWarnings(
     const more = w.scenarios.length > 3 ? ` +${w.scenarios.length - 3} more` : ''
     lines.push(`  ▲ ${w.message}`, `    in ${shown}${more}`)
   }
+
   return lines
 }
 
@@ -883,6 +894,7 @@ Usage: atlas <command> [dir] [options]
 function out(text: string): void {
   process.stdout.write(text)
 }
+
 /**
  * The dual-instance refusal notice, with the two resolved copies named.
  *
@@ -900,6 +912,7 @@ export function formatDualInstanceNotice(detail: string | undefined): string {
         .map((line) => `    ${line}`)
         .join('\n')}\n`
     : ''
+
   return (
     `atlas: Atlas and this project hold DIFFERENT copies of the Pyreon framework, ` +
     `so nothing was mounted — every scenario is reported as unverified.\n` +
@@ -995,6 +1008,7 @@ export function positionalArgs(args: readonly string[]): string[] {
     }
     positional.push(arg)
   }
+
   return positional
 }
 
@@ -1062,6 +1076,7 @@ export function validateArgs(cmd: string, args: readonly string[]): string | und
     const hint = cmd === 'verify' ? ' The project directory is given with --cwd <dir>.' : ''
     return `unexpected argument ${extra.map((e) => `"${e}"`).join(', ')}.${hint}`
   }
+
   return undefined
 }
 
@@ -1077,6 +1092,7 @@ function sourceOf(graph: CatalogGraph, projectDir: string): (scenarioId: string)
     const rel = relative(process.cwd(), resolve(base, c.source)) || c.source
     for (const sc of c.scenarios) byScenario.set(sc.id, rel)
   }
+
   return (id) => byScenario.get(id)
 }
 
@@ -1164,6 +1180,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     // explains most of what follows (no groups, no title, no projects), and
     // reading it after the counts is reading it too late.
     if (result.configError) problem('error', result.configError)
+    if (result.aliasWarning) problem('warning', result.aliasWarning)
+    if (result.layerWarning) problem('warning', result.layerWarning)
     if (result.runtimeError) err(`${result.runtimeError}\n`)
     if (result.frameworkWarnings) err(`${noticeLines(et, formatFrameworkWarnings(result.frameworkWarnings)).join('\n')}\n`)
     reportSuppressedRequests(result)
@@ -1275,6 +1293,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           )}\n`,
         )
       }
+
       return code
     }
     // Under --check only the failures the baseline did not already have count.
@@ -1315,9 +1334,11 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       }
       err(`  ${et.dim('Run')} atlas verify <Component> ${et.dim('to re-check one component on its own.')}\n`)
       verdictOf({})
+
       return emitJson(1)
     }
     verdictOf({})
+
     return emitJson(0)
   }
 
@@ -1343,6 +1364,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       // and `atlas check` for every other component until the next full scan.
       write: false,
     })
+    if (result.aliasWarning) problem('warning', result.aliasWarning)
+    if (result.layerWarning) problem('warning', result.layerWarning)
 
     // A name that matched nothing is the failure this command most has to get
     // right: the counts for "your typo matched no components" and "everything
@@ -1350,6 +1373,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (result.focusError) {
       if (json) out(`${JSON.stringify({ ok: false, error: result.focusError }, null, 2)}\n`)
       else problem('error', result.focusError)
+
       return 1
     }
 
@@ -1406,6 +1430,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           })}\n`,
         )
       }
+
       return code
     }
 
@@ -1443,8 +1468,10 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           `${report.scenarios} scenario(s), none of which a check could examine: see the reasons above`,
         )
       }
+
       return finish(1)
     }
+
     return finish(0)
   }
 
@@ -1601,6 +1628,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       out(`atlas dev: ${handle.components} component(s) → ${handle.url}\n`)
       // Resolve never: the server owns the process until interrupted.
       await new Promise<void>(() => {})
+
       return 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
@@ -1626,6 +1654,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `${result.path} already exists (it is hand-edited — your wrapper, theme and authored scenarios live there).`,
         'pass --force to overwrite it',
       )
+
       return 1
     }
     if (result.kind === 'nothing-found') {
@@ -1634,6 +1663,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `found no components under ${result.searched}, and no workspace packages containing any.`,
         'point it somewhere else: atlas init <dir>',
       )
+
       return 1
     }
 
@@ -1650,6 +1680,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         `\nNo story files: components, controls and scenarios are derived from your\n` +
         `source. Run \`atlas dev\` to see them.\n`,
     )
+
     return 0
   }
 
@@ -1717,6 +1748,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             `those views will report themselves unavailable on the built site.\n`,
         )
       }
+
       return 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
@@ -1725,6 +1757,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
 
   problem('error', `unknown command "${cmd}".`, 'run `atlas --help` for the list of commands')
+
   return 1
 }
 

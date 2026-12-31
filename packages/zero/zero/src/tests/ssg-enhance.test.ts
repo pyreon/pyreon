@@ -142,9 +142,9 @@ describe('linkStylerCss', () => {
     })
   })
 
-  it('keeps an empty tag behind the rules, where the client adds its later ones', async () => {
+  it('marks the place behind the rules, where the client adds its later ones, without an inline style', async () => {
     expect((await link(vars + rules + rest, true)).head).toBe(
-      `<link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" data-pyreon-styler href="/2.css"><style data-pyreon-styler=""></style>${rest}`,
+      `<link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" data-pyreon-styler href="/2.css"><meta name="pyreon-styler" content="rules">${rest}`,
     )
   })
 

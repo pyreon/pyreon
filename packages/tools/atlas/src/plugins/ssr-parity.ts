@@ -49,7 +49,7 @@
 import type { ComponentRef, VerifyCheck, VerifyFinding } from '../core'
 import { finding, materializeContent } from '../core'
 import { ensureDom } from '../verify/dom'
-import type { MountRuntime } from '../verify/harness'
+import { elementOf, type MountRuntime } from '../verify/harness'
 import { loadRequestGuard } from '../verify/load-request-guard'
 import { type AllowRequests, type SeenRequest, withSuppressedRequests } from '../verify/requests'
 import { frameworkWarningFinding, withFrameworkWarnings } from './framework-warnings'
@@ -149,6 +149,7 @@ export function canonicalInnerHtml(root: Element): string {
       else el.setAttribute(a.name, a.value)
     }
   }
+
   return clone.innerHTML
 }
 
@@ -262,8 +263,8 @@ export async function checkSsrParity(
     // throws inside `renderToString`, which then reads as the COMPONENT
     // failing SSR.
     const { props, children } = materializeContent(args, h)
-    const node = h(component as unknown, props, ...children)
-    return wrapper ? h(wrapper as unknown, {}, node) : node
+    const node = elementOf(runtime, component, props, ...children)
+    return wrapper ? elementOf(runtime, wrapper, {}, node) : node
   }
 
   const findings: VerifyFinding[] = []
@@ -411,6 +412,7 @@ export function ssrParityPlugin(options: SsrParityOptions = {}): AtlasPlugin {
       )
       const parity = withSuppressedRequests(result, requests)
       if (warnings.length === 0) return { ssrParity: parity }
+
       return {
         ssrParity: {
           ...parity,

@@ -44,6 +44,7 @@ import { setZeroPluginConfig } from './zero-plugin-config'
 import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
+import { ruleWarnings } from './rule-conflicts'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
 
@@ -391,7 +392,9 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 				__ZERO_BASE__: config.base,
 				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
 			});
-			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
+			if (innerBuildFlagSet()) return;
+			for (const text of ruleWarnings(config.routeRules)) resolvedConfig.logger.warnOnce(`[Pyreon] ${text}`);
+			if (isBuild) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived
