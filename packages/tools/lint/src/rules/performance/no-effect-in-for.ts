@@ -7,6 +7,7 @@ export const noEffectInFor: Rule = {
     category: 'performance',
     description:
       'Warn when effect() is created inside <For> — creates effects per item on every reconciliation.',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
   },
@@ -36,6 +37,7 @@ export const noEffectInFor: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
