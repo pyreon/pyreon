@@ -37,26 +37,26 @@ const Notification = el
     lineHeight: t.lineHeight.base,
     backgroundColor: tones(t, m).surface,
     color: tones(t, m).text,
-    borderWidthLeft: '0',
-    borderStyleLeft: 'solid',
-    borderColorLeft: 'transparent',
+    borderLeftWidth: '0',
+    borderLeftStyle: 'solid',
+    borderLeftColor: 'transparent',
   }))
   .states((t) => ({
     info: {
-      borderWidthLeft: '4px',
-      borderColorLeft: t.color.system.info.base,
+      borderLeftWidth: '4px',
+      borderLeftColor: t.color.system.info.base,
     },
     success: {
-      borderWidthLeft: '4px',
-      borderColorLeft: t.color.system.success.base,
+      borderLeftWidth: '4px',
+      borderLeftColor: t.color.system.success.base,
     },
     warning: {
-      borderWidthLeft: '4px',
-      borderColorLeft: t.color.system.warning.base,
+      borderLeftWidth: '4px',
+      borderLeftColor: t.color.system.warning.base,
     },
     error: {
-      borderWidthLeft: '4px',
-      borderColorLeft: t.color.system.error.base,
+      borderLeftWidth: '4px',
+      borderLeftColor: t.color.system.error.base,
     },
   }))
 

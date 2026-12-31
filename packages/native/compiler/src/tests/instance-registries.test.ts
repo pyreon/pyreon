@@ -10,6 +10,7 @@ import {
   type CompilerPlugin,
   type ElementLowering,
 } from '../index'
+import { boundElement } from '../binding'
 import { testNativePlugin } from '../testing'
 import { hooksPlugin } from './first-party-plugins'
 
@@ -72,8 +73,9 @@ describe('two compilers in one process never leak', () => {
     expect(withAcme.services.has('useGadget')).toBe(true)
     expect(plain.services.has('useGadget')).toBe(false)
     expect(defaultRegistries().services.has('useGadget')).toBe(false)
-    expect(withAcme.registries.elements.hasTag('Banner')).toBe(true)
-    expect(plain.registries.elements.hasTag('Banner')).toBe(false)
+    const banner = boundElement('Banner', { kind: 'package', module: '@acme/ui', name: 'Banner', from: '@acme/ui', written: 'Banner' }, [], [])
+    expect(withAcme.registries.elements.find(banner)).toBeDefined()
+    expect(plain.registries.elements.find(banner)).toBeUndefined()
   })
 
   it('parsePyreon takes registries explicitly; without them it uses the defaults', () => {

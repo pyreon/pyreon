@@ -13,7 +13,6 @@ const decl = { swift: fn, kotlin: fn }
 const cases: [string, Record<string, unknown>, RegExp][] = [
   ['element emit not an object', { elements: [{ module: 'm', tags: ['T'], emit: 1 }] }, /emit must be an object with swift and\/or kotlin functions/],
   ['element emit with a non-function target', { elements: [{ module: 'm', tags: ['T'], emit: { swift: 1 } }] }, /emit must be an object/],
-  ['element aliasable not a boolean', { elements: [{ module: 'm', tags: ['T'], retag: fn, aliasable: 'yes' }] }, /aliasable must be a boolean/],
   ['element styleBase not a boolean', { elements: [{ module: 'm', tags: ['T'], retag: fn, styleBase: 1 }] }, /styleBase must be a boolean/],
   ['decl feature flag not a boolean', { decls: { d: { ...decl, lifecycleOnly: 'no' } } }, /decl "d" lifecycleOnly must be a boolean/],
   ['decl root not an object', { decls: { d: { ...decl, root: 1 } } }, /decl "d" root needs swift and\/or kotlin wrapper functions/],
@@ -71,7 +70,7 @@ describe('assertPluginShape names the malformed field', () => {
     expect(() =>
       assertPluginShape({
         ...base,
-        elements: [{ module: 'm', tags: ['T'], emit: { swift: fn }, aliasable: true, styleBase: false }],
+        elements: [{ module: 'm', tags: ['T'], emit: { swift: fn }, styleBase: false }],
         decls: { d: { ...decl, lifecycleOnly: true, root: { swift: fn }, rename: fn, valueBinding: decl, lifecycle: { earlyOrder: 1 } } },
         memberCalls: { m: decl },
         receivers: { r: { kotlin: fn } },

@@ -78,7 +78,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'native/compiler/src/optional-narrowing.ts': [
     ['const key = JSON.stringify(n.subject)', STRUCTURAL],
-    ['const same = JSON.stringify(unparen(asserted ? y.argument : y)) === key', STRUCTURAL],
+    ['const same = JSON.stringify(read) === key && variablesOf(read) === variables', STRUCTURAL],
   ],
   'native/compiler/src/emit-swift.ts': [
     ['const before = JSON.stringify(cur)', STRUCTURAL],
@@ -125,7 +125,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/parse-theme.ts': [['skipped key ${JSON.stringify(name)}', DIAGNOSTIC]],
   'native/compiler/src/request-headers.ts': [
     ['method ${JSON.stringify(method)} is not one', DIAGNOSTIC],
-    ['(\\`JSON.stringify(value)\\`)', DIAGNOSTIC],
+    ['(`JSON.stringify(value)`)', DIAGNOSTIC],
   ],
   'native/compiler/src/verbatim-call-warning.ts': [['`JSON.stringify(x)` and a typed', DIAGNOSTIC]],
   'fundamentals/dnd/src/native-plugin/drag-drop.ts': [['JSON.stringify(source) !== JSON.stringify(type)', STRUCTURAL]],
