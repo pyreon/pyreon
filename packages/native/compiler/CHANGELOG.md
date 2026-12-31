@@ -1,5 +1,68 @@
 # @pyreon/native-compiler
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+### Patch Changes
+
+- [#5747](https://github.com/pyreon/pyreon/pull/5747) [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `<GraphChart>` with the force layout spreads over its chart, on the web, iOS and Android. Its nodes were bunched in the middle, on 2 to 10 % of a large chart; now they take about half of it or more, in a small chart as in a large one, and keep off the edge.
+
+  - Nodes push each other away more strongly by default. A `repulsion` that you pass has the same meaning as before.
+  - `gravity` no longer depends on the size of the chart in pixels: one value gives the same picture in a chart of 300 px and of 1200 px.
+
+  Upgrade: manual — only for a `<GraphChart>` whose `graph` has a `repulsion` or a `gravity`. If they are there to spread the nodes, remove them. To keep a picture that you tuned with `repulsion`, multiply `gravity` (`0.05` when you pass none) by the side of the chart in px and divide by 3000: in a chart of 600 px, `0.5` becomes `0.1`, and none becomes `0.01`.
+
+- [#5773](https://github.com/pyreon/pyreon/pull/5773) [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The names in a chart are no longer cut at its edge or drawn on top of each other, on the web, iOS and Android.
+
+  - Graph: with `showLabels: true` the name of a node stands on its right, and on its left where the right side has no room for it.
+  - Map: the names of points (`overlayOptions={{ showLabels: true }}`) do the same.
+  - Heatmap: column names that are wider than their columns slant by 45 degrees, and names that still have too little room are left out, as on the axis of a `<Chart>`.
+  - Slanted names, in every chart with an axis of names and in a heatmap: a name near the left edge keeps its beginning. The plot begins further to the right when a name needs that room, by half of its width at most. Charts in which no name was cut do not move.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of heatmaps, of charts with slanted names, and of graphs and maps with names.
+
+- [#5738](https://github.com/pyreon/pyreon/pull/5738) [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android `t()` fills a text as on the web:
+
+  - All placeholders in one pass, so a value that contains `{{name}}` itself stays as it is.
+  - Spaces inside the braces are allowed: `{{ name }}`.
+  - `null` reads `null`. A placeholder without a value stays, also when the value is `undefined`.
+  - A list, an object or a `Date` as a value is written as JSON, and a value of a string union as its string.
+
+  An optional value, a string union or an object in `t(key, { … })` now also builds for iOS.
+
+  Upgrade: a value that can be both `null` and `undefined` is a compile error in a native build that names it, because a Swift or Kotlin value has one `nil`. Give it one of the two, for example `nick ?? null`.
+
+- [#5733](https://github.com/pyreon/pyreon/pull/5733) [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Native: a default for a value that is always there is left out, so Xcode and Gradle no longer warn about it. `props.data.items ?? []`, `props.data?.items ?? []`, `count() ?? 0` and `row.name ?? 'x'` are written as the value alone when their type is not optional. A union of words with such a default, `props.mode ?? 'grid'`, compiles on iOS now. Whatever can be absent keeps its default.
+
+- [#5726](https://github.com/pyreon/pyreon/pull/5726) [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `client.clear()` works on iOS and Android. It empties the native query cache and every query on screen, `useInfiniteQuery` included, and sends no request; an answer that is still on its way is dropped.
+
+  ```tsx
+  const client = useQueryClient()
+
+  <Button onPress={() => { client.clear(); posts.refetch() }}>Load everything again</Button>
+  ```
+
+  As on the web, a query that was on screen is out of reach for `invalidateQueries` until it asks again: with its own `refetch()`, with a new key, or when its screen opens again. For `useInfiniteQuery` that is `fetchNextPage()`, which starts at the first page. One thing differs: natively the data and the error leave the screen at once.
+
+  Before, the native build reported `clear()` as not supported.
+
+  `fetchNextPage()` of a `useInfiniteQuery` that has no page yet loads the first one on iOS and Android, as on the web. Until now it did nothing, for example after the first page had failed.
+
+  Upgrade: none
+
+- Updated dependencies [[`2e767af`](https://github.com/pyreon/pyreon/commit/2e767af81f48a8d26c0315c6ff0c08d7220d410b), [`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`3e29d5c`](https://github.com/pyreon/pyreon/commit/3e29d5cc4a480a164c37631b976bc6de4d151487), [`26d4e07`](https://github.com/pyreon/pyreon/commit/26d4e072797d9ca296c123d953263a5c2b232aab), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46), [`4851295`](https://github.com/pyreon/pyreon/commit/485129550602116c0503a8e76ab6a0ed4cb7b34b), [`5db83fa`](https://github.com/pyreon/pyreon/commit/5db83fa674487e186f99a22d02eefc91fea2ebd4), [`869d143`](https://github.com/pyreon/pyreon/commit/869d143c6fcc33008809ea79393450cc532e090d), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/native-runtime-swift@0.62.0
+  - @pyreon/compiler@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

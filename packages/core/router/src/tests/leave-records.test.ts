@@ -563,14 +563,15 @@ describe('who is asked, and whose view goes', () => {
       router.destroy()
     })
 
-    test('until its guard refuses it, and a view shows nothing of it', async () => {
+    test('until its guard refuses it, although its HTML stays', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
       const { router, beforeLeave, decide, wait } = drawn()
       decide(false)
-      expect(await wait).toBe(true)
-      const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), document.createElement('div'))
+      await vi.waitFor(() => expect(router._initialError.peek()?.isRefused).toBe(true))
       expect(await router.push('/login')).toBe('committed')
       expect(beforeLeave).not.toHaveBeenCalled()
-      unmount()
+      expect(await wait).toBe(false)
+      router.destroy()
     })
 
     test.each(['/login', '/old'])('until its guard sends the visitor elsewhere: %s', async (target) => {

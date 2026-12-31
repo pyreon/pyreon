@@ -38,7 +38,7 @@ import {
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
-import { _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
+import { _asDocument, _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
@@ -156,9 +156,8 @@ export function islandsOnlyPages(start: () => () => void): IslandsOnlyPages {
     guard: (to, from) => {
       if (isServer) return undefined
       if ((to.meta as { hydrate?: unknown }).hydrate !== 'islands' || to.path === from.path) return undefined
-      location.assign(`${to.path}${stringifyQuery(to.query)}${to.hash ? `#${to.hash}` : ''}`)
 
-      return false
+      return _asDocument(`${to.path}${stringifyQuery(to.query)}${to.hash ? `#${to.hash}` : ''}`)
     },
   }
 }
@@ -271,8 +270,9 @@ export function startClient(options: StartClientOptions): () => void {
   // The router loads what the first page came without (#5466).
   const mountFresh = (): (() => void) => mount(app, el as HTMLElement)
 
-  // Mount fresh when the container has no server markup.
-  if (el.childNodes.length === 0) return mountFresh()
+  // Mount fresh when the container has no server markup, or markup of a page
+  // that was reset before the start.
+  if (el.childNodes.length === 0 || _resetState().stale) return mountFresh()
 
   // Hydrate once the route's components are loaded, the initial navigation's
   // guards have decided and its data is there, as `@pyreon/zero`'s client does:

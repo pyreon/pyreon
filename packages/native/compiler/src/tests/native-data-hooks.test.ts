@@ -217,12 +217,9 @@ describe('Phase 5 — native data/services hook emit', () => {
     ['an options object it cannot read', `opts`],
     ['an option that does not exist', `{ synchronizable: true }`],
   ] as const) {
-    it(`useSecureStorage options: ${label} is named, and the secure default is kept`, () => {
+    it(`useSecureStorage options: ${label} stops the build`, () => {
       for (const target of ['swift', 'kotlin'] as const) {
-        const r = transform(ACCESSIBLE(opts), { target })
-        expect(r.warnings.some((w) => w.includes('useSecureStorage options'))).toBe(true)
-        expect(r.code).not.toContain('PyreonSecureAccessibility')
-        expect(r.code).not.toContain('accessibility:')
+        expect(() => transform(ACCESSIBLE(opts), { target })).toThrow("useSecureStorage() `vault`: write `{ accessibility: '<class>' }` in the call or as a constant of this file")
       }
     })
   }
