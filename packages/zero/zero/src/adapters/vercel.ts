@@ -1,14 +1,16 @@
 import { readRevalidateSecret, REVALIDATE_SECRET, renamedSecretHint } from '../revalidate-secret'
 import { escapeRegExp } from '../route-globs'
-import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
+import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult, ZeroConfig } from '../types'
 import { assetUrlPrefix } from './cache-headers'
 import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
-import { vercelSecurityRoutes } from './host-headers'
+import { type VercelServedFile, vercelSecurityRoutes } from './host-headers'
+import { filesOfPage, prerenderedPages } from './page-files'
 import { clearStaged, materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
-import { listStaticFiles, pathForms } from './static-files'
+import { alternatives, fileForms, listStaticFiles } from './static-files'
+import { staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -60,6 +62,56 @@ export interface VercelAdapterOptions {
  */
 function edgeVcConfig(): string {
   return JSON.stringify({ runtime: 'edge', entrypoint: 'index.js' }, null, 2)
+}
+
+/**
+ * Vercel's documentation: "Routes created per Deployment", 2048 on Hobby and Pro,
+ * and what the contract says on Enterprise. So the build says it and goes on.
+ */
+const ROUTE_LIMIT = 2048
+
+function warnRouteLimit(count: number, pages: number): void {
+  if (count <= ROUTE_LIMIT) return
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] vercelAdapter: this build has ${count} routes, and Vercel takes ${ROUTE_LIMIT} per deployment on the Hobby and Pro plans, so the deployment can fail there. ` +
+      `${pages} prerendered pages need most of them. A page with \`export const renderMode = 'isr'\` or \`'ssr'\` needs none.`,
+  )
+}
+
+/** The methods that a file answers. The rest is for the function: a form posts to the address of its page. */
+const FILE_METHODS = ['GET', 'HEAD']
+
+/**
+ * The prerendered pages as routes to their files, to stand in front of every
+ * route to a function, and `served`: the same pages for the header routes.
+ */
+async function pageRoutes({ outDir, config }: { outDir: string; config: ZeroConfig }): Promise<{ routes: Record<string, unknown>[]; count: number; served: VercelServedFile[] }> {
+  const pages = await prerenderedPages(outDir)
+  const base = escapeRegExp(staticBasePrefix(config.base))
+  // Below `/`: by what the file has behind the path, `/index.html` for `/posts/1`.
+  const byEnding = new Map<string, string[]>()
+  const served: VercelServedFile[] = []
+  for (const page of pages) {
+    const forms = page === '/' ? [''] : fileForms(page).map(escapeRegExp)
+    served.push(...forms.map((form) => ({ url: page, src: `${base}${form}/${form === '' && base === '' ? '' : '?'}`, methods: FILE_METHODS })))
+    if (page === '/') continue
+    const ending = filesOfPage(page, config.ssg?.format)[0]!.slice(page.length)
+    const names = byEnding.get(ending) ?? []
+    names.push(...forms.map((form) => form.slice(1)))
+    byEnding.set(ending, names)
+  }
+  // Vercel ignores the case of a path otherwise, and `/About` has no file.
+  const toFile = { methods: FILE_METHODS, caseSensitive: true }
+
+  return {
+    routes: [
+      ...(pages.includes('/') ? [{ src: base === '' ? '^/$' : `^${base}/?$`, ...toFile, dest: '/index.html' }] : []),
+      ...[...byEnding].flatMap(([ending, names]) => alternatives(names).map((some) => ({ src: `^${base}/(${some})/?$`, ...toFile, dest: `/$1${ending}` }))),
+    ],
+    count: pages.length,
+    served,
+  }
 }
 
 export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapter {
@@ -220,10 +272,12 @@ export default { fetch: vercelHandler }
 
       const staticFiles = await listStaticFiles(staticDir, { assetsDir: options.assetsDir })
       const assetPrefix = assetUrlPrefix(options.config.base, options.assetsDir)
+      const pages = await pageRoutes(options)
       // The function's answers carry their own security headers; the files need routes.
       const securityRoutes = await vercelSecurityRoutes(options.config, options.projectRoot, [
         { url: `/${options.assetsDir ?? 'assets'}/`, src: `${escapeRegExp(assetPrefix)}/.*` },
-        ...staticFiles.flatMap((url) => pathForms(url).map((form) => ({ url, src: escapeRegExp(form) }))),
+        ...staticFiles.flatMap((url) => fileForms(url).map((form) => ({ url, src: escapeRegExp(form) }))),
+        ...pages.served,
       ])
 
       // Vercel Build Output config
@@ -243,9 +297,9 @@ export default { fetch: vercelHandler }
           // Every other file in `static/`: without a route it falls to the
           // catch-all below and the SSR function answers it with an HTML page.
           // Only files that are there: the app may answer `/robots.txt` itself.
-          ...(staticFiles.length > 0
-            ? [{ src: `/(${staticFiles.flatMap(pathForms).map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
-            : []),
+          ...alternatives(staticFiles.flatMap(fileForms).map((p) => escapeRegExp(p.slice(1)))).map((some) => ({ src: `^/(${some})$`, dest: '/$1' })),
+          // Prerendered pages: without a route the function renders them at every request.
+          ...pages.routes,
           // Routes declaring the non-default runtime → their own function.
           ...splitRoutes.map((r) => ({ src: patternToRegex(r.pattern), dest: `/${splitName}` })),
           // All other routes → SSR function
@@ -258,6 +312,7 @@ export default { fetch: vercelHandler }
         config.crons = deploy.schedules.map((c) => ({ path: c.path, schedule: c.schedule }))
       }
 
+      warnRouteLimit(config.routes.length, pages.count)
       await writeFile(join(vercelDir, 'config.json'), JSON.stringify(config, null, 2))
     },
     async revalidate(path: string): Promise<AdapterRevalidateResult> {

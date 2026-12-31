@@ -1,5 +1,5 @@
 /**
- * What a key of `routeRules` may be made of: names, `*` and `**`. `/shop/:id` and `/shop/[id]` are the name of a route in the
+ * What a key of `routeRules` or a pattern of `ssg.withoutMiddleware` may be made of: names, `*` and `**`. `/shop/:id` and `/shop/[id]` are the name of a route in the
  * table of a build, and no address a visitor opens, so such a key would say one thing there and another on the server.
  */
 import { _readPath } from '@pyreon/router/internal'
@@ -20,16 +20,17 @@ function keySegment(segment: string): string {
 /** The key for the pages of a route: `/shop/*` for `/shop/:id`. */
 export const keyOfRoute = (pattern: string): string => `/${globSegments(pattern).map(keySegment).join('/')}`
 
-/** One sentence for each key that has a parameter, with the key to write. */
-export function ruleKeyProblems(rules: object | null | undefined): string[] {
-  return Object.keys(rules ?? {}).flatMap((key) => {
-    const segments = globSegments(key)
-    const needed = segments.map(keySegment)
-    if (needed.every((segment, i) => segment === segments[i])) return []
+/** One sentence when `key` has a parameter, with the key to write. `option`: where it stands in the config. */
+export function keyProblems(option: string, key: string): string[] {
+  const segments = globSegments(key)
+  const needed = segments.map(keySegment)
+  if (needed.every((segment, i) => segment === segments[i])) return []
 
-    return (
-      `\`routeRules[${JSON.stringify(key)}]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one ` +
-      `segment and \`**\` for any number. Write ${JSON.stringify(`/${needed.join('/')}`)}.`
-    )
-  })
+  return [
+    `\`${option}[${JSON.stringify(key)}]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one ` +
+      `segment and \`**\` for any number. Write ${JSON.stringify(`/${needed.join('/')}`)}.`,
+  ]
 }
+
+/** {@link keyProblems} of every key of `routeRules`. */
+export const ruleKeyProblems = (rules: object | null | undefined): string[] => Object.keys(rules ?? {}).flatMap((key) => keyProblems('routeRules', key))

@@ -1,5 +1,5 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _serverParts, NATIVE_MARK } from '@pyreon/core/internal'
+import { _countServerPart, NATIVE_MARK } from '@pyreon/core/internal'
 import { clearContent, isPortalStart } from './portal-targets'
 import { _markServerText, rangeText, reportTextWrite } from './hydration-debug'
 import { tplAdoptVerify, type TplHoles } from './hydration-plan'
@@ -87,11 +87,7 @@ export function _holdServerPart(tpl: 0 | 1): () => void {
   const count = (by: number): void => {
     _asyncPending += by * tpl
     _hydrationActive = _hydration.walks || _asyncPending > 0
-    _serverParts.waiting += by
-    const { done } = _serverParts
-    if (_serverParts.waiting || !done) return
-    _serverParts.done = undefined
-    done()
+    _countServerPart(by)
   }
   count(1)
 

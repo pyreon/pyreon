@@ -13,6 +13,13 @@ export function globSegments(path: string): string[] {
   return path.includes('**') ? segments.filter((segment, i) => segment !== '**' || segments[i - 1] !== '**') : segments
 }
 
+/** Does the glob name every page, at any depth? `/**` does, with or without a `*` beside it; `/*` names one level. */
+export function namesEveryPage(glob: string): boolean {
+  const segments = keySegments(glob)
+
+  return segments.includes('**') && segments.every((segment) => segment === '*' || segment === '**')
+}
+
 /**
  * The path of a request as a person writes it: each name read, and no empty segment inside. THE form in which it is compared
  * with what an app wrote (a key of `routeRules`, a pattern of a middleware), which is `_readPath(pattern, true)`. The signs of

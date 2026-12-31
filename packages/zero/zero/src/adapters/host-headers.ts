@@ -27,7 +27,7 @@ import { HostConfigError } from './host-config-error'
 import { cloudflareForms, globTail, splatPaths, writtenName } from './host-paths'
 import type { OwnHeaders } from './own-host-files'
 import { declaredInVercelJson, FRAMING, headersFile, netlifyTomlFile, NO_OWN_HEADERS, readOwnHeaders, vercelJsonFile } from './own-host-files'
-import { listStaticFiles, pathForms } from './static-files'
+import { alternatives, listStaticFiles, pathForms } from './static-files'
 
 type HeaderList = readonly (readonly [name: string, value: string])[]
 
@@ -290,8 +290,16 @@ async function headersFileRules(plan: SecurityPlan, options: HeadersFileOptions,
 
 // ─── Vercel ─────────────────────────────────────────────────────────────────
 
+/** The paths that match `src`, for which `url` stands: a file, or a page that answers `methods` from one. */
+export interface VercelServedFile {
+  url: string
+  src: string
+  methods?: readonly string[]
+}
+
 export type VercelHeaderRoute = {
   src: string
+  methods?: readonly string[]
   headers: Record<string, string>
   continue: true
 }
@@ -302,20 +310,22 @@ export type VercelHeaderRoute = {
  * when a function serves the rest (it sets its own headers); without it, every
  * path, as `^/(…)$`.
  */
-export function vercelHeaderRoutes(plan: SecurityPlan, own: OwnHeaders, only?: readonly { url: string; src: string }[]): VercelHeaderRoute[] {
+export function vercelHeaderRoutes(plan: SecurityPlan, own: OwnHeaders, only?: readonly VercelServedFile[]): VercelHeaderRoute[] {
   const route = (src: string, pairs: HeaderList): VercelHeaderRoute[] =>
     pairs.length === 0 ? [] : [{ src, headers: Object.fromEntries(pairs), continue: true }]
   if (only !== undefined) {
-    const groups = new Map<string, { headers: HeaderList; srcs: string[] }>()
-    for (const { url, src } of only) {
+    const groups = new Map<string, { headers: HeaderList; methods: Pick<VercelServedFile, 'methods'>; srcs: string[] }>()
+    for (const { url, src, ...methods } of only) {
       const headers = fileHeaders(plan, besideOwn(own, frameOf(plan, url)), own)
-      const key = JSON.stringify(headers)
-      const group = groups.get(key) ?? { headers, srcs: [] }
+      const key = JSON.stringify([headers, methods])
+      const group = groups.get(key) ?? { headers, methods, srcs: [] }
       group.srcs.push(src)
       groups.set(key, group)
     }
 
-    return [...groups.values()].flatMap(({ headers, srcs }) => route(`^(?:${srcs.join('|')})$`, headers))
+    return [...groups.values()].flatMap(({ headers, methods, srcs }) =>
+      alternatives(srcs).flatMap((pattern) => route(`^(?:${pattern})$`, headers).map((one) => ({ ...one, ...methods }))),
+    )
   }
   const tails = plan.rules.map(({ glob }) => globTail(plan.base, glob))
   const except = (count: number): string => (count === 0 ? '' : `(?!(?:${tails.slice(0, count).join('|')})$)`)
@@ -342,7 +352,7 @@ const readVercelJson = async (projectRoot: string): Promise<string> => {
 export async function vercelSecurityRoutes(
   config: ZeroConfig,
   projectRoot: string,
-  only?: readonly { url: string; src: string }[],
+  only?: readonly VercelServedFile[],
 ): Promise<VercelHeaderRoute[]> {
   const plan = resolveSecurity(config)
   if (plan === null) return []

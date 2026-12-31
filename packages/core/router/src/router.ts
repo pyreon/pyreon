@@ -19,6 +19,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
+  _readPath,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -777,29 +778,19 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
 
+  // The names to compare, read once. A `:param` takes every name.
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
+
   return () => {
-    const current = router.currentRoute().path
-    if (exact) {
-      return matchSegments(current, path, true)
-    }
-    if (path === '/') return current === '/'
-    // Segment-aware prefix: /admin matches /admin/users but NOT /admin-panel
-    return matchSegments(current, path, false)
+    const current = segmentsOf(_readPath(router.currentRoute().path))
+    if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
+
+    // By segment: /admin is active on /admin/users, and not on /admin-panel.
+    return names.every((name, i) => name === null || name === current[i])
   }
 }
 
-/** Match current path segments against a pattern that may contain `:param` segments. */
-function matchSegments(current: string, pattern: string, exact: boolean): boolean {
-  const cs = current.split('/').filter(Boolean)
-  const ps = pattern.split('/').filter(Boolean)
-  if (exact) {
-    if (cs.length !== ps.length) return false
-    return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-  }
-  if (ps.length > cs.length) return false
-
-  return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-}
+const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
  * The search of the current page as its route's `search` reads it: typed and
@@ -3687,10 +3678,10 @@ function normalizeBase(raw: string): string {
 /** Strip the base prefix from a full URL path. Returns the app-relative path. */
 function stripBase(path: string, base: string): string {
   if (!base) return path
-  if (path === base || path === `${base}/`) return '/'
-  if (path.startsWith(`${base}/`)) return path.slice(base.length)
+  const segments = path.split('/')
+  const { length } = base.split('/')
 
-  return path
+  return _readPath(segments.slice(0, length).join('/')) === _readPath(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */

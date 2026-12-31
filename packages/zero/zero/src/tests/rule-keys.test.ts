@@ -6,7 +6,6 @@
 import { resolveRoute } from '@pyreon/router'
 import { _readPath } from '@pyreon/router/internal'
 import { describe, expect, it } from 'vitest'
-import { matchApiRoute } from '../api-routes'
 import { cacheMiddleware } from '../cache'
 import { validateZeroConfig } from '../config-validation'
 import { createServer, type CreateServerOptions } from '../entry-server'
@@ -83,14 +82,10 @@ describe('the path of a request is compared as a person reads it', () => {
     }
   })
 
-  it('with the names in the address of an API route and of a route middleware', () => {
+  it('with the names in the address of a route middleware', () => {
     for (const forms of NAMES) {
       for (const pattern of forms) {
-        for (const form of forms) {
-          expect([pattern, form, matchApiRoute(`/api/${pattern}/:id`, `/api/${form}/7`)]).toEqual([pattern, form, { id: '7' }])
-          expect([pattern, form, matchPattern(`/${pattern}/:id`, `/${form}/7`)]).toEqual([pattern, form, true])
-        }
-        expect(matchApiRoute(`/api/${pattern}/:id`, '/api/other/7')).toBeNull()
+        for (const form of forms) expect([pattern, form, matchPattern(`/${pattern}/:id`, `/${form}/7`)]).toEqual([pattern, form, true])
         expect(matchPattern(`/${pattern}/:id`, '/other/7')).toBe(false)
       }
     }
@@ -131,8 +126,8 @@ describe('the path of a request is compared as a person reads it', () => {
     for (const name of [one, two, ...sent]) {
       const rules: RouteRules = { [`/${name}/*`]: { renderMode: 'spa' } }
       expect([name, ...sent.map((form) => matchRouteRule(rules, `/${form}/x`, 'renderMode')?.value)]).toEqual([name, 'spa', undefined])
-      expect([name, ...sent.map((form) => matchApiRoute(`/api/${name}`, `/api/${form}`))]).toEqual([name, {}, null])
-      expect([name, ...sent.map((form) => matchPattern(`/${name}/*`, `/${form}/x`))]).toEqual([name, true, false])
+      // The same text is the same name for the middleware of a route.
+      expect([name, ...sent.map((form) => matchPattern(`/${name}/*`, `/${form}/x`))]).toEqual([name, true, name === sent[1]])
     }
   })
 
@@ -157,7 +152,6 @@ describe('the path of a request is compared as a person reads it', () => {
     expect(await headersAt('/one/%2A')).toEqual(['100', true])
     expect(await headersAt('/one/*')).toEqual(['100', true])
     expect(await headersAt('/one/two')).toEqual([null, false])
-    expect(matchApiRoute('/api/%3Aid', '/api/7')).toBeNull()
     expect(matchPattern('/%3Aid', '/7')).toBe(false)
     expect(matchPattern('/%3Aid', '/%3Aid')).toBe(true)
   })
@@ -185,6 +179,31 @@ describe('the path of a request is compared as a person reads it', () => {
       }
     }
   })
+})
+
+it('a key has the same meaning however the address is written', async () => {
+  const rendered: string[] = []
+  const at = (path: string): CreateServerOptions['routes'][number] => ({ path, component: page, loader: () => void rendered.push(path) })
+  const handler = createServer({
+    routes: ['/účet', '/@me', '/ucet', '/kept'].map(at),
+    middleware: [rateLimitMiddleware({ max: 1, windowMs: 60_000, include: ['/účet'], key: () => 'one', onLimit: () => new Response('later', { status: 429 }) })],
+    config: { mode: 'isr', isr: { revalidate: 60 }, routeRules: { '/účet': { renderMode: 'ssr' }, '/@me': { renderMode: 'ssr' }, '/ucet': { renderMode: 'ssr' } } },
+  })
+  const twice = async (path: string): Promise<unknown[]> => {
+    rendered.length = 0
+    const answers: unknown[] = []
+    for (let i = 0; i < 2; i++) {
+      const answer = await handler(new Request(`http://localhost${path}`))
+      await answer.text()
+      answers.push(answer.status, answer.headers.get('x-isr-cache'))
+    }
+
+    return [path, ...answers, rendered.length]
+  }
+  expect(await twice('/kept')).toEqual(['/kept', 200, 'MISS', 200, 'HIT', 1])
+  for (const path of ['/ucet', '/@me', '/%40me']) expect(await twice(path)).toEqual([path, 200, null, 200, null, 2])
+  // The rule of the limit is for the page too.
+  expect(await twice('/%C3%BA%C4%8Det')).toEqual(['/%C3%BA%C4%8Det', 200, null, 429, null, 1])
 })
 
 describe('an encoded `/`', () => {
