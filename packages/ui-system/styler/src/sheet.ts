@@ -326,8 +326,8 @@ export class StyleSheet {
   // reindexing (only the numeric index shifts), so eviction can locate
   // and remove the exact DOM rules without fragile index bookkeeping.
   private domRules = new Map<string, CSSRule[]>()
-  // Gets the new rules. A browser always has one (`mount`), the server has none.
-  private sheet: CSSStyleSheet | null = null
+  // Gets the new rules. Client only: `mount` sets it.
+  private sheet!: CSSStyleSheet
   // Client only: every sheet with rules of this one. The parts of a streamed
   // page, then `sheet`, which gets all new rules.
   private sheets: CSSStyleSheet[] = []
@@ -860,7 +860,7 @@ export class StyleSheet {
   /** Record a class that is new, and in the browser write its rules. */
   private write(className: string, rules: string[]): void {
     this.cache.set(className, '')
-    if (!this.sheet) return
+    if (this.isSSR) return
     for (const rule of rules) {
       try {
         const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
@@ -1086,7 +1086,7 @@ export class StyleSheet {
 
     const rule = `@keyframes ${name}{${closeCSS(body)}}`
 
-    if (!this.sheet) {
+    if (this.isSSR) {
       this.ssrRules.set(name, { order: AMBIENT, rules: [rule] })
       this.addAmbient(name, AMBIENT)
     } else {
@@ -1128,7 +1128,7 @@ export class StyleSheet {
     // is not is written as the same rules the client inserts.
     const css = closeCSS(cssText)
 
-    if (!this.sheet) {
+    if (this.isSSR) {
       this.ssrRules.set(key, { order: RENDERED, rules: css === cssText ? [css] : splitTopLevelRules(css) })
       this.useGlobal(key, ambient, order)
     } else {
@@ -1245,7 +1245,7 @@ export class StyleSheet {
    * Idempotent by `key` (the resolver's FNV hash of the bundle).
    */
   injectRules(rules: readonly string[], key: string, ambient = false): void {
-    if (!this.sheet) {
+    if (this.isSSR) {
       // Every request that renders the bundle needs its rules, also when an
       // earlier one injected them: the text is kept per instance, and `pushSSR`
       // copies it once per request. The `bundle-` prefix keeps a bundle hash
@@ -1337,7 +1337,7 @@ export class StyleSheet {
    * eviction tests assert without reaching into the private sheet.
    */
   ruleCountForTest(): number {
-    return this.sheet?.cssRules.length ?? 0
+    return this.isSSR ? 0 : this.sheet.cssRules.length
   }
 
   /**
@@ -1532,13 +1532,11 @@ export class StyleSheet {
         else sheet.deleteRule(i)
       }
     }
-    if (this.sheet) {
-      // `mount` declares the order of the layers once.
-      if (this.supportsLayer) this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
-      // Whoever injected the bundles does not do it again. (The root variables are
-      // not in this sheet, and stay.)
-      for (const rules of this.injectedBundles.values()) this.appendRules(this.sheet, rules)
-    }
+    // `mount` declares the order of the layers once.
+    if (this.supportsLayer) this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
+    // Whoever injected the bundles does not do it again. (The root variables are
+    // not in this sheet, and stay.)
+    this.injectedBundles.forEach((rules) => this.appendRules(this.sheet, rules))
     fireSheetClearSubscribers()
   }
 

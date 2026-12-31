@@ -58,6 +58,9 @@ const variables = (page: Page): string[] => {
 
 const adopted = (page: Page): number => page.document.adoptedStyleSheets.length
 
+/** Firefox reports the element that it refuses a moment later. */
+const refusedOnce = (page: Page) => vi.waitFor(() => expect(page.refused).toBe(1))
+
 afterEach(() => {
   for (const frame of document.querySelectorAll('iframe')) frame.remove()
 })
@@ -75,7 +78,7 @@ it('a page that only the browser renders has its styles, and the browser refuses
   expect(variables(page)).toEqual(['rgb(255, 0, 0)', '1px', '1px'])
   // Another sheet asks for no element either, and has a sheet of its own.
   expect(styleOf(page, createSheet().insert('color: rgb(4, 5, 6)')).color).toBe('rgb(4, 5, 6)')
-  expect(page.refused).toBe(1)
+  await refusedOnce(page)
   // The rules, the variables, and the rules of the other sheet.
   expect(adopted(page)).toBe(3)
 })
@@ -104,7 +107,7 @@ it('a component that is not in the files of a static page has its style', async 
   expect(variables(page)).toEqual(['rgb(0, 0, 255)', '1px', '1px'])
   sheet.setRootVariables(NIGHT)
   expect(variables(page)).toEqual(['rgb(0, 0, 255)', '2px', ''])
-  expect(page.refused).toBe(1)
+  await refusedOnce(page)
   // The rules go into the file, so a stylesheet of the page still comes after them.
   expect(styleOf(page, sheet.insert('color: rgb(5, 5, 5)'), 'page').color).toBe('rgb(9, 9, 9)')
   expect(adopted(page)).toBe(0)
@@ -135,7 +138,7 @@ it('takes the place of variables that it cannot change, and a global style still
   expect(variables(page)).toEqual(['rgb(0, 0, 255)', '2px', ''])
   sheet.setRootVariables('')
   expect(variables(page)).toEqual(['rgb(0, 0, 255)', '', ''])
-  expect(page.refused).toBe(1)
+  await refusedOnce(page)
 })
 
 it('takes its rules out again', async () => {
