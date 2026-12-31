@@ -25,10 +25,20 @@ const NAMED_DECLARATIONS: ReadonlySet<string> = new Set([
 /** What declares its own name inside itself only: `const f = function history() { … }`. */
 const NAMED_EXPRESSIONS: ReadonlySet<string> = new Set(['FunctionExpression', 'ClassExpression'])
 
+const ERASED: ReadonlySet<string> = new Set([
+  'TSDeclareFunction',
+  'TSEmptyBodyFunctionExpression',
+  'TSInterfaceDeclaration',
+  'TSTypeAliasDeclaration',
+  'EmptyStatement',
+])
+
+/** What keeps a `var` inside, next to the body of a function. */
+const VAR_BLOCKS: ReadonlySet<string> = new Set(['StaticBlock', 'TSModuleBlock'])
+
 const BLOCKS: ReadonlySet<string> = new Set([
   'BlockStatement',
-  'StaticBlock',
-  'TSModuleBlock',
+  ...VAR_BLOCKS,
   'ForStatement',
   'ForInStatement',
   'ForOfStatement',
@@ -57,9 +67,16 @@ function eachName(pattern: any, found: (name: string) => void): void {
   }
 }
 
-/** Types only, gone when the code runs: `declare const window: …`, `declare global { … }`, and a signature with no body. */
-const isErased = (node: any): boolean =>
-  node.declare === true || node.type === 'TSDeclareFunction' || node.type === 'TSEmptyBodyFunctionExpression'
+/**
+ * Gone when the code runs: `declare const window: …`, `declare global { … }`, a signature with no body, and a namespace
+ * that holds only types.
+ */
+function isErased(node: any): boolean {
+  if (node.declare === true || ERASED.has(node.type)) return true
+  if (node.type !== 'TSModuleDeclaration') return false
+
+  return (node.body?.body ?? []).every((statement: any) => isErased(statement.declaration ?? statement))
+}
 
 /** The block that a node opens, or null. The value of a `switch` is outside the block of its cases. */
 function blockOf(node: any): Place | null {
@@ -90,7 +107,14 @@ export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier
   }
 
   const visit = (node: any, around: Place, aroundVar: Place): void => {
-    if (isErased(node)) return void erased.push(node)
+    if (isErased(node)) {
+      // `@property({ … }) declare width: number`: the field is gone, its decorators run.
+      const decorators = node.decorators ?? []
+      for (const decorator of decorators) visit(decorator, around, aroundVar)
+      erased.push({ start: decorators.at(-1)?.end ?? node.start, end: node.end })
+
+      return
+    }
 
     if (node.type === 'ImportDeclaration') {
       declare(around, node.specifiers.map((specifier: any) => specifier.local))
@@ -107,7 +131,7 @@ export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier
     if (isFunction) declare(node, node.params)
 
     const inside = blockOf(node) ?? around
-    const forVar = node.type === 'TSModuleBlock' ? node : aroundVar
+    const forVar = VAR_BLOCKS.has(node.type) ? node : aroundVar
     for (const child of childrenOf(node)) {
       // A `var` belongs to the body: the default of a parameter does not see it.
       visit(child, inside, isFunction && child === node.body ? child : forVar)
