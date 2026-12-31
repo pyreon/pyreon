@@ -18,7 +18,7 @@ function assertElementLowering(plugin: string, value: unknown): void {
       `[Pyreon] Plugin "${plugin}" element lowering needs a nonempty module string and a nonempty tags array of strings.`,
     )
   }
-  const { retag, emit, styleBase, aliasable } = lowering
+  const { retag, emit, styleBase } = lowering
   if (retag !== undefined && typeof retag !== 'function') {
     throw new Error(
       `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} retag must be a function.`,
@@ -40,11 +40,6 @@ function assertElementLowering(plugin: string, value: unknown): void {
   if (retag === undefined && emit === undefined) {
     throw new Error(
       `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} needs a retag or an emit — a lowering with neither claims tags and does nothing.`,
-    )
-  }
-  if (aliasable !== undefined && typeof aliasable !== 'boolean') {
-    throw new Error(
-      `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} aliasable must be a boolean.`,
     )
   }
   if (styleBase !== undefined && typeof styleBase !== 'boolean') {

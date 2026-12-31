@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { madeElement, madeIdentifier } from '../binding'
+import { bindingOf, madeElement, madeIdentifier } from '../binding'
 import { assertPluginShape } from '../plugin-shape'
 import { createCompiler, type CompilerPlugin } from '../index'
 
@@ -63,15 +63,15 @@ describe('CompilerPlugin.rewriteElement', () => {
     expect(kotlin).not.toContain('tinted1')
   })
 
-  it('a renamed import reaches it under the name of the file, and the element it changes keeps its lowering', () => {
+  it('a renamed import reaches it under the name its package gives it, and the element it changes keeps its lowering', () => {
     const seen: string[] = []
     const marked: CompilerPlugin = {
       name: '@acme/marked',
       apiVersion: 2,
       modules: ['@acme/marked'],
       rewriteElement: (el) => {
-        seen.push(el.tag)
-        return el.tag === 'Label' ? { ...el, children: [{ kind: 'text', value: 'marked' }] } : undefined
+        seen.push(`${bindingOf(el)?.written} is ${el.tag}`)
+        return el.tag === 'Text' ? { ...el, children: [{ kind: 'text', value: 'marked' }] } : undefined
       },
     }
     const source = `import { Stack, Text as Label } from '@pyreon/primitives'
@@ -82,7 +82,7 @@ export function App() { return <Stack><Label>a</Label></Stack> }`
       expect(code, target).not.toContain('Label')
       expect(warnings, target).toEqual([])
     }
-    expect([...new Set(seen)].sort()).toEqual(['Label', 'Stack'])
+    expect([...new Set(seen)].sort()).toEqual(['Label is Text', 'Stack is Stack'])
   })
 
   it('an element of a typed name reaches it under the name it stands for too', () => {

@@ -44,7 +44,7 @@ import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
 import { collectConstStringLists, indexedConstListCases } from './const-type'
 import { applyEdits, type Edit, writtenName } from './source-trace'
-import { createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
+import { AS_WRITTEN, createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
 import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
 import { parseModule } from './module-language'
 
@@ -331,7 +331,7 @@ function importedFunctionVerdict(
   if (index.readModule(caller) === undefined) return 'this file is not on disk, so its imports cannot be read'
   const mod = index.resolve(caller, spec)
   if (mod === undefined) return isRelative(spec) ? `'${spec}' was not found` : 'unresolved-alias'
-  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t, written: (name: string) => name }
+  const view = resolution?.view ?? AS_WRITTEN
   const found = index.resolveExport(mod.path, exportName, view)
   if ('reason' in found) return `'${spec}' ${found.reason}`
   // Imported under another name: module-index.ts names it (a declaration has one name natively).
@@ -422,7 +422,9 @@ function inlineOnce(
             continue
           }
         }
-        edits.push({ start: s.start, end: s.end, text: result.text, names: result.names })
+        // The call's own `;` ends what takes its place: more of the component may follow on the same line.
+        const ended = source[s.end - 1] !== ';' || /;\s*$|^$/.test(result.text) ? '' : ';'
+        edits.push({ start: s.start, end: s.end, text: `${result.text}${ended}`, names: result.names })
       }
     }
   }

@@ -7,7 +7,8 @@
 // A plugin pass runs on a `structuredClone` of the module, and a clone is a NEW set of nodes: a fact keyed by the
 // original is not found for its copy. `cloneIr` maps every registered table entry by entry onto the clone
 // (a value that holds nodes of the module is mapped to their copies). A node a pass rebuilds has no entry: the
-// location warning then names the function alone, and a parse fact reads as not settled.
+// location warning then names the function alone, and a parse fact reads as not settled. `locatedAs` gives it the
+// place, for an error.
 
 import { writtenLocation } from './source-trace'
 
@@ -46,6 +47,13 @@ const offsets = irSideTable(new WeakMap<object, number>())
 /** Record that `node` was parsed at `offset` of the source. */
 export function recordSourceOffset(node: object, offset: number | undefined): void {
   if (offset !== undefined) offsets.set(node, offset)
+}
+
+/** `to`, which a pass made out of the node `from`, with the place of `from`: an error about it names that place. */
+export function locatedAs<T extends object>(from: object, to: T): T {
+  recordSourceOffset(to, offsets.get(from))
+
+  return to
 }
 
 /** By error, the offset of the innermost node whose emit threw it. */

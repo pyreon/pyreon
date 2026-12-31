@@ -655,13 +655,20 @@ function placeRoute(node: RouteNode, route: FileRoute) {
   } else node.pages.push(route)
 }
 
-function buildRouteTree(routes: FileRoute[]): RouteNode {
+function buildRouteTree(routes: readonly FileRoute[]): RouteNode {
   const root: RouteNode = { pages: [], children: new Map() }
   for (const route of routes) {
     placeRoute(resolveNode(root, route.dirPath), route)
   }
 
   return root
+}
+
+/** The files with a record in the generated routes module, in the order in which the router reads them. */
+export function filesOfRecords(routes: readonly FileRoute[]): FileRoute[] {
+  const filesIn = ({ layout, pages, children }: RouteNode): FileRoute[] => [...pages, ...[...children.values()].flatMap(filesIn), ...(layout ? [layout] : [])]
+
+  return filesIn(buildRouteTree(routes))
 }
 
 /**

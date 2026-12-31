@@ -213,6 +213,7 @@ class EffectWalk {
         return
       }
       case 'member': {
+        if (this.look.isTakenApart(e)) return
         const props = this.propsIn(this.look.boundOf(e, names))
         for (const at of props) this.readPlace(at, { kind: 'expr', expr: at.expr })
         if (props.length === 0) this.walkExpr(e.object, names, run, true)
@@ -242,7 +243,7 @@ class EffectWalk {
 
   private walkCall(e: CallIR, names: Names, run: Run, used: boolean): void {
     const callee = unwrap(e.callee)
-    if (callee.kind === 'member') {
+    if (callee.kind === 'member' && !this.look.isTakenApart(callee)) {
       this.walkMethodCall(e, callee, names, run, used)
 
       return
@@ -314,7 +315,7 @@ class EffectWalk {
       else if (held.kind === 'place' || held.kind === 'unknown') {
         elsewhere = true
         if (held.kind === 'place') this.callPlace(held.at, given, used)
-        else if (used) this.unseen(`${describeAccess(callee)}()`)
+        else if (used) this.unseen(`${callee.kind === 'member' && this.look.isTakenApart(callee) ? callee.property : describeAccess(callee)}()`)
       }
     }
     // One that is not known can call what it is given at once.

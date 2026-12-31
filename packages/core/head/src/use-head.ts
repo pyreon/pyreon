@@ -1,19 +1,22 @@
-import { onMount, onUnmount, useContext } from '@pyreon/core'
-import { _islandAlone } from '@pyreon/core/internal'
-import { effect, getContextOwner, isClient } from '@pyreon/reactivity'
-import { _address, _lasting } from '@pyreon/reactivity/internal'
+import { onMount, useContext } from '@pyreon/core'
+import { _countServerPart, _islandAlone } from '@pyreon/core/internal'
+import { effect, getContextOwner, isClient, onScopeDispose } from '@pyreon/reactivity'
+import { _address, _currentScope, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
-import { createHeadContext, HeadContext } from './context'
-import { syncDom } from './dom'
+import { createHeadContext, documentAttrValue, HeadContext } from './context'
+import { enter, syncDom } from './dom'
 
 /**
- * Cast a strict tag interface to the internal props format, stripping
- * undefined values and the entry's `key` (a dedupe identity, never an attribute).
+ * Cast a strict tag interface to the internal props format, without the
+ * entry's `key` (a dedupe identity, never an attribute) and without a value that
+ * means "no attribute". A value becomes text here, in the component that says it: one
+ * that throws there costs only that component, not the write of the whole page.
  */
 function toProps(obj: Record<string, string | undefined>): Record<string, string> {
   const result: Record<string, string> = {}
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined && k !== 'key') result[k] = v
+    const text = documentAttrValue(v)
+    if (text !== null && k !== 'key') result[k] = text
   }
 
   return result
@@ -147,6 +150,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       key: 'base',
       props: toProps(o.base as Record<string, string | undefined>),
     })
+  for (const tag of tags) if (tag.children != null) tag.children = documentAttrValue(tag.children) ?? ''
 
   return {
     tags,
@@ -173,10 +177,12 @@ function appHead(): HeadContextValue | undefined {
   // A page mounts in one go. Before all of it has registered, a tag of the server that belongs to a later component
   // looks stale: it would be removed and written again, and an inline script would run twice.
   ctx.waits = true
+  _countServerPart(1)
   queueMicrotask(() => {
     ctx.waits = undefined
     // An effect: a `titleTemplate` may read a signal, and only the write calls it.
     if (root._isLive()) root.runInScope(() => effect(() => syncDom(ctx)))
+    _countServerPart(-1)
   })
 
   return ctx
@@ -198,6 +204,8 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   const ctx = useContext(HeadContext) ?? appHead()
   if (!ctx) return
 
+  // A render to a string has no scope, also where a test gives it a document.
+  const scoped = isClient && _currentScope()
   const id = Symbol()
   const place = _lasting(useHead, input, () => ({}))
 
@@ -221,8 +229,13 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     })
   }
 
-  onUnmount(() => {
-    ctx.remove(id, place)
-    syncDom(ctx)
-  })
+  if (scoped) {
+    // Not at the write: below a component that says something too, a nested head writes first.
+    enter(ctx)
+    // Not `onUnmount`, which a component whose setup throws after this call never reaches.
+    onScopeDispose(() => {
+      ctx.remove(id, place)
+      syncDom(ctx)
+    })
+  }
 }

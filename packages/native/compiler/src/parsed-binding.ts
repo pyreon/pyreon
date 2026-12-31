@@ -36,11 +36,32 @@ export function parsedBinding(node: object | undefined): Binding | undefined {
   return 'made' in place ? place.made : place.names.bindingAt(place)
 }
 
-/** The component that `component: Stack` or `styled(Stack)` names, as the tag of the elements made for it. A string names an element of the compiler. */
-export function namedTag(node: Node): { readonly tag: string; readonly [BOUND]: Binding | undefined } | undefined {
-  if (node?.type === 'Identifier') return { tag: node.name, [BOUND]: parsedBinding(node) }
+/**
+ * The tag of an element that the file writes as `<name>`. An export of a package has the name its package gives it also where
+ * the file has something else under that name (`canonical-names.ts`), so a comparison with `Stack` means the element.
+ */
+export const elementTag = (name: string, binding: Binding | undefined): string =>
+  binding?.kind === 'package' && binding.name !== 'default' && binding.name !== '*' ? binding.name : name
 
-  return node?.type === 'Literal' && typeof node.value === 'string' ? { tag: node.value, [BOUND]: bindingOf(madeIdentifier(node.value)) } : undefined
+/** The tag of the elements that a factory makes, and what it stands for. */
+export interface NamedTag {
+  readonly tag: string
+  readonly [BOUND]: Binding | undefined
+}
+
+const tagOf = (name: string, binding: Binding | undefined): NamedTag => ({ tag: elementTag(name, binding), [BOUND]: binding })
+
+/**
+ * The component that `component: Stack`, `component: P.Stack` or `styled(Stack)` names, as the tag of the elements made for
+ * it. A string names an element of the compiler.
+ */
+export function namedTag(node: Node): NamedTag | undefined {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return { tag: node.value, [BOUND]: bindingOf(madeIdentifier(node.value)) }
+  if (node?.type === 'Identifier') return tagOf(node.name, parsedBinding(node))
+  if (node?.type !== 'MemberExpression' || node.computed || node.object.type !== 'Identifier') return undefined
+  const place = placeOf(node.object)
+
+  return tagOf(`${node.object.name}.${node.property.name}`, place && 'names' in place ? place.names.memberBinding(node) : undefined)
 }
 
 /** Give `node`, which a step of the compiler puts in the place of the name `from`, what that one stands for. */
