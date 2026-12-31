@@ -32,7 +32,7 @@
  *  - INP's first-input fallback for browsers without `interactionId` is not
  *    implemented; such browsers simply report no INP.
  */
-import { isServer } from '@pyreon/reactivity'
+import { isServer, untrack } from '@pyreon/reactivity'
 import { requestUrl } from './data-request'
 import { readBodyWithin } from './read-body'
 import { getActiveRouter } from '@pyreon/router'
@@ -114,7 +114,7 @@ export function reportWebVitals(
 
   const router = options.router === false ? null : (options.router ?? getActiveRouter())
   // As the route has it (no base, names as you read them), so that it compares with the `path` of the next one.
-  let path = router?.currentRoute?.().path ?? location.pathname
+  let path = untrack(() => router?.currentRoute?.().path) ?? location.pathname
   let navType: WebVitalMetric['navigationType'] = hardNavType
 
   type Slot = { id: string; path: string; navType: WebVitalMetric['navigationType']; value: number; reported: number | null }
