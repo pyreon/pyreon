@@ -82,7 +82,7 @@ describe('effect(fn) — the returned cleanup', () => {
     expect(code).toContain('.onChange(of: room) { __pyEffect0Run() }')
     expect(code).toContain('.onDisappear { __pyEffect0Cleanup?(); __pyEffect0Cleanup = nil }')
     // Reads inside the cleanup are not triggers (`log()`), and neither is a `.peek()`.
-    expect(code).not.toContain('.onChange(of: log)')
+    expect(code).not.toContain('.onChange(of: log_)')
     expect(warnings).toEqual([])
   })
 

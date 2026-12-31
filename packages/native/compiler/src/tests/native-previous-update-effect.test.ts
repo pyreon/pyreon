@@ -94,7 +94,7 @@ describe('useUpdateEffect native emit', () => {
     expect(r.warnings).toEqual([])
     // The web callback is (next, prev); SwiftUI hands (old, new), so the names must be crossed, not copied.
     expect(r.code).toContain('.onChange(of: count) { prev, next in')
-    expect(r.code).toContain('log = "from " + String(prev) + " to " + String(next)')
+    expect(r.code).toContain('log_ = "from " + String(prev) + " to " + String(next)')
   })
 
   it('Kotlin: declares its snapshot, skips the first composition and binds next/prev', () => {
@@ -107,7 +107,7 @@ describe('useUpdateEffect native emit', () => {
     expect(r.code).toContain(`val prev = ${name}`)
     expect(r.code).toContain('val next = count')
     // Updated BEFORE the body so a body that reads state still sees the new snapshot.
-    expect(r.code.indexOf(`${name} = count`)).toBeLessThan(r.code.indexOf('log = "from "'))
+    expect(r.code.indexOf(`${name} = count`)).toBeLessThan(r.code.indexOf('log_ = "from "'))
   })
 
   it('a callback that returns a cleanup is a named warning, not a silently dropped cleanup', () => {

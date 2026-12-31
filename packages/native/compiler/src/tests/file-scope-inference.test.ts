@@ -61,7 +61,7 @@ function cutOf(spec: Spec, pts: Pt[]): Double {
     const { code } = transform(SRC, { target: 'swift' })
     // Without the alias normalization the ternary degraded to `unknown`, the
     // Int×Double rule never fired, and `span * progress` did not compile.
-    expect(code).toContain('Double(span) * progress')
+    expect(code).toContain('Double(span_) * progress')
   })
 
   it('compiles', () => {

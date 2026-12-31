@@ -90,6 +90,20 @@ describe('state declarations', () => {
     expect(r.code).toContain(`import { signal as __plainSignal } from '@pyreon/reactivity'`)
   })
 
+  it('aliases the emit name when a binding of any scope has it', () => {
+    const r = P(`${HEADER}export function App() { let signal = state('green'); return <button onClick={() => { signal = 'red' }}>{signal}</button> }\n`)!
+    expect(r.code).toContain(`const signal = __plainSignal('green')`)
+    expect(r.code).toContain(`signal.set('red')`)
+    const param = P(`${HEADER}let n = state(1)\nconst twice = (computed: number) => computed * 2\nconst d = derived(n * 2)\n`)!
+    expect(param.code).toContain(`const d = __plainComputed(`)
+  })
+
+  it('keeps an imported signal beside a binding of its name in a component', () => {
+    const r = P(`${HEADER}import { signal } from '@pyreon/reactivity'\nconst a = signal(0)\nexport function App() { let signal = state(1); return <p>{signal}{a()}</p> }\n`)!
+    expect(r.code).toContain(`const signal = __plainSignal(1)`)
+    expect(r.code).toContain(`const a = signal(0)`)
+  })
+
   it('state() outside a declaration init warns and is left alone', () => {
     const r = P(`${HEADER}foo(state(1))\n`)!
     expect(r.warnings.some((w) => w.message.includes('must initialize a variable declaration'))).toBe(true)

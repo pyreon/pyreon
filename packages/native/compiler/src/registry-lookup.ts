@@ -10,7 +10,8 @@
  */
 
 import { activeRegistries } from './active-registries'
-import type { ElementClaimGuard, ElementLowering } from './element-lowering'
+import { isBuiltInTag, isOfApp } from './canonical-primitives'
+import type { ElementLowering, RetagContext } from './element-lowering'
 import type { ScopeProvider } from './scope-provider'
 import type { SignalPersistence } from './signal-persistence'
 import type { ServiceDescriptor } from './services'
@@ -46,7 +47,7 @@ import {
   fieldValidatorsAdvice,
   type ExtExprIR,
 } from './module-items'
-import type { DeclIR, ExprIR, ExtDecl, ExtModuleItem, TypeIR } from './types'
+import type { DeclIR, ExprIR, ExtDecl, ExtModuleItem, JsxElementIR, TypeIR } from './types'
 
 /** The descriptor registered for `hook`, or `undefined`. */
 export function findService(hook: string): ServiceDescriptor | undefined {
@@ -78,28 +79,57 @@ export function hookClaimsSource(hook: string, source: string): boolean {
   return modules?.some((m) => source === m || source.startsWith(`${m}/`)) ?? (registered && source.startsWith('@pyreon/'))
 }
 
-/** The lowering that claims `tag` (see {@link ElementClaimGuard}), or `undefined`. */
-export function findElementLowering(
-  tag: string,
-  guard: ElementClaimGuard,
-  importedAs?: string,
-): ElementLowering | undefined {
-  return activeRegistries().elements.find(tag, guard, importedAs)
+/** Whether the plugin of the package that `module` is of is loaded. */
+export const hasPlugin = (module: string): boolean => [...activeRegistries().loadedModules].some((owned) => module === owned || module.startsWith(`${owned}/`))
+
+/** The element lowering that claims `el`, or `undefined`. */
+export const findElementLowering = (el: JsxElementIR): ElementLowering | undefined => activeRegistries().elements.find(el)
+
+/** The colour-scope provider that claims `el`, or `undefined`. */
+export const findScopeProvider = (el: JsxElementIR): ScopeProvider | undefined => activeRegistries().scopes.find(el)
+
+/**
+ * The built-in element that the `retag` of `lowering` makes of `element`, or `undefined` when it declines. The result is
+ * final: neither a plugin nor a component of the app claims it by its name.
+ */
+export function retaggedElement(lowering: ElementLowering, element: JsxElementIR, scope: PluginScope, ctx: RetagContext): JsxElementIR | undefined {
+  const retagged = lowering.retag?.(element, ctx)
+  if (retagged === undefined || isBuiltInTag(retagged.tag)) return retagged
+  if (findElementLowering(retagged) === undefined && !isPluginElement(retagged.tag, scope)) return retagged
+
+  throw new Error(
+    `[Pyreon] \`<${element.tag}>\`: the plugin "${ownerOf(lowering)}" rewrites it to \`<${retagged.tag}>\`, which a plugin lowers too and which is not a built-in element. \`retag\` has to return a built-in element, such as \`<Stack>\`; use \`emit\` for anything else.`,
+  )
 }
 
-/** True when some registered lowering or colour-scope provider claims `name` (the parser then records where it was imported from). */
-export function isElementLoweringTag(name: string): boolean {
-  const registries = activeRegistries()
-  return registries.elements.hasTag(name) || registries.scopes.hasTag(name)
+/** The name of the plugin that `lowering` is from. */
+const ownerOf = (lowering: ElementLowering): string | undefined => activeRegistries().elements.entries.find((entry) => entry.lowering === lowering)?.owner
+
+/** An element whose `emit` is running, inside the one of `outer`. */
+interface Emitting {
+  readonly lowering: ElementLowering
+  readonly element: JsxElementIR
+  readonly outer: Emitting | undefined
 }
 
-/** The colour-scope provider that claims `tag` (see {@link ElementClaimGuard}), or `undefined`. */
-export function findScopeProvider(
-  tag: string,
-  guard: ElementClaimGuard,
-  importedAs?: string,
-): ScopeProvider | undefined {
-  return activeRegistries().scopes.find(tag, guard, importedAs)
+let _emitting: Emitting | undefined
+
+/** Runs the `emit` of `lowering` for `element`, and stops where that hands the element it was given to `ctx.emit` again. */
+export function emitThroughLowering(lowering: ElementLowering, element: JsxElementIR, emit: () => string): string {
+  const isSame = (other: JsxElementIR): boolean => other.tag === element.tag && other.attrs === element.attrs && other.children === element.children
+  const outer = _emitting
+  for (let running = outer; running !== undefined; running = running.outer) {
+    if (running.lowering !== lowering || !isSame(running.element)) continue
+    throw new Error(
+      `[Pyreon] \`<${element.tag}>\`: the plugin "${ownerOf(lowering)}" passes the element that its \`emit\` was given to \`ctx.emit\`, which calls the same \`emit\` again. Use \`ctx.generic\` for the call of a component, or \`madeElement\` for a built-in element of that name.`,
+    )
+  }
+  _emitting = { lowering, element, outer }
+  try {
+    return emit()
+  } finally {
+    _emitting = outer
+  }
 }
 
 /** True when `name` is a tag a registered lowering marks usable as a style base. */
@@ -943,14 +973,25 @@ export function isPluginElement(name: string, scope: PluginScope): boolean {
   )
 }
 
-/** Dispatch a factory-bound element to its package, preserving lexical shadowing. */
-export function rewritePluginElement(
-  element: import('./types').JsxElementIR,
-  scope: PluginScope,
-  ctx: () => EmitContext,
-): import('./types').JsxElementIR | undefined {
-  const item = scope.itemByName(element.tag)
-  return item === undefined
-    ? undefined
-    : activeRegistries().items.emitter(item.plugin, item.type)?.element?.(item, element, ctx())
+/**
+ * The element that a component of the app is built on, where a plugin reads the component from its factory
+ * (`const Card = attrs({ component: Stack })`): through as many such components as stand on one another. `undefined` when
+ * `element` is none, a name that a scope inside the file declares included.
+ */
+export function rewritePluginElement(element: JsxElementIR, scope: PluginScope, ctx: () => EmitContext): JsxElementIR | undefined {
+  const passed = new Set<ExtModuleItem>()
+  let base: JsxElementIR | undefined
+  for (;;) {
+    const above = base ?? element
+    const item = isOfApp(above) ? scope.itemByName(above.tag) : undefined
+    const below = item && activeRegistries().items.emitter(item.plugin, item.type)?.element?.(item, above, ctx())
+    if (below === undefined) return base
+    if (passed.has(item!)) {
+      throw new Error(
+        `[Pyreon] \`<${above.tag}>\` is built on itself: its \`component\` leads back to \`${above.tag}\`. Build it on another element, or give it another name than the one it is built on.`,
+      )
+    }
+    passed.add(item!)
+    base = below
+  }
 }
