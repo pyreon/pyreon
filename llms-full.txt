@@ -3745,7 +3745,7 @@ const width = `calc(${vars.spacing.small} * ${vars.ratio.medium})` // proportion
 
 > **Single source for responsive semantics**: Every visual package (`elements`, `rocketstyle`, `coolgrid`, `kinetic`) reads breakpoints / spacing / unit conventions from this package. Override defaults via `enrichTheme()` once at the app root rather than per-component.
 >
-> **CSS property naming**: Keys are the CSS names in camel case. The sides of a border, and the corners of a radius, have two names: the group first (`borderWidthTop`, `borderRadiusTopLeft`) or the CSS order (`borderTopWidth`, `borderTopLeftRadius`). Use one of them in a component: where both are set, the CSS name wins.
+> **CSS property naming**: Keys are the CSS names in camel case, and the side stands where CSS puts it: `borderTopWidth`, `borderTopLeftRadius`. The short forms follow: `borderXWidth` for left and right, `borderTopRadius` for the two corners on top. Since 0.63; `pyreon upgrade` renames the older `borderWidthTop`, `borderRadiusTopLeft` and `borderWidthX`.
 >
 > **No provider here — use PyreonUI**: Unistyle has no provider component. `<PyreonUI theme={theme}>` from `@pyreon/ui-core` enriches the theme through unistyle (registered at module load) and provides it to styler, ui-core and the mode context. The `context` export is a re-export of `@pyreon/ui-core`'s internal context.
 >

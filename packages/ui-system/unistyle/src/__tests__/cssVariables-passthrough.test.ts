@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { themeToCssVars } from '../cssVariables'
 import { createMediaQueries, makeItResponsive, optimizeBreakpointDeltas } from '../responsive'
-import borderRadius from '../styles/shorthands/borderRadius'
-import edge from '../styles/shorthands/edge'
 import styles from '../styles/styles/index'
 import { value, values } from '../units'
 
@@ -14,7 +12,7 @@ import { value, values } from '../units'
 // consumes theme values ONLY through this pipeline, so this contract is
 // what makes CSS-variable themes (`themeToCssVars`) work downstream.
 //
-// If a refactor of stripUnit/value/values/edge/borderRadius/styles ever
+// If a refactor of stripUnit/value/values/styles ever
 // converts, mangles, or drops a var()/calc() string, these fail.
 
 const mockCss = (strings: TemplateStringsArray, ...vals: unknown[]) => {
@@ -23,6 +21,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: unknown[]) => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -58,54 +57,22 @@ describe('var()/calc() pass-through contract', () => {
     })
   })
 
-  describe('edge shorthand (margin/padding/inset/border-*)', () => {
-    const shorthand = edge(16)
+  describe('sides and corners', () => {
+    const draw = (theme: Record<string, unknown>) => String(styles({ theme, css: mockCss, rootSize: 16 }))
 
-    it('padding full value as var() emits verbatim', () => {
-      expect(shorthand('padding', {
-        full: 'var(--px-spacing-small)',
-        x: null, y: null, top: null, left: null, right: null, bottom: null,
-      })).toContain('padding: var(--px-spacing-small);')
+    it('a whole as var() is written verbatim', () => {
+      expect(draw({ padding: 'var(--px-spacing-small)' })).toContain('padding: var(--px-spacing-small);')
+      expect(draw({ borderWidth: 'var(--px-border-width-base)' })).toContain('border-width: var(--px-border-width-base);')
+      expect(draw({ borderRadius: 'var(--px-border-radius-base)' })).toContain('border-radius: var(--px-border-radius-base);')
     })
 
-    it('per-side values mix var() and numbers correctly', () => {
-      const out = shorthand('margin', {
-        full: null, x: null, y: null,
-        top: 'var(--px-spacing-small)', left: 8, right: null, bottom: null,
-      })
+    it('single sides mix var(), calc() and numbers', () => {
+      const out = draw({ marginTop: 'var(--px-spacing-small)', marginLeft: 8 })
       expect(out).toContain('margin-top: var(--px-spacing-small);')
       expect(out).toContain('margin-left: 0.5rem;')
-    })
-
-    it('border-width (px unit) passes var() verbatim', () => {
-      const out = shorthand('border-width', {
-        full: 'var(--px-border-width-base)',
-        x: null, y: null, top: null, left: null, right: null, bottom: null,
-      })
-      expect(out).toContain('border-width: var(--px-border-width-base);')
-    })
-  })
-
-  describe('borderRadius shorthand', () => {
-    const radius = borderRadius(16)
-
-    it('uniform radius as var() emits verbatim', () => {
-      const out = radius({
-        full: 'var(--px-border-radius-base)',
-        topLeft: null, topRight: null, bottomLeft: null, bottomRight: null,
-        top: null, bottom: null, left: null, right: null,
-      })
-      expect(out).toContain('var(--px-border-radius-base)')
-    })
-
-    it('individual corner as calc() emits verbatim', () => {
-      const out = radius({
-        full: null,
-        topLeft: 'calc(var(--px-border-radius-base) * 2)',
-        topRight: null, bottomLeft: null, bottomRight: null,
-        top: null, bottom: null, left: null, right: null,
-      })
-      expect(out).toContain('border-top-left-radius: calc(var(--px-border-radius-base) * 2);')
+      expect(draw({ borderTopLeftRadius: 'calc(var(--px-border-radius-base) * 2)' })).toContain(
+        'border-top-left-radius: calc(var(--px-border-radius-base) * 2);',
+      )
     })
   })
 

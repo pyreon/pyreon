@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { cpseVarName } from '../cpse'
-import { cpseStyled } from '../cpse-styled'
+import { cpseStyled, type ResponsiveStyleTheme } from '../cpse-styled'
 
 interface CpseVNode {
   props: { class?: string; style?: Record<string, string> }
@@ -42,6 +42,18 @@ describe('cpseStyled responsive', () => {
     expect(v.props.style![cpseVarName('padding', 'xs')]).toBe('0.5rem')
     expect(v.props.style![cpseVarName('padding', 'sm')]).toBe('1rem')
     expect(v.props.style![cpseVarName('margin', 'xs')]).toBe('0.25rem') // 4/16, base
+  })
+
+  it('a side stays on top of a whole that changes at the next breakpoint', () => {
+    const Box = cpseStyled('div')
+    const at = (styles: ResponsiveStyleTheme, key: string, bp: string): string | undefined =>
+      (Box({ styles }) as unknown as CpseVNode).props.style![cpseVarName(key, bp)]
+
+    expect(at({ padding: [8, 16], paddingTop: 2 }, 'padding-top', 'sm')).toBe('0.125rem')
+    expect(at({ paddingTop: { xs: 2, md: 4 }, padding: { xs: 8, sm: 16, md: 24 } }, 'padding-top', 'sm')).toBe('0.125rem')
+    expect(at({ paddingTop: { xs: 2, md: 4 }, padding: { xs: 8, sm: 16, md: 24 } }, 'padding-top', 'md')).toBe('0.25rem')
+    // Nothing changes there, so nothing is written.
+    expect(at({ padding: [8, 16], paddingTop: 2 }, 'padding-top', 'md')).toBeUndefined()
   })
 
   it('two instances with distinct responsive values share ONE class (value-agnostic)', () => {
