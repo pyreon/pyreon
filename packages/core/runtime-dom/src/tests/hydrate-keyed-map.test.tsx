@@ -239,6 +239,27 @@ describe.each(backends)('%s: the server saw keys, the browser does not', (_name,
   })
 })
 
+describe.each(backends)('%s: a <For> among the values of an accessor', (_name, compile) => {
+  const LIST = `<For each={rows()} by={(row) => row.id}>{(row) => ${ROW}}</For>`
+
+  it.each([
+    ['behind an element that only the browser has', `<section>{() => [isHere && <h2>Hi</h2>, ${LIST}]}</section>`, ['tag']],
+    ['in the content of a component', `<Page>${LIST}<p>end</p></Page>`, []],
+    ['behind `true`', `<section>{() => [isOpen || <p>closed</p>, ${LIST}]}</section>`, []],
+    ['behind a <For> that has no rows', `<section>{() => [<For each={[]} by={(row) => row.id}>{(row) => <p>{row.text}</p>}</For>, ${LIST}]}</section>`, []],
+  ])('%s: its rows stay', async (_what, page, reports) => {
+    const source = `
+      const Page = (props) => <section>{() => [props.title && <h2>{props.title}</h2>, props.children]}</section>
+      const App = () => ${page}`
+    const make: Make = (side, scope) => evalApp(compile(source, side), { ...scope, For, isHere: side === 'client', isOpen: true } as unknown as Scope)
+    const r = await visit(make, [1, 2, 3].map(toRow), [1, 2, 3].map(toRow))
+    expect(texts(r.page)).toEqual(['row 1', 'row 2', 'row 3'])
+    expect(r.kept()).toEqual(['row 1', 'row 2', 'row 3'])
+    expect(r.reports).toEqual(reports)
+    expect(r.click()).toEqual(['row 1', 'row 2', 'row 3'])
+  })
+})
+
 it('a <select>: each <option> that was sent stays', async () => {
   for (const [, compile] of backends) {
     const make = compiled(compile, '() => <select>{rows().map((row) => <option key={row.id} class="row" value={row.id}>{row.text}</option>)}</select>')

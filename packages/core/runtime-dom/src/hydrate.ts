@@ -786,6 +786,10 @@ function unwrapRows(open: ChildNode): boolean {
   return true
 }
 
+/** A compiled template is an element that does not tell its name. */
+const isElementOrNothing = (value: VNodeChild): boolean =>
+  value == null || typeof value === 'boolean' || _isNativeItem(value) || typeof (value as Partial<VNode>).type === 'string'
+
 /** Take over the rows of a keyed accessor. `null`: the server wrote no keys. */
 function adoptKeyedRows(
   child: () => VNodeChild,
@@ -863,16 +867,13 @@ function adoptReactiveRange(
   }
 
   // The server saw a key in each row, and here they have none (`<li {...row}>`: a compiled template does not know it). They are
-  // walked by position, like other rows without a key, so the marks leave. In front of an element they are not those of a `<For>`.
-  if (Array.isArray(initial) && rangeFirst && opens(rangeFirst, 'pyreon-for')) {
-    const type = (initial.find(Boolean) as Partial<VNode> | undefined)?.type
-    // A compiled template has no type.
-    if (!type || typeof type === 'string') {
-      const open = rangeFirst
-      lastOf(open)?.remove()
-      rangeFirst = open.nextSibling
-      open.remove()
-    }
+  // walked by position, like other rows without a key, so the marks leave. Only where each value is an element: else they can be
+  // those of a `<For>` among the values.
+  if (Array.isArray(initial) && rangeFirst && opens(rangeFirst, 'pyreon-for') && initial.every(isElementOrNothing)) {
+    const open = rangeFirst
+    lastOf(open)?.remove()
+    rangeFirst = open.nextSibling
+    open.remove()
   }
 
   // `mountReactive`'s own boundary, which it puts last in the region. No marker at the START (#4764): what is adopted has the
