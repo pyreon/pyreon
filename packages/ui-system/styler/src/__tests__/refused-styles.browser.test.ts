@@ -22,6 +22,7 @@ const link = (css: string, marker = ''): string => `<link rel="stylesheet" ${mar
 const FILES = [
   link(DAY, 'data-pyreon-vars'),
   link(`${LAYERS}${BRAND}@layer rocketstyle{.served{color:rgb(1, 1, 1)}}`, 'data-pyreon-styler'),
+  '<meta name="pyreon-styler" content="rules">',
   link('.page{color:rgb(9, 9, 9)}'),
 ].join('')
 
