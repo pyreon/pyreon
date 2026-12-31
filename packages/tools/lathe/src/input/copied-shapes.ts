@@ -93,8 +93,11 @@ export function nameCopiedShapes(
 /** The objects with fields inside models that are written in place, with the model and the pointer they stand at. */
 function inlineObjects(models: readonly IrModel[]): Map<IrType, { at: string; model: IrType }> {
   const found = new Map<IrType, { at: string; model: IrType }>()
+  const seen = new Set<IrType>()
   const visit = (type: IrType, at: string, model: IrType): void => {
-    if (found.has(type)) return
+    // A list of itself holds no object, and ends here as well.
+    if (seen.has(type)) return
+    seen.add(type)
     if (isStructType(type)) found.set(type, { at, model })
     if (type.kind === 'object') for (const f of type.fields) visit(f.type, `${at}/properties/${segment(f.name)}`, model)
     else if (type.kind === 'union') type.options.forEach((o, i) => visit(o, `${at}/${segment(optionLabel(o, i))}`, model))
