@@ -6,6 +6,7 @@ export const noIndexAsBy: Rule = {
     id: 'pyreon/no-index-as-by',
     category: 'jsx',
     description: 'Disallow using index as `by` prop on <For> — use a unique key instead.',
+    about: ['For'],
     severity: 'warn',
     fixable: false,
   },
@@ -65,6 +66,7 @@ export const noIndexAsBy: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

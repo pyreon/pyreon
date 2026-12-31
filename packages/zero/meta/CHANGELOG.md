@@ -1,5 +1,64 @@
 # @pyreon/meta
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5729](https://github.com/pyreon/pyreon/pull/5729) [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useUrlState(search)` takes what `defineSearch` made, as the `search` of a route does. A plain schema or function is a type error now, and an error in development. `@pyreon/url-state` exports `defineSearch` for apps without a router; what `defineSearch` of `@pyreon/router` makes works in the route and in `useUrlState`.
+
+  The value brings the code that reads an address, so an app that uses only defaults, `useUrlState('page', 1)` or `useUrlState({ page: 1 })`, is about 0.4 KB (gzip) smaller.
+
+  Upgrade: write `defineSearch(…)` around the schema or function. The type check finds every place.
+
+  ```ts
+  // before
+  const { q, page } = useUrlState(
+    z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }),
+  )
+  // after: from '@pyreon/router', or from '@pyreon/url-state' in an app without a router
+  const search = defineSearch(
+    z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }),
+  )
+  const { q, page } = useUrlState(search)
+  ```
+
+### Patch Changes
+
+- [#5839](https://github.com/pyreon/pyreon/pull/5839) [`0e0a1ba`](https://github.com/pyreon/pyreon/commit/0e0a1ba82e6bd9f3ab902ad8bc36020ea191f15b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/dnd` and `@pyreon/meta` load in Node without a bundler: in a script, in a server that keeps its packages outside its bundle, or in a test. Until now `import` ended with `ERR_UNSUPPORTED_DIR_IMPORT`. An app that is built with webpack can use them now, too. With the default conditions of Vite, Rollup and esbuild nothing changes.
+- Updated dependencies [[`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`75ffd62`](https://github.com/pyreon/pyreon/commit/75ffd624fbcff9ad46c0926d574cf7bce26b53fc), [`2e767af`](https://github.com/pyreon/pyreon/commit/2e767af81f48a8d26c0315c6ff0c08d7220d410b), [`3e29d5c`](https://github.com/pyreon/pyreon/commit/3e29d5cc4a480a164c37631b976bc6de4d151487), [`9497bf8`](https://github.com/pyreon/pyreon/commit/9497bf86db4bd224b1d5c43ce30e8a52d7caa37b), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`b2b217c`](https://github.com/pyreon/pyreon/commit/b2b217cac3367d3b343e3f818e516daae8795716), [`0e0a1ba`](https://github.com/pyreon/pyreon/commit/0e0a1ba82e6bd9f3ab902ad8bc36020ea191f15b), [`825bd88`](https://github.com/pyreon/pyreon/commit/825bd88fa5dc6a5193a10ad7be549c10e0f14e99), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`86a5aa5`](https://github.com/pyreon/pyreon/commit/86a5aa5721d0a80eff821aaa7273214e43c7a1e1), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`0f136e4`](https://github.com/pyreon/pyreon/commit/0f136e4e36440afa701bac99b3656c5ad5a58abb), [`ce04230`](https://github.com/pyreon/pyreon/commit/ce0423087923a885ada58ad5d1df58678e646c79), [`3fc83e5`](https://github.com/pyreon/pyreon/commit/3fc83e5986823832a14b47713ec4ce2d5012b15c), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`bfd3dc4`](https://github.com/pyreon/pyreon/commit/bfd3dc4d79c60bdfa59666796b580d71821c212f), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`6180f9a`](https://github.com/pyreon/pyreon/commit/6180f9a9752844f22a89b9eaab91ce173487cb89), [`dc09b82`](https://github.com/pyreon/pyreon/commit/dc09b8203aecc8885d8ab7904221718d419450b4), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`4dd2803`](https://github.com/pyreon/pyreon/commit/4dd28032163decf4e8c86be91669c2462a758059), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`2cf87f9`](https://github.com/pyreon/pyreon/commit/2cf87f9f5b110c3e3d7fe9b2f6fe0dfb6a48df1f), [`71f749c`](https://github.com/pyreon/pyreon/commit/71f749c03772432731d9061405ba2b2bba4ee166), [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029), [`cfdf16c`](https://github.com/pyreon/pyreon/commit/cfdf16c1005a11f5b39a3bc93d02be2afdf1582d), [`7676855`](https://github.com/pyreon/pyreon/commit/7676855a2a37a9c676e9e0f3a04c682e7e2f7b50), [`eaf9d6e`](https://github.com/pyreon/pyreon/commit/eaf9d6e49054b32ceb35c058e403c740d721f44f), [`98029a8`](https://github.com/pyreon/pyreon/commit/98029a8e5964fd832919e612aaad5354aca24f40), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`c9c422e`](https://github.com/pyreon/pyreon/commit/c9c422ef130df24e83beefea6d19a322785ff621), [`579d835`](https://github.com/pyreon/pyreon/commit/579d835853764fc9ad140b1036d0a610301bf78a), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`19c6e17`](https://github.com/pyreon/pyreon/commit/19c6e175b74335bda8e383fda167ad8f71bc2f0f), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b), [`ddb1833`](https://github.com/pyreon/pyreon/commit/ddb18330949b224221198d6bfadfe0ae84219688), [`1b52571`](https://github.com/pyreon/pyreon/commit/1b525717344cdea0b5bc15dfd13db767ed122ed6)]:
+  - @pyreon/form@0.62.0
+  - @pyreon/feature@0.62.0
+  - @pyreon/validation@0.62.0
+  - @pyreon/store@0.62.0
+  - @pyreon/url-state@0.62.0
+  - @pyreon/charts@0.62.0
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/kinetic@0.62.0
+  - @pyreon/coolgrid@0.62.0
+  - @pyreon/dnd@0.62.0
+  - @pyreon/unistyle@0.62.0
+  - @pyreon/rocketstyle@0.62.0
+  - @pyreon/flow@0.62.0
+  - @pyreon/document@0.62.0
+  - @pyreon/code@0.62.0
+  - @pyreon/hooks@0.62.0
+  - @pyreon/hotkeys@0.62.0
+  - @pyreon/query@0.62.0
+  - @pyreon/table@0.62.0
+  - @pyreon/virtual@0.62.0
+  - @pyreon/styler@0.62.0
+  - @pyreon/i18n@0.62.0
+  - @pyreon/attrs@0.62.0
+  - @pyreon/elements@0.62.0
+  - @pyreon/state-tree@0.62.0
+  - @pyreon/toast@0.62.0
+  - @pyreon/ui-core@0.62.0
+  - @pyreon/storage@0.62.0
+  - @pyreon/permissions@0.62.0
+  - @pyreon/machine@0.62.0
+  - @pyreon/rx@0.62.0
+  - @pyreon/kinetic-presets@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

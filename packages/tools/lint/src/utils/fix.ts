@@ -197,7 +197,8 @@ function canBeFunction(root: any, expression: any, known: Map<string, boolean> =
   return false
 }
 
-const importOf = (root: any, name: string): any =>
+/** The import statement that binds `name`. */
+export const importOf = (root: any, name: string): any =>
   root.body.find(
     (node: any) =>
       node.type === 'ImportDeclaration' && node.specifiers.some((specifier: any) => specifier.local.name === name),
@@ -205,6 +206,15 @@ const importOf = (root: any, name: string): any =>
 
 /** Pyreon's packages, without the compat layers: the names of those are the names of their framework. */
 const PYREON_PACKAGE = /^@pyreon\/(?!.*-compat)/
+
+/** Does the file import one of these exports from a package of Pyreon? */
+export const importsOneOf = (root: any, names: readonly string[]): boolean =>
+  root.body.some(
+    (node: any) =>
+      node.type === 'ImportDeclaration' &&
+      PYREON_PACKAGE.test(node.source.value) &&
+      node.specifiers.some((specifier: any) => names.includes(specifier.imported?.name)),
+  )
 
 /**
  * Does `name` mean Pyreon's export `name` wherever it stands in the file? That takes the import and no other binding: the
