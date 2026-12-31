@@ -741,6 +741,8 @@ function Widget(props: { children: VNodeChild }) {
 - An error in `onMount`.
 - A `lazy` or `Defer` component that cannot be loaded.
 
+Since 0.62. In 0.61 a boundary catches only the first and the last of these.
+
 **What it does not catch.** An error in an event handler, in a `subscribe()` listener, in `onUnmount` or another cleanup, and in an `effect` that no component made, such as one in a store. Use `try`/`catch` there. [`registerErrorHandler`](#registererrorhandler) reports all of these but the event handlers.
 
 **Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, that one is reported, and the page around the boundary stays. A further error of a `computed` goes to the error handler; only when nothing reads that `computed` any more, it can stay silent.
