@@ -223,7 +223,7 @@ function linkOf<const T extends string = string>(props: LinkProps<T>) {
     const path = toRouterPath(to()).split(/[?#]/, 1)[0] as string
     if (path[0] !== '/') return false
     const target = closed(_readPath(path))
-    const current = closed(_readPath(router.currentRoute().path))
+    const current = closed(router.currentRoute().path)
 
     return exact || target === '/' ? current === target : current.startsWith(target)
   }
