@@ -92,7 +92,9 @@ const NAMESPACE_IMPORTS = /\bimport\s+(?:type\s+)?(?:[\p{ID_Start}$_][\p{ID_Cont
 const DEFAULT_IMPORTS = /\bimport\s+(?:type\s+)?[\p{ID_Start}$_][\p{ID_Continue}$]*\s*(?:,|from\b)/u
 const DEFAULT_EXPORTS = /\bexport\s+default\s+(?:interface\s+)?([\p{ID_Start}$_][\p{ID_Continue}$]*)|\b([\p{ID_Start}$_][\p{ID_Continue}$]*)\s+as\s+default\b/gu
 const EXPORT_LISTS = /\bexport\s*(?:type\s*)?\{([^{}'"]*)\}/g
-const NAMESPACES = /\b(import|export)\s+(?:type\s+)?(?:[\p{ID_Continue}$]+\s*,\s*)?\*\s*as\s+([\p{ID_Continue}$]+)/gu
+const EXPORTED_FILES = /\bexport\s+(?:type\s+)?\*\s*as\s+([\p{ID_Continue}$]+)/gu
+/** The names that a file gives itself: after an `as`, or for what another file exports by default. */
+const GIVEN_NAMES = /\b(?:as|import(?:\s+type)?(?=\s+[\p{ID_Continue}$]+\s*(?:,|from\b)))\s+([\p{ID_Start}$_][\p{ID_Continue}$]*)/gu
 /** `import('./models').Row` in the place of a type. */
 const IMPORT_TYPES = /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)\s*\.\s*([\p{ID_Start}$_][\p{ID_Continue}$]*)/gu
 const WORDS = /[\p{ID_Start}$_][\p{ID_Continue}$]*/gu
@@ -100,11 +102,11 @@ const membersOf = (name: string): RegExp => new RegExp(`(?<![\\p{ID_Continue}$])
 
 const namesIn = (source: string, declaration: RegExp): string[] => [...source.matchAll(declaration)].map((m) => m[1]!)
 
-/** The names that a file exports whole modules by. */
-function exportedNamespaces(source: string): string[] {
+/** The names of its own that a file passes something on by: a whole file, or what another one calls something else. */
+function passedOnAs(source: string): string[] {
   const listed = new Set(namesIn(source, EXPORT_LISTS).flatMap((list) => list.match(WORDS) ?? []))
 
-  return [...source.matchAll(NAMESPACES)].flatMap(([, how, name]) => (how === 'export' || listed.has(name!) ? [name!] : []))
+  return [...namesIn(source, EXPORTED_FILES), ...namesIn(source, GIVEN_NAMES).filter((name) => listed.has(name))]
 }
 
 /** Whether the text of a file can call a type of another file something else. `names` are those that stand for more than one file sees. */
@@ -339,8 +341,8 @@ interface TypeRead {
   readonly name: string
 }
 
-/** The types that `file` reads: its own, the imported ones, and the members of a file (`models.Row`), which the text answers for. */
-function typesReadBy({ path, source }: AppFile, { types, imports }: FileNames, index: ModuleIndex): TypeRead[] {
+/** The types that `file` reads: its own, the imported ones, those it passes on, and the members of a file (`models.Row`), which the text answers for. */
+function typesReadBy({ path, source }: AppFile, { types, imports, exports }: FileNames, index: ModuleIndex): TypeRead[] {
   const reads: TypeRead[] = [...types.keys()].map((name) => ({ as: name, path, name }))
   // A file compiled from memory has none beside it.
   if (index.readModule(path) === undefined) return reads
@@ -352,27 +354,44 @@ function typesReadBy({ path, source }: AppFile, { types, imports }: FileNames, i
     if (found?.name !== '*') read(local, found)
     else for (const [text, name] of source.matchAll(membersOf(local))) read(text, declarationOf(found.path, name!, index))
   }
+  for (const name of exports.keys()) read(name, declarationOf(path, name, index))
   for (const [text, , from, name] of source.matchAll(IMPORT_TYPES)) read(text, behind(path, { name: name!, from }, index))
 
   return reads
 }
 
+/** Whether what an import or an export called `name` leads to (`found`) keeps that name: an export of a package, a whole file, a value of the app under another name. */
+const isAnother = (name: string, found: { path: string; name: string } | undefined, index: ModuleIndex): boolean =>
+  found === undefined || found.name === '*' || (found.name !== name && namesAt(found.path, index).values.has(found.name))
+
+/** Whether the file at `path` passes on something that keeps `name`. What a whole package passes on is not known here, so it counts. */
+function passesOnAnother(name: string, path: string, index: ModuleIndex, seen = new Set<string>()): boolean {
+  if (seen.has(pathKey(path))) return false
+  seen.add(pathKey(path))
+  const { exports, everythingOf } = namesAt(path, index)
+  if (exports.has(name)) return isAnother(name, declarationOf(path, name, index), index)
+
+  return everythingOf.some((from) => {
+    const home = moduleOf(path, from, index)
+
+    return home === undefined || passesOnAnother(name, home, index, seen)
+  })
+}
+
 /**
- * Whether a file has `name` for something that keeps it: an export of a package, a declaration of the app under another
- * name, something inside a function, a global. What the file declares itself has its native name in the whole app.
+ * Whether a file has `name` for something that keeps it: an import or an export of something else, something inside a
+ * function, a global. What the file declares itself has its native name in the whole app.
  */
 function hasForAnother(name: string, path: string, table: NameTable, index: ModuleIndex): boolean {
   const keeps = (declaration: Declaration): boolean => {
     if (declaration.as !== name || declaration.only === 'key') return false
     // `const { Row } = parts` is no declaration that has a native name.
     if (declaration.kind !== 'import') return declaration.kind === 'local' || declaration.by.id !== declaration.id
-    const found = behind(path, { name: declaration.name, from: declaration.module }, index)
-    if (found === undefined || found.name === '*') return true
 
-    return found.name !== name && namesAt(found.path, index).values.has(found.name)
+    return isAnother(name, behind(path, { name: declaration.name, from: declaration.module }, index), index)
   }
 
-  return [...table.declarations.keys()].some(keeps) || table.references.some((r) => r.name === name && r.declaration === null)
+  return [...table.declarations.keys()].some(keeps) || passesOnAnother(name, path, index) || table.references.some((r) => r.name === name && r.declaration === null)
 }
 
 /** The types that a file reads under another name than the native one, and has that one for something else. They give way. */
@@ -415,8 +434,8 @@ function filesToName(texts: readonly FileText[], target: string, taken: Readonly
 function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex): TypeNames {
   const texts = files.map((file) => ({ file, types: new Set(namesIn(file.source, DECLARES_TYPE)), values: new Set(namesIn(file.source, DECLARES_VALUE)) }))
   const hasDefault = texts.some(({ file, types }) => [...file.source.matchAll(DEFAULT_EXPORTS)].some(([, name, listed]) => types.has((name ?? listed)!)))
-  const namespaces = files.flatMap(({ source }) => exportedNamespaces(source))
-  const unlike = new Set([...namespaces, ...texts.flatMap(({ types }) => [...types].filter((name) => nativeName(name, target) !== name))])
+  const passedOn = files.flatMap(({ source }) => passedOnAs(source))
+  const unlike = new Set([...passedOn, ...texts.flatMap(({ types }) => [...types].filter((name) => nativeName(name, target) !== name))])
   const yielding = givingWay(files.filter(({ source }) => canCallOtherwise(source, hasDefault, unlike)), target, index)
   const without = new Set(yielding.map(({ path, name }) => keyOf(path, name)))
   const parsed = filesToName(texts, target, new Set(yielding.map(({ name }) => nativeName(name, target))))
@@ -428,8 +447,7 @@ function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex
     }
   }
   const taken = new Set([...byName.keys(), ...(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))])
-  const others = files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu)))
-  const given = new NamesGiven(taken, new Set([...others, ...namespaces]))
+  const given = new NamesGiven(taken, new Set(passedOn))
   // A constant does not keep a type from its name.
   const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
   for (const [native, types] of byName) given.addTypes(native, types, ({ path, name }) => !values.has(native) && !without.has(keyOf(path, name)))

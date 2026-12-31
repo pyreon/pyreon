@@ -239,6 +239,37 @@ export function Inside() { return <Text>{doubled({ width: 4 })}{plain({ title: '
     },
     types: both({ 'Grid.tsx': ['Row_models'], 'Box.tsx': ['Element_models'], 'Alias.tsx': ['Caption_models'], 'Passed.tsx': ['Label_models'], 'Inside.tsx': ['Cell_models', 'Plain'] }),
   },
+  'a type that a barrel gives another name, beside something else of its own': {
+    files: {
+      'models.ts': `export interface Row { title: string }
+export interface Label { title: string }
+export interface Caption { title: string }
+export interface Cell { width: number }`,
+      'types.ts': `import type { Cell as Box } from './models'
+export type { Row as Entry } from './models'
+export type { Box }`,
+      'Grid.tsx': `import { Row } from '@pyreon/coolgrid'
+import { Text } from '@pyreon/primitives'
+import type { Entry } from './types'
+const titleOf = (entry: Entry): string => entry.title
+export function Grid() { return <Row><Text>{titleOf({ title: 'x' })}</Text></Row> }`,
+      'Inside.tsx': `${HEAD}import type { Box } from './types'
+const doubled = (box: Box): number => { const Cell = 2; const other: Box = { width: Cell }; return other.width * box.width }
+export function Inside() { return <Text>{doubled({ width: 4 })}</Text> }`,
+      'ui.ts': `export { Text as Label } from '@pyreon/primitives'
+export type { Label as LabelData } from './models'`,
+      'Named.tsx': `import { Label, type LabelData } from './ui'
+const labelOf = (data: LabelData): string => data.title
+export function Named() { return <Label>{labelOf({ title: 'x' })}</Label> }`,
+      'parts.ts': `export { Text as Caption } from '@pyreon/primitives'`,
+      'all.ts': `export * from './parts'
+export type { Caption as CaptionData } from './models'`,
+      'Star.tsx': `import { Caption, type CaptionData } from './all'
+const captionOf = (data: CaptionData): string => data.title
+export function Star() { return <Caption>{captionOf({ title: 'x' })}</Caption> }`,
+    },
+    types: both({ 'Grid.tsx': ['Row_models'], 'Inside.tsx': ['Cell_models'], 'Named.tsx': ['Label_models'], 'Star.tsx': ['Caption_models'] }),
+  },
   'a type and the second constant of a declaration': {
     files: {
       'mode.tsx': `export interface Mode { title: string }
@@ -388,7 +419,10 @@ function random(seed: number): (below: number) => number {
 
 const NAMES = ['Row', 'Row$', 'Row_', 'Row_b', 'open', 'val', 'Ítem', 'Card']
 
-/** Three files that declare, import and pass on types under a few names that get in each other's way. */
+/**
+ * Three files that declare, import and pass on types under a few names that get in each other's way. A fourth passes an
+ * element of a package and one of the types on, and a fifth reads both, from there or from the package, with no `as`.
+ */
 function anyApp(seed: number): Files {
   const next = random(seed)
   const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
@@ -430,9 +464,22 @@ function anyApp(seed: number): Files {
     files[`/app/${file}.tsx`] = `${lines.join('\n')}\n`
     exports.set(file, out)
   }
+  const element = pick(['Row', 'Card'])
+  const from = pick(['a', 'b', 'c'])
+  const type: string | undefined = pick(exports.get(from)!)
+  const lines = [`export { ${pick([element, `Text as ${element}`])} } from '@pyreon/coolgrid'`]
+  if (type !== undefined) lines.push(...pick([[`export type { ${type} as Entry } from './${from}'`], [`import type { ${type} as Entry } from './${from}'`, 'export type { Entry }']]))
+  files['/app/d.tsx'] = `${(next(2) === 0 ? lines : lines.reverse()).join('\n')}\n`
+  files['/app/e.tsx'] = `import { ${element} } from '${pick(['@pyreon/coolgrid', './d'])}'\n${type === undefined ? '' : "import type { Entry } from './d'\nexport const useEntry = (x: Entry): Entry[] => [x]\n"}`
 
   return files
 }
+
+/** The names that the lists of `code` import or export. */
+const listedIn = (code: string, how: 'import' | 'export', from = ''): string[] =>
+  [...code.matchAll(new RegExp(`^${how} (?:type )?\\{ ([^}]*) \\}.*${from}`, 'gm'))]
+    .flatMap((m) => m[1]!.split(', '))
+    .map((part) => part.split(' as ').at(-1)!.replace(/^type /, ''))
 
 describe('in any app', () => {
   it.each(TARGETS)('%s: no two declarations share a name, each is a native one, and each import finds its type', (target) => {
@@ -453,9 +500,10 @@ describe('in any app', () => {
       expect(new Set(declared.map(({ name }) => name)).size, shown).toBe(declared.length)
       for (const { name } of declared) expect(target === 'swift' ? swiftIdent(name) : kotlinIdent(name), shown).toBe(name)
       for (const [path, code] of Object.entries(after)) {
-        const imported = [...code.matchAll(/^import (?:type )?\{ ([^}]*) \}/gm)].flatMap((m) => m[1]!.split(', ')).map((part) => part.replace(/^type |^.* as /g, ''))
-        const names = [...imported, ...declared.filter((d) => d.path === path).map(({ name }) => name)]
+        const names = [...listedIn(code, 'import'), ...declared.filter((d) => d.path === path).map(({ name }) => name)]
         expect(new Set(names).size, `${path}: a name comes twice\n${shown}`).toBe(names.length)
+        const exported = [...listedIn(code, 'export'), ...[...code.matchAll(/^export (?:interface|type|enum|function|const) ([^\s({:]+)/gm)].map((m) => m[1]!)]
+        expect(new Set(exported).size, `${path}: an export comes twice\n${shown}`).toBe(exported.length)
       }
       const again = createModuleIndex({ readModule: (path) => after[path], compiledModules: Object.keys(after) })
       const view = { key: 'after', rewrite: (source: string) => source, written: (name: string) => name, spelled: (name: string) => name, isRuntime: false }
@@ -463,6 +511,7 @@ describe('in any app', () => {
         for (const [, clause, from] of code.matchAll(/^(?:import|export) (?:type )?\{ ([^}]*) \} from '\.\/(\w)'/gm)) {
           for (const part of clause!.split(', ').filter((text) => text !== '')) {
             const name = part.replace(/^type /, '')
+            if (listedIn(after[`/app/${from}.tsx`]!, 'export', '@pyreon/coolgrid').includes(name)) continue
             const home = again.resolveExport(`/app/${from}.tsx`, name, view)
             expect(home, `${path}: ${part}\n${shown}`).not.toHaveProperty('reason')
             expect(declared, `${path}: ${part}\n${shown}`).toContainEqual({ path: (home as { path: string }).path, name })
