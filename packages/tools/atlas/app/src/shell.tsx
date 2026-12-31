@@ -16,14 +16,14 @@
  * `src/build/tests/published-package.test.ts`, which builds from the packed
  * package.
  */
-import { onMount } from '@pyreon/core'
+import { nativeCompat, onMount } from '@pyreon/core'
 import { useRoute, useRouter } from '@pyreon/router'
 import { catalog } from 'virtual:atlas/catalog'
 import { installComponentHmr } from './hot'
 import { title } from 'virtual:atlas/shell'
 import { Workbench, type WorkbenchRoute } from '@pyreon/atlas/ui'
 
-export default function AtlasShell() {
+export default /* @__PURE__ */ nativeCompat(function AtlasShell() {
   const router = useRouter()
   const current = useRoute()
   const route: WorkbenchRoute = {
@@ -43,4 +43,4 @@ export default function AtlasShell() {
   if (import.meta.env.DEV) onMount(() => installComponentHmr())
 
   return <Workbench catalog={catalog} title={title} route={route} />
-}
+})

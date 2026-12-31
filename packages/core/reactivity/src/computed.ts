@@ -370,7 +370,7 @@ function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void):
   if (read._disposed) cleanupLocalDeps(read._deps, recompute)
   read._dirty = 0
   // Who asks for it now: a text that is being built reads it before it subscribes.
-  const at = [_b.o, _creationContext()] as const
+  const at = [_b.o, _creationContext(), _b.k] as const
   if ((globalThis as WithUsers).__PYREON_USERS__ !== false && _b.t) return _b.t(read, err, at)
   const had = _readers(read).length !== 0
   _reportLater(() => {

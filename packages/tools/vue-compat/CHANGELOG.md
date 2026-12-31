@@ -1,5 +1,81 @@
 # @pyreon/vue-compat
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5805](https://github.com/pyreon/pyreon/pull/5805) [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`. An `effect()` and an `<ErrorBoundary>` do what they were for, and every app gets smaller.
+
+  `onUpdate()` ran only when an `effect()` of the component had run again, not when only the page changed. The `effect()` itself can do the work. What needs the page as it is after the change starts in `onMount()` and waits for `nextTick()`:
+
+  ```tsx
+  onMount(() => {
+    effect(() => {
+      messages()
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
+  })
+  ```
+
+  `onErrorCaptured()` heard only of errors while a component was created. An `<ErrorBoundary>` also takes the errors of an update:
+
+  ```tsx
+  <ErrorBoundary fallback={(error, reset) => <button onClick={reset}>Try again</button>}>
+    <Chart />
+  </ErrorBoundary>
+  ```
+
+  - To report errors and show nothing, use `registerErrorHandler()`.
+  - `onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay. `onUpdated()` outside the `setup()` of a component now says so in development and does nothing; there it used to follow the effects of a Pyreon component.
+  - A scope of `effectScope()` no longer has `addUpdateHook()` and `notifyEffectRan()`, and the type `LifecycleHooks` has only `mount` and `unmount`.
+
+  Upgrade: codemod core-update-hooks — it lists each use of `onUpdate` and `onErrorCaptured` with what takes its place, and rewrites nothing. The type checker names a use of `addUpdateHook`, `notifyEffectRan` or the two fields of `LifecycleHooks`: use an `effect()` in the scope.
+
+### Patch Changes
+
+- [#5781](https://github.com/pyreon/pyreon/pull/5781) [`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - What a visitor typed, ticked or chose before the page was hydrated is kept, and your app gets it. Until now hydration put every field that has a `value` or `checked` from the app back to the app's value, so a form that was filled in while the JavaScript was loading lost it ([#5583](https://github.com/pyreon/pyreon/issues/5583)).
+
+  The field keeps what the visitor did and gets its `input` and `change` events once the handlers are attached. This also works in islands and in `lazy` or async components, when they are hydrated, and every handler of your app hears of a change once. A field that nobody changed has the value of the app, as before, also when the browser filled it in again after Reload or Back.
+
+  Not carried over: text in a `contenteditable` element, and a handler that only listens to `click`.
+
+  Only an app that hydrates and has a form field carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`, also for the fields of our packages: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, the `Field` of a feature, and `<Playground>`. In React, Preact, Vue, Solid and Svelte mode the compat package makes the call, so an app in one of these modes carries the code whenever it hydrates.
+
+  Upgrade: none for an app that is compiled or uses a compat package. Manual for one without the compiler, or whose only fields have a tag that is known when the app runs, like `<Dynamic component={kind} />`: call `trackVisitorChanges()` once before `hydrateRoot()`. In development a warning names such a field. A package that is built without the compiler calls it at the top of the module that holds the field.
+
+- [#5763](https://github.com/pyreon/pyreon/pull/5763) [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `<ErrorBoundary>` shows its `fallback` for an error in an update, too, and not only when a component below it fails while it is created. The same holds for the `errorComponent` of a route.
+
+  ```tsx
+  <ErrorBoundary fallback={(error, reset) => <button onClick={reset}>Try again</button>}>
+    <h1>{user().name}</h1>
+  </ErrorBoundary>
+  ```
+
+  When `user()` becomes `null` here, the button appears. Before, the old name stayed on the page and only the error handler heard of it.
+
+  - It holds for expressions in JSX, also a condition (`{isAdmin() ? <Tools /> : null}`) and what a component got as a prop, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
+  - A `computed()` that fails is shown by every boundary around something that reads it at that time. Content that is built after that, also with `reset`, gets the last value of a `computed()` that was made outside of it, until something it reads changes.
+  - Several parts that fail in one update give one fallback, with the first error, and the page around the boundary stays. A further error of a `computed()` goes to the error handler; only when nothing reads that `computed()` any more, it can stay silent.
+  - An error of a fallback goes to the next boundary outside. A `computed()` that has already failed in the content can give the fallback its last value instead: then the page outside stays, and the error handler hears of the error. When it runs again for the fallback, and fails, that is an error of the fallback.
+  - When a `computed()` fails while a spread reads it for the first time (`<p {...{ title: name() }}>`), only the error handler hears of it, as before.
+  - Not for a boundary, as before: event handlers, `subscribe()` listeners, `onUnmount` and other cleanups, an `effect()` that no component made, `redirect()` and `notFound()`.
+  - Nor what a store or another scope of its own made: whichever part of the page used it first, its errors go to the error handler.
+  - In React, Preact and Vue mode, a class component with `getDerivedStateFromError`, `useErrorBoundary()` and `onErrorCaptured()` hear of these errors as well.
+  - A thrown `undefined` or `null` comes to the fallback as an error with that word as its message.
+  - When the row that `createSelector()` leaves fails, the row that it chooses instead still hears of it.
+  - While a page hydrates, too: the fallback takes the place of all that the server wrote for the boundary, also when a row of a list or one of several elements fails. Not yet for every `computed()` that fails at its first read there: its error can go to the error handler alone, as before.
+  - In Solid mode, an error of a resource that a function reads (`{() => user()}`) reaches the `<ErrorBoundary>` as well.
+  - What fails in content that is out of view does not replace the page: a hidden `<KeepAlive>`, or kinetic content that was hidden at the start. The error handler hears of it.
+  - Without a boundary nothing changes: the page keeps what it showed, and the error handler gets the error.
+  - While `resetScope()` runs, an error still makes the reset fail.
+
+  Upgrade: manual — a part of the page that failed quietly in an update now shows the `fallback` of the boundary around it, or the error page of the route. Look at what your error monitoring lists with the phase `effect`: these are the places. Ask first there, `{user()?.name}` or `<Show when={() => user()}>`, or put a smaller `<ErrorBoundary>` around the part. The handler of `setErrorHandler()` does not get an error that a boundary shows; `registerErrorHandler()` still gets it, with the component `ErrorBoundary` and the phase `render`.
+
+- Updated dependencies [[`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e33ee8e`](https://github.com/pyreon/pyreon/commit/e33ee8e64b4febaca5fd66fd93c886f8a59029e4), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`dc09b82`](https://github.com/pyreon/pyreon/commit/dc09b8203aecc8885d8ab7904221718d419450b4), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/runtime-dom@0.62.0
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

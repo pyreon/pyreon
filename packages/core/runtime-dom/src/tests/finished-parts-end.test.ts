@@ -199,12 +199,11 @@ for (const path of ['compiled', 'h()'] as const) {
         const w = world(path, `return <main>${finished[name]}${THROWS}</main>`, {}, '<Bad />')
         w.armed.now = false
         const html = await w.html()
-        // A keyed `.map()` mounts its rows fresh, also when nothing throws; every other part adopts the server's.
         const fine = host(html)
         const served = fine.querySelector('u')
         const endFine = hydrateRoot(fine, Core.h(w.App, null))
-        const adopts = fine.querySelector('u') === served
-        expect(adopts).toBe(name !== 'a keyed map')
+        expect(served).not.toBeNull()
+        expect(fine.querySelector('u')).toBe(served)
         endFine()
         w.armed.now = true
         w.log.length = 0
@@ -213,7 +212,7 @@ for (const path of ['compiled', 'h()'] as const) {
         expect(good).not.toBeNull()
         hydrateRoot(el, Core.h(w.App, null))
         expect(w.log).toEqual(['setup', 'unmount'])
-        expect(el.querySelector('u') === good).toBe(adopts)
+        expect(el.querySelector('u')).toBe(good)
         expect(el.querySelectorAll('u').length).toBe(1)
       })
     }

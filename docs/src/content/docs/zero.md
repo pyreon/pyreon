@@ -691,7 +691,7 @@ When no route declares a divergent mode, the pipeline is byte-identical to the a
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
-**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins:
+**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 this is the order: an exact key wins over a pattern. Between patterns, the one with more segments that are named or `*` wins; `**` does not count. With `'/'` and `'/**'`, the home page has the rule of `'/'`, and with `'/*'` and `'/*/**'`, the page `/about` has the rule of `'/*'`. To be sure about a page, write its exact address, which always wins:
 
 ```ts
 zero({
@@ -702,6 +702,8 @@ zero({
   },
 })
 ```
+
+Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides. Nothing is printed where that key has a name in every place in which the other one has a name, as `'/embed/admin/**'` beside `'/embed/*'`. A server that gets `routeRules` in the `config` of `createServer` checks `frame` when it starts, without the warnings.
 
 Precedence is always: route-file `export const renderMode` (closest to the code) > `routeRules` > app `mode`. Rule-sourced modes appear in the build mode table and count as declarations for the impossible-combo build errors (the error names the offending rule).
 
@@ -1165,7 +1167,7 @@ zero({
 })
 ```
 
-- **`frame`** decides who may show a page in a frame: `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It writes `X-Frame-Options` and CSP `frame-ancestors` together, so the two never disagree. `X-Frame-Options` cannot name an origin, so a list sends `frame-ancestors` only. `routeRules[glob].frame` overrides it for matching paths, the most specific glob first. An answer that sets its own `X-Frame-Options` or `frame-ancestors` decides framing alone. So does one that gets it from `server.headers` or `preview.headers` of your Vite config, in dev and preview.
+- **`frame`** decides who may show a page in a frame: `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It writes `X-Frame-Options` and CSP `frame-ancestors` together, so the two never disagree. `X-Frame-Options` cannot name an origin, so a list sends `frame-ancestors` only. `routeRules[glob].frame` overrides it for matching paths, [the most specific key](#per-route-render-modes-hybrid-rendering) first: an exact key such as `'/docs'` wins over `'/docs/**'`. An answer that sets its own `X-Frame-Options` or `frame-ancestors` decides framing alone. So does one that gets it from `server.headers` or `preview.headers` of your Vite config, in dev and preview.
 - **`csp`** is `'baseline'` (the default), `false`, or `{ directives, reportOnly? }`. Directives merge over the baseline one by one; `false` removes one. A nonce is refused here, because this policy also goes on prerendered files, where a nonce would be the same for every visitor: use [`cspMiddleware`](#csp-nonce) on server-rendered pages. Its policy then replaces this one on those pages, and `frame` still applies.
 - **`hsts`** pins the host to https for a year. It is sent only by a production server, only for an https request, and never for `localhost`, an IP address, `*.local` or `*.test`. Behind a proxy that ends TLS the server sees http: set `ORIGIN=https://example.com` (or `TRUST_PROXY=1` behind a proxy that sets `X-Forwarded-Proto`). Static files served by a host without the server do not get it.
 - **`headers`** overrides (a string, the whole value) or removes (`false`) one of the other headers. `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` and `Cross-Origin-Resource-Policy` are not sent by default; set them here.

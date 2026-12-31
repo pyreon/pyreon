@@ -12,6 +12,6 @@ import { defineConfig } from 'vite'
  */
 export default defineConfig({
   root: resolve(import.meta.dirname, 'css-files'),
-  plugins: [pyreon(), zero({ mode: 'ssg', ssg: { cssMode: 'asset', paths: ['/', '/night'] } })],
+  plugins: [pyreon(), zero({ mode: 'ssg', ssg: { cssMode: 'asset', paths: ['/', '/night', '/plain'] } })],
   resolve: { conditions: ['bun'] },
 })

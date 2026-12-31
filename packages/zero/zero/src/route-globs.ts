@@ -12,8 +12,12 @@ export function matchesRouteGlob(glob: string, path: string): boolean {
   return matchWildcards(globSegments(glob), globSegments(path), '**', (wanted, segment) => wanted === '*' || wanted === segment)
 }
 
-/** The segments of a glob or a path: empty ones say nothing. */
-export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
+/** The segments of a glob or a path: empty ones say nothing, and a `**` behind another one does not either. */
+export function globSegments(path: string): string[] {
+  const segments = path.split('/').filter(Boolean)
+
+  return path.includes('**') ? segments.filter((segment, i) => segment !== '**' || segments[i - 1] !== '**') : segments
+}
 
 /**
  * {@link matchesRouteGlob} for a path a file is served at: a glob that names
@@ -29,16 +33,38 @@ export function matchesServedPath(glob: string, path: string): boolean {
   )
 }
 
-/** Specificity sort: exact > more segments > `*` over `**`. Pure. */
+/** What each segment that is a name or `*` counts, and what a name counts more. Both are more than a path has segments. */
+const SEGMENT = 1e6
+const NAME = 1e3
+/** A key without a wildcard is above every pattern, however long the pattern is. */
+const EXACT = 1e12
+
+/**
+ * Where a key stands among the ones that match the same path, higher first. Pure.
+ *
+ * One without wildcards names its page, so it is before every pattern: `/a/*` is for the file `/a/index.html` that `/a` is
+ * served from, too. Of two patterns the one with more segments that are a name or `*` is first, then the one with more
+ * names. `**` can stand for nothing, so it only counts against its pattern, once between two names.
+ *
+ * So a pattern whose paths are all paths of another is above it, and two for the same paths are equal. The files of the
+ * hosts need that as well: there the narrower rule comes last.
+ */
 export function ruleSpecificity(glob: string): number {
-  const segs = glob.split('/').filter(Boolean)
-  let score = segs.length * 100
-  for (const s of segs) {
-    if (s === '**') score -= 50
-    else if (s === '*') score -= 10
+  let score = 0
+  let isExact = true
+  let isOpen = false
+  for (const segment of globSegments(glob)) {
+    if (segment === '**') {
+      if (!isOpen) score -= 1
+      isOpen = true
+    } else {
+      score += segment === '*' ? SEGMENT : SEGMENT + NAME
+      isOpen &&= segment === '*'
+    }
+    isExact &&= segment !== '**' && segment !== '*'
   }
 
-  return score
+  return isExact ? EXACT + score : score
 }
 
 /** Every rule that sets `key`, most specific first (the order `matchRouteRule` tries them in). */
