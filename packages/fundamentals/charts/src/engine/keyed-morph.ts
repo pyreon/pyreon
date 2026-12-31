@@ -146,11 +146,13 @@ export function keyedMorphGeometry(from: KeyedGeo[], to: KeyedGeo[], e: Double):
       }
     } else {
       // Exiting first, so survivors sliding over them paint on top. Keep
-      // exits in the snapshot too: a retarget must not drop a visible bar.
+      // exits in the snapshot too: a retarget must not drop a visible bar. One
+      // below half a pixel is gone from sight, and would be carried on for ever
+      // in a chart that changes in every frame.
       if (a !== undefined) {
         for (const k of a.keys) {
           const r = a.rects.get(k)
-          if (r === undefined || b.rects.has(k)) continue
+          if (r === undefined || b.rects.has(k) || (a.horizontal ? r.w : r.h) < 0.5) continue
           keys.push(k)
           rects.set(k, mixRect(r, growEdgeRect(r, a.dom, a.plot, a.horizontal), e))
         }

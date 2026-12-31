@@ -1,5 +1,86 @@
 # @pyreon/vite-plugin
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5725](https://github.com/pyreon/pyreon/pull/5725) [`0816330`](https://github.com/pyreon/pyreon/commit/0816330e18bdfeb6663ecb5d73407ee2ddbd8ec7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The build says why the code for signing a user out stays in an app, when it stays only because the build cannot tell whether the app has users. One line in the build log names the file and the reason, for example a script beside the app that loads what it is told to.
+
+  `users: false` in the options of `pyreon()` or `zero()` says that nobody signs out, and the build leaves the code out. The finished files are checked as before: if `resetScope` or `<UserScope>` is in one of them, the build stops and names the file. Without the option nothing changes: what the build cannot tell keeps the code.
+
+  Upgrade: none
+
+- [#5786](https://github.com/pyreon/pyreon/pull/5786) [`f8f4366`](https://github.com/pyreon/pyreon/commit/f8f4366386330b05ff33ea04dfd9c2846a5cc18a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `pyreon({ ssr: { entry } })` your server entry answers every page in `vite dev`, also beside an `index.html`. `appType: 'custom'` in the Vite config is no longer needed: the plugin sets it in dev, unless the app or another plugin sets an `appType`.
+
+  The handler gets the address that the browser asked for, with the query and with Vite's `base`, as on the production server. Only a `text/html` response gets Vite's dev client. JSON, an image or a redirect arrives as the handler wrote it. An entry that exports no handler is named in the terminal.
+
+  Upgrade: manual — only for an app with a Vite `base` other than `/`. In dev the URL of the request now starts with the base, as in production. If `createHandler` has no `base` yet, add the same one: `createHandler({ base: '/app' })`. A handler of your own that reads the path from `request.url` has to expect the base there. You can remove `appType: 'custom'`.
+
+### Patch Changes
+
+- [#5785](https://github.com/pyreon/pyreon/pull/5785) [`1ad98e5`](https://github.com/pyreon/pyreon/commit/1ad98e59b90ef84872e85a659bf70e5971e57a03) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `mode: 'auto'` and the favicon by convention (`src/favicon.svg`, `src/favicon.png`) look for their files below Vite's `root`. `vite build apps/web` in the root of a monorepo writes the same app as `vite build` inside `apps/web`. The plugin of `@pyreon/vite-plugin` finds the installed `@pyreon/*` packages for a relative `root` too, so the app gets one copy of each of them from every folder.
+
+  `mode: 'auto'` builds a server also when every page is static, if something in `src/` needs one: an API route, a server action or a server island. The line that announces the mode names the file. With `adapter: 'static'` the pages alone decide, as before.
+
+  Upgrade: manual — An app with `mode: 'auto'`, static pages only, and an API route, a server action or a server island was built as files and is now built with a server, so its output has a server to start or to deploy. To keep the static output, write `mode: 'ssg'`.
+
+- [#5781](https://github.com/pyreon/pyreon/pull/5781) [`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - What a visitor typed, ticked or chose before the page was hydrated is kept, and your app gets it. Until now hydration put every field that has a `value` or `checked` from the app back to the app's value, so a form that was filled in while the JavaScript was loading lost it ([#5583](https://github.com/pyreon/pyreon/issues/5583)).
+
+  The field keeps what the visitor did and gets its `input` and `change` events once the handlers are attached. This also works in islands and in `lazy` or async components, when they are hydrated, and every handler of your app hears of a change once. A field that nobody changed has the value of the app, as before, also when the browser filled it in again after Reload or Back.
+
+  Not carried over: text in a `contenteditable` element, and a handler that only listens to `click`.
+
+  Only an app that hydrates and has a form field carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`, also for the fields of our packages: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, the `Field` of a feature, and `<Playground>`. In React, Preact, Vue, Solid and Svelte mode the compat package makes the call, so an app in one of these modes carries the code whenever it hydrates.
+
+  Upgrade: none for an app that is compiled or uses a compat package. Manual for one without the compiler, or whose only fields have a tag that is known when the app runs, like `<Dynamic component={kind} />`: call `trackVisitorChanges()` once before `hydrateRoot()`. In development a warning names such a field. A package that is built without the compiler calls it at the top of the module that holds the field.
+
+- [#5821](https://github.com/pyreon/pyreon/pull/5821) [`26d4e07`](https://github.com/pyreon/pyreon/commit/26d4e072797d9ca296c123d953263a5c2b232aab) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A text from your source that the compiler or the Vite plugin writes into code (a `key`, the `value` of a `<select>`, the name of an island) has `<`, `>` and the two Unicode line separators as escapes. It is the same text, and the code can also stand in a `<script>` of a page.
+
+- [#5739](https://github.com/pyreon/pyreon/pull/5739) [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A select that is made from the name of its tag keeps its value when the options come later: `styled('select')`, `h('select', { value })`, a component with `tag="select"` or `component="select"`, and a rocketstyle component with `tag: 'select'`. `form.reset()` goes back to its first value. Before, that worked only when the app also had a `<select value>` in its JSX.
+
+  A range that is a component, such as a styled input used with `type="range"`, keeps its value when `max` or another limit comes later.
+
+  The select may be made in a `.ts` file, for example a `styles.ts` with `export const Select = styled('select')`.
+
+  Upgrade: none
+
+- [#5787](https://github.com/pyreon/pyreon/pull/5787) [`c4493f1`](https://github.com/pyreon/pyreon/commit/c4493f18aa219b4b42f90bcba89ed6479461c266) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On your machine, server code reads the app's `.env` files from `process.env`: loaders, API routes, actions, middleware and prerendered pages, with `zero dev`, `zero build` and `zero preview`, and with `vite` itself. The files are Vite's (`.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local`, in `envDir`), a variable of your shell wins, and the dev server has a changed value after the restart it does by itself. A deployed server has what its host sets, a test has what it sets, and no value without a public prefix gets into the files of a build.
+
+  `publicEnv()` reads the files in Vite's `envDir`. The server's part of a build uses the `mode`, `envDir` and `envPrefix` of the app, so `publicEnv()` and `import.meta.env` have the same values in the page as in the browser.
+
+  A new project with the Supabase or email integration has no `loadEnv` block in its `vite.config.ts`.
+
+  Upgrade: manual — look at what `.env`, `.env.local` and `.env.production` set, because a prerendered page of `zero build` has these values now. If your `vite.config.ts` has the block `Object.assign(process.env, loadEnv(…))`, remove it with its import: with the block, a changed value needs a new start of the dev server.
+
+- [#5814](https://github.com/pyreon/pyreon/pull/5814) [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The HTML of a page links the stylesheets of the islands that it shows, so an island has its styles from the first paint and without JavaScript, also one with `hydrate: 'never'`. Islands that the code of the page only imports are not among them. The stylesheet of a `lazy()` component is linked where its script may never load: anywhere on a page with `hydrate = 'islands'`, in its layouts too, and in an island that waits for an interaction or a media query, or never starts. The build finds `island()` and `lazy()` also under another name (`import { lazy as onDemand }`), and gives an island its name there.
+
+  In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded, or has failed to.
+
+  They come after the stylesheets of the page, where the browser added them until now, so the same rule wins as before.
+
+  For your own server, `clientStyles` of `createHandler` and `renderPage` takes `islands`: the stylesheets of each island, by its name, and `lazy`: what `lazy()` loads in the layouts and the routes. `renderToStream` takes `beforePart`, which writes markup, as it is, in front of each part that the stream waited for.
+
+  Upgrade: none
+
+- [#5769](https://github.com/pyreon/pyreon/pull/5769) [`254f8a4`](https://github.com/pyreon/pyreon/commit/254f8a4eebb6b32e52ae4f016c12bfc53199fa66) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The build says which file keeps the code for signing out by its path in the project, also when the project folder is reached through a link, as everything below `/tmp` is on a Mac.
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- [#5730](https://github.com/pyreon/pyreon/pull/5730) [`eaf9d6e`](https://github.com/pyreon/pyreon/commit/eaf9d6e49054b32ceb35c058e403c740d721f44f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An app with `@pyreon/query` that only mounts in the browser is about 0.4 KB (gzip) smaller when `@pyreon/vite-plugin` builds it: the code that takes over the query data of a server-rendered page is left out. It stays in every app that calls `hydrateRoot`, also from a chunk that is loaded later, and in every app with `@pyreon/server` or `@pyreon/zero` among its dependencies.
+
+  Upgrade: if your app calls `mount()` on pages that `@pyreon/server` renders from another project, name `@pyreon/server` in the app's `package.json`, or start with `hydrateRoot`. Otherwise the page loads its queries again.
+
+- Updated dependencies [[`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`26d4e07`](https://github.com/pyreon/pyreon/commit/26d4e072797d9ca296c123d953263a5c2b232aab), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e33ee8e`](https://github.com/pyreon/pyreon/commit/e33ee8e64b4febaca5fd66fd93c886f8a59029e4), [`dc09b82`](https://github.com/pyreon/pyreon/commit/dc09b8203aecc8885d8ab7904221718d419450b4), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46), [`4851295`](https://github.com/pyreon/pyreon/commit/485129550602116c0503a8e76ab6a0ed4cb7b34b), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`5db83fa`](https://github.com/pyreon/pyreon/commit/5db83fa674487e186f99a22d02eefc91fea2ebd4), [`869d143`](https://github.com/pyreon/pyreon/commit/869d143c6fcc33008809ea79393450cc532e090d), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/runtime-dom@0.62.0
+  - @pyreon/compiler@0.62.0
+  - @pyreon/reactivity@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

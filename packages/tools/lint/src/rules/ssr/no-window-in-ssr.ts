@@ -1,8 +1,11 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
+import { browserCalls, waitingCallback } from '../../utils/browser-calls'
 import { isClientOnlyPath, isTestFile } from '../../utils/file-roles'
+import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { BROWSER_GLOBALS } from '../../utils/imports'
+import { ownNames } from '../../utils/own-names'
 
 // One test for "could this file mention a browser global at all?", so the
 // event-only pre-pass below costs nothing in the files that never do.
@@ -412,6 +415,14 @@ export const noWindowInSsr: Rule = {
 
       return false
     }
+    // What a test for the server leaves to the browser: `b` in `isServer ? a : b`
+    // and `if (isServer) a else b`, and in `isServer || b`.
+    const browserBranches: any[] = []
+    const noteBrowserBranch = (test: any, other: any): void => {
+      if (other && isNegatedTypeofExpr(test)) browserBranches.push(other)
+    }
+    const inBrowserBranch = (node: any): boolean =>
+      browserBranches.some(({ start, end }) => node.start >= start && node.end <= end)
     // Per-function counter of how many typeofGuardDepth bumps were
     // contributed by early-return guards inside this function — popped on
     // function exit to keep the depth balanced.
@@ -424,48 +435,10 @@ export const noWindowInSsr: Rule = {
     // safeDepth for being a watch callback. Paired with `popFunctionScope`
     // so the depth is balanced even with nested watch calls.
     const watchCallbackSafeDepthStack: number[] = []
-    // Stack of parameter names that shadow browser globals for the current
-    // function scope. E.g. `function push(location)` — any `location`
-    // identifier inside this function refers to the parameter, not the
-    // browser global. Pushed on function enter, popped on exit.
-    const shadowedNamesStack: Array<Set<string>> = []
-    // Module-level names that shadow browser globals via imports — e.g.
-    // `import { history } from '@codemirror/commands'`. Any `history`
-    // identifier in the file then refers to the import, not `window.history`.
-    // Populated by ImportSpecifier / ImportDefaultSpecifier / ImportNamespaceSpecifier.
-    const importShadowedNames = new Set<string>()
-    // LT-4.3: MODULE-level `const`/`let`/`var` bindings that shadow a browser
-    // global — `const history = createHistory()` at top level makes every later
-    // `history` a reference to that local, not `window.history`. Function-scoped
-    // locals are handled by `shadowedNamesStack` (a local const is added to the
-    // current function's frame in the VariableDeclaration handler). Kept
-    // separate so module scope survives for the whole file.
-    const moduleLevelShadowed = new Set<string>()
-    function collectParamNames(params: any[]): Set<string> {
-      const names = new Set<string>()
-      const walk = (p: any) => {
-        if (!p) return
-        if (p.type === 'Identifier' && BROWSER_GLOBALS.has(p.name)) names.add(p.name)
-        else if (p.type === 'AssignmentPattern') walk(p.left)
-        else if (p.type === 'RestElement') walk(p.argument)
-        else if (p.type === 'ArrayPattern') for (const el of p.elements ?? []) walk(el)
-        else if (p.type === 'ObjectPattern')
-          for (const prop of p.properties ?? []) {
-            if (prop.type === 'RestElement') walk(prop.argument)
-            else walk(prop.value)
-          }
-      }
-      for (const p of params ?? []) walk(p)
-
-      return names
-    }
-    function isNameShadowed(name: string): boolean {
-      for (let i = shadowedNamesStack.length - 1; i >= 0; i--) {
-        if (shadowedNamesStack[i]!.has(name)) return true
-      }
-
-      return false
-    }
+    // Whether an identifier is a name that the file declares itself, there: an
+    // import, a parameter, a declaration of any form. Read once per file, and
+    // only when the file mentions a browser global at all.
+    let isOwnName: (identifier: any) => boolean = () => false
     // Functions that only ever run in response to a browser event — JSX
     // `on*` / `ref` values, `on*` option callbacks, and local functions
     // referenced only from those. Server rendering never calls them, so a
@@ -474,7 +447,6 @@ export const noWindowInSsr: Rule = {
     let eventOnly: WeakSet<object> | undefined
     function pushFunctionScope(node?: any) {
       earlyReturnStack.push(0)
-      shadowedNamesStack.push(node ? collectParamNames(node.params ?? []) : new Set())
       if (node && (watchCallbackNodes.has(node) || eventOnly?.has(node))) {
         safeDepth++
         watchCallbackSafeDepthStack.push(1)
@@ -485,7 +457,6 @@ export const noWindowInSsr: Rule = {
     function popFunctionScope() {
       const bumps = earlyReturnStack.pop() ?? 0
       typeofGuardDepth -= bumps
-      shadowedNamesStack.pop()
       const watchBump = watchCallbackSafeDepthStack.pop() ?? 0
       if (watchBump > 0) safeDepth -= watchBump
     }
@@ -499,7 +470,9 @@ export const noWindowInSsr: Rule = {
     const callbacks: VisitorCallbacks = {
       Program(node: any) {
         if (MENTIONS_BROWSER_GLOBAL.test(context.getSourceText())) {
-          eventOnly = collectEventOnlyFunctions(node)
+          const layer = compatLayerOf(context.getFilePath(), context.getSourceText())
+          eventOnly = collectEventOnlyFunctions(node, layer && browserCalls(node, layer))
+          isOwnName = ownNames(node, BROWSER_GLOBALS)
         }
       },
       VariableDeclaration(node: any) {
@@ -517,20 +490,6 @@ export const noWindowInSsr: Rule = {
             bodyIsTypeofGuard(decl.init.body)
           ) {
             typeofGuardFunctions.add(decl.id.name)
-          }
-          // LT-4.3: a local binding NAMED like a browser global
-          // (`const history = …`, `const location = …`) shadows that global
-          // for the rest of its scope. Record the name so later `history.push`
-          // reads resolve to the local (not `window.history`), and skip the
-          // declaration identifier itself so the LHS doesn't fire a spurious
-          // second finding. Function-scoped → the current frame; else module.
-          if (BROWSER_GLOBALS.has(decl.id.name)) {
-            if (shadowedNamesStack.length > 0) {
-              shadowedNamesStack[shadowedNamesStack.length - 1]!.add(decl.id.name)
-            } else {
-              moduleLevelShadowed.add(decl.id.name)
-            }
-            skipPropertyNodes.add(decl.id)
           }
         }
       },
@@ -588,18 +547,10 @@ export const noWindowInSsr: Rule = {
         // `watch(source, cb)` — the SOURCE arg is evaluated synchronously
         // at setup time (to track signals) so browser-global access inside
         // it is NOT safe. Only the CALLBACK arg fires deferred. Pre-mark
-        // the second arg so the ArrowFn/FunctionExpression visitor bumps
+        // it so the ArrowFn/FunctionExpression visitor bumps
         // safeDepth only there — not across the whole CallExpression.
-        if (isCallTo(node, 'watch')) {
-          const cb = node.arguments?.[1]
-          if (
-            cb?.type === 'ArrowFunctionExpression' ||
-            cb?.type === 'FunctionExpression' ||
-            cb?.type === 'FunctionDeclaration'
-          ) {
-            watchCallbackNodes.add(cb)
-          }
-        }
+        const callback = waitingCallback(node)
+        if (callback) watchCallbackNodes.add(callback)
       },
       'CallExpression:exit'(node: any) {
         if (
@@ -623,6 +574,7 @@ export const noWindowInSsr: Rule = {
         // visit (not function enter) so `typeofBoundConsts` is already
         // populated by any `const isBrowser = …` above this if.
         else if (isEarlyReturnTypeofGuard(node)) noteEarlyReturnGuardVisit()
+        else noteBrowserBranch(node.test, node.alternate)
       },
       'IfStatement:exit'(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth--
@@ -636,6 +588,7 @@ export const noWindowInSsr: Rule = {
       // code patterns.
       ConditionalExpression(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth++
+        else noteBrowserBranch(node.test, node.alternate)
       },
       'ConditionalExpression:exit'(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth--
@@ -651,6 +604,7 @@ export const noWindowInSsr: Rule = {
       // both, and bound consts can't change within one `&&` subtree.
       LogicalExpression(node: any) {
         if (node.operator === '&&' && testIsTypeofGuard(node.left)) typeofGuardDepth++
+        else if (node.operator === '||') noteBrowserBranch(node.left, node.right)
       },
       'LogicalExpression:exit'(node: any) {
         if (node.operator === '&&' && testIsTypeofGuard(node.left)) typeofGuardDepth--
@@ -753,43 +707,14 @@ export const noWindowInSsr: Rule = {
           else if (NEGATIVE_ENV_FLAGS.has(spec.imported.name)) negativeGuardConsts.add(local)
         }
       },
+      // `import { document as doc }` — the name in the other module.
       ImportSpecifier(node: any) {
         if (node.imported?.type === 'Identifier') skipPropertyNodes.add(node.imported)
-        if (node.local?.type === 'Identifier' && node.local !== node.imported)
-          skipPropertyNodes.add(node.local)
-        // Track imported names that shadow a browser global so all later
-        // uses of that name in the file are skipped — e.g. `import { history }
-        // from '@codemirror/commands'` makes every `history` identifier a
-        // CodeMirror reference, not `window.history`.
-        if (node.local?.type === 'Identifier' && BROWSER_GLOBALS.has(node.local.name)) {
-          importShadowedNames.add(node.local.name)
-        }
-      },
-      ImportDefaultSpecifier(node: any) {
-        if (node.local?.type === 'Identifier') {
-          skipPropertyNodes.add(node.local)
-          if (BROWSER_GLOBALS.has(node.local.name)) importShadowedNames.add(node.local.name)
-        }
-      },
-      ImportNamespaceSpecifier(node: any) {
-        if (node.local?.type === 'Identifier') {
-          skipPropertyNodes.add(node.local)
-          if (BROWSER_GLOBALS.has(node.local.name)) importShadowedNames.add(node.local.name)
-        }
       },
       Identifier(node: any) {
         if (safeDepth > 0 || typeofGuardDepth > 0 || inTypeofExpr > 0 || inTsTypePos > 0) return
         if (skipPropertyNodes.has(node)) return
-        if (!BROWSER_GLOBALS.has(node.name)) return
-        // Skip identifiers shadowed by a parameter of the same name —
-        // `function push(location)` inside: every `location` refers to the
-        // parameter, not `window.location`.
-        if (isNameShadowed(node.name)) return
-        // Skip identifiers shadowed by a module-level import binding.
-        if (importShadowedNames.has(node.name)) return
-        // Skip identifiers shadowed by a module-level local `const`/`let`/`var`
-        // named like a browser global (LT-4.3).
-        if (moduleLevelShadowed.has(node.name)) return
+        if (!BROWSER_GLOBALS.has(node.name) || inBrowserBranch(node) || isOwnName(node)) return
 
         context.report({
           message: `Browser global \`${node.name}\` used outside \`onMount\`/\`effect\`/typeof guard — this will fail during SSR. Wrap in \`onMount(() => { ... })\`.`,

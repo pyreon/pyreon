@@ -21,6 +21,8 @@ export interface LateSwapCase {
    * swapped document must still hydrate exactly as the string-mode one does).
    */
   hydrationGap?: number
+  /** The elements that only the browser's parser makes: hydration takes the rows out of them, and they leave. */
+  parserMakes?: string[]
 }
 
 const boom = (): never => {
@@ -97,8 +99,7 @@ export const LATE_SWAP_CASES: LateSwapCase[] = [
     // The parser puts the rows, and the range's closing comment, in a
     // `<tbody>` it inserts; the opening comment stays in the `<table>`.
     name: 'rows straight in a <table> (the parser inserts the <tbody>)',
-    // Hydrating rows straight in a `<table>` mismatches in string mode too.
-    hydrationGap: 5284,
+    parserMakes: ['tbody'],
     page: () =>
       page(
         h(
@@ -114,8 +115,7 @@ export const LATE_SWAP_CASES: LateSwapCase[] = [
   },
   {
     name: 'rows in a <table> after its <caption> and <colgroup> (the parser inserts the <tbody>)',
-    // Hydrating rows straight in a `<table>` mismatches in string mode too.
-    hydrationGap: 5284,
+    parserMakes: ['tbody'],
     page: () =>
       page(
         h(
@@ -133,8 +133,7 @@ export const LATE_SWAP_CASES: LateSwapCase[] = [
   },
   {
     name: 'rows in a <table> after its <thead> (the parser inserts the <tbody>)',
-    // Hydrating rows straight in a `<table>` mismatches in string mode too.
-    hydrationGap: 5284,
+    parserMakes: ['tbody'],
     page: () =>
       page(
         h(
