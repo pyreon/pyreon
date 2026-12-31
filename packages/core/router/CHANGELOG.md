@@ -1,5 +1,186 @@
 # @pyreon/router
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5768](https://github.com/pyreon/pyreon/pull/5768) [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - fix: in an app that comes from React or Preact, a form, a query and every other `use…` of Pyreon lasts as long as its component
+
+  The body of a component runs again there with every state change, and a hook of Pyreon that it calls used to start over each time. A form lost what was typed, a table its sorting, a drag ended. **A body that read `useQuery()`, such as `data()` or `isFetching()`, asked the server again and again, without end.** If your app has one, update.
+
+  Now what such a hook makes lasts, as with the hooks of React:
+
+  - **`useQuery`, `useInfiniteQuery`, `useQueries`, `useMutation`, `useStream`** ask once for each key, and show what they got.
+  - **`useForm`, `useFieldArray`, `useTable`, `useFlow`, `useVirtualizer`, `useUploader`**, the hooks of `@pyreon/dnd` and those of a feature keep their state.
+  - **`useHotkey`** knows the first key of `g d` when the second one comes, and `once` is once. **`useCommand`** stays in its place in the list. **`useScript`** loads its script once, `useImage` keeps an image that is there, and a file dialog may stay open.
+  - **`useUpdateEffect`** no longer cancels a delayed save at the next render, and **`useEditorSignal`** no longer writes over a text that is not finished.
+  - The options are those of the last run: another `queryKey` asks for that one, and `onSubmit` sees the state on the screen. What a hook starts with counts once, such as `initialValues`.
+
+  The same holds in the layers for Vue, Solid and Svelte. A component of Pyreon itself runs once, as before.
+
+  Upgrade: manual — only in an app with a compat layer: a form whose `initialValues` come from state that changes keeps the first ones. Give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself: another `id` is another form. A bare `signal()` in such a body still starts over with each run; keep state in `useState()`.
+
+- [#5744](https://github.com/pyreon/pyreon/pull/5744) [`062c5d1`](https://github.com/pyreon/pyreon/commit/062c5d1bc3b1691e2650ff8160a869a044b6c619) Thanks [@vitbokisch](https://github.com/vitbokisch)! - feat(router): a `lazy()` page and its data arrive together
+
+  On the first visit to a `lazy()` page, a navigation used to load the data first, then change the address and leave the page's place empty while the code loaded. Now the code loads beside the data, and the page you are on stays until both are there. The address, the title and the page change together, `await router.push(…)` resolves when the page is in the document, and `useTransition()` is true until then.
+
+  - A lazy layout and its lazy page load at the same time.
+  - With `lazy(load, { loading })` the navigation ends when the data is there and `loading` shows until the code arrives, as before. Its code starts earlier.
+  - When the code does not load after three retries, the page shows the `error` of `lazy()`, else the nearest `errorComponent`, else a short text. The component gets `error` and `reset`, and `reset()` loads the code again. The router's `onError` is called, and `false` from it stays on the old page. The next visit tries again.
+
+  Upgrade: manual — an app that showed something of its own while the view was empty passes `loading` to `lazy()`, or uses `useTransition()` in its layout.
+
+- [#5806](https://github.com/pyreon/pyreon/pull/5806) [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A navigation runs its steps in one order: `beforeLeave` of the records it leaves, the global guards, then each matched record, parent first: its `middleware`, then its `beforeEnter`. The first step that refuses ends it, and nothing after it runs. The order is the same for `push()`, Back and Forward, the first page, the server and the data request, and iOS and Android have it too. So no step of a route runs before the app's own guards let the visitor through, and no step of a child before its parent did.
+
+  `beforeLeave` is asked only for a record that is left: the new page does not match it, matches it with another value of a path param of its own, or builds its view anew. A layout stays as long as its key stays: with a loader the key holds all params of the address, or what `loaderKey` returns. So a new query or hash asks only a record whose `loaderKey` reads the query. A record is asked for another value of its own param even when its key stays.
+
+  Who is on the screen and goes away is asked, once in a navigation. A not-found page or an `errorComponent` that comes instead of the new page asks who goes for it before it shows, and after a no the address, the page and its data stay. As long as no page has been shown, nobody is asked, and a route whose error is on the screen is not there to be asked.
+
+  A guard's `notFound()` gives the app's not-found page inside the layouts of the records that let the visitor through, also when the refused route has children with steps of their own.
+
+  Upgrade: manual — read your global guards (`beforeEach` of `createRouter` and `router.beforeEach()`): they run before the `middleware` and `beforeEnter` of every route now. `pyreon upgrade` lists each of them, each `beforeEnter` of a route above one with a `middleware`, each `beforeLeave` of a route with `children`, each `onBeforeRouteLeave`, and each component with two `<RouterView>`. A router whose options come from a package or a function is listed too: read its global guards yourself.
+
+  **A global guard that reads what a route's step writes** finds it empty on the first navigation. One that refuses only when it finds something then lets the visitor through:
+
+  ```ts
+  // before: the route's middleware had filled the session store
+  const routes = [{ path: '/app', component: App, middleware: loadSession, children }]
+  createRouter({ routes, beforeEach: [(to) => (session()?.isSuspended ? '/suspended' : true)] })
+
+  // after: load it in a global guard in front of it
+  createRouter({
+    routes: [{ path: '/app', component: App, children }],
+    beforeEach: [loadSession, (to) => (session()?.isSuspended ? '/suspended' : true)],
+  })
+
+  // or check it behind the step that loads it, in the same record
+  const routes = [
+    { path: '/app', component: App, middleware: [loadSession, refuseSuspended], children },
+  ]
+  ```
+
+  In a global guard `loadSession` gets `(to, from)` instead of a context, and returns nothing to go on (`NavigationGuardResult` now allows that for a declared function too). This is about any shared state, not only about `ctx`: a store, a signal, a module variable.
+
+  **A parent's `beforeEnter` runs before its child's `middleware`.** If it checks what the child loads, move the check into the child, behind the step that loads it:
+
+  ```ts
+  // before: the child had loaded the team when its parent asked about it
+  const routes = [
+    {
+      path: '/t',
+      beforeEnter: () => !team()?.isLocked,
+      children: [{ path: ':id', middleware: loadTeam }],
+    },
+  ]
+
+  // after
+  const routes = [
+    { path: '/t', children: [{ path: ':id', middleware: [loadTeam, () => !team()?.isLocked] }] },
+  ]
+  ```
+
+  **A global guard also runs for a navigation that the route then refuses.** One that counts visits or marks a page as seen belongs in `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
+
+  ```ts
+  createRouter({ routes, afterEach: [(to) => countVisit(to.path)] })
+  ```
+
+  **A layout that wants to be asked for every page inside it** puts the check into a global guard. Its `beforeLeave` is asked when the layout is left:
+
+  ```ts
+  createRouter({
+    routes,
+    beforeEach: [
+      (to, from) => (from.path.startsWith('/edit') && isDirty() ? confirmLeave() : true),
+    ],
+  })
+  ```
+
+  **A `<RouterView>` takes its place from the views around it**, as on iOS and Android: it shows the child of the route in whose component it is, whenever it mounts and wherever it is in that component. Two of them in one component show the same page. An app that puts a list and the page of one entry beside each other gives the second view to the component of the list (`pyreon upgrade` lists each component with two views):
+
+  ```tsx
+  // routes: { path: '/mail', component: List, children: [{ path: ':id', component: Message }] }
+
+  // before: the second view showed the child of the page in the first one
+  const App = () => (
+    <div class="columns">
+      <RouterView />
+      <RouterView />
+    </div>
+  )
+
+  // after: the page of the child is in the component of its parent
+  const App = () => <RouterView />
+  const List = () => (
+    <div class="columns">
+      <MailList />
+      <RouterView />
+    </div>
+  )
+  ```
+
+  Also different:
+
+  - `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: in a layout it is called when the layout is left, not for another page inside it that keeps the layout. In a component of a compat layer a navigation asks it once, also when the component renders again meanwhile.
+  - The page the router starts with can be left once a `<RouterView>` has shown it, or the server has sent it. Without a view the page of a navigation counts as shown, so a test without one goes there first: `await router.push('/form')`, then the navigation that `beforeLeave` is asked about.
+  - When a global guard and a step of a route both refuse, the global guard's answer counts.
+  - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
+  - The first load of an app is the first page at an address with a fragment (`/a#x`), too: when it fails, it shows its error page and is reported once. A click on the link of the page that is shown is a later navigation, also when it is the first one.
+  - When the code of a page is gone after a deploy and the document has the address of that page already, with or without a slash at its end, the document is reloaded at most once a minute. After that the failure goes to `onError`. Another address is loaded each time, as before.
+
+- [#5754](https://github.com/pyreon/pyreon/pull/5754) [`5db83fa`](https://github.com/pyreon/pyreon/commit/5db83fa674487e186f99a22d02eefc91fea2ebd4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route with `children` and no `component` is a group: the child stands in its place, with no extra element. The guards, the loader, `meta` and the `errorComponent` of the group count for every child, as on iOS and Android.
+
+  ```tsx
+  { path: '/admin', beforeEnter: () => isAdmin() || '/login', children: [{ path: 'users', component: Users }] }
+  ```
+
+  - The types follow: a route has a `component`, `children` or a `redirect`. A route with none of them stays a type error, and a redirect needs no component any more.
+  - The address of a group itself is no page. Give it one with a child whose path is empty, or with a `redirect`.
+  - Upgrade: manual, for code that reads routes. `RouteRecord` is a type alias now, and its `component` can be `undefined`. An `interface AdminRoute extends RouteRecord { … }` becomes `type AdminRoute = RouteRecord & { … }`.
+
+### Patch Changes
+
+- [#5828](https://github.com/pyreon/pyreon/pull/5828) [`120e5fb`](https://github.com/pyreon/pyreon/commit/120e5fb3b4b293177b2cd7a8b46d247308d4cd73) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Link ref={…}>` gives you the link's `<a>`. The ref was left out before. A component built on `useLink()` passes its `ref` on as well, once it puts `link.ref` on its root element.
+
+- [#5833](https://github.com/pyreon/pyreon/pull/5833) [`38bd69e`](https://github.com/pyreon/pyreon/commit/38bd69e720eb857974be511b6666a5bb07c17fca) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A site built with `@pyreon/zero` whose routes have no loader is about 0.7 KB (gzip) smaller: the code that names loader data, takes it over from the server and loads it again is left out with the rest of the loader engine. In such a build `router.revalidate()` and `router.invalidateLoader()` have nothing to do. The same holds for an app that defines `globalThis.__PYREON_ROUTER_LOADERS__` as `false`.
+
+- [#5809](https://github.com/pyreon/pyreon/pull/5809) [`71f749c`](https://github.com/pyreon/pyreon/commit/71f749c03772432731d9061405ba2b2bba4ee166) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The HTML of a page links every stylesheet that its layouts and its route import, with what they import, and no other page's. A page is styled from the first paint and without JavaScript: prerendered, server-rendered (string, streaming), from the ISR cache, and also an error page or the not-found page. Pages that `codeSplitting.groups` puts into one file link its stylesheet. In 0.61 a page links the stylesheet of the client entry; the stylesheets that its route imports come with the route's script.
+
+  The order is the one in which the browser added the files until now, on a first load and after a click in the app alike: the client entry, the layouts, the page, and what a file imports before its own rules. So the same rule wins as before. The app finds the links when it starts and asks for no stylesheet twice. `ssg: { earlyHints: true }` names the stylesheets of a page as well.
+
+  An app whose every page is islands-only has the images, the fonts and the stylesheets that its pages use in the build output. The service worker of `zero({ pwa })` keeps them when the browser visits the page, and the stylesheets of a prerendered page from the start, with the page.
+
+  The rules that `@pyreon/styler` adds in the browser go in front of the page's stylesheets, as on a page that has rules from the server. On a page without any, `<meta name="pyreon-styler">` marks that place, so a prerendered page and one that is sent in one piece have no empty `<style>`, which `style-src 'self'` would refuse. With a nonce the mark carries it, and the styler gives it to the elements that it adds. In 0.61 those rules went to the end of the head there. So where one of them and a rule of the client entry's stylesheet weigh the same, the stylesheet wins now, as on every other page.
+
+  For your own server, `createHandler` and `renderPage` of `@pyreon/server` take `clientStyles`: the stylesheets of the built client, by the `hmrId` of a route. `renderPage` names those of the page in `result.stylesheets`, and `processTemplate` puts the link tags in `styles` at the end of the head.
+
+  Upgrade: none
+
+- [#5729](https://github.com/pyreon/pyreon/pull/5729) [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useUrlState(search)` takes what `defineSearch` made, as the `search` of a route does. A plain schema or function is a type error now, and an error in development. `@pyreon/url-state` exports `defineSearch` for apps without a router; what `defineSearch` of `@pyreon/router` makes works in the route and in `useUrlState`.
+
+  The value brings the code that reads an address, so an app that uses only defaults, `useUrlState('page', 1)` or `useUrlState({ page: 1 })`, is about 0.4 KB (gzip) smaller.
+
+  Upgrade: write `defineSearch(…)` around the schema or function. The type check finds every place.
+
+  ```ts
+  // before
+  const { q, page } = useUrlState(
+    z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }),
+  )
+  // after: from '@pyreon/router', or from '@pyreon/url-state' in an app without a router
+  const search = defineSearch(
+    z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }),
+  )
+  const { q, page } = useUrlState(search)
+  ```
+
+- Updated dependencies [[`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e33ee8e`](https://github.com/pyreon/pyreon/commit/e33ee8e64b4febaca5fd66fd93c886f8a59029e4), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`dc09b82`](https://github.com/pyreon/pyreon/commit/dc09b8203aecc8885d8ab7904221718d419450b4), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/runtime-dom@0.62.0
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/sized-map@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes
