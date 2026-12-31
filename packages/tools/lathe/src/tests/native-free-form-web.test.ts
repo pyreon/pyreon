@@ -35,9 +35,11 @@ const SHAPES: [string, unknown, unknown[]][] = [
 ]
 
 const realFetch = globalThis.fetch
+
 afterEach(() => {
   globalThis.fetch = realFetch
 })
+
 afterAll(() => cleanEmitted('native-free-form'))
 
 function serverAnswers(answer: unknown): void {
