@@ -1133,12 +1133,14 @@ function Header() {
 | `resolvedColorMode`      | `() => "light" \| "dark"`                    | Resolved theme — reactive to OS color-scheme changes     |
 | `toggleColorMode`        | `() => void`                                 | Toggle between light and dark                            |
 | `setColorMode`           | `(t) => void`                                | Set theme explicitly                                     |
-| `initColorMode`          | `() => void`                                 | Initialize from storage/system on startup                |
+| `initColorMode`          | `() => void`                                 | Read the saved choice, keep `<html data-theme>` in step  |
 | `ColorModeToggle`        | Component                                    | Pre-built toggle button                                  |
 | `colorModeScript`        | `string`                                     | Inline `<script>` to apply theme before first paint      |
-| `setSSRColorModeDefault` | `(t) => void`                                | Set the theme used during SSR render                     |
+| `setSSRColorModeDefault` | `(t) => void`                                | Set the theme the server renders for `'system'`          |
 
 **Per request on the server.** `colorMode`, `setColorMode` and `setSSRColorModeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders through `colorMode()`, `resolvedColorMode()` or `useLocale()`. A value you derive at MODULE level (`const isDark = computed(() => resolvedColorMode() === 'dark')` at the top of a file) is one value for the process: on the server it keeps the first value it computed, whichever request that was. Derive per-request values inside components, or read `resolvedColorMode()` directly. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
+
+**The first render in the browser agrees with the server.** While the page hydrates, `resolvedColorMode()` and `useColorMode()` give the theme the server used for the request, and the visitor's own one before the next paint. A page that was not rendered light says so in its `<head>` (`<meta name="pyreon-color-mode" content="dark">`), so no script is needed for it. `resolvedColorMode()` follows the visitor's system also in an app that does not call `initColorMode()`. Set the theme in a layout, above everything that reads it. `useColorMode()` on the server follows the same theme. A page in the theme of one visitor must not be stored for others: ISR does not store a page that reads the request while it renders, and a CDN in front of your server has to follow its `Cache-Control` too. Since 0.63.
 
 The same holds for the i18n fallback locale: a server-side `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
 
