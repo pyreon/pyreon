@@ -3103,7 +3103,7 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps. Nobody is left: `from` is what the client of a data request says.
     const walk: Walk = { gen, from, isFirst: true, asked: new Set(), nth: 0 }
-    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, true), route, walk)
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, !served!.isNew), route, walk)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
@@ -3129,7 +3129,7 @@ export function createRouter<TNames extends string = string>(
   function startInitialNavigation(supersededBy?: 'navigate'): Promise<InitialNavigationOutcome> {
     if (_initialNav) return _initialNav
     const to = resolvePage(initialPath, routes)
-    const hasWork = hasInitialWork(to)
+    const hasWork = hasInitialWork(to) || !!router._guardNotFound?.isNew
     if (hasWork) initialGate.set(true)
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
