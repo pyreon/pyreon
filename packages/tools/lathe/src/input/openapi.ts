@@ -2247,18 +2247,14 @@ function mergeObjects(
   if (objects.length === 0) {
     if (values.length === 0) return { kind: 'unknown', reason: 'allOf of unconstrained parts' }
     const first = (values[0] as { type: IrType }).type
-    // An int64 (`bigint` under `int64: 'bigint'`) and a plain integer are one
-    // numeric family: `allOf: [{format: int64}, {minimum: 1}]` refines, it
-    // does not contradict.
-    const family = (k: IrType['kind']): string => (k === 'bigint' ? 'number' : k)
-    if (!values.every((v) => family(v.type.kind) === family(first.kind))) {
+    if (!values.every((v) => v.type.kind === first.kind || valueFamily(v.type) === valueFamily(first))) {
       // `string ∧ integer` accepts nothing; keeping the first part keeps the
       // generated schema usable, and the note says the spec is contradictory.
       ctx.notes.push({ code: 'unsupported-schema', at, message: 'allOf of incompatible non-object schemas — kept the first.' })
       return first
     }
 
-    return values.slice(1).reduce((acc, v) => refineType(acc, v.type), first)
+    return values.slice(1).reduce((acc, v) => refineType(acc, v.type, ctx), first)
   }
   if (values.length > 0) {
     ctx.notes.push({
@@ -2279,7 +2275,7 @@ function mergeObjects(
           ? {
               ...prev,
               ...f,
-              type: refineType(settle(prev.type, ctx), settle(f.type, ctx)),
+              type: refineType(prev.type, f.type, ctx),
               required: prev.required || f.required,
               doc: f.doc ?? prev.doc,
               example: f.example ?? prev.example,
@@ -2300,7 +2296,9 @@ function mergeObjects(
  * SPECIFIC wins: an enum over a plain scalar, anything over `unknown`, and the
  * tighter bound of two constraints of the same kind.
  */
-function refineType(a: IrType, b: IrType): IrType {
+function refineType(a: IrType, b: IrType, ctx: Ctx): IrType {
+  settle(a, ctx)
+  settle(b, ctx)
   if (a.kind === 'unknown') return b
   if (b.kind === 'unknown') return a
   if (a.kind === 'enum' && (b.kind === 'string' || b.kind === 'number' || b.kind === 'bigint' || b.kind === 'boolean')) return a
@@ -2339,8 +2337,30 @@ function refineType(a: IrType, b: IrType): IrType {
       ...(a.acceptsBigInt || b.acceptsBigInt ? { acceptsBigInt: true as const } : {}),
     }
   }
+  // `{ type: array, minItems: 2 }` limits the length and says nothing about the items.
+  if (a.kind === 'array' && b.kind === 'array') {
+    return {
+      kind: 'array',
+      items: refineType(a.items, b.items, ctx),
+      minItems: maxOf(a.minItems, b.minItems),
+      maxItems: minOf(a.maxItems, b.maxItems),
+      uniqueItems: a.uniqueItems || b.uniqueItems,
+    }
+  }
 
   return b
+}
+
+/**
+ * The kind of value a type accepts. An int64 (`bigint` under `int64: 'bigint'`) and a plain integer are both numbers,
+ * and an enum of strings is a string: `allOf: [{ type: string }, { enum: [a] }]` refines, it does not contradict.
+ */
+function valueFamily(type: IrType): string {
+  if (type.kind === 'bigint') return 'number'
+  if (type.kind !== 'enum') return type.kind
+  const kinds = new Set(type.values.map((v) => typeof v))
+
+  return kinds.size === 1 ? ([...kinds][0] as string) : 'enum'
 }
 
 function maxOf(a: number | undefined, b: number | undefined): number | undefined {

@@ -113,6 +113,24 @@ describe('an allOf that adds something is merged', () => {
     expect(fieldOf(typeOf('A'), 'inside')).toMatchObject({ kind: 'string', maxLength: 3 })
   })
 
+  const LIMITS: [string, Schema, Schema, object][] = [
+    ['an enum narrows a text', text, { enum: ['a', 'b'] }, { kind: 'enum', values: ['a', 'b'] }],
+    ['an enum narrows a number', { type: 'integer' }, { enum: [1, 2] }, { kind: 'enum', values: [1, 2] }],
+    ['the length of a list leaves its items', { type: 'array', items: text }, { type: 'array', minItems: 2 }, { kind: 'array', items: { kind: 'string' }, minItems: 2 }],
+  ]
+  it.each(LIMITS)('%s, next to the allOf and inside it', (_name, base, limit, merged) => {
+    const { typeOf, notes } = read({ A: object({ next: { allOf: [ref('Base')], ...limit }, inside: { allOf: [ref('Base'), limit] } }), Base: base })
+    expect(fieldOf(typeOf('A'), 'next')).toMatchObject(merged)
+    expect(fieldOf(typeOf('A'), 'inside')).toMatchObject(merged)
+    expect(notes).not.toContain('unsupported-schema')
+  })
+
+  it('an enum of texts does not narrow a number, and a note says so', () => {
+    const { typeOf, notes } = read({ A: object({ x: { allOf: [ref('Base'), { enum: ['a'] }] } }), Base: { type: 'integer' } })
+    expect(fieldOf(typeOf('A'), 'x')?.kind).toBe('number')
+    expect(notes).toContain('unsupported-schema')
+  })
+
   it('a small merge stays in place, used once or twice', () => {
     const merge = { allOf: [ref('B'), { required: ['loc'] }] }
     const { doc, typeOf } = read({ A: object({ one: merge, two: merge }), B: object({ loc: text }) })
