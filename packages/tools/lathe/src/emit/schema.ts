@@ -227,10 +227,11 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
       return bigintExpr(type, b, opts.native, p)
     case 'boolean':
       return `${c('boolean')}()`
+    // The same on the native path: the web build runs the native module too, and it checks every answer with this schema.
     case 'null':
-      return opts.native ? `${c('string')}()` : `${c('null')}()`
+      return `${c('null')}()`
     case 'unknown':
-      return opts.native ? `${c('string')}()` : `${c('unknown')}()`
+      return `${c('unknown')}()`
     case 'nullable':
       return purify(`${schemaExpr(type.inner, opts, depth)}.nullable()`, opts.native)
     case 'ref': {

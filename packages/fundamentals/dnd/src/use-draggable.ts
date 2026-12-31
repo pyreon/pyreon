@@ -1,4 +1,4 @@
-import { draggable } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
+import { draggable } from '#drag/adapter/element-adapter'
 import { isServer, signal } from '@pyreon/reactivity'
 import { _lastingWith } from '@pyreon/reactivity/internal'
 import { bindElement } from './element-binding'
