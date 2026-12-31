@@ -3443,7 +3443,12 @@ function inlineValueConstsInStmts(stmts: StatementIR[]): StatementIR[] {
  * an absent element is "", a Double prints as JavaScript prints it, a nested array is its own elements joined by ",".
  */
 function swiftElementText(t: TypeIR, v: string): string {
-  if (absentSpelling(t) !== null) return `pyreonOptionalText(${v}, "")`
+  const optional = absentSpelling(t) !== null
+  const present = unwrapOptionalType(t)
+  // A string union is an enum here, and its text is its raw value: an interpolation would print the name of the case.
+  const text = present.kind === 'typeRef' && _enumNames.has(present.name) ? enumRawValue(v, optional) : v
+  if (optional) return `pyreonOptionalText(${text}, "")`
+  if (text !== v) return text
   const n = normalizeNumericAlias(t)
   if (n.kind === 'string') return v
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
