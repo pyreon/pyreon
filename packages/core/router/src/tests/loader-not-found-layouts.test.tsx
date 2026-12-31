@@ -8,7 +8,7 @@ import { lazy } from '@pyreon/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { guardNotFoundPages } from '../guard-not-found'
 import { hydrateLoaderData, serializeLoaderData } from '../loader'
-import { notFoundAt } from '../match'
+import { _readPath, notFoundAt } from '../match'
 import { notFound } from '../not-found'
 import { createRouter } from '../router'
 import { preloadRoute } from '../server-loaders'
@@ -44,7 +44,7 @@ const sent = (router: RouterInstance): unknown => JSON.parse(JSON.stringify(seri
 /** What is shown at `address` when the page there finds nothing, everywhere it can be asked for. */
 async function everywhere(routesOf: (as: Make, step: Partial<RouteRecord>) => RouteRecord[], address: string, base = ''): Promise<Record<string, string[]>> {
   const options = { base, guardNotFound: guardNotFoundPages() }
-  const isAt = (router: RouterInstance): boolean => router.currentRoute().isNotFound === true && router.currentRoute().path === address
+  const isAt = (router: RouterInstance): boolean => router.currentRoute().isNotFound === true && router.currentRoute().path === _readPath(address)
 
   const server = make(routesOf(named, { loader: none }), base + address, options)
   await preloadRoute(server, address)
