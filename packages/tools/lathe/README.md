@@ -760,7 +760,7 @@ Real, current, and reported per-operation rather than papered over:
 | a stream with no declared event type, a non-`GET` stream whose body is not JSON (form, multipart, text, binary), or a path parameter named `enabled` / `json` / `children` | **web-only** — a native stream decodes each event into a declared type and sends a JSON body only; a path parameter cannot shadow a prop the component owns. The reach report names which |
 | `enum` / `const` | narrowed to its base scalar (`string` / `number` / `boolean`) on the native path; the constraint is genuinely lost there |
 | a model field naming another model | **lowers under `validator: 'zod'`** (inlined, while the schema holds at most 10,000 types that way; a larger one names its models and a `native-large-schema` note lists it); dropped under the default `s.*`, with a compiler warning |
-| unions, lists and maps that refer to each other so often that one, written out, holds more than 100,000 types | `lathe generate` stops and names the model. An inline object that leads back to its union has a name of its own (`FilterAnd`), so this takes unions of lists or maps |
+| unions, lists and maps that refer to each other so often that one, written out, holds more than 100,000 types | `lathe generate` stops and names the model, if a native module holds it. An inline object that leads back to its union has a name of its own (`FilterAnd`), so this takes unions of lists or maps |
 | a `$ref` **cycle** | web-only for that field — there is no finite nesting to inline, on either validator |
 | `date` / `date-time` | kept as strings on both paths, deliberately — `s.date()` does not lower, and parsing to a `Date` on web only would be a silent divergence |
 

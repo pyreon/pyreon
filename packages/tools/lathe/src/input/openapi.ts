@@ -35,7 +35,7 @@ import { documentTypes, usesBigInt, visitTypes } from '../core/walk'
 import { assignNames, ident, modelIdent, operationIdent, operationIdFrom, tagFile, typeStem } from '../core/naming'
 import { applyPatches, type LatheSpecPatch } from '../core/patch'
 import { bundle, collectDocuments, isRemote, referencedDocuments, type ReadOutcome } from './bundle'
-import { splitByDirection } from './direction'
+import { claimInputNames, splitByDirection } from './direction'
 import { nameCopiedShapes } from './copied-shapes'
 import { isSwagger2, upgradeSwagger2 } from './swagger2'
 import { parseSpecText } from './yaml'
@@ -347,11 +347,13 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
   // RECURSIVE were hoisted into named models while converting; they join the
   // document here, after every conversion that could add one.
   models.push(...ctx.extraModels)
-  models.push(...nameCopiedShapes({ models, operations, webhooks }, (base) => claimName(base, ctx), ctx.stems))
+  const claim = (base: string): string => claimName(base, ctx)
+  const inputNames = claimInputNames(models, claim)
+  models.push(...nameCopiedShapes({ models, operations, webhooks }, claim, ctx.stems))
 
   // readOnly / writeOnly: request and response shapes of one model. Before the
   // union pass, so a discriminator is validated against the final shapes.
-  splitByDirection(models, operations, (base) => claimName(base, ctx), webhooks)
+  splitByDirection(models, operations, claim, webhooks, inputNames)
 
   // Post-pass: two union shapes a real spec produces that the emitted schema
   // DSL cannot express. Runs here, after models exist, because deciding either
