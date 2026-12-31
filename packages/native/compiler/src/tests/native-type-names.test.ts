@@ -420,9 +420,21 @@ function random(seed: number): (below: number) => number {
 const NAMES = ['Row', 'Row$', 'Row_', 'Row_b', 'open', 'val', 'Ítem', 'Card']
 
 /**
- * Three files that declare, import and pass on types under a few names that get in each other's way. A fourth passes an
- * element of a package and one of the types on, and a fifth reads both, from there or from the package, with no `as`.
+ * A file that passes an element of a package and one of the types of `exports` on, and one that reads both, from there
+ * or from the package, with no `as`.
  */
+function barrelAndReader(files: Files, exports: ReadonlyMap<string, string[]>, next: (below: number) => number): void {
+  const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
+  const element = pick(['Row', 'Card'])
+  const from = pick(['a', 'b', 'c'])
+  const type: string | undefined = pick(exports.get(from)!)
+  const lines = [`export { ${pick([element, `Text as ${element}`])} } from '@pyreon/coolgrid'`]
+  if (type !== undefined) lines.push(...pick([[`export type { ${type} as Entry } from './${from}'`], [`import type { ${type} as Entry } from './${from}'`, 'export type { Entry }']]))
+  files['/app/d.tsx'] = `${(next(2) === 0 ? lines : lines.reverse()).join('\n')}\n`
+  files['/app/e.tsx'] = `import { ${element} } from '${pick(['@pyreon/coolgrid', './d'])}'\n${type === undefined ? '' : "import type { Entry } from './d'\nexport const useEntry = (x: Entry): Entry[] => [x]\n"}`
+}
+
+/** Three files that declare, import and pass on types under a few names that get in each other's way, a barrel, and a file that reads from it. */
 function anyApp(seed: number): Files {
   const next = random(seed)
   const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
@@ -464,13 +476,7 @@ function anyApp(seed: number): Files {
     files[`/app/${file}.tsx`] = `${lines.join('\n')}\n`
     exports.set(file, out)
   }
-  const element = pick(['Row', 'Card'])
-  const from = pick(['a', 'b', 'c'])
-  const type: string | undefined = pick(exports.get(from)!)
-  const lines = [`export { ${pick([element, `Text as ${element}`])} } from '@pyreon/coolgrid'`]
-  if (type !== undefined) lines.push(...pick([[`export type { ${type} as Entry } from './${from}'`], [`import type { ${type} as Entry } from './${from}'`, 'export type { Entry }']]))
-  files['/app/d.tsx'] = `${(next(2) === 0 ? lines : lines.reverse()).join('\n')}\n`
-  files['/app/e.tsx'] = `import { ${element} } from '${pick(['@pyreon/coolgrid', './d'])}'\n${type === undefined ? '' : "import type { Entry } from './d'\nexport const useEntry = (x: Entry): Entry[] => [x]\n"}`
+  barrelAndReader(files, exports, next)
 
   return files
 }
