@@ -39,11 +39,14 @@ import {
   type WebViewOptionEmit,
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
+import { ElementNames } from './written-names'
+import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -92,6 +95,8 @@ import {
   serviceFor,
   serviceLifecycle,
   isPluginElement,
+  retaggedElement,
+  emitThroughLowering,
   rewritePluginElement,
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
@@ -108,7 +113,8 @@ import {
 import {
   ICON_MAP,
   isCanonicalPrimitive,
-  refuseOwnComponentTag,
+  isElementOf,
+  isOfApp,
   FIELD_KEYBOARD_SWIFT,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_SWIFT,
@@ -327,6 +333,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { authorsNames, nativeNames } from './own-names'
 import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
@@ -394,6 +401,7 @@ import type {
   StructIR,
   TypeIR,
   ExtModuleItem,
+  JsxElementIR,
 } from './types'
 
 // String-literal-union enums recognised by the parser. Built at the
@@ -485,28 +493,6 @@ let _jsxFnNames: Set<string> = new Set()
 // + the captured style injected as a synthetic `style` attr (see emitSwiftJsx).
 // `rocketstyle()({component})…` components — resolved per use-site (state/size/
 // variant merged) and rewritten to `<Prim style={merged}>` (see emitSwiftJsx).
-// Alias-tag local name → its import package. The Element/PyreonUI/Container/
-// Row/Col hooks intercept a tag ONLY when it resolves from its expected
-// @pyreon package, so a same-named user component isn't mis-lowered.
-// Alias-tag local name → its source + original imported symbol. Package hooks
-// intercept only an exact pair, so renamed imports work without mis-lowering a
-// same-named user component.
-let _aliasImports: Map<string, { source: string; imported: string }> = new Map()
-
-/**
- * True when `tag` is eligible for an alias hook (Element/PyreonUI/Container/
- * Row/Col → native): it must NOT be shadowed by a same-named user / styled /
- * rocketstyle / attrs component, AND — when its import source is tracked — it
- * must resolve from `expectedPkg`. An untracked name (no import captured) keeps
- * prior behaviour, so this only SUPPRESSES a tag imported from another package
- * (e.g. `import { Row } from './my-components'` is no longer a coolgrid Row).
- */
-function canAliasIntercept(tag: string, expectedPkg: string, expectedImport = tag): boolean {
-  if (_componentNames.has(tag) || isPluginElement(tag, _pluginScope)) return false
-  const src = _aliasImports.get(tag)
-  return src === undefined || (src.source === expectedPkg && src.imported === expectedImport)
-}
-
 /** Component name → its declared props, for expanding `<Comp {...src} />`
  * spread attrs into per-prop constructor args. Built in the emitSwift pre-pass. */
 let _componentPropsMap: Map<string, { name: string; type: TypeIR }[]> = new Map()
@@ -527,9 +513,11 @@ let _importedComponentNames: Set<string> = new Set()
 let _exportedNames: ReadonlySet<string> = new Set()
 
 /** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
-function isAppComponentSwift(tag: string): boolean {
-  return _componentNames.has(tag) || _importedComponentNames.has(tag)
+function isAppComponentSwift(e: JsxElementIR): boolean {
+  return isComponentNameSwift(e.tag) && isOfApp(e)
 }
+
+const isComponentNameSwift = (name: string): boolean => _componentNames.has(name) || _importedComponentNames.has(name)
 
 /** The slots of the component being emitted, by prop name. */
 let _activeSlots: Map<string, SlotProp> = new Map()
@@ -1081,8 +1069,9 @@ function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifi
 function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
   // A helper or a module constant named like a SwiftUI `View` member (`hidden`, `padding`, `opacity`, …) is captured by
   // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`).
+  const native = nativeNames(ref.name)
   if (
-    (_activeMemberPropNames.has(ref.name) || SWIFTUI_VIEW_MEMBERS.has(ref.name)) &&
+    (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
     (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
@@ -1596,6 +1585,9 @@ function swiftFunctionParamType(t: TypeIR, name: string, body: unknown): string 
   return t.kind === 'function' && paramEscapes(name, body) ? `@escaping ${rendered}` : rendered
 }
 
+/** The type of an initializer's parameter that a property keeps, for the property's own type `t`, rendered. */
+const swiftStoredParamType = (t: TypeIR, rendered: string): string => (t.kind === 'function' ? `@escaping ${rendered}` : rendered)
+
 /**
  * Whether the parameter `name` is used in `body` (any IR: statements, expressions, a view block) other than as the
  * callee of a direct call outside every closure. A use inside an arrow, as a value, or a rebinding all count; a shadowing
@@ -1721,7 +1713,7 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
 /** Test/debug-only helper to read accumulated warnings without
  *  going through the full emit pipeline. Returns a copy. */
 export function _peekSwiftEmitWarnings(): string[] {
-  return [..._emitWarnings]
+  return _elementNames.inMessages(_emitWarnings)
 }
 
 /** A computed property's Swift type text, warned when it still contains `Any` (#5212). */
@@ -1778,7 +1770,6 @@ export function emitSwift(
   moduleItems: ExtModuleItem[] = [],
   fonts: Record<string, string> = {},
   helperFns: Extract<DeclIR, { kind: 'function' }>[] = [],
-  aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
   resetSwiftEmitState()
@@ -1808,6 +1799,7 @@ export function emitSwift(
   _hostStateDecls = []
   _emitWarnings = []
   _swiftLayout.reset()
+  _elementNames.reset()
   // Per-FILE hook-binding-name sets. They are populated by the pre-pass
   // below (which walks EVERY component at once), so they are file-scoped,
   // not component-scoped — and nothing reset them. Two consequences: the
@@ -1817,7 +1809,6 @@ export function emitSwift(
   // tested, which is why no wrong emit has been observed — but relying on
   // that is relying on an accident.
   _serviceBindings = new Map()
-  _aliasImports = aliasImports
   // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
   // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
   _swiftThrowingFns = computeThrowingFunctions(
@@ -2004,7 +1995,7 @@ export function emitSwift(
   // Emit components — populates _needsSwift{Suspense,ErrorBoundary,KeepAlive}Wrapper
   // if any of those elements is encountered.
   const componentParts: string[] = []
-  for (const c of [...components, ...preparedComponents]) componentParts.push(emitSwiftComponent(c))
+  for (const c of [...components, ...preparedComponents]) componentParts.push(componentInReach(c, 'swift', emitSwiftComponent))
   // Emit synthesized anonymous-object structs (collected during component
   // emit) at module scope. Swift allows top-level type forward refs, so
   // ordering vs the components is irrelevant.
@@ -2045,14 +2036,13 @@ export function emitSwift(
   _moduleViewHelpersSwift = new Map()
   _moduleClosureNames = new Set()
   _viewHelpersSwift = new Map()
-  _aliasImports = new Map()
   _componentParamsInfo = new Map()
   _componentSynth = new Map()
   _layoutComponentNames = new Set()
   _structDefs = []
   _serviceBindings = new Map()
   _needsSwiftKeepAliveWrapper = false
-  const warnings = [..._emitWarnings]
+  const warnings = _elementNames.inMessages(_emitWarnings)
   _emitWarnings = []
 
   return { code: parts.join('\n\n'), warnings }
@@ -2589,7 +2579,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
   _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
-  _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => p.name))
+  _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
   _serviceBindings = bindServices(c.decls)
@@ -2620,7 +2610,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Render props / view slots of THIS component, and the view helpers in
   // scope (file-scope + this component's own). Both must be known before any
   // of the body is emitted — a call to either is a view, not a value.
-  const slots = _componentSlotsMap.get(c.name) ?? slotPropsOf(c)
+  const slots = slotPropsOf(c)
   _activeSlots = new Map(slots.map((sl) => [sl.name, sl]))
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   for (const d of c.decls) {
@@ -2765,7 +2755,7 @@ function emitSwiftComponent(c: ComponentIR): string {
       initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${t} = nil` })
       return `  var ${swiftIdent(p.name)}: ${t} = nil`
     }
-    initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${t}` })
+    initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${swiftStoredParamType(p.type, t)}` })
 
     return `  let ${swiftIdent(p.name)}: ${t}`
   })
@@ -2939,7 +2929,7 @@ function emitSwiftComponent(c: ComponentIR): string {
       .map((p) =>
         typeIsOptional(p.type)
           ? `${swiftIdent(p.name)}: ${swiftType(p.type, synth, p.name)} = nil`
-          : `${swiftIdent(p.name)}: ${swiftType(p.type, synth, p.name)}`,
+          : `${swiftIdent(p.name)}: ${swiftStoredParamType(p.type, swiftType(p.type, synth, p.name))}`,
       )
       .join(', ')
     lines.push(`  init(${params}) {`)
@@ -5288,8 +5278,10 @@ function inlineObjectTypeWarning(t: Extract<TypeIR, { kind: 'object' }>): string
  */
 function synthesizeSwiftTypeName(componentName: string, declName?: string): string {
   if (!declName) return `${componentName}Data`
+  const name = authorsNames(declName)
   // A one-letter `s` must not strip to nothing: the name would be the component's own.
-  const stripped = declName.endsWith('s') && declName.length > 1 ? declName.slice(0, -1) : declName
+  const stripped = name.endsWith('s') && name.length > 1 ? name.slice(0, -1) : name
+
   return componentName + stripped.charAt(0).toUpperCase() + stripped.slice(1)
 }
 
@@ -5720,7 +5712,7 @@ function warnIntegerNaNTest(test: 'isNaN' | 'isFinite', arg: ExprIR, shown: stri
 
 /** `untrack(fn)` / `batch(fn)` / `sig.peek()` as their plain evaluation (see the call site), or `undefined`. */
 function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
-  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional) {
+  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, _activePropsParamName) === null) {
     const read: ExprIR = { kind: 'call', callee: e.callee.object, args: [] }
     return emitSwiftExpr(read, indent)
   }
@@ -6338,7 +6330,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return swiftIdent(e.callee.property)
+        return swiftIdent(memberName(e.callee.property))
       }
       // Service accessor reads (services.ts `accessorReads`). On the web these
       // members are ACCESSORS (`bt.scanning()`, `cb.copied()`, and the hook's
@@ -6559,7 +6551,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Each rewrite preserves the semantic intent. Methods with the
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
-      if (e.callee.kind === 'member') {
+      // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
+      const isProp = propRefName(e.callee, _activePropsParamName) !== null
+      if (e.callee.kind === 'member' && !isProp) {
         const obj = emitSwiftExpr(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
@@ -7492,7 +7486,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.object.kind === 'identifier' &&
         e.object.name === _activePropsParamName
       ) {
-        return swiftIdent(e.property)
+        return swiftIdent(memberName(e.property))
       }
       // TS-method translation (property side). `.length` doesn't exist
       // on Swift String / Array — both use `.count` for the size
@@ -8314,7 +8308,7 @@ function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]):
  * generic path AND before a registry-claimed `emit` lowering (a plugin reads
  * attributes by name exactly as the dedicated emitters do, so a spread or a
  * JSX-valued attribute is dropped by it just the same). A `retag` lowering
- * skips them: the element it returns re-enters dispatch and is checked there.
+ * skips them: the element it returns is checked as the one that is emitted.
  */
 function warnUnreadSwiftAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): void {
   const tag = e.tag
@@ -8329,14 +8323,14 @@ function warnUnreadSwiftAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): void
   // a named build-failing warning. One guard here covers every dedicated
   // emitter AND the emitSwiftGeneric fallthrough, since emitSwiftJsx is
   // the single entry point for every jsx-element (top-level and nested).
-  if (!isAppComponentSwift(tag) && e.attrs.some((a) => a.kind === 'spread')) {
+  if (!isAppComponentSwift(e) && e.attrs.some((a) => a.kind === 'spread')) {
     _emitWarnings.push(
       `<${tag} {...}> spread is not lowered to native — its props are DROPPED (a runtime prop-bag can't apply to a static SwiftUI view). Pass props explicitly, e.g. <${tag} gap="md" padding={4}>.`,
     )
   }
 
   // A JSX-valued attribute no emitter reads would vanish silently — name it.
-  if (!isUserComponentTagSwift(tag)) {
+  if (!isUserComponentSwift(e)) {
     for (const a of e.attrs) {
       const w = unconsumedSlotWarning(tag, a)
       if (w !== undefined) pushEmitWarning(w)
@@ -8383,9 +8377,11 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
-    return scope.observable
+    const code = scope.observable
       ? withObservableMembers([..._signalNames, ...functionNames(decls)], run)
       : run()
+
+    return scopeInReach(code, scope, 'swift')
   } finally {
     _signalNames = savedSignals
     _functionNames = savedFunctions
@@ -8571,38 +8567,52 @@ const swiftHostState: HostStateSlot = {
  */
 const _swiftLayout = new LayoutScopeTracker()
 
-function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  refuseOwnComponentTag(e.tag, isAppComponentSwift, 'swift')
+/** Whose names the messages have (`written-names.ts`). */
+const _elementNames = new ElementNames()
 
-  return _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent))
+function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  try {
+    return _elementNames.element(e, _emitWarnings, () => _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent)))
+  } catch (cause) {
+    throw thrownIn(e, cause)
+  }
 }
 
 function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  const tag = e.tag
-
   // Library elements claimed by a registered element lowering (the built-ins
   // are `@pyreon/elements` Element — what makes the whole ui-system lower — and
   // the `@pyreon/coolgrid` Container/Row/Col). A lowering either RETAGS to a
-  // canonical element and re-enters dispatch, or emits through the facade.
-  const lowering = findElementLowering(
-    tag,
-    (t, mod, imported) => canAliasIntercept(t, mod, imported),
-    _aliasImports.get(tag)?.imported,
-  )
-  if (lowering !== undefined) {
-    const retagged = lowering.retag?.(e, { warn: pushEmitWarning })
-    // The retagged element TAKES the place of `e` — same depth, same parent.
-    if (retagged !== undefined) return emitSwiftJsxElement(retagged, indent)
+  // built-in element, or emits through the facade.
+  const lowering = findElementLowering(e)
+  if (lowering === undefined) refuseNameOfBuiltIn(e, isComponentNameSwift, 'swift')
+  else {
+    const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
+    // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
+    if (retagged !== undefined) {
+      _elementNames.becomes(retagged.tag)
+
+      return emitSwiftUnclaimedElement(retagged, indent)
+    }
     const emitLowered = lowering.emit?.swift
     if (emitLowered !== undefined) {
       warnUnreadSwiftAttrs(e)
-      return emitLowered(e, swiftEmitContext(indent))
+      return emitThroughLowering(lowering, e, () => emitLowered(e, swiftEmitContext(indent)))
     }
   }
 
   const rewritten = rewritePluginElement(e, _pluginScope, () => swiftEmitContext(indent))
-  if (rewritten !== undefined) return emitSwiftJsxElement(rewritten, indent)
+  if (rewritten !== undefined) {
+    _elementNames.becomes(rewritten.tag)
 
+    return emitSwiftJsxElement(rewritten, indent)
+  }
+
+  return emitSwiftUnclaimedElement(e, indent)
+}
+
+/** An element that no plugin claims: the built-in one of its tag, or else a component. */
+function emitSwiftUnclaimedElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const tag = e.tag
   warnUnreadSwiftAttrs(e)
 
   if (tag === 'For') return emitSwiftFor(e, indent)
@@ -8628,7 +8638,7 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // `<ColorModeProvider mode>` (@pyreon/core) pins the framework-wide colour
   // mode; natively a compile-time scope the plugins' own elements read
   // (`EmitContext.colorScope`). Children render as they are.
-  if (tag === 'ColorModeProvider' && canAliasIntercept(tag, '@pyreon/core')) {
+  if (isElementOf(e, 'ColorModeProvider', '@pyreon/core')) {
     const prevScope = _colorScope
     _colorScope = enterColorScope(e, prevScope)
     try {
@@ -8645,7 +8655,7 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
     }
   }
   // A scope-only provider element (a library's own, e.g. a chart theme provider): transparent wrapper, children under the scope.
-  const scopeProvider = findScopeProvider(tag, canAliasIntercept, _aliasImports.get(tag)?.imported)
+  const scopeProvider = findScopeProvider(e)
   if (scopeProvider?.transparent === true) {
     const prev = _colorScope
     _colorScope =
@@ -8722,6 +8732,7 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // yet — they fall through to generic emit, which produces the
   // LITERAL tag name in output (not typecheck-clean against the
   // real platform). Ship as real apps demand each.
+  refuseUndeclaredElement(e)
   // Generic SwiftUI View by tag name.
   return emitSwiftGeneric(e, indent)
 }
@@ -9638,7 +9649,7 @@ function enterColorScope(
   e: Extract<ExprIR, { kind: 'jsx-element' }>,
   outer: object | null,
 ): object | null {
-  const provider = findScopeProvider(e.tag, canAliasIntercept, _aliasImports.get(e.tag)?.imported)
+  const provider = findScopeProvider(e)
   if (provider === undefined) return outer
   return provider.enter(e, { warn: pushEmitWarning, outer: outer ?? undefined }) ?? null
 }
@@ -9648,8 +9659,8 @@ function pushEmitWarning(w: string): void {
 }
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
-function isUserComponentTagSwift(tag: string): boolean {
-  return isAppComponentSwift(tag) || isPluginElement(tag, _pluginScope)
+function isUserComponentSwift(e: JsxElementIR): boolean {
+  return isAppComponentSwift(e) || (isOfApp(e) && isPluginElement(e.tag, _pluginScope))
 }
 
 function emitSwiftShow(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -13097,15 +13108,15 @@ function warnCanonicalPrimitiveFellThrough(tag: string): void {
 }
 
 function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  if (isCanonicalPrimitive(e.tag) && !_componentNames.has(e.tag)) {
+  if (isCanonicalPrimitive(e.tag) && !isAppComponentSwift(e)) {
     warnCanonicalPrimitiveFellThrough(e.tag)
   }
-  if (isIntrinsicElementTag(e.tag) && !_componentNames.has(e.tag)) {
+  if (isIntrinsicElementTag(e.tag) && !isAppComponentSwift(e)) {
     const note = intrinsicElementWarning(e.tag, intrinsicElementAdvice())
     if (!_emitWarnings.includes(note)) _emitWarnings.push(note)
   }
   const pad = ' '.repeat(indent + 2)
-  const isUserComponent = isAppComponentSwift(e.tag)
+  const isUserComponent = isAppComponentSwift(e)
   // For user-defined components, include event handlers as constructor
   // args (Phase 2 — closes TodoMVC's `TodoRow(todo: t)` missing-args
   // typecheck blocker; `onToggle`/`onRemove` are now forwarded as
@@ -13798,7 +13809,6 @@ function resetSwiftEmitState(): void {
   _enumTyping = undefined
   _componentNames = new Set()
   _jsxFnNames = new Set()
-  _aliasImports = new Map()
   _componentPropsMap = new Map()
   _componentSlotsMap = new Map()
   _importedComponentNames = new Set()
@@ -13887,6 +13897,7 @@ function resetSwiftEmitState(): void {
   _hostStateDecls = []
   _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
+  _elementNames.reset()
   _effectFile = NO_FILE
 }
 
