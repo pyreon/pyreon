@@ -1,7 +1,7 @@
 /**
  * The `path` of a route is the address as you read it, in one form for every way to write it. So a guard, a loader or a
- * hook that compares it reads the names that decide which page is shown. It is still an address: a sign that means
- * something in a URL or in HTML stays an escape.
+ * hook that compares it reads the names that decide which page is shown. It is still an address: a space and signs
+ * such as `/`, `?`, `%` and `<` in a name stay escapes.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveRoute } from '../match'
@@ -92,6 +92,24 @@ describe('who reads it', () => {
       expect([url, first.currentRoute().path, ...new Set(seen)]).toEqual([url, '/team/plan', 'guard /team/plan', 'loader /team/plan'])
       first.destroy()
     }
+  })
+
+  it.each([
+    ['strip', '/about'],
+    ['add', '/about/'],
+  ] as const)('with `trailingSlash: %s`, any number of slashes at the end is one page', async (trailingSlash, path) => {
+    const routes = [page('/'), page('/about')]
+    for (const address of ['/about', '/about/', '/about//', '/about///?tab=1#top']) {
+      const app = start({ routes, trailingSlash })
+      await app.push(address)
+      expect([address, app.currentRoute().path]).toEqual([address, path])
+      app.destroy()
+      const first = start({ routes, trailingSlash, mode: 'history', url: address })
+      expect([address, first.currentRoute().path]).toEqual([address, path])
+      first.destroy()
+    }
+    const root = start({ routes, trailingSlash, mode: 'history', url: '//' })
+    expect(root.currentRoute().path).toBe('/')
   })
 
   it('`afterEach`, and a link to another way to write it stays on the page', async () => {

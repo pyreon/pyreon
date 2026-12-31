@@ -65,13 +65,13 @@ function safeDecodeURIComponent(raw: string): string {
 const PLAIN_PATH = /^[\w./~!$&'()*+,;=:@[\]-]*$/
 /** The same for one character, for `scanCleanPath`: by its code, up to 127. */
 const PLAIN_SIGNS = Array.from({ length: 128 }, (_, code) => PLAIN_PATH.test(String.fromCharCode(code)))
-/** What stays an escape in a name: a sign that means something in a URL or in HTML (`/`, `?`, `#`, `%`, `\\`, `<`, `"`), a space, a control character. */
+/** What stays an escape in a name: `/`, `?`, `#`, `%`, `\\`, `<`, `>`, `"`, `^`, `|`, `{`, `}`, a backtick, a space, a control character. */
 const NOT_IN_A_NAME = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
 
 /**
  * `path`, or one segment of a path, as you read it, and the one form in which
- * names are compared: `/caf%c3%a9` is `/café`. It is still an address: what
- * means something in a URL or in HTML stays an escape, so `a%2Fb` is one name
+ * names are compared: `/caf%c3%a9` is `/café`. It is still an address: a space
+ * and signs such as `/`, `?`, `%` and `<` stay escapes, so `a%2Fb` is one name
  * and never two. A segment that does not decode counts as it is written.
  *
  * `isName`: the path of a route or a rule, not an address. An accent can be a

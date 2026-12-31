@@ -57,9 +57,10 @@ export interface ReportWebVitalsOptions {
   /**
    * Router to follow for client-side navigations. Defaults to the active
    * `@pyreon/router` instance at call time. Pass `false` to disable
-   * per-route reporting.
+   * per-route reporting. The first page is `currentRoute()`, or the address of
+   * the window where a router of your own does not have it.
    */
-  router?: { afterEach(hook: (to: { path: string }) => void): () => void } | false
+  router?: { currentRoute?: () => { path: string }; afterEach(hook: (to: { path: string }) => void): () => void } | false
 }
 
 const THRESHOLDS: Record<WebVitalName, [number, number]> = {
@@ -111,7 +112,9 @@ export function reportWebVitals(
   // is replaced by 0 so background-tab loads report no LCP/FCP.
   let firstHiddenTime = document.visibilityState === 'hidden' ? 0 : Infinity
 
-  let path = location.pathname
+  const router = options.router === false ? null : (options.router ?? getActiveRouter())
+  // As the route has it (no base, names as you read them), so that it compares with the `path` of the next one.
+  let path = router?.currentRoute?.().path ?? location.pathname
   let navType: WebVitalMetric['navigationType'] = hardNavType
 
   type Slot = { id: string; path: string; navType: WebVitalMetric['navigationType']; value: number; reported: number | null }
@@ -260,7 +263,6 @@ export function reportWebVitals(
     removeEventListener('pagehide', onHidden, true)
   })
 
-  const router = options.router === false ? null : (options.router ?? getActiveRouter())
   if (router) {
     disposers.push(
       router.afterEach((to) => {

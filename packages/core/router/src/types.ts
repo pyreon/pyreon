@@ -74,8 +74,8 @@ export interface ResolvedRoute<
 > {
   /**
    * The address without base, query and hash, as you read it: `/café`, in one
-   * form for every way to write it. A space and what means something in a URL
-   * or in HTML stay escapes (`/a%20b`, `%2F` for a slash inside a name).
+   * form for every way to write it. A space and signs such as `/`, `?`, `%`,
+   * `<` and `"` in a name stay escapes: `/a%20b`, `%2F` for a slash.
    */
   path: string
   params: P
