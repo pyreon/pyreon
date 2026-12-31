@@ -12,6 +12,7 @@
  * config value that changes the answer for every operation at once.
  */
 import { describe, expect, it } from 'vitest'
+import { type LatheSection, resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
 
 const SPEC = (servers?: unknown[]) => JSON.stringify({
@@ -28,11 +29,8 @@ const SPEC = (servers?: unknown[]) => JSON.stringify({
   },
 })
 
-const reachOf = (spec: string, config: Record<string, unknown> = {}) => {
-  const out = generate(spec, {
-    input: 'spec.json', output: 'out', target: 'multiplatform',
-    plugins: ['types', 'client'], ...config,
-  } as never)
+const reachOf = (spec: string, config: Partial<LatheSection> = {}) => {
+  const out = generate(spec, resolveConfig({ input: 'spec.json', output: 'out', target: 'multiplatform', plugins: ['types', 'client'], ...config }))
   return out.reach?.get('listUsers')
 }
 

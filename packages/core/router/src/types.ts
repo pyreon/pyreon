@@ -192,6 +192,8 @@ export interface GuardNotFoundState {
   readonly path: string
   /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). */
   readonly at: string
+  /** A static build makes this page: nobody has asked the guards of its layouts yet. */
+  readonly isNew?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -670,6 +672,11 @@ interface RouteFields<TPath extends string> {
    * detects a `_404.tsx` / `_not-found.tsx` file under this layout.
    */
   notFoundComponent?: ComponentFn
+  /**
+   * Route meta of the page that `notFoundComponent` shows, over the meta of its
+   * layouts, as `meta` of a page is.
+   */
+  notFoundMeta?: RouteMeta
   /**
    * Component rendered while this route's loader is running.
    * Only shown after `pendingMs` (default: 0) to avoid flash on fast loads.
