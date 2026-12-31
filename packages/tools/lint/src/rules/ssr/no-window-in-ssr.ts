@@ -10,6 +10,8 @@ import { BROWSER_GLOBALS } from '../../utils/imports'
 // event-only pre-pass below costs nothing in the files that never do.
 const MENTIONS_BROWSER_GLOBAL = new RegExp(`\\b(?:${[...BROWSER_GLOBALS].join('|')})\\b`)
 
+const NAMED_DECLARATIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'ClassDeclaration', 'TSEnumDeclaration'])
+
 export const noWindowInSsr: Rule = {
   meta: {
     id: 'pyreon/no-window-in-ssr',
@@ -434,9 +436,9 @@ export const noWindowInSsr: Rule = {
     // safeDepth for being a watch callback. Paired with `popFunctionScope`
     // so the depth is balanced even with nested watch calls.
     const watchCallbackSafeDepthStack: number[] = []
-    // Stack of parameter names that shadow browser globals for the current
-    // function scope. E.g. `function push(location)` — any `location`
-    // identifier inside this function refers to the parameter, not the
+    // The browser globals' names that each enclosing function declares itself:
+    // its parameters, and every declaration in its body. E.g. in
+    // `function push(location)` any `location` is the parameter, not the
     // browser global. Pushed on function enter, popped on exit.
     const shadowedNamesStack: Array<Set<string>> = []
     // Module-level names that shadow browser globals via imports — e.g.
@@ -444,15 +446,12 @@ export const noWindowInSsr: Rule = {
     // identifier in the file then refers to the import, not `window.history`.
     // Populated by ImportSpecifier / ImportDefaultSpecifier / ImportNamespaceSpecifier.
     const importShadowedNames = new Set<string>()
-    // LT-4.3: MODULE-level `const`/`let`/`var` bindings that shadow a browser
-    // global — `const history = createHistory()` at top level makes every later
-    // `history` a reference to that local, not `window.history`. Function-scoped
-    // locals are handled by `shadowedNamesStack` (a local const is added to the
-    // current function's frame in the VariableDeclaration handler). Kept
-    // separate so module scope survives for the whole file.
+    // LT-4.3: the same for the declarations of the MODULE —
+    // `const history = createHistory()` at top level makes every `history` of
+    // the file a reference to that local, not `window.history`.
     const moduleLevelShadowed = new Set<string>()
-    function collectParamNames(params: any[]): Set<string> {
-      const names = new Set<string>()
+    /** Adds the browser globals' names that these patterns (or plain names) declare to `names`. */
+    function addPatternNames(names: Set<string>, patterns: any[]): Set<string> {
       const walk = (p: any) => {
         if (!p) return
         if (p.type === 'Identifier' && BROWSER_GLOBALS.has(p.name)) names.add(p.name)
@@ -465,9 +464,26 @@ export const noWindowInSsr: Rule = {
             else walk(prop.value)
           }
       }
-      for (const p of params ?? []) walk(p)
+      for (const p of patterns) walk(p)
 
       return names
+    }
+    /**
+     * Adds what these statements declare themselves. A scope is read as a whole when it opens, because a function above a
+     * declaration sees it too: `const past = () => history.length` before `const history = createHistory()`.
+     */
+    function addDeclaredNames(names: Set<string>, statements: any[]): Set<string> {
+      for (const statement of statements) {
+        const node = statement?.declaration ?? statement
+        if (node?.type === 'VariableDeclaration') addPatternNames(names, node.declarations.map((d: any) => d.id))
+        else if (NAMED_DECLARATIONS.has(node?.type)) addPatternNames(names, [node.id])
+      }
+
+      return names
+    }
+    /** Declares names in the scope that is open: for a declaration inside a block, a loop or a catch. */
+    function declare(...patterns: any[]): void {
+      addPatternNames(shadowedNamesStack[shadowedNamesStack.length - 1] ?? moduleLevelShadowed, patterns)
     }
     function isNameShadowed(name: string): boolean {
       for (let i = shadowedNamesStack.length - 1; i >= 0; i--) {
@@ -484,7 +500,15 @@ export const noWindowInSsr: Rule = {
     let eventOnly: WeakSet<object> | undefined
     function pushFunctionScope(node?: any) {
       earlyReturnStack.push(0)
-      shadowedNamesStack.push(node ? collectParamNames(node.params ?? []) : new Set())
+      const names = new Set<string>()
+      if (node) {
+        addPatternNames(names, node.params ?? [])
+        // `() => () => …` has a body that is no block.
+        if (node.body?.type === 'BlockStatement') addDeclaredNames(names, node.body.body)
+        // `const f = function history() { … history() … }`: its own name, inside it only.
+        if (node.type === 'FunctionExpression') addPatternNames(names, [node.id])
+      }
+      shadowedNamesStack.push(names)
       if (node && (watchCallbackNodes.has(node) || eventOnly?.has(node))) {
         safeDepth++
         watchCallbackSafeDepthStack.push(1)
@@ -511,10 +535,16 @@ export const noWindowInSsr: Rule = {
         if (MENTIONS_BROWSER_GLOBAL.test(context.getSourceText())) {
           const layer = compatLayerOf(context.getFilePath(), context.getSourceText())
           eventOnly = collectEventOnlyFunctions(node, layer && browserCalls(node, layer))
+          addDeclaredNames(moduleLevelShadowed, node.body)
         }
       },
       VariableDeclaration(node: any) {
         for (const decl of node.declarations ?? []) {
+          // LT-4.3: a local binding NAMED like a browser global
+          // (`const history = …`, `const { location } = …`) is that name for
+          // the rest of its scope, so neither the declaration nor a later
+          // `history.push` is the global.
+          declare(decl.id)
           if (decl.id?.type !== 'Identifier') continue
           // const isBrowser = typeof window !== 'undefined'
           if (isTypeofCheckForBinding(decl.init)) {
@@ -529,21 +559,13 @@ export const noWindowInSsr: Rule = {
           ) {
             typeofGuardFunctions.add(decl.id.name)
           }
-          // LT-4.3: a local binding NAMED like a browser global
-          // (`const history = …`, `const location = …`) shadows that global
-          // for the rest of its scope. Record the name so later `history.push`
-          // reads resolve to the local (not `window.history`), and skip the
-          // declaration identifier itself so the LHS doesn't fire a spurious
-          // second finding. Function-scoped → the current frame; else module.
-          if (BROWSER_GLOBALS.has(decl.id.name)) {
-            if (shadowedNamesStack.length > 0) {
-              shadowedNamesStack[shadowedNamesStack.length - 1]!.add(decl.id.name)
-            } else {
-              moduleLevelShadowed.add(decl.id.name)
-            }
-            skipPropertyNodes.add(decl.id)
-          }
         }
+      },
+      CatchClause(node: any) {
+        declare(node.param)
+      },
+      ClassExpression(node: any) {
+        declare(node.id)
       },
       // `this.isSSR = typeof document === 'undefined'`
       // `obj.ready = typeof window !== 'undefined'`
@@ -787,14 +809,12 @@ export const noWindowInSsr: Rule = {
         if (safeDepth > 0 || typeofGuardDepth > 0 || inTypeofExpr > 0 || inTsTypePos > 0) return
         if (skipPropertyNodes.has(node)) return
         if (!BROWSER_GLOBALS.has(node.name) || inBrowserBranch(node)) return
-        // Skip identifiers shadowed by a parameter of the same name —
-        // `function push(location)` inside: every `location` refers to the
-        // parameter, not `window.location`.
+        // Skip names that an enclosing function declares: in
+        // `function push(location)` every `location` is the parameter.
         if (isNameShadowed(node.name)) return
         // Skip identifiers shadowed by a module-level import binding.
         if (importShadowedNames.has(node.name)) return
-        // Skip identifiers shadowed by a module-level local `const`/`let`/`var`
-        // named like a browser global (LT-4.3).
+        // Skip names that the module declares (LT-4.3).
         if (moduleLevelShadowed.has(node.name)) return
 
         context.report({
