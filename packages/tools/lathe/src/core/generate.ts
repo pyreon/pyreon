@@ -44,7 +44,9 @@ import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
 import { collectRefNames, usesBigInt, visitTypes } from "./walk";
 import { cyclicModels, modelDependencies, reachableModels, smallestValues } from "./graph";
 import { byCodeUnit } from "./order";
+import { assertNativeSize, MAX_NESTED_SCHEMA_TYPES, nestsReferences } from "../emit/native-size";
 import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
+import { dialectOf } from "../emit/validator";
 import {
   loadOpenApi,
   parsePagination,
@@ -148,8 +150,10 @@ function* pipeline(
   assertInt64Validation(doc);
   noteNoFiniteValue(doc);
   if (config.target === "multiplatform") {
+    assertNativeSize(doc);
     noteInt64Native(doc);
     noteNativeFreeForm(doc, reachOf(doc, config));
+    if (dialectOf(config.validator).inlineRefsOnNative) noteLargeNativeSchemas(doc);
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
@@ -448,6 +452,25 @@ function noteInt64Native(doc: IrDocument): void {
     message:
       "`int64: 'bigint'` is web-only: PMTC has no bigint type, so the native modules decode `format: int64` as the platform integer PMTC lowers `number().int()` to — " +
       "Swift `Int` (64-bit, exact) and Kotlin `Int` (32-bit: a value past 2147483647 fails to decode on Android). The web client holds a `bigint` for the same field.",
+  });
+}
+
+/**
+ * With zod, a native schema holds the schemas it refers to, because PMTC does not check a field that names another
+ * schema. A model that would grow too large that way names them. One note for all of them: they are usually one group
+ * of models that refer to each other.
+ */
+function noteLargeNativeSchemas(doc: IrDocument): void {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const large = doc.models.filter((m) => !nestsReferences(m.type, models, m.name)).map((m) => m.name);
+  if (large.length === 0) return;
+  const named = large.slice(0, 5).map((n) => `\`${n}\``).join(", ");
+  (doc.notes as IrNote[]).push({
+    code: "native-large-schema",
+    at: "#/components/schemas",
+    message:
+      `${named}${large.length > 5 ? ` and ${large.length - 5} more models` : ""} would hold more than ${MAX_NESTED_SCHEMA_TYPES.toLocaleString("en-US")} types with the models they refer to nested in their zod schema, ` +
+      "so the native schema names those models instead. The native check then skips the fields that refer to another model; their types, and the check on the web, stay complete.",
   });
 }
 
