@@ -92,12 +92,17 @@ export function ownNames(program: any, wanted: ReadonlySet<string>): (identifier
   const visit = (node: any, around: Place, aroundVar: Place): void => {
     if (isErased(node)) return void erased.push(node)
 
-    if (node.type === 'ImportDeclaration') declare(around, node.specifiers.map((s: any) => s.local))
-    else if (node.type === 'VariableDeclaration')
-      declare(node.kind === 'var' ? aroundVar : around, node.declarations.map((d: any) => d.id))
-    else if (NAMED_DECLARATIONS.has(node.type)) declare(around, [node.id])
-    else if (NAMED_EXPRESSIONS.has(node.type)) declare(node, [node.id])
-    else if (node.type === 'CatchClause') declare(node, [node.param])
+    if (node.type === 'ImportDeclaration') {
+      declare(around, node.specifiers.map((specifier: any) => specifier.local))
+    } else if (node.type === 'VariableDeclaration') {
+      declare(node.kind === 'var' ? aroundVar : around, node.declarations.map((declarator: any) => declarator.id))
+    } else if (NAMED_DECLARATIONS.has(node.type)) {
+      declare(around, [node.id])
+    } else if (NAMED_EXPRESSIONS.has(node.type)) {
+      declare(node, [node.id])
+    } else if (node.type === 'CatchClause') {
+      declare(node, [node.param])
+    }
     const isFunction = FUNCTIONS.has(node.type)
     if (isFunction) declare(node, node.params)
 
