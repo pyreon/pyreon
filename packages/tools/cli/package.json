@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@pyreon/compiler": "workspace:^",
-    "@pyreon/lint": "workspace:^"
+    "@pyreon/lint": "workspace:*"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",

@@ -92,6 +92,11 @@
       "import": "./src/compat/index.ts",
       "types": "./src/compat/index.ts"
     },
+    "./ordinary-components": {
+      "bun": "./src/ordinary-components.ts",
+      "import": "./src/ordinary-components.ts",
+      "types": "./src/ordinary-components.ts"
+    },
     "./globals": {
       "types": "./src/globals.d.ts"
     }

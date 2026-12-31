@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 
 export const preferUseIsActive: Rule = {
   meta: {
@@ -9,6 +10,8 @@ export const preferUseIsActive: Rule = {
       'Suggest useIsActive() instead of `location.pathname === "/foo"` or `route.path === "/foo"` patterns.',
     severity: 'info',
     fixable: false,
+    // It names a function of Pyreon. An app on a compat layer has the ones of its framework.
+    notInCompat: COMPAT_LAYERS,
     // `useIsActive()` needs a component + router context, so build-time and
     // server-side path handling cannot adopt it.
     schema: { exemptPaths: 'string[]' },
@@ -29,6 +32,7 @@ export const preferUseIsActive: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

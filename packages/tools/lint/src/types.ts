@@ -1,3 +1,4 @@
+import type { CompatLayer } from './utils/compat-layer'
 import type { FileRole } from './utils/file-roles'
 // ── Severity & Diagnostics ──────────────────────────────────────────────────
 
@@ -225,6 +226,36 @@ export interface RuleMeta {
    */
   appliesTo?: readonly FileRole[]
   /**
+   * The compat layers in whose files the rule's advice is wrong. `className` is
+   * how React names the attribute, and `@pyreon/react-compat` reads it, so
+   * `no-classname` names `react` here. Gated by the runner, like `appliesTo`:
+   * a file of a layer is one that `compatLayerOf` says it is, so a file written
+   * for Pyreon in the same project is still checked. A rule that the config
+   * sets by its id is on all the same (`LintConfig.named`).
+   */
+  notInCompat?: readonly CompatLayer[]
+  /**
+   * With `notInCompat`: the rule is about a component, so in a file of those
+   * layers it is still about the ones that `nativeCompat` gets. The rule asks
+   * `nativeComponents` which those are.
+   */
+  inNativeCompat?: boolean
+  /**
+   * The exports of Pyreon that the rule is about, when it knows them by their
+   * names: `effect`, `For`, `useForm`. In a file of a compat layer the packages
+   * of its framework have the same names, so there the rule runs only when the
+   * file imports one of these from a package of Pyreon. In a Pyreon app the
+   * name is enough.
+   */
+  about?: readonly string[]
+  /**
+   * The same for a rule about what one package of Pyreon made, where the file
+   * with the fault does not import it: `useCartStore()` comes from
+   * `./stores/cart`. In a file of a compat layer the rule runs only when the
+   * project depends on the package.
+   */
+  aboutPackage?: string
+  /**
    * The package this rule is ABOUT. When set, the rule self-suppresses in a
    * project that does not declare that dependency — a project with no
    * `@pyreon/query` never sees query rules, even with the rule enabled.
@@ -281,6 +312,8 @@ export interface RuleContext {
   getFilePath(): string
   /** Options passed via config (tuple form: `[severity, options]`). */
   getOptions(): RuleOptions
+  /** Does the config set this rule by its id ({@link LintConfig.named})? */
+  isNamed(): boolean
 }
 
 /**
@@ -317,6 +350,12 @@ export type RuleEntry = Severity | readonly [Severity, RuleOptions]
 
 export interface LintConfig {
   rules: Record<string, RuleEntry>
+  /**
+   * The ids that the config file or the command line sets one by one, not
+   * through a preset or a group. What somebody writes there wins over
+   * {@link RuleMeta.notInCompat}, {@link RuleMeta.about} and {@link RuleMeta.aboutPackage}.
+   */
+  named?: readonly string[] | undefined
   /** See {@link LintConfigFile.settings}. */
   settings?: RuleOptions | undefined
   include?: string[] | undefined

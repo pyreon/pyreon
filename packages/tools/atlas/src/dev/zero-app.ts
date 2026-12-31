@@ -122,7 +122,8 @@ export async function loadZeroStack(command: 'dev' | 'build'): Promise<ZeroStack
 }
 
 /**
- * The plugin options both commands pass.
+ * The plugin options both commands pass. `compat` is the project's own: its
+ * components run on that layer, and the workbench, a part of Atlas, does not.
  *
  * `devErrorPrinter: false` — that feature injects a virtual module importing
  * `@pyreon/compiler/diagnose` into the served app. It is aimed at a user's OWN
@@ -133,7 +134,9 @@ export async function loadZeroStack(command: 'dev' | 'build'): Promise<ZeroStack
  * and the root here is the workbench app inside the Atlas install: the map
  * would describe Atlas, land in `node_modules`, and ship with the package.
  */
-export const PYREON_OPTIONS = { devErrorPrinter: false, projectContext: false } as const
+export function pyreonOptions({ compat }: { compat?: string }): Record<string, unknown> {
+  return { devErrorPrinter: false, projectContext: false, ...(compat ? { compat } : {}) }
+}
 
 /**
  * The Vite options that are ROOT-RELATIVE by default and belong to the
