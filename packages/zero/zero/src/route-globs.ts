@@ -19,6 +19,13 @@ export function globSegments(path: string): string[] {
   return path.includes('**') ? segments.filter((segment, i) => segment !== '**' || segments[i - 1] !== '**') : segments
 }
 
+/** Does the glob name every page, at any depth? `/**` does, with or without a `*` beside it; `/*` names one level. */
+export function namesEveryPage(glob: string): boolean {
+  const segments = globSegments(glob)
+
+  return segments.includes('**') && segments.every((segment) => segment === '*' || segment === '**')
+}
+
 /**
  * {@link matchesRouteGlob} for a path a file is served at: a glob that names
  * the page names its file (`/a/index.html`, `/a.html`) as well.

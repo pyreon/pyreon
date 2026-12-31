@@ -1,31 +1,22 @@
-/** Which page file serves a concrete URL path, for the steps after a prerender. */
+/** Which route file answers a concrete URL path, for the steps after a prerender. */
 import { resolveRoute, type RouteRecord } from '@pyreon/router'
-
-/** The fields of a `FileRoute` that say whether it is a page, and where. */
-interface PageLike {
-  urlPath: string
-  isLayout: boolean
-  isError: boolean
-  isLoading: boolean
-  isNotFound: boolean
-}
+import { filesOfRecords } from './fs-router'
+import type { FileRoute } from './types'
 
 /**
- * Find the page that serves a path. Several patterns can match (`/docs` and
- * `/docs/:slug*`), and which one wins is the router's rule, so the router
- * decides: it resolves the path against one flat record per page.
+ * Find the file that the router answers a path with. Several patterns can match
+ * (`/docs` and `/docs/:slug*`), and which one wins is the router's rule, so the
+ * router decides: it resolves the path against one flat record per page, and one
+ * per layout. A layout wins where no page has the address of its folder: it is
+ * shown alone. Nothing wins where the app shows its not-found page.
  */
-export function createPageFinder<T extends PageLike>(routes: readonly T[]): (path: string) => T | undefined {
-  const pages = new Map<RouteRecord, T>()
-  for (const route of routes) {
-    if (route.isLayout || route.isError || route.isLoading || route.isNotFound) continue
-    pages.set({ path: route.urlPath, component: () => null }, route)
-  }
-  const records = [...pages.keys()]
+export function createFileFinder(routes: readonly FileRoute[]): (path: string) => FileRoute | undefined {
+  const files = new Map(filesOfRecords(routes).map((file): [RouteRecord, FileRoute] => [{ path: file.urlPath, component: () => null, ...(file.isLayout && { children: [] }) }, file]))
+  const records = [...files.keys()]
 
   return (path) => {
-    const page = resolveRoute(path, records).matched.at(-1)
+    const record = resolveRoute(path, records).matched.at(-1)
 
-    return page && pages.get(page)
+    return record && files.get(record)
   }
 }

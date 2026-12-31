@@ -789,6 +789,7 @@ See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the ful
 | `workers`         | `number`                                                    | `1`      | Worker threads rendering paths in parallel               |
 | `onProgress`      | `({ completed, total, currentPath, elapsed }) => void \| …`  | —        | Per-path settle callback                                 |
 | `splitChunks`     | `boolean`                                                   | `true`   | Route-level code splitting                               |
+| `withoutMiddleware` | `string[]`                                                | —        | Patterns of the prerendered pages that need no middleware; the build stops at any other that has one. See [Middleware, guards and prerendered pages](/docs/zero#per-route-render-modes-hybrid-rendering) |
 | `modulePreload`   | `boolean`                                                   | `true`   | Per-route `<link rel="modulepreload">` delta (islands-safe) |
 | `speculationRules`| `'prefetch' \| 'prerender' \| false`                         | off      | Speculation Rules block per prerendered page             |
 | `viewTransitions` | `boolean`                                                   | off      | Cross-document View Transitions opt-in                   |
