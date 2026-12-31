@@ -125,7 +125,7 @@ export function C() { ${body}; return (<Stack><Text>x</Text></Stack>) }`
       const { code, warnings } = transform(file('const cells = useUrlState(search)'), { target })
       expect(code).not.toMatch(/reads|defineSearch|search/)
       expect(warnings).toHaveLength(1)
-      expect(warnings[0]).toContain("(`useUrlState(search)` with what `defineSearch` made, `useUrlState({ page: 1 })` with defaults) are not lowered: give each parameter its own call, `const page = useUrlState('page', 1)`.")
+      expect(warnings[0]).toContain("(`useUrlState(search)` with what `reads` made, `useUrlState({ page: 1 })` with defaults) are not lowered: give each parameter its own call, `const page = useUrlState('page', 1)`.")
     })
 
     it('stops the build where native code reads it', () => {

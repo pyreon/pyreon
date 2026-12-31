@@ -741,6 +741,11 @@ The page is then static HTML plus its islands:
 - **Links.** An islands-only page has no router, so every link on it, `<Link>` included, is a full page load. A client-side navigation from an app page to an islands-only route is a full page load too, so the page always arrives as its server HTML.
 - **Head.** Head tags are rendered on the server. `@pyreon/head` does not run in the browser on these pages.
 
+**The not-found page.** Since 0.63 the `hydrate` and `meta` of a `_404.tsx` count as those of a page: its own export, or that of a layout above it. A `routeRules` entry names addresses and does not reach it. Two things follow for a static app whose `_404.tsx` is islands-only:
+
+- `dist/404.html` starts no app. An address of a dynamic route that was not prerendered shows the not-found page there.
+- In an app with a dynamic `'spa'` route, the host answers the addresses of that route with `dist/404.html` too. Zero then leaves the mark out of the file, and the app starts on it.
+
 The client entry passes the islands registry and, to keep the app off these pages entirely, loads the routes lazily with `startClientLazy`:
 
 ```ts
@@ -772,7 +777,7 @@ zero({
 })
 ```
 
-`hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
+`hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode; the not-found page has the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
 
 **When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code. The images, fonts and stylesheets that the pages use are in the build output. Import an image in the page itself: one that only a `.server.ts` loader imports, or that the page names with `new URL('./photo.jpg', import.meta.url)`, is not there. Keep what only the server uses in a file of its own: a file from which a page imports counts as a whole.
 

@@ -218,7 +218,7 @@ createHandler({
 })
 ```
 
-The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, the link of an island that renders after the first part went out stands in front of the island, or in front of the content of its `<Suspense>`. The browser waits for the stylesheet there, as it does for one in the `<head>`, and an inline script then leaves the link in the `<head>` only. `lazy.always` is for an app without a page that starts in the browser: then every page links `lazy`, the not-found page included. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, the link of an island that renders after the first part went out stands in front of the island, or in front of the content of its `<Suspense>`. The browser waits for the stylesheet there, as it does for one in the `<head>`, and an inline script then leaves the link in the `<head>` only. A not-found page is islands-only with `notFoundMeta: { hydrate: 'islands' }`. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 

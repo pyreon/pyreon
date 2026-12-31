@@ -282,7 +282,10 @@ export interface StatementEmitOptions {
 }
 
 export interface EmitContext {
-  /** Own signals/computeds/functions and an optional signal receiver, scoped for the synchronous callback. */
+  /**
+   * Own signals/computeds/functions and an optional signal receiver, scoped for the synchronous callback. Return the code
+   * of the class from it: a member that hides a function which this code calls stops the build (`hidden-functions.ts`).
+   */
   memberScope<T>(scope: MemberEmitScope, run: () => T): T
   /** Emit a member function, including default parameters, return types and statement bodies. */
   functionDeclaration(decl: Extract<DeclIR, { kind: 'function' }>): string

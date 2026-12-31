@@ -2,6 +2,7 @@
 // is not in the source. `effect-deps.ts` asks this while it follows what the effect does.
 
 import { madeIdentifier } from './binding'
+import { authorsNames } from './own-names'
 import { pluginItemScopes } from './registry-lookup'
 import { unwrap } from './value-alias'
 import type { MemberEmitScope } from './emit-context'
@@ -255,7 +256,7 @@ export class EffectNames {
 
         return names
       }
-      for (const [name, d] of byName(scope.declarations)) names.declare(name, this.one(d.kind === 'function' ? callable(d, names) : { kind: 'place', at: memberAt(at, name) }))
+      for (const [name, d] of byName(scope.declarations)) names.declare(name, this.one(d.kind === 'function' ? callable(d, names) : { kind: 'place', at: memberAt(at, authorsNames(name)) }))
 
       return names
     })
@@ -277,7 +278,7 @@ export class EffectNames {
       case 'identifier':
         return names.find(e.name) ?? (this.own.has(e.name) || e.name === this.c.propsParamName ? UNKNOWN : this.place({ expr: e }))
       case 'member':
-        return this.each(this.boundOf(e.object, names), (held) => this.memberOfHeld(held, e))
+        return this.isTakenApart(e) ? UNKNOWN : this.each(this.boundOf(e.object, names), (held) => this.memberOfHeld(held, e))
       case 'index':
         return this.each(this.boundOf(e.object, names), (held) => (held.kind === 'holder' ? this.partsOf(held, keyIn(e)) : UNKNOWN))
       case 'call':
@@ -377,6 +378,11 @@ export class EffectNames {
   readonly isProp = (at: Place): boolean =>
     at.item === undefined && at.expr.kind === 'member' && at.expr.object.kind === 'identifier' && at.expr.object.name === this.c.propsParamName
 
+  /** `props.run`, where the author took `run` out of the props in the parameter. */
+  isTakenApart(e: Extract<ExprIR, { kind: 'member' }>): boolean {
+    return this.c.propsTakenApart === true && e.object.kind === 'identifier' && e.object.name === this.c.propsParamName
+  }
+
   /** A signal or computed itself, and no value that was read from one. */
   isSignal(at: Place): boolean {
     const kind = this.declOf(at)?.decl.kind
@@ -402,7 +408,8 @@ export class EffectNames {
     const scopes = this.itemScopes.get(item) ?? pluginItemScopes(item)
     this.itemScopes.set(item, scopes)
     for (const scope of scopes) {
-      const decl = byName(scope.declarations).get(expr.property)
+      // The item is read by its keys, which are the author's names.
+      const decl = [...byName(scope.declarations)].find(([name]) => authorsNames(name) === expr.property)?.[1]
       if (decl !== undefined) return { decl, names: this.namesOfItem(item, scope, { ...at, expr: expr.object }) }
     }
 

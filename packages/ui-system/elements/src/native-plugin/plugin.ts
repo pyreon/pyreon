@@ -10,7 +10,7 @@
 // `alignY`) is exactly the canonical Stack's model in a different vocabulary, so
 // this frontend TRANSLATES the props and rewrites `<Element>` → `<Stack>`, then
 // the existing Stack emit (+ the styler/rocketstyle style connector) lowers it
-// unchanged. elements `Text` is the SAME name as the canonical `Text` (no work).
+// unchanged. elements `Text` becomes the canonical `Text`.
 //
 // SCOPE (v1): the CORE layout translation. Element's cross-axis alignment maps
 // to Stack's single `align` (SwiftUI/Compose have no constructor main-axis
@@ -46,7 +46,6 @@ import {
 /** elements primitives this lowering maps to a canonical native primitive. */
 export const ELEMENTS_PRIMITIVE_ALIAS: Readonly<Record<string, string>> = {
   Element: 'Stack',
-  // elements `Text` == canonical `Text` (same name) — no alias needed.
 }
 
 // Element `direction` values that are HORIZONTAL (a Compose Row / SwiftUI HStack);
@@ -197,21 +196,24 @@ export const elementsLowering: ElementLowering = Object.freeze({
   styleBase: true,
 })
 
+/** `<Text>` of this package is a text as the built-in one is. */
+const textLowering: ElementLowering = Object.freeze({
+  module: '@pyreon/elements',
+  tags: Object.freeze(['Text']),
+  retag: (el: JsxElementIR): JsxElementIR => madeElement('Text', el.attrs, el.children, el),
+})
+
 /** The `@pyreon/elements` native plugin — discovered from the package manifest when a source imports it. */
 export const elementsPlugin: CompilerPlugin = Object.freeze({
   name: elementsLowering.module,
   apiVersion: 2,
-  elements: Object.freeze([elementsLowering, listLowering]),
+  elements: Object.freeze([elementsLowering, listLowering, textLowering]),
   unlowered: Object.freeze({
-    // Measured every export: only `Element` lowers (to Stack). Text, List, Overlay and Portal all failed both
-    // targets SILENTLY — Overlay and Portal are inherently DOM (positioning, document-level mounting), and the
-    // Text/List variants are the rich web-only siblings of the canonical primitives. Inverse shape to
-    // @pyreon/rx: there, one export lowered and the rest did not, so `supported` carries the exception in both
-    // cases rather than splitting the map into two mechanisms.
+    // Overlay and Portal are inherently DOM (positioning, document-level mounting).
     '@pyreon/elements': Object.freeze({
       advice:
-        '`Element` lowers to Stack and `List` to a keyed Stack of its rows — Text / Overlay / Portal are DOM-based; use the canonical `Text` / `Stack` from @pyreon/primitives, or keep them in a `<Web>` branch',
-      supported: Object.freeze([...Object.keys(ELEMENTS_PRIMITIVE_ALIAS), 'List']),
+        '`Element` lowers to Stack, `List` to a keyed Stack of its rows, and `Text` to the built-in text — Overlay / Portal are DOM-based; use `Modal` from @pyreon/primitives, or keep them in a `<Web>` branch',
+      supported: Object.freeze([...Object.keys(ELEMENTS_PRIMITIVE_ALIAS), 'List', 'Text']),
     }),
   }),
 })
