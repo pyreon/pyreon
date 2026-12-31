@@ -166,12 +166,10 @@ export function pageWithoutDataSuite({ name: entry, start, stopped }: Entry): vo
       expect(ran).toEqual(['other'])
     })
 
-    it('a loader that redirects to a page whose guard refuses: nothing of either page', async () => {
-      land({ loader: () => redirect('/private') })
-      await vi.waitFor(() => expect(shown()).toEqual([]))
-      await wait(20)
-      expect(shown()).toEqual([])
-      expect(ran).toEqual([])
+    it('a loader that redirects to a page whose guard refuses: the markup stays, and nothing of either page runs', async () => {
+      const { expectWaiting } = land({ loader: () => redirect('/private') })
+      await wait(60)
+      expectWaiting()
     })
 
     it('another navigation meanwhile: its page, and the loader is told to stop', async () => {
