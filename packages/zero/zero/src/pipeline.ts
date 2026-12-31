@@ -15,6 +15,7 @@
 import { _contextOfRequest, _holdEventStream, _noteAppMiddleware, _openHandlerScope, type HandlerScope } from '@pyreon/runtime-server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
+import { _readPath } from '@pyreon/router/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import {
   _alsoForUrl,
@@ -860,7 +861,7 @@ export function matchPattern(pattern: string, path: string): boolean {
     if (pp.startsWith(':')) continue
 
     // Static segment must match exactly
-    if (pp !== pathParts[i]) return false
+    if (_readPath(pp, true) !== _readPath(pathParts[i]!)) return false
   }
 
   // All pattern parts consumed — path must also be fully consumed

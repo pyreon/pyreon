@@ -1,4 +1,5 @@
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
+import { _readPath } from '@pyreon/router/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { compareApiRoutePatterns } from './api-route-order'
@@ -88,7 +89,7 @@ export function matchApiRoute(pattern: string, path: string): Record<string, str
     }
 
     // Static segment
-    if (pp !== pathParts[i]) return null
+    if (_readPath(pp, true) !== _readPath(pathParts[i]!)) return null
   }
 
   return patternParts.length === pathParts.length ? params : null

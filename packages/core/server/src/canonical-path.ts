@@ -114,26 +114,31 @@ export function _underBase(url: URL, base: string): URL {
  */
 export function _pagePattern(path: string, routes: RouteRecord[]): string | null {
   const { matched, isNotFound } = resolveRoute(path, routes)
-  if (matched.length === 0 || isNotFound === true) return null
+
+  return matched.length === 0 || isNotFound === true ? null : `/${patternOf(matched).join('/')}`
+}
+
+function patternOf(matched: readonly RouteRecord[]): string[] {
   let pattern: string[] = []
   // A nested record's path is absolute, or relative to its parent's.
   for (const { path: own } of matched) {
     pattern = own.startsWith('/') ? segmentsOf(own) : [...pattern, ...segmentsOf(own)]
   }
 
-  return `/${pattern.join('/')}`
+  return pattern
 }
 
 /**
  * `path` (without the base) as the router reads it: a character a URL may
- * carry either way as itself, and `%2F` in a catch-all param as `/`. `path`
- * itself when it is no page.
+ * carry either way as itself, and `%2F` in a catch-all param as `/`. The
+ * not-found page of a layout is read with the names of that layout. `path`
+ * itself when nothing is shown for it.
  */
 function asRouted(path: string, routes: RouteRecord[]): string {
   if (!path.includes('%')) return path
-  const page = _pagePattern(path, routes)
-  if (page === null) return path
-  const pattern = segmentsOf(page)
+  const { matched } = resolveRoute(path, routes)
+  if (matched.length === 0) return path
+  const pattern = patternOf(matched)
   // `:slug*`: every segment from its place on belongs to the param.
   const catchAll = pattern.findIndex((s) => s.startsWith(':') && s.endsWith('*'))
 

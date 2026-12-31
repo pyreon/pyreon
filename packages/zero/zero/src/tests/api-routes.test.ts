@@ -79,6 +79,12 @@ describe('matchApiRoute', () => {
     })
   })
 
+  it('compares names as the router does, and a param keeps the text that was sent', () => {
+    expect(matchApiRoute('/api/město/:id', '/api/m%C4%9Bsto/%40a')).toEqual({ id: '%40a' })
+    expect(matchApiRoute('/api/město', '/api/mesto')).toBeNull()
+    expect(matchApiRoute('/api/a/b', '/api/a%2Fb')).toBeNull()
+  })
+
   it('rejects extra segments', () => {
     expect(matchApiRoute('/api/posts', '/api/posts/123')).toBeNull()
   })

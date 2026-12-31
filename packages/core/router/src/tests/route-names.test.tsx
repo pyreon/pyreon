@@ -1,6 +1,6 @@
 /**
  * The name of a route is compared as it is read, not as it is written: `/caf%C3%A9`, `/caf%c3%a9` and `/café` are one page, by a
- * click, by the address bar, and on the server. A param keeps the text that was sent. `_readPath` has its own tests.
+ * click, by the address bar, and on the server. A param keeps the characters that were sent. `_readPath` has its own tests.
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
@@ -98,12 +98,16 @@ describe('the name of a route', () => {
 })
 
 it('random names: every way to write an address finds the page of its plain form, and no other', () => {
-  let seed = 7
+  // mulberry32
+  let state = 7
   const random = (n: number): number => {
-    seed = (seed * 1103515245 + 12345) % 2147483648
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
 
-    return seed % n
+    return ((t ^ (t >>> 14)) >>> 0) % n
   }
+  const tried = new Set<string>()
   const letters = ['a', 'b', 'é', 'ž', '@', ' ', '%', '/', ':', '*', '日', '.', '+', '~']
   const name = (): string => `n${Array.from({ length: random(4) }, () => letters[random(letters.length)]).join('')}`
   /** `text` as one segment: each character as it is where that is allowed, or as its escape, in upper or lower case. */
@@ -121,11 +125,13 @@ it('random names: every way to write an address finds the page of its plain form
     const routes = pages('/:one/:two', ...names.map((parts) => `/${parts.map(encodeURIComponent).join('/')}`))
     for (const [i, parts] of names.entries()) {
       const address = `/${parts.map(written).join('/')}`
+      tried.add(address)
       expect([address, at(address, routes)[0]]).toEqual([address, routes[i + 1]!.path])
       const other = `/${parts.map((part) => written(`${part}x`)).join('/')}`
       expect([other, at(other, routes)[0]]).toEqual([other, '/:one/:two'])
     }
   }
+  expect(tried.size).toBeGreaterThan(1900)
 })
 
 describe('links, `base`, tabs and the address bar', () => {
@@ -182,5 +188,14 @@ describe('links, `base`, tabs and the address bar', () => {
     await router!.push('/')
     await router!.push('/caf%C3%A9/menu')
     expect(router!.activeTab()).toBe('cafe')
+  })
+
+  it('a tab whose root has the accent as a character of its own shows the page of that name', async () => {
+    const tabs = routerTabs([{ name: 'home', root: '/' }, { name: 'cafe', root: `/${NFD}` }])
+    start({ routes: pages('/', '/café', '/café/menu'), tabs, url: '/caf%C3%A9/menu' })
+    expect(router!.activeTab()).toBe('cafe')
+    await router!.push('/')
+    await router!.selectTab('cafe')
+    expect(router!.currentRoute().matched[0]?.path).toBe('/café/menu')
   })
 })

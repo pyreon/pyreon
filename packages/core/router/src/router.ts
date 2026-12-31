@@ -778,29 +778,19 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
 
+  // The names to compare, read once. A `:param` takes every name.
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
+
   return () => {
-    const current = router.currentRoute().path
-    if (exact) {
-      return matchSegments(current, path, true)
-    }
-    if (path === '/') return current === '/'
-    // Segment-aware prefix: /admin matches /admin/users but NOT /admin-panel
-    return matchSegments(current, path, false)
+    const current = segmentsOf(_readPath(router.currentRoute().path))
+    if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
+
+    // By segment: /admin is active on /admin/users, and not on /admin-panel.
+    return names.every((name, i) => name === null || name === current[i])
   }
 }
 
-/** Match current path segments against a pattern that may contain `:param` segments. */
-function matchSegments(current: string, pattern: string, exact: boolean): boolean {
-  const cs = _readPath(current).split('/').filter(Boolean)
-  const ps = pattern.split('/').filter(Boolean)
-  if (exact) {
-    if (cs.length !== ps.length) return false
-    return ps.every((seg, i) => seg.startsWith(':') || _readPath(seg, true) === cs[i])
-  }
-  if (ps.length > cs.length) return false
-
-  return ps.every((seg, i) => seg.startsWith(':') || _readPath(seg, true) === cs[i])
-}
+const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
  * The search of the current page as its route's `search` reads it: typed and

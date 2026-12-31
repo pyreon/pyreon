@@ -164,7 +164,7 @@ function tabState(
 }
 
 function attachTabs(configured: readonly RouterTab[], host: TabHost): TabController {
-  const tabs: RouterTab[] = configured.map((t) => ({ name: t.name, root: host.normalize(t.root) }))
+  const tabs: RouterTab[] = configured.map((t) => ({ name: t.name, root: host.normalize(t.root.normalize('NFC')) }))
   const active = signal<string | undefined>(undefined)
   const stacks = new Map<string, Signal<string[]>>()
   const routesByTab = new Map<string, Computed<ResolvedRoute>>()

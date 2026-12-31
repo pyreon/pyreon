@@ -219,6 +219,15 @@ describe('createHandler: the path middleware sees is the path the router routes'
     expect([accent.res.status, accent.seen, accent.renders]).toEqual([200, ['/caf%C3%A9'], ['cafe {}']])
   })
 
+  it('the not-found page of a layout is read with the name of the layout', async () => {
+    const Missing = () => h('p', null, 'not here')
+    const team = { path: '/@team', component: () => h(RouterView, null), notFoundComponent: Missing, children: [page('team', 'about')] }
+    const { res, seen } = await run('/%40team/none', { routes: [page('home', '/'), team] })
+    expect([res.status, seen]).toEqual([404, ['/%40team/none', '/@team/none']])
+    // Nothing is shown for it, so it has no other name.
+    expect(await run('/%40other', { routes: [page('home', '/'), team] }).then((other) => other.seen)).toEqual(['/%40other'])
+  })
+
   it('a base with escapes is read in its canonical form', async () => {
     for (const base of ['/caf%c3%a9', '/café/']) {
       const { res, seen, renders: rendered } = await run('/caf%C3%A9/admin', { base })

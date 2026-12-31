@@ -58,6 +58,19 @@ describe('route middleware cannot be bypassed', () => {
     expect(await res.text()).toContain('TOP-SECRET')
   })
 
+  it('a page and the middleware for its name answer every way to write the address', async () => {
+    const named = createServer({
+      routes: [{ path: '/město/:rest*', component: Page }, { path: '/město/users', component: Page }, { path: '/docs/@acme', component: Page }],
+      routeMiddleware: ['/město/:rest*', '/docs/@acme'].map((pattern) => ({ pattern, middleware: requireAuth })),
+      notFoundComponent: Page,
+    })
+    for (const path of ['/m%C4%9Bsto/users', '/m%C4%9Bsto/a', '/docs/@acme', '/docs/%40acme']) {
+      const [asked, allowed] = [await named(req(path)), await named(req(path, { headers: { authorization: 'ok' } }))]
+      expect([path, asked.status, allowed.status]).toEqual([path, 401, 200])
+    }
+    expect((await named(req('/mesto/users', { headers: { authorization: 'ok' } }))).status).toBe(404)
+  })
+
   it('is gated under a base path and under an i18n locale prefix', async () => {
     const based = createServer({
       routes: routes(),
