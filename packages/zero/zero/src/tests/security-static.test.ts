@@ -78,16 +78,9 @@ const URLS = ['/', '/about', '/robots.txt', '/open', '/open/', '/embed', '/embed
 
 const planOf = (config: ZeroConfig): SecurityPlan => resolveSecurity(config) as SecurityPlan
 
-<<<<<<< HEAD
 /** What the server answers with for a path. */
 function serverOf(config: ZeroConfig): (path: string) => Record<string, string> {
   const plan = planOf(config)
-=======
-/** What the server answers with for `path`. */
-function served(config: ZeroConfig, path: string, plan = planOf(config)): Record<string, string> {
-  const headers = new Headers()
-  addSecurityHeaders(headers, plan, new URL(path, 'http://site.example'))
->>>>>>> 3a3fe0322265cbaacfb9855349b707d051a16eb2
 
   return (path) => {
     const headers = new Headers()
@@ -1208,7 +1201,6 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     return said('the frame', isRule || (lists.length === 0 && sent['x-frame-options'] === xfo))
   }
 
-<<<<<<< HEAD
   /** The forms of a name: as it is written, as a browser sends it, and with every sign encoded. */
   const asSent = (name: string): string => new URL(`http://a.example/${name}`).pathname.slice(1)
   const [one, other] = isCloudflare ? [asSent, encodeURIComponent] : [asItIs, asSent]
@@ -1224,11 +1216,6 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     ['café', 'embed', 150],
   ] as const)('pages under %s and %s: every URL has the headers of the file, and the ones of zero for what the file leaves out', async (docs, embed, runs) => {
     const { random, pick } = seeded(5510)
-=======
-  // 800 random files, in four parts: under coverage on a busy runner they take more than a minute together.
-  it.each([5510, 5511, 5512, 5513])('every URL has the headers of the file, and the ones of zero for what the file leaves out (seed %i)', async (seed) => {
-    const { random, pick } = seeded(seed)
->>>>>>> 3a3fe0322265cbaacfb9855349b707d051a16eb2
     const some = <T>(most: number, make: (i: number) => T): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, (_, i) => make(i))
     let forms = [one]
     const own = (name: string): string => (name.startsWith(':') ? name : pick(forms)(name))
@@ -1272,15 +1259,10 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     const wrong: Record<string, unknown[]> = {}
     const cases = new Set<string>()
     let printed = 0
-<<<<<<< HEAD
     for (let run = 0; run < runs; run++) {
       forms = pick(FORMS)
       const urls = isVercel ? both.filter(([url]) => (forms[0] === one ? oneUrls : otherUrls).includes(url)) : both
       const rules = [rule(pick(['/*', '/*', '/', `/*/${own(embed)}`])), ...some(4, () => rule(path()))]
-=======
-    for (let run = 0; run < 200; run++) {
-      const rules = [rule(pick(['/*', '/*', '/', '/*/embed']), 0), ...some(4, (i) => rule(path(), i + 1))]
->>>>>>> 3a3fe0322265cbaacfb9855349b707d051a16eb2
       const config: ZeroConfig = { security: { frame: frame() }, routeRules: Object.fromEntries(some(3, () => [glob(), { frame: frame() }])) }
       cases.add(JSON.stringify([rules, config]))
       const note = (kind: string, more: object): void => void (wrong[kind] ??= []).push({ rules, config, ...more })
@@ -1299,7 +1281,6 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
         if (again !== null && !again.includes('sets X-Frame-Options')) note('stops with its own lines', { error, again })
         if (again !== null) continue
       }
-<<<<<<< HEAD
       const all = await Promise.all(readings.map((read) => host.answers(read)))
       const server = serverOf(config)
       for (const [url, twin] of urls) {
@@ -1315,17 +1296,6 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
     expect(printed).toBeGreaterThan(runs / 8)
     expect(cases.size).toBeGreaterThan(runs * 0.95)
-=======
-      const all = await host.answers()
-      const plan = planOf(config)
-      for (const url of urls) {
-        const [theirs, sent, zero] = [alone(url), all(url), served(config, url, plan)]
-        for (const kind of differences(rules, url, theirs, sent, zero)) note(kind, { url, theirs, sent, zero, error })
-      }
-    }
-    expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
-    expect(printed).toBeGreaterThan(25)
->>>>>>> 3a3fe0322265cbaacfb9855349b707d051a16eb2
   }, 60_000)
 })
 
