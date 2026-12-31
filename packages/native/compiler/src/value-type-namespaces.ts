@@ -27,13 +27,16 @@
  */
 
 import { activeRegistries } from './active-registries'
+import { authorsNames } from './own-names'
 import type { ExtExprIR, ItemBindings } from './module-items'
 import type { ExtModuleItem, ParseResult } from './types'
 
 /** The renamed value binding for a value/type pair named `name`, unique against `taken`. */
 function valueNameFor(name: string, taken: ReadonlySet<string>): string {
-  let candidate = `${name}Value`
-  for (let i = 2; taken.has(candidate); i++) candidate = `${name}Value${i}`
+  const own = authorsNames(name)
+  let candidate = `${own}Value`
+  for (let i = 2; taken.has(candidate); i++) candidate = `${own}Value${i}`
+
   return candidate
 }
 
@@ -86,6 +89,7 @@ function locallyBound(roots: readonly unknown[], name: string): boolean {
       }
     }
   }
+
   return false
 }
 
@@ -108,7 +112,7 @@ export function disambiguateValueTypeNames(result: ParseResult): void {
     ...result.moduleDecls.map((d) => d.name),
     ...result.moduleItems.flatMap((item) => itemBindings(item)?.names(item) ?? []),
   ]
-  const clashes = [...new Set(valueNames.filter((n) => typeNames.has(n)))]
+  const clashes = [...new Set(valueNames.filter((n) => typeNames.has(authorsNames(n))))]
   if (clashes.length === 0) return
 
   const taken = new Set<string>([

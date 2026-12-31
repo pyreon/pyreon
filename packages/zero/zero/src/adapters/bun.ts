@@ -2,6 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { cacheControlRuntime } from './mime'
+import { pageFileRuntime } from './page-files'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { writeSecurityHeadersFile } from './host-headers'
 import { bunStaticResponseRuntime, precompressOptions, precompressStaticFiles } from './precompress'
@@ -87,7 +88,7 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${BUN_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
 
 // Phase 2 — hybrid static-first. Prerendered \`renderMode = 'ssg'\` routes are
-// listed in \`${BUN_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\`; serve their index.html straight from
+// listed in \`${BUN_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\`; serve their file straight from
 // disk. Missing manifest/file → fall through to SSR (graceful). Loaded once
 // at boot (immutable per deploy).
 let prerenderedPaths = new Set()
@@ -105,6 +106,7 @@ try {
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 
 ${REQUEST_RUNTIME}
+${pageFileRuntime(options.config.ssg?.format)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${BUN_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${bunStaticResponseRuntime(precompress !== null)}
@@ -128,13 +130,14 @@ async function serveStatic(pathname, acceptEncoding) {
     const file = await clientFiles.file(name)
     return file !== null && (await Bun.file(file).exists().catch(() => false)) ? file : null
   }
-  // Hybrid static-first: prerendered route → serve its index.html.
-  if (prerenderedPaths.has(path)) {
-    const page = await find(path + "/index.html")
+  // Hybrid static-first: prerendered route → serve its file.
+  const pageFile = __pyreonPageFile(prerenderedPaths, path, pathname)
+  if (pageFile !== null) {
+    const page = await find(pageFile)
     if (page !== null) {
       return staticResponse(page, acceptEncoding, {
         "content-type": "text/html",
-        "cache-control": __pyreonCacheControl("/index.html"),
+        "cache-control": __pyreonCacheControl(pageFile),
       })
     }
   }

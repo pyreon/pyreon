@@ -184,7 +184,7 @@ const myTheme: Theme = {
 
 - **No `createTheme`. No `defaultTheme`.** Earlier docs referenced these; they don't exist. Build a theme by spreading `theme` (see Custom themes) or start from `brandTheme`.
 - **Don't re-augment `ThemeDefault` / `StylesDefault` in your app.** This package owns the augmentation. Re-declaring them in a consumer `pyreon.d.ts` triggers `TS2320`.
-- **CSS property names are `@pyreon/unistyle`'s**: the CSS names in camel case, plus its short forms (`paddingX`, `borderWidthTop`).
+- **CSS property names are `@pyreon/unistyle`'s**: the CSS names in camel case, plus its short forms (`paddingX`, `borderXWidth`).
 - **`Theme` is the shape, not the values.** `theme` is declared `as const`, and `Theme` widens its leaves to `string` / `number`, so a custom theme must keep every key but may change any value. A custom tone must keep `contrast`, `hover`, `text` and `textDark` passing 4.5:1 against its fills, tints and both pages; run the pairs through `src/tests/contrast.test.ts`.
 
 ## License

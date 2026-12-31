@@ -49,9 +49,9 @@ export const CardHeader = el
   .theme((t) => ({
     paddingBottom: t.spacing.small,
     marginBottom: t.spacing.small,
-    borderWidthBottom: t.borderWidth.base,
-    borderStyleBottom: t.borderStyle.base,
-    borderColorBottom: t.color.system.base[200],
+    borderBottomWidth: t.borderWidth.base,
+    borderBottomStyle: t.borderStyle.base,
+    borderBottomColor: t.color.system.base[200],
     fontWeight: t.fontWeight.semibold,
   }))
 
@@ -65,7 +65,7 @@ export const CardFooter = el
   .theme((t) => ({
     paddingTop: t.spacing.small,
     marginTop: t.spacing.small,
-    borderWidthTop: t.borderWidth.base,
-    borderStyleTop: t.borderStyle.base,
-    borderColorTop: t.color.system.base[200],
+    borderTopWidth: t.borderWidth.base,
+    borderTopStyle: t.borderStyle.base,
+    borderTopColor: t.color.system.base[200],
   }))

@@ -149,3 +149,10 @@ describe('fs-route-convention — hyphenated param names', () => {
     expect(filePathToUrlPath('x/[-]')).toBe('/x/[-]')
   })
 })
+
+it('a name with an accent as a character of its own, as a Mac can store it, gets the form of an address', () => {
+  const nfd = 'café'.normalize('NFD')
+  expect(filePathToUrlPath(`${nfd}/index`)).toBe('/café')
+  expect(filePathToUrlPath(`${nfd}/[id]`)).toBe('/café/:id')
+  expect(apiFilePathToPattern(`api/${nfd}.ts`)).toBe('/api/café')
+})

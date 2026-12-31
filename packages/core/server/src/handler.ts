@@ -26,7 +26,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h, provide } from '@pyreon/core'
-import { _appComponent, _Page } from '@pyreon/core/internal'
+import { _appComponent, _Page, _serverModeTag } from '@pyreon/core/internal'
 import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
@@ -756,7 +756,7 @@ function streamShellHead(
 
     // In the order of a string page, whose app stylesheet comes behind the slot
     // or in front of it: the styles have to win or lose against it the same way.
-    return p0 + [page.preload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
+    return p0 + [page.preload, _streamHeadStyles(nonceAttr), _serverModeTag(), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }

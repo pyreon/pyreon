@@ -7,6 +7,7 @@ import {
   compileCorpus,
   diffGolden,
   digestResult,
+  hasUnfinishedName,
 } from '../../../../../scripts/check-native-golden'
 
 describe('check-native-golden — digest and diff', () => {
@@ -73,6 +74,25 @@ describe('check-native-golden — the corpus', () => {
     const slice = corpus.filter((c) => c.key.startsWith('fixture:0')).slice(0, 4)
     const compiled = compileCorpus(slice)
     expect(compiled.nondeterministic).toEqual([])
+    expect(compiled.unfinished).toEqual([])
     expect(Object.keys(compiled.digests)).toHaveLength(slice.length * 2)
+  })
+})
+
+describe('check-native-golden — a name that only the compiler uses', () => {
+  it.each([
+    ['in the code', { code: 'let batch__pyOwn = 1', warnings: [] }],
+    ['in another spelling', { code: 'struct BatchPyOwnType {}', warnings: [] }],
+    ['in a message', { code: '', warnings: ['`batch__apart__pyOwn` is not lowered'] }],
+    ['in the parse of a file', { ownNames: new Set(['batch__pyOwn']), moduleBindings: new Map() }],
+    ['as the key of a map', { moduleBindings: new Map([['batch__pyOwn', { kind: 'local' }]]) }],
+  ])('%s is found', (_where, value) => {
+    expect(hasUnfinishedName(value)).toBe(true)
+  })
+
+  it('is not one of the author', () => {
+    const value: Record<string, unknown> = { code: 'let batch_ = 1', warnings: ['`batch` is not lowered'] }
+    value.itself = value
+    expect(hasUnfinishedName(value)).toBe(false)
   })
 })

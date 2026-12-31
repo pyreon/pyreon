@@ -26,7 +26,11 @@ export type Meaning =
   /** `<div>` */
   | { readonly kind: 'tag' }
   /** A parameter, a variable or a type parameter inside the file. */
-  | { readonly kind: 'local' }
+  | {
+      readonly kind: 'local'
+      /** Where it is declared, counted in the parsed text: two variables of one name differ in it. `this` has none. */
+      readonly at?: number | undefined
+    }
   /** An export of a package: `module` and `name` are of the package that declares it, `from` is the path in the import. */
   | {
       readonly kind: 'package'
@@ -70,6 +74,17 @@ export const boundElement = (tag: string, binding: Binding | undefined, attrs: J
   children,
   [BOUND]: binding,
 })
+
+/**
+ * What an element stands for where it is looked up. One with another tag than the app gave it (`{ ...el, tag: 'Stack' }`) is
+ * the element that a plugin built from the app's, also where the plugin does not say so.
+ */
+export function elementBinding(e: JsxElementIR): Binding {
+  const binding = bindingOf(e)
+  const isTagOfApp = binding !== undefined && (binding.written === e.tag || ('name' in binding && binding.name === e.tag))
+
+  return isTagOfApp ? binding : made(e.tag, binding?.written)
+}
 
 /** A name that the compiler makes: a runtime function, a variable of the code it writes. */
 export const madeIdentifier = (name: string): IdentifierIR => boundIdentifier(name, made(name))
