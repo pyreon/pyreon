@@ -340,14 +340,14 @@ describe('JSX inside an expression hole', () => {
       'function P() { return <ul>{items.map((item) => <li><Link href={item.href}>{item.name}</Link> <span class="p">{item.p}</span></li>)}</ul> }',
     )
     expect(out).toContain(
-      'return _ssrDeferred(() => _ssr(["<ul>", "</ul>"], _escSole(items.map((item) => _ssrDeferred(() => _ssr(["<li>", " <span class=\\"p\\">", "</span></li>"], _ssrNode(<Link href={item.href}>{item.name}</Link>), _escSole(item.p)))))))',
+      'return _ssrDeferred(() => _ssr(["<ul>", "</ul>"], _escSole(_ssrRows(items.map((item) => _ssrDeferred(() => _ssr(["<li>", " <span class=\\"p\\">", "</span></li>"], _ssrNode(<Link href={item.href}>{item.name}</Link>), _escSole(item.p))))))))',
     )
   })
 
   it('a non-sole wrapped expression keeps its accessor markers around the preserved range', () => {
     const out = ssr('function P() { return <ul><b>x</b>{xs.map((x) => <Row x={x} />)}</ul> }')
     expect(out).toContain(
-      '_ssrDeferred(() => _ssr(["<ul><b>x</b><!--$-->", "<!--/$--></ul>"], _esc(xs.map((x) => <Row x={x} />))))',
+      '_ssrDeferred(() => _ssr(["<ul><b>x</b><!--$-->", "<!--/$--></ul>"], _esc(_ssrRows(xs.map((x) => <Row x={x} />)))))',
     )
   })
 

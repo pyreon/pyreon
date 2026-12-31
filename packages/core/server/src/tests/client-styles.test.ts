@@ -203,14 +203,43 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     expect(html).toContain('<link rel="stylesheet" crossorigin href="/assets/home.css" nonce="NONCE">')
   })
 
-  it('the rules that the browser adds later stand in front of them', async () => {
-    const { html } = await get('/', { mode, collectStyles: () => '<style data-pyreon-styler=""></style>' })
-    // A stream asks the styler itself, which is not loaded here.
-    if (mode === 'string') expect(html.indexOf('data-pyreon-styler')).toBeGreaterThan(0)
-    expect(html.indexOf('data-pyreon-styler')).toBeLessThan(html.indexOf('start.css'))
+})
 
-    const without = await get('/', { mode, clientStyles: undefined, collectStyles: () => '<style data-pyreon-styler=""></style>' })
-    expect(without.html).not.toContain('data-pyreon-styler')
+describe('the place of the rules that the styler adds in the browser', () => {
+  const PLACE = '<meta name="pyreon-styler" content="rules">'
+  const EMPTY = '<style data-pyreon-styler=""></style>'
+  const RULES = '<style data-pyreon-styler="">.a{color:red}</style>'
+  const VARS = '<style data-pyreon-vars="">:root{--a: 1px}</style>'
+
+  // An empty `<style>` is an inline style too: `style-src 'self'` refuses it.
+  it.each([
+    ['no rules', EMPTY, PLACE],
+    ['the variables of the theme, no rules', VARS, `${VARS}${PLACE}`],
+    ['rules, whose own tag is the place', RULES, RULES],
+    ['variables and rules', VARS + RULES, VARS + RULES],
+    ['no styler', '', ''],
+  ])('%s', async (_, collected, expected) => {
+    const { html } = await get('/', { collectStyles: () => collected })
+
+    expect(html.slice(0, html.indexOf('<link'))).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8">${expected && `${expected}\n`}`)
+    expect(html.indexOf('start.css')).toBeGreaterThan(0)
+  })
+
+  // `script-src 'nonce-…'` alone: `style-src 'self'` refuses an empty `<style>` that carries the nonce.
+  it.each([
+    ['no rules', EMPTY, ''],
+    ['the variables of the theme, no rules', VARS, VARS],
+  ])('carries the nonce of the request and is no style: %s', async (_, collected, before) => {
+    const { html } = await get('/', { collectStyles: () => collected, middleware: [(ctx) => void (ctx.locals.cspNonce = 'n0nce')] })
+
+    expect(html).toContain(`<meta charset="utf-8">${before}<meta name="pyreon-styler" content="rules" nonce="n0nce">\n`)
+    expect(html).not.toContain('<style data-pyreon-styler')
+  })
+
+  it('is not marked on a page that links no stylesheet', async () => {
+    const { html } = await get('/', { clientStyles: undefined, collectStyles: () => EMPTY })
+
+    expect(html).not.toContain('pyreon-styler')
   })
 })
 

@@ -49,6 +49,7 @@ export {
   type LoadErrorKind,
   specifierFrom,
 } from './load-errors'
+export { otherLayersWarning } from './other-layers'
 export {
   mergeAlias,
   normalizeAlias,

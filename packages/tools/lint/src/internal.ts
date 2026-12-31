@@ -15,6 +15,10 @@
  * spawning), and the CLI's test seams: the `--list` / `--init` renderers and
  * the `--preset` / `--rule-options` value parsers (the `./cli` entry exports
  * only `runCli`), and `exitAfterFlush` for the hand-written bin.
+ *
+ * `compatLayerOf` and `inNativeComponent` are for `pyreon check` and `pyreon
+ * doctor`, which leave the code of a compat app alone, without its components
+ * for Pyreon.
  */
 
 import { exitAfterFlush as flushThenExit } from '@pyreon/ansi'
@@ -27,6 +31,8 @@ export {
 } from './cli-helpers'
 export { lintSlice } from './lint-slice'
 export { _workerEntry } from './parallel'
+export { type CompatLayer, compatLayerOf } from './utils/compat-layer'
+export { inNativeComponent } from './utils/native-components'
 
 /**
  * For the hand-written `bin/pyreon-lint.js`, which cannot import the private,
