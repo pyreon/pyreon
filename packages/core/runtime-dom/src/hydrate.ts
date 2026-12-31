@@ -786,11 +786,20 @@ function unwrapRows(open: ChildNode): boolean {
   return true
 }
 
+const isNothing = (value: VNodeChild): boolean => value == null || typeof value === 'boolean'
+
 /** A compiled template is an element that does not tell its name. */
 const isElementOrNothing = (value: VNodeChild): boolean =>
-  value == null || typeof value === 'boolean' || _isNativeItem(value) || typeof (value as Partial<VNode>).type === 'string'
+  isNothing(value) || _isNativeItem(value) || typeof (value as Partial<VNode>).type === 'string'
 
-/** Take over the rows of a keyed accessor. `null`: the server wrote no keys. */
+/**
+ * Each value that shows something has a key, so the server wrote the keys (`_ssrRows` there). Beside a row without one, the
+ * marks are those of a `<For>` among the values.
+ */
+const isEachKeyed = (value: VNodeChild): boolean =>
+  needsKeyedReconcile(value) && (value as VNodeChild[]).every((v) => isNothing(v) || (_isVNodeLike(v) && v.key != null))
+
+/** Take over the rows of a keyed accessor (`isEachKeyed`). `null`: the server wrote no keys. */
 function adoptKeyedRows(
   child: () => VNodeChild,
   first: ChildNode | null,
@@ -855,7 +864,7 @@ function adoptReactiveRange(
   // Keyed arrays go to the KEYED reconciler, as `mountChild`'s own dispatcher decides: `mountReactive` would mount the rows with
   // no cache per key, and every later render would build them again (see `needsKeyedReconcile`).
   if (needsKeyedReconcile(initial)) {
-    const rows = adoptKeyedRows(child, rangeFirst, parent, end, path)
+    const rows = isEachKeyed(initial) ? adoptKeyedRows(child, rangeFirst, parent, end, path) : null
     if (rows) return closeRegion(...rows, parent, end, path)
     // Taken note of FIRST: the mount puts its marker and content into this same parent.
     const stale: ChildNode[] = []
@@ -1105,7 +1114,7 @@ function hydrateUnmarked(
     // content without an accessor here (#4448 — `props.children` on one side,
     // `<Provider>{props.children}</Provider>` on the other). See
     // `adoptUnmarkedRange`.
-    const rows = needsKeyedReconcile(initial) ? adoptKeyedRows(child, domNode, parent, anchor, path) : null
+    const rows = isEachKeyed(initial) ? adoptKeyedRows(child, domNode, parent, anchor, path) : null
 
     return rows ?? adoptUnmarkedRange(child, domNode, parent, anchor, path)
   })

@@ -11,9 +11,11 @@ import { signal } from '@pyreon/reactivity'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { hydrateRoot, onHydrationMismatch } from '../index'
+import { hydrateRoot, mount, onHydrationMismatch } from '../index'
 import { backends, evalApp, type Scope, type Target } from './_compiled-app'
 import html from './fixtures/keyed-map.json'
+
+type VNodeChild = core.VNodeChild
 
 const { For, h } = core
 
@@ -59,6 +61,17 @@ const inJsx = (rows: Rows, clicked: (text: string) => void): (() => unknown) => 
 
   return () => h('ul', null, () => rows().map(row))
 }
+
+/** mulberry32 */
+const randomFrom =
+  (seed: number) =>
+  (n: number): number => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
+    return ((t ^ (t >>> 14)) >>> 0) % n
+  }
 
 const open: (() => void)[] = []
 
@@ -260,6 +273,50 @@ describe.each(backends)('%s: a <For> among the values of an accessor', (_name, c
   })
 })
 
+describe.each(backends)('%s: a page that is the same on both sides', (_name, compile) => {
+  const LIST = `<For each={rows()} by={(row) => row.id}>{(row) => ${ROW}}</For>`
+  const Comp = (): VNodeChild => h('p', null, 'c')
+
+  /** The page is that of a mount at once and after a change, and nothing is reported. */
+  async function agrees(values: string, wrap = (value: string): string => `<ul>${value}</ul>`): Promise<void> {
+    const app = `const App = () => ${wrap(`{() => [${values}]}`)}`
+    const make: Make = (side, scope) => evalApp(compile(app, side), { ...scope, For, Comp } as unknown as Scope)
+    const r = await visit(make, [1, 2, 3].map(toRow), [1, 2, 3].map(toRow))
+    const fresh = document.createElement('div')
+    open.push(mount(h(make('client', { rows: r.rows, clicked: () => {} }) as core.ComponentFn, null), fresh))
+    const shown = (page: Element): string => page.innerHTML.replace(/<!--.*?-->/g, '')
+    expect(shown(r.page), app).toBe(shown(fresh))
+    expect(r.reports, app).toEqual([])
+    r.rows.set([3, 4].map(toRow))
+    expect(shown(r.page), app).toBe(shown(fresh))
+  }
+
+  it('a <For> before a row with a key: its marks are not those of the values', async () => {
+    await agrees(`${LIST}, <li key="end">end</li>`)
+    await agrees(`${LIST}, <li key="end">end</li>`, (value) => `<ul><li>a</li>${value}<li>z</li></ul>`)
+  })
+
+  it('two rows with a key, of which the browser knows one', async () => {
+    await agrees(`<li key="a">a</li>, <li {...{ key: 'b' }}>b</li>`)
+  })
+
+  it('any two values, with and without a key', async () => {
+    const values = (at: number): string[] => [
+      `<li key="k${at}">k</li>`,
+      `<li {...{ key: 's${at}' }}>s</li>`,
+      '<li>n</li>',
+      `<Comp key="c${at}" />`,
+      '<Comp />',
+      LIST,
+      `<For key="f${at}" each={rows()} by={(row) => row.id}>{(row) => <i>{row.text}</i>}</For>`,
+      `<><li key="x">x</li></>`,
+      `[<li key="y">y</li>]`,
+      'null',
+    ]
+    for (const first of values(1)) for (const second of values(2)) await agrees(`${first}, ${second}`)
+  })
+})
+
 it('a <select>: each <option> that was sent stays', async () => {
   for (const [, compile] of backends) {
     const make = compiled(compile, '() => <select>{rows().map((row) => <option key={row.id} class="row" value={row.id}>{row.text}</option>)}</select>')
@@ -275,12 +332,7 @@ it('a <select>: each <option> that was sent stays', async () => {
 })
 
 it('any two lists: the rows of both are the same elements, the others are new', async () => {
-  let seed = 5533
-  const random = (n: number): number => {
-    seed = (Math.imul(seed, 48271) >>> 0) % 2147483647
-
-    return seed % n
-  }
+  const random = randomFrom(5533)
   const list = (): number[] => {
     const left = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
@@ -288,10 +340,12 @@ it('any two lists: the rows of both are the same elements, the others are new', 
   }
   for (const [, make] of pages) {
     for (let i = 0; i < 25; i++) {
-      const [sent, now, later] = [list(), list(), list()] as [number[], number[], number[]]
+      const [sent, other, later] = [list(), list(), list()] as [number[], number[], number[]]
+      const now = i % 5 === 0 ? sent : other
       const r = await visit(make, sent.map(toRow), now.map(toRow))
       const what = JSON.stringify([sent, now, later])
       expect(texts(r.page), what).toEqual(now.map((id) => `row ${id}`))
+      if (now === sent) expect(r.reports, what).toEqual([])
       expect(r.kept(), what).toEqual(now.filter((id) => sent.includes(id)).map((id) => `row ${id}`))
       r.rows.set(later.map(toRow))
       expect(texts(r.page), what).toEqual(later.map((id) => `row ${id}`))
