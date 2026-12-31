@@ -8,12 +8,16 @@
  * 2^53), re-encodes it, and prints what it read. A mapping that compiles and
  * decodes WRONG fails here. Skips per toolchain, like Lathe's other native
  * tests; see `helpers/native-toolchain.ts` for what each skip means.
+ *
+ * A second program reads one answer per member of merged unions, and writes it
+ * back (`fixtures/native-models-merged.ts`).
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
+import { ANSWERS, MERGED_UNIONS, writtenBack } from './fixtures/native-models-merged'
 import {
   hasKotlinc,
   hasSwiftc,
@@ -26,8 +30,8 @@ import {
 
 const SPEC = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'native-models.json'), 'utf8')
 
-function files(nativeModels: { kotlinPackage?: string; swiftAccess?: 'internal' | 'public' }) {
-  const out = generate(SPEC, resolveConfig({ input: 'x', plugins: ['swift', 'kotlin'], nativeModels }))
+function files(nativeModels: { kotlinPackage?: string; swiftAccess?: 'internal' | 'public' }, spec = SPEC) {
+  const out = generate(spec, resolveConfig({ input: 'x', plugins: ['swift', 'kotlin'], nativeModels }))
   const swift = out.files.find((f) => f.path === 'swift/Models.swift')?.contents as string
   const kotlin = out.files.find((f) => f.path === 'kotlin/Models.kt')?.contents as string
 
@@ -194,6 +198,26 @@ fun main() {
 }
 `
 
+const SWIFT_ANSWERS = `import Foundation
+func again<T: Codable>(_ type: T.Type, _ json: String) -> String {
+    guard let value = try? LatheJSON.decoder.decode(type, from: Data(json.utf8)) else { return "refused" }
+    return String(decoding: try! LatheJSON.encoder.encode(value), as: UTF8.self)
+}
+${ANSWERS.map(({ model, json }) => `print(again(${model}.self, #"${json}"#))`).join('\n')}
+`
+
+const KOTLIN_ANSWERS = (pkg: string) => `package ${pkg}
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+
+inline fun <reified T> again(json: String): String =
+    try { LatheJson.encodeToString(LatheJson.decodeFromString<T>(json)) } catch (e: IllegalArgumentException) { "refused" }
+
+fun main() {
+${ANSWERS.map(({ model, json }) => `    println(again<${model}>("""${json}"""))`).join('\n')}
+}
+`
+
 /**
  * `PYREON_REQUIRE_NATIVE_VALIDATE=1` (native-validate.yml's required job)
  * turns every skip below into a failure: there, a missing toolchain is a
@@ -225,6 +249,13 @@ describe.skipIf(!hasSwiftc() && !required)('swift models against swiftc', () => 
     expect(lines).toContain('date-roundtrip=true')
   }, 300_000)
 
+  it('one answer per member of a merged union comes back whole', () => {
+    const { swift } = files({}, MERGED_UNIONS)
+    const r = swiftRun({ 'Models.swift': swift, 'main.swift': SWIFT_ANSWERS })
+    expect(r.ok, r.output).toBe(true)
+    expect(writtenBack(r.output)).toEqual(ANSWERS.map((a) => a.json))
+  }, 300_000)
+
   it('type-checks with internal access, in Swift 5 and Swift 6 language modes', () => {
     const { swift } = files({})
     for (const flags of [[], ['-swift-version', '6']]) {
@@ -251,6 +282,15 @@ describe.skipIf(!kx && !required)('kotlin models against kotlinc + the real kotl
     // `date-time` stays the wire string on Kotlin (no extra dependency).
     expect(lines).toContain('created=2024-01-02T03:04:05.5Z')
     expect(lines).toContain('equal=true')
+  }, 300_000)
+
+  it('one answer per member of a merged union comes back whole', () => {
+    const pkg = 'com.example.api'
+    const { kotlin } = files({ kotlinPackage: pkg }, MERGED_UNIONS)
+    if (!kx) throw new Error('[Pyreon] kotlinx.serialization toolchain missing under PYREON_REQUIRE_NATIVE_VALIDATE=1')
+    const r = kotlinRun({ 'Models.kt': kotlin, 'Main.kt': KOTLIN_ANSWERS(pkg) }, `${pkg}.MainKt`, kx)
+    expect(r.ok, r.output).toBe(true)
+    expect(writtenBack(r.output)).toEqual(ANSWERS.map((a) => a.json))
   }, 300_000)
 })
 

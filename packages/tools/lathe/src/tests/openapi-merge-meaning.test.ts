@@ -5,9 +5,10 @@
  * value has to satisfy both. The generated validators are asked, and the answer is compared with the meaning of the two
  * schemas, which is written by hand here.
  */
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { IrType } from '../core/ir'
 import { loadOpenApi } from '../input/openapi'
+import { ANSWERS, MERGED_UNIONS } from './fixtures/native-models-merged'
 import { cleanupGenerated, loadGeneratedSchemas, type StdSchema } from './helpers/generated-schemas'
 
 type Schema = Record<string, unknown>
@@ -235,6 +236,114 @@ describe('a union declared again keeps the names of its members', () => {
     expect(x).toMatchObject({ options: [{ pattern: 'b0' }, { pattern: 'b1' }, {}, {}, {}, {}, {}, {}, {}] })
     expect(notes.map((n) => n.code)).toEqual(['unsupported-schema'])
   })
+
+  it('members that contradict each other do not count as shapes', () => {
+    const names = Array.from({ length: 80 }, (_, i) => `M${i}`)
+    const { typeOf, notes } = read({
+      ...Object.fromEntries(names.map((name) => [name, animal(name)])),
+      First: { oneOf: names.slice(0, 50).map(ref) },
+      Last: { oneOf: names.slice(30).map(ref) },
+      Both: { allOf: [ref('First'), ref('Last')] },
+    })
+    const both = typeOf('Both')
+    expect(both?.kind === 'union' && both.options).toEqual(names.slice(30, 50).map((name) => ({ kind: 'ref', name })))
+    expect(notes).toEqual([])
+  })
+
+  it('a model that many ways lead to is looked at once', () => {
+    /** How often a map is read for a chain of models that are each made of the two before. */
+    const readsFor = (levels: number): number => {
+      const chain = Array.from({ length: levels }, (_, i) => ['P', 'Q'].map((side) => [`${side}${i + 1}`, { allOf: [ref(`P${i}`), ref(`Q${i}`), object({ [`${side}${i}`]: text })] }]))
+      const schemas = { P0: object({ p: text }), Q0: object({ q: text }), ...Object.fromEntries(chain.flat()) }
+      const { get } = Map.prototype
+      let reads = 0
+      const counted = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+        // Without a limit the count doubles with every level, and the test would not end.
+        if (++reads > 1_000_000) throw new Error('more than 1,000,000 reads')
+
+        return get.call(this, key)
+      })
+      try {
+        read(schemas)
+      } finally {
+        counted.mockRestore()
+      }
+
+      return reads
+    }
+    expect(readsFor(24)).toBeLessThan(6 * readsFor(12))
+  })
+})
+
+/** A type in one line: `cat: Cat | dog: Dog by kind`. */
+const written = (type: IrType | undefined): string => {
+  if (type?.kind === 'ref') return type.name
+  if (type?.kind === 'object') return `{${type.fields.map((f) => (f.type.kind === 'enum' ? `${f.name} ${f.type.values.join()}` : f.name)).join(', ')}}`
+  if (type?.kind !== 'union') return type?.kind ?? 'nothing'
+  const { declared, discriminator, options } = type
+  const members = options.map((o, i) => (declared ? `${declared.tags[i]?.join()}: ${written(o)}` : written(o)))
+
+  return `(${members.join(' | ')}${discriminator ? ` by ${discriminator}` : ''}${declared ? `, tags of ${declared.property}` : ''})`
+}
+
+describe('a merged union keeps its discriminator', () => {
+  const member = (tag: string, more: string): Schema => object({ kind: { type: 'string', enum: [tag] }, [more]: text }, ['kind'])
+  const tagged = (property: string, ...names: string[]): Schema => ({
+    oneOf: names.map(ref),
+    discriminator: { propertyName: property, mapping: Object.fromEntries(names.map((name) => [name.toLowerCase(), `#/components/schemas/${name}`])) },
+  })
+  const MODELS = {
+    Cat: member('cat', 'meows'),
+    Dog: member('dog', 'barks'),
+    Fish: member('fish', 'swims'),
+    Pet: tagged('kind', 'Cat', 'Dog'),
+    PetOrFish: { oneOf: [ref('Pet'), ref('Fish')] },
+    Car: object({ kind: text, doors: text }, ['kind']),
+    Boat: object({ kind: text, sails: text }, ['kind']),
+    Vehicle: tagged('kind', 'Car', 'Boat'),
+    Note: object({ note: text }),
+  }
+  const byPhoneOrMail = { anyOf: [object({ phone: text }, ['phone']), object({ mail: text }, ['mail'])] }
+  const MERGES: [string, Schema[], string][] = [
+    ['a union in a union stays one member', [ref('PetOrFish'), ref('Note')], '(cat,dog: (cat: {note, kind cat, meows} | dog: {note, kind dog, barks} by kind, tags of kind) | fish: {note, kind fish, swims}, tags of kind)'],
+    ['next to a union without tags, each tag leads to one member', [byPhoneOrMail, ref('Pet')], '(cat: ({phone, kind cat, meows} | {mail, kind cat, meows}) | dog: ({phone, kind dog, barks} | {mail, kind dog, barks}), tags of kind)'],
+    ['the tags are those of the union with the discriminator', [{ oneOf: [ref('Note')], discriminator: { propertyName: 'note' } }, ref('Pet')], '(cat: {note, kind cat, meows} | dog: {note, kind dog, barks} by kind, tags of kind)'],
+    ['a tag that a value can have keeps its member', [ref('Vehicle'), ref('Car')], '(car: Car | boat: {kind, doors, sails}, tags of kind)'],
+    ['a member that contradicts the others goes with its tag', [ref('PetOrFish'), object({ kind: { type: 'string', enum: ['dog', 'fish'] } })], '(dog: {kind dog, barks} | fish: {kind fish, swims}, tags of kind)'],
+  ]
+  it.each(MERGES)('%s', (_name, allOf, expected) => {
+    const { typeOf } = read({ ...MODELS, Both: { allOf } })
+    expect(written(typeOf('Both'))).toBe(expected)
+  })
+
+  it('a discriminator that would be lost: every member is kept, and a note names the place', () => {
+    const petOrCar = { oneOf: [ref('Pet'), ref('Car')] }
+    const dogOrCar = object({ kind: { type: 'string', enum: ['dog', 'car'] } })
+    const { typeOf, notes } = read({ ...MODELS, Both: { allOf: [petOrCar, dogOrCar] }, Base: object({ x: petOrCar }), Child: { allOf: [ref('Base'), object({ x: dogOrCar })] } })
+    const notesOf = (name: string): string[] => notes.filter((n) => n.at.startsWith(`#/components/schemas/${name}/`)).map((n) => n.at)
+    expect(written(typeOf('Both'))).toBe('((cat: {kind cat, meows} | dog: {kind dog, barks} by kind, tags of kind) | {kind dog,car, doors})')
+    expect(notesOf('Both')).toEqual(['#/components/schemas/Both/properties/kind'])
+    // A field keeps its later declaration.
+    expect(written(fieldOf(typeOf('Child'), 'x'))).toBe('{kind dog,car}')
+    expect(notesOf('Child')).toEqual(['#/components/schemas/Child/properties/x'])
+  })
+
+  const AGAIN: [string, Schema, Schema, string][] = [
+    ['a member by name', ref('Vehicle'), ref('Car'), 'Car'],
+    ['the union of a child model keeps its tags', ref('Car'), ref('Vehicle'), '(car: Car | boat: {kind, doors, sails}, tags of kind)'],
+  ]
+  it.each(AGAIN)('a field declared again: %s', (_name, first, again, expected) => {
+    const { typeOf } = read({ ...MODELS, Base: object({ x: first }), Child: { allOf: [ref('Base'), object({ x: again })] } })
+    expect(written(fieldOf(typeOf('Child'), 'x'))).toBe(expected)
+  })
+
+  for (const validator of ['pyreon', 'zod'] as const) {
+    it(`${validator} accepts one answer per member`, async () => {
+      const { schemas } = await loadGeneratedSchemas(MERGED_UNIONS, validator, 'merged-unions')
+      const refused = ANSWERS.filter(({ model, json }) => 'issues' in (schemas[model]?.['~standard'].validate(JSON.parse(json)) ?? { issues: [] }))
+      expect(refused).toEqual([])
+    })
+  }
 })
 
 describe('a field declared again leads back to its models', () => {
