@@ -59,7 +59,7 @@ describe('_readAddress', () => {
 })
 
 it('two paths that are the same for the router are the same for the rules, and no others', () => {
-  const PARTS = ['a', '%61', ' ', '%20', '%2520', '%', '%25', '%2F', '%2f', '%252F', '?', '%3F', '%3f', '<', '%3C', 'é', '%C3%A9', '%c3%a9', 'e\u0301', '%E9', '%25E9', '\u00a0', '%C2%A0']
+  const PARTS = ['a', '%61', ' ', '%20', '%2520', '%', '%25', '%2F', '%2f', '%252F', '?', '%3F', '%3f', '<', '%3C', 'é', '%C3%A9', '%c3%a9', 'e\u0301', '%E9', '%25E9', '\u00a0', '%C2%A0', ';', '\u037e', '\u0338', '😀']
   const paths = ['', ...PARTS, ...PARTS.flatMap((one) => PARTS.map((other) => one + other))].map((name) => `/${name}`)
   for (const isName of [false, true]) {
     const byRules = new Map<string, string>()
