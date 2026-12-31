@@ -1,7 +1,7 @@
 ---
 title: "Pyreon 0.62: when your code runs, the page is there"
 description: "In Pyreon 0.62 a component can focus and measure in onMount, a page and its data arrive together, one fallback answers for everything that fails, and one command upgrades a whole workspace. What changed, and how to upgrade."
-date: 2027-01-01
+date: 2026-12-31
 slug: pyreon-0-62
 tags: [javascript, webdev, typescript, release]
 cover: /blog/covers/pyreon-0-62.png
@@ -272,18 +272,26 @@ On the web, every prop of the shared components in `@pyreon/primitives` follows 
 
 ## What it costs, and what it saves
 
-0.60 and 0.61 made apps larger, and we were not happy with that. So this release takes code out of the apps that do not use it. The code that takes over a page from a server stays out of an app that only mounts in the browser: about 0.8 KB, gzipped, and about 0.4 KB more with `@pyreon/query`. A Zero site whose pages load no data saves about 0.7 KB, an app whose templates are plain HTML and whole icons 0.2 KB, and one that uses `useUrlState` with defaults only, 0.4 KB.
+0.60 and 0.61 made apps larger, and we were not happy with that. So this release leaves code out of the apps that do not use it. The code that takes over a page from a server stays out of an app that only mounts in the browser: about 0.8 KB, gzipped, and about 0.4 KB more with `@pyreon/query`. A Zero site whose pages load no data saves about 0.7 KB, an app whose templates are plain HTML and whole icons 0.2 KB, and one that uses `useUrlState` with defaults only, 0.4 KB.
 
-What we repaired costs something again. These are the same small production builds as in the last two posts, gzipped:
+What we repaired costs something again, and in some apps it costs more than we saved. These are small production builds with the packages from npm, gzipped:
 
 | | 0.61.1 | 0.62.0 |
 | --- | ---: | ---: |
-| an app that mounts | 16,637 B | |
-| an app that hydrates | 23,897 B | |
-| a small Zero app, what its first page loads | 38,015 B | |
-| a counter in React mode | 24,957 B | |
+| an app that mounts | 18,265 B | 17,853 B |
+| an app that hydrates | 28,043 B | 28,362 B |
+| a small Zero app, what its first page loads | 38,015 B | 37,904 B |
+| a counter in React mode | 24,957 B | 25,653 B |
+| an app that mounts, without our compiler | 16,637 B | 16,732 B |
+| an app that hydrates, without our compiler | 23,897 B | 27,333 B |
 
-There are no new speed numbers against other frameworks in this post. Where others are ahead of us, in the memory of a deep tree or in making a signal, for example, the [benchmarks](https://pyreon.dev/docs/benchmarks) say so.
+The last two rows are the apps that our posts about 0.60 and 0.61 showed. They call `h()` by hand. An app that is built with our Vite plugin uses the compiler, so the first two rows are new, and closer to a real app. With a text field in it, the app that hydrates grows by 0.8 KB instead of 0.3.
+
+An app that hydrates without our compiler pays most, 3.4 KB. The code that takes over compiled templates comes with `hydrateRoot` now, also when an app has no such templates. With the compiler, that code was there before.
+
+We also compared the speed with 0.61.1, in five of our own test suites, twice, in Chromium on an M3 Max. In 29 of 36 steps we can't tell the two versions apart. Two steps got faster: adding 50 nodes and 50 edges to a flow diagram went from 14.6 to 6.1 ms, and our own part of hydration, the walk over the page, takes 3 to 5% less time. Five got slower: four kinds of page changes in the router by 7 to 10%, which is 7 to 15 µs each, and the first drawing of a line chart with 1,000 points by 4 to 5%, about 0.05 ms.
+
+We did not measure other frameworks again for this post. Where they are ahead of us, in the memory of a deep tree or in making a signal, for example, the [benchmarks](https://pyreon.dev/docs/benchmarks) say so.
 
 ## How to upgrade
 
