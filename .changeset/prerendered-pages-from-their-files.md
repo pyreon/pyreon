@@ -5,7 +5,7 @@
 A prerendered page (`renderMode: 'ssg'` in an app with a server) comes from its file on every host. `vercelAdapter()`, `netlifyAdapter({ edge: true })` and `denoAdapter()` send the file now, as the servers for Node and Bun, Cloudflare and Netlify's Node function do. The loader of the page runs in the build and not at each request, so it may read what only the build has.
 
 - What a form posts to the page goes to the server.
-- With `ssg.format: 'file'`, the servers for Node and Bun send the file too (`/about.html` for `/about`), and a slash at the end of the address makes no difference. Nor does it in `ssg.paths`.
+- With `ssg.format: 'file'`, the servers for Node and Bun send the file too (`/about.html` for `/about`), and a slash at the end of the address makes no difference. Nor does it in `ssg.paths`: `/about/` is the page `/about`, also in a `sitemap.xml` with `useSsgPaths`. For addresses with the slash there, set `trailingSlash: 'always'` of the sitemap.
 - An address with an encoded slash or an empty part (`/a%2Fb`, `//`) is for the server.
 - On Vercel the file has the same security headers as an answer of the server.
 
