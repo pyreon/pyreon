@@ -20,19 +20,16 @@
  */
 import type { IrField, IrModel, IrOperation, IrType, IrWebhook } from '../core/ir'
 import { typeStem } from '../core/naming'
-import { childTypes, collectRefNames } from '../core/walk'
+import { childTypes } from '../core/walk'
 
 type Direction = 'request' | 'response'
 
-/** Whether a type ITSELF (refs not followed) hides a field in `direction`. */
-function hidesDirectly(type: IrType, direction: Direction): boolean {
-  const stack: IrType[] = [type]
-  while (stack.length > 0) {
-    const t = stack.pop() as IrType
-    if (t.kind === 'object' && t.fields.some((f) => hidden(f, direction))) return true
-    stack.push(...childTypes(t))
-  }
-  return false
+/** Everything a type holds (refs not followed), once each: before they are named, copied shapes are shared or hold themselves. */
+function typesIn(type: IrType): Set<IrType> {
+  const all = new Set([type])
+  for (const t of all) for (const c of childTypes(t)) all.add(c)
+
+  return all
 }
 
 /**
@@ -46,14 +43,13 @@ function differingModels(models: readonly IrModel[]): Set<string> {
   const out = new Set<string>()
   const work: string[] = []
   for (const m of models) {
-    const refs = new Set<string>()
-    collectRefNames(m.type, refs)
-    for (const r of refs) {
+    const types = [...typesIn(m.type)]
+    for (const r of new Set(types.flatMap((t) => (t.kind === 'ref' ? [t.name] : [])))) {
       const list = dependents.get(r)
       if (list) list.push(m.name)
       else dependents.set(r, [m.name])
     }
-    if (hidesDirectly(m.type, 'request') || hidesDirectly(m.type, 'response')) {
+    if (types.some((t) => t.kind === 'object' && t.fields.some((f) => f.readOnly || f.writeOnly))) {
       out.add(m.name)
       work.push(m.name)
     }
