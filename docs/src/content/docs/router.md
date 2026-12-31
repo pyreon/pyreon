@@ -1311,6 +1311,8 @@ interface ResolvedRoute<
 }
 ```
 
+**`path` is the address as you read it** (since 0.63), in one form for every way to write it: `/café` for `/caf%C3%A9`, `/about` for `/%61bout`. So a guard that compares `to.path` reads the names that decide which page is shown. It is still an address you can use in a link: a space and signs such as `/`, `?`, `%`, `<` and `"` in a name stay escapes (`/a%20b`, and `%2F` for a slash). A slash at the end is as `trailingSlash` says. To protect a page, put the guard on its route: it then needs no comparison at all.
+
 ### useNavigate
 
 Returns a navigate function. It calls `router.push(path)`; use `useRouter().push` directly when you need the returned `NavigationResult`.

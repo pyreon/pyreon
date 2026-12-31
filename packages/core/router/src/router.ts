@@ -19,7 +19,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
-  _readPath,
+  _readAddress,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -779,10 +779,10 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
     )
 
   // The names to compare, read once. A `:param` takes every name.
-  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readAddress(name, true)))
 
   return () => {
-    const current = segmentsOf(_readPath(router.currentRoute().path))
+    const current = segmentsOf(router.currentRoute().path)
     if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
 
     // By segment: /admin is active on /admin/users, and not on /admin-panel.
@@ -3700,7 +3700,7 @@ function stripBase(path: string, base: string): string {
   const segments = path.split('/')
   const { length } = base.split('/')
 
-  return _readPath(segments.slice(0, length).join('/')) === _readPath(base, true) ? `/${segments.slice(length).join('/')}` : path
+  return _readAddress(segments.slice(0, length).join('/')) === _readAddress(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */
@@ -3713,7 +3713,10 @@ function normalizeTrailingSlash(path: string, strategy: 'strip' | 'add' | 'ignor
   const pathPart = path.slice(0, endIdx)
   const suffix = path.slice(endIdx)
   if (strategy === 'strip') {
-    return pathPart.length > 1 && pathPart.endsWith('/') ? pathPart.slice(0, -1) + suffix : path
+    let end = pathPart.length
+    while (end > 1 && pathPart[end - 1] === '/') end--
+
+    return end === pathPart.length ? path : pathPart.slice(0, end) + suffix
   }
   // strategy === "add"
   return !pathPart.endsWith('/') ? `${pathPart}/${suffix}` : path

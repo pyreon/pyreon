@@ -1,6 +1,6 @@
 /**
  * The name of a route is compared as it is read, not as it is written: `/caf%C3%A9`, `/caf%c3%a9` and `/café` are one page, by a
- * click, by the address bar, and on the server. A param keeps the characters that were sent. `_readPath` has its own tests.
+ * click, by the address bar, and on the server. A param keeps the characters that were sent. `_readAddress` has its own tests.
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'

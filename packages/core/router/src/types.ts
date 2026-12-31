@@ -72,6 +72,11 @@ export interface ResolvedRoute<
   P extends Record<string, string | undefined> = Record<string, string>,
   Q extends Record<string, string> = Record<string, string>,
 > {
+  /**
+   * The address without base, query and hash, as you read it: `/café`, in one
+   * form for every way to write it. A space and signs such as `/`, `?`, `%`,
+   * `<` and `"` in a name stay escapes: `/a%20b`, `%2F` for a slash.
+   */
   path: string
   params: P
   query: Q
