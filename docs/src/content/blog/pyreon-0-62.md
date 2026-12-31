@@ -1,7 +1,7 @@
 ---
 title: "Pyreon 0.62: when your code runs, the page is there"
 description: "In Pyreon 0.62 a component can focus and measure in onMount, a page and its data arrive together, one fallback answers for everything that fails, and one command upgrades a whole workspace. What changed, and how to upgrade."
-date: 2026-12-31
+date: 2026-12-31T08:00:00Z
 slug: pyreon-0-62
 tags: [javascript, webdev, typescript, release]
 cover: /blog/covers/pyreon-0-62.png
@@ -274,16 +274,16 @@ On the web, every prop of the shared components in `@pyreon/primitives` follows 
 
 0.60 and 0.61 made apps larger, and we were not happy with that. So this release leaves code out of the apps that do not use it. The code that takes over a page from a server stays out of an app that only mounts in the browser: about 0.8 KB, gzipped, and about 0.4 KB more with `@pyreon/query`. A Zero site whose pages load no data saves about 0.7 KB, an app whose templates are plain HTML and whole icons 0.2 KB, and one that uses `useUrlState` with defaults only, 0.4 KB.
 
-What we repaired costs something again, and in some apps it costs more than we saved. These are small production builds with the packages from npm, gzipped:
+What we repaired costs something again, and in some apps it costs more than we saved. These are small production builds with the packages from npm, gzipped, in bytes. For the Zero app it is what its first page loads:
 
-| | 0.61.1 | 0.62.0 |
+| App | 0.61.1 | 0.62.0 |
 | --- | ---: | ---: |
-| an app that mounts | 18,265 B | 17,853 B |
-| an app that hydrates | 28,043 B | 28,362 B |
-| a small Zero app, what its first page loads | 38,015 B | 37,904 B |
-| a counter in React mode | 24,957 B | 25,653 B |
-| an app that mounts, without our compiler | 16,637 B | 16,732 B |
-| an app that hydrates, without our compiler | 23,897 B | 27,333 B |
+| mounts | 18,265 | 17,853 |
+| hydrates | 28,043 | 28,362 |
+| small Zero app | 38,015 | 37,904 |
+| React counter | 24,957 | 25,653 |
+| mounts, by hand | 16,637 | 16,732 |
+| hydrates, by hand | 23,897 | 27,333 |
 
 The last two rows are the apps that our posts about 0.60 and 0.61 showed. They call `h()` by hand. An app that is built with our Vite plugin uses the compiler, so the first two rows are new, and closer to a real app. With a text field in it, the app that hydrates grows by 0.8 KB instead of 0.3.
 
