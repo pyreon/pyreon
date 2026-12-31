@@ -1049,7 +1049,8 @@ declare const user: AsyncLike<{ name: string }>
     mistakes: `- \`<For each={list}>\` with a value read once (a destructured array, \`items.peek()\`) — the list never updates; pass the signal itself (\`each={items}\`) or a call the compiler tracks (\`each={items()}\`)
 - \`<For each={items()} key={...}>\` — use \`by\` not \`key\` (JSX reserves \`key\` for VNode reconciliation)
 - \`{items().map(...)}\` without a \`key\` on each row — an unkeyed \`.map()\` re-creates every row on each change; use \`<For by>\` (or give each row a \`key\`)
-- \`<For each={items()} by={index}>\` — using array index as key defeats the reconciler; use a stable identity like \`item.id\``,
+- \`<For each={items()} by={index}>\` — using array index as key defeats the reconciler; use a stable identity like \`item.id\`
+- Private data in a key — the keys of a \`<For>\` and of a keyed \`.map()\` are in the HTML of a server; use an id`,
   },
 
   'core/Suspense': {
@@ -2706,8 +2707,8 @@ const { html, head } = await renderWithHead(
 
 // Explicit isolation (iframe / micro-frontend boundary):
 <HeadProvider context={createHeadContext()}><App /></HeadProvider>`,
-    notes: `Context provider that collects every \`useHead()\` call from descendants. Resolves its context as \`props.context ?? outer HeadContext in scope ?? a fresh one\`, so a \`HeadProvider\` mounted INSIDE \`renderWithHead()\` (or inside another \`HeadProvider\`) transparently inherits the outer registry instead of shadowing it with a write-only one. On the client it also syncs the resolved tags into the live \`document.head\`. In an island on a static page it adds and removes only the tags of that island, and the rest of the page's head stays. Mount once near the application root for the canonical CSR shape; the inheritance step makes nested mounts and the SSR-wrapped shape work without manual context plumbing. See also: provideHead, useHead, renderWithHead, createHeadContext.`,
-    mistakes: `- Mounting two \`HeadProvider\` instances at SIBLING roots — each owns an independent context, so a \`useHead()\` deeper in tree A is invisible to tree B (use a shared \`context\` prop or merge under a common parent provider)
+    notes: `Context provider that collects every \`useHead()\` call from descendants. Resolves its context as \`props.context ?? outer HeadContext in scope ?? a fresh one\`, so a \`HeadProvider\` mounted INSIDE \`renderWithHead()\` (or inside another \`HeadProvider\`) transparently inherits the outer registry instead of shadowing it with a write-only one. On the client it also syncs the resolved tags into the live \`document.head\`. Several providers with a context of their own (nested, side by side, two apps) add up there: of a tag, title or attribute that two set, the later one is written, and the value of the older \`useHead()\` is back when that provider goes. In an island on a static page it adds and removes only the tags of that island, and the rest of the page's head stays. Mount once near the application root for the canonical CSR shape; the inheritance step makes nested mounts and the SSR-wrapped shape work without manual context plumbing. See also: provideHead, useHead, renderWithHead, createHeadContext.`,
+    mistakes: `- Expecting the tags of a provider with \`context={createHeadContext()}\` in the HTML of the server — \`renderWithHead()\` returns only the tags of its own context; the others appear in the browser
 - Forgetting \`HeadProvider\` in an app without a router and expecting \`useHead()\` to update \`document.head\` — silent no-op there. Below a \`RouterProvider\` it is not needed
 - Assuming a NESTED \`HeadProvider\` isolates its subtree by default — it does the opposite, inheriting the outer context. Pass \`context={createHeadContext()}\` explicitly when you genuinely want isolation`,
   },
@@ -4108,8 +4109,8 @@ configureStoreIsolation(setStoreRegistryProvider)`,
     signature: 'decodeKeyFromMarker(encoded: string): string',
     example: `import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 
-decodeKeyFromMarker("a%2Db") // "a-b"`,
-    notes: `Inverse of the internal For-list key encoder. \`<For>\` SSR carries each item's key in a comment — on the closing marker (\`<!--/pyreon-for:k0 k1 …-->\`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item \`<!--k:KEY-->\` marker from the first row of any other shape on; the encoder URL-encodes the key and replaces every \`-\` with \`%2D\` so a user-supplied key can never form \`-->\` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. \`decodeKeyFromMarker\` reverses that. The keys are read at hydration: \`<For>\` adoption matches each server row to the client key before reusing its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.`,
+decodeKeyFromMarker("a%2D%2Db") // "a--b"`,
+    notes: `Inverse of the internal For-list key encoder. \`<For>\` SSR, and that of a keyed \`.map()\` in an accessor, carries each item's key in a comment — on the closing marker (\`<!--/pyreon-for:k0 k1 …-->\`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item \`<!--k:KEY-->\` marker from the first row of any other shape on; the encoder writes a plain key (letters, digits, \`_\`, \`.\`, \`:\`, with single dashes between them, so also a UUID) as it is; every other key is URL-encoded, each \`-\` as \`%2D\`. So a user-supplied key can never form \`-->\` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. \`decodeKeyFromMarker\` reverses that. The keys are read at hydration: hydration finds the client's item of each server row by its key and reuses its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.`,
     mistakes: '- Assuming the runtime consumes this — it does not yet; it exists for forward-compat / devtools symmetry with the marker encoder',
   },
   // <gen-docs:api-reference:end @pyreon/runtime-server>
@@ -6790,7 +6791,7 @@ const signOut = () => secrets.remove('auth-token')`,
 - Expecting \`remove()\` to report a missing key — delete is idempotent (true even when absent), matching Keychain semantics
 - Passing \`accessibility: 'whenUnlocked…'\` for a token that background refresh or a push handler reads — those run while the device is locked, where such an item is unreadable (\`read\` returns null). The default \`afterFirstUnlockThisDeviceOnly\` is readable there
 - An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted database, end-to-end keys) here gets that data back after a restore or device transfer WITHOUT the key, and the data is permanently unreadable: choose deliberately — \`accessibility: 'afterFirstUnlock'\` so the key travels with the backup, or exclude the encrypted data from backup too.
-- Passing \`{ accessibility }\` through a variable — the native compiler reads only a string literal; anything else warns and keeps the default class
+- Passing \`{ accessibility }\` through a variable — the native compiler reads a string literal or a constant of the file; the native build stops at anything else
 - Writing a secret during SSR and expecting to read it back — the server arm is inert (\`write\` returns false) precisely so one request cannot read another's secret. Server-side secrets belong in the request context or the environment, not in a Keychain mirror`,
   },
 
@@ -6912,7 +6913,8 @@ const quotes = useFetch<Quote[]>('/api/quotes.json')
 - Reaching for useFetch when you need caching, request dedup, retries, or mutations — that is \`@pyreon/query\` (TanStack) territory; useFetch is the thin multiplatform primitive
 - Forgetting the non-2xx contract — HTTP errors land in \`error()\` as \`[Pyreon] useFetch <url>: HTTP <status>\`, they do NOT throw
 - Sending a token in \`init.headers\` and expecting it to update after sign-in — \`init\` is read ONCE, when the request is built at setup, on every target. A header value may be a runtime string, but one that changes belongs in \`@pyreon/query\`: its \`queryFn\` builds the request on every run, and a \`queryKey\` carrying the user re-runs it after sign-in
-- A header value that may be \`null\` (\`authorization: auth.accessToken()\`) — the web sends the text \`null\`, and native refuses it with a warning; write \`\` \`Bearer \${auth.accessToken() ?? ''}\` \`\``,
+- A header value that may be \`null\` (\`authorization: auth.accessToken()\`) — the web sends the text \`null\`, and the native build stops; write \`\` \`Bearer \${auth.accessToken() ?? ''}\` \`\`
+- A \`method\` or a whole \`init\` that is only known while the app runs (\`{ method: props.verb }\`) in code that also compiles for iOS or Android — the native build stops, because the request would go out as a GET; write the method in the call, or in a constant of the file`,
   },
 
   'hooks/useClipboard': {
@@ -7391,19 +7393,19 @@ const status = signal<'idle' | 'unlocked' | 'denied'>('idle')
   <span>{geo.latitude() ?? 'no fix yet'}</span>
   <Button onPress={() => geo.start()}>Locate</Button>
 </Stack>`,
-    notes: `Reactive device position, shared across web / iOS / Android — the web half of the hook PMTC has always lowered natively to \`PyreonGeolocation\`. Returned fields are accessors: \`geo.latitude()\` in JSX, an effect or a computed follows the position, as the native \`@Observable\`/\`mutableStateOf\` container does, and field NAMES mirror the native container exactly so one shared \`.tsx\` reads the same members on all three targets. \`start()\` begins \`navigator.geolocation.watchPosition\`; \`stop()\` clears it and also runs automatically on unmount. HONEST PLATFORM GAP: \`start()\` compiles on web and iOS only — Kotlin's native container needs a host closure argument (no default location transport), so \`geo.start()\` does not compile on Android; the reactive READS (\`latitude\`/\`longitude\`/\`accuracy\`) are shared on all three, only starting the watch is not. See also: useMap, useWebSocket, useOnline.`,
-    mistakes: `- Calling \`geo.start()\` on Android in shared code without a \`<NativeIOS>\`/\`<Web>\` guard — the Kotlin container needs a registration closure the shared call site does not supply, so it will not compile there until the Android side grows a default transport
+    notes: `Reactive device position, shared across web / iOS / Android — the web half of the hook PMTC has always lowered natively to \`PyreonGeolocation\`. Returned fields are accessors: \`geo.latitude()\` in JSX, an effect or a computed follows the position, as the native \`@Observable\`/\`mutableStateOf\` container does, and field NAMES mirror the native container exactly so one shared \`.tsx\` reads the same members on all three targets. \`start()\` begins \`navigator.geolocation.watchPosition\`; \`stop()\` clears it and also runs automatically on unmount. The options work on all three; the defaults (\`timeout\` 10 s, \`maximumAge\` 0) are the browser's, and an option left out keeps the behaviour of iOS or Android: no timeout, and no check of how old a position is. On Android the app asks for the location permission itself; without it \`start()\` sets \`error\`. For iOS and Android an option is a constant or a prop. See also: useMap, useWebSocket, useOnline.`,
+    mistakes: `- Passing a signal as an option (\`useGeolocation({ timeout: ms() })\`) in code that also compiles for iOS or Android — the options are read once, before the screen exists, so the native build stops; pass a constant or a prop
 - Reading \`geo.latitude()\` in the component body — it runs once, before the first fix, so the value stays \`null\`; read it inside JSX or an effect
 - Forgetting \`stop()\` is idempotent by design — calling it before \`start()\`, or twice, is always safe (it also runs automatically on unmount)`,
   },
 
   'hooks/useMap': {
-    signature: '() => { camera: () => PyreonMapCamera; markers: () => PyreonMapMarker[]; selectedMarkerId: () => string | null; selectedMarker: () => PyreonMapMarker | null; setCamera(c): void; moveTo(lat, lng, zoom?): void; setMarkers(m[]): void; addMarker(m): void; removeMarker(id): void; selectMarker(id): void }',
+    signature: '(options?: { camera?: PyreonMapCamera; markers?: PyreonMapMarker[] }) => { camera: () => PyreonMapCamera; markers: () => PyreonMapMarker[]; selectedMarkerId: () => string | null; selectedMarker: () => PyreonMapMarker | null; setCamera(c): void; moveTo(lat, lng, zoom?): void; setMarkers(m[]): void; addMarker(m): void; removeMarker(id): void; selectMarker(id): void }',
     example: `const map = useMap()
 map.setCamera({ latitude: 51.5, longitude: -0.12, zoom: 12 })
 map.addMarker({ id: 'a', latitude: 51.5, longitude: -0.12, title: 'Here' })
 <Show when={() => map.selectedMarker()}>{(m) => <span>{m.title}</span>}</Show>`,
-    notes: 'Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera()`/`map.markers()` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail. See also: useGeolocation, MapView.',
+    notes: 'Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera()`/`map.markers()` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail. For iOS and Android the `camera` and `markers` options are written out in the call or as a constant of the file; add markers from data with `addMarker` in `onMount`. See also: useGeolocation, MapView.',
     mistakes: `- Expecting this hook to render a map — it is pure state; wire \`map.camera()\`/\`map.markers()\` into your mapping library of choice (or MapKit/Android Maps natively)
 - Calling \`moveTo(lat, lng, 0)\` to reset zoom — \`0\` is a valid zoom value, not "unset"; omit the third argument entirely to keep the current zoom
 - Expecting an \`error\` field — none exists on any target; the container never performs I/O`,
@@ -7424,14 +7426,13 @@ onMount(() => {
   },
 
   'hooks/useWebSocket': {
-    signature: '(url: string) => { lastMessage: () => string | null; messages: () => string[]; isConnected: () => boolean; error: () => string | undefined; connect(): void; send(text): void; close(): void }',
-    example: `const ws = useWebSocket('wss://example.com/chat')
-onMount(() => ws.connect())
+    signature: '(url: string, options?: { autoConnect?: boolean; maxMessages?: number }) => { lastMessage: () => string | null; messages: () => string[]; isConnected: () => boolean; error: () => string | undefined; connect(): void; send(text): void; close(): void }',
+    example: `const ws = useWebSocket('wss://example.com/chat', { maxMessages: 200 })
 <Show when={() => ws.isConnected()}><span>{ws.lastMessage()}</span></Show>
 <Button onPress={() => ws.send('ping')}>Ping</Button>`,
-    notes: 'A live TEXT socket, shared across web / iOS / Android, mirroring the native `PyreonWebSocket` container field-for-field (an implicit auto-connect-on-mount is synthesized on native; on web call `connect()` — or read `isConnected`/`lastMessage`, which start at their empty defaults). Fields are accessors: read `ws.isConnected()` inside JSX or an effect. HONEST LIMITS matching the native container exactly: TEXT frames only (a binary frame is silently ignored — the native side can never produce one); no automatic reconnect/backoff on any target; `messages` grows WITHOUT BOUND like the native `[String]` — a long-lived feed should read `lastMessage` and keep its own bounded history. `error` is a rendered STRING (not an `Error`) to match what the native optional-interpolation can produce. See also: useFetch, useOnline.',
+    notes: 'A live TEXT socket, shared across web / iOS / Android, mirroring the native `PyreonWebSocket` container field-for-field (it connects on mount on every target; `autoConnect: false` leaves that to your own `connect()`). Fields are accessors: read `ws.isConnected()` inside JSX or an effect. HONEST LIMITS matching the native container exactly: TEXT frames only (a binary frame is silently ignored — the native side can never produce one); no automatic reconnect/backoff on any target; `messages` grows WITHOUT BOUND unless you pass `maxMessages`, which keeps the newest ones. `error` is a rendered STRING (not an `Error`) to match what the native optional-interpolation can produce. See also: useFetch, useOnline.',
     mistakes: `- Sending a binary payload (\`ArrayBuffer\`/\`Blob\`) — \`send()\` is TEXT-only; a binary frame received from the server is silently ignored rather than stringified
-- Rendering \`ws.messages()\` directly for a long-lived feed — it grows without bound on every target; keep your own bounded history and read \`lastMessage\` for the latest
+- Rendering \`ws.messages()\` of a long-lived feed without \`maxMessages\` — it grows without bound on every target
 - Expecting automatic reconnect after a drop — none exists on web OR native; wire your own retry against \`ws.error()\`/\`ws.isConnected()\``,
   },
 
@@ -7545,7 +7546,7 @@ const synced = signal(0)
 db.insert('notes', { id: '1', fields: { title: 'Hello', done: 'false' } })
 const notes = db.all('notes')
 const open = db.find('notes', 'done', 'false')`,
-    notes: 'A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native `PyreonDatabase` container (file-backed on both native targets — records survive relaunch). The API is synchronous because the native one is (`get` returns `PyreonRecord?`, not a promise) — that rules out IndexedDB for the web half, so `localStorage` backs it: synchronous, persistent across reloads, ~5 MB per origin. This is for small app-state record sets, NOT a real database: `find` is a linear scan (as it is natively), and every `PyreonRecord.fields` value is a STRING on every target (`[String: String]` natively) — serialize numbers/dates yourself. See also: useSecureStorage, useStorage (in @pyreon/storage).',
+    notes: `A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native \`PyreonDatabase\` container (file-backed on both native targets — records survive relaunch). The API is synchronous because the native one is (\`get\` returns \`PyreonRecord?\`, not a promise) — that rules out IndexedDB for the web half, so \`localStorage\` backs it: synchronous, persistent across reloads, ~5 MB per origin. This is for small app-state record sets, NOT a real database: \`find\` is a linear scan (as it is natively), and every \`PyreonRecord.fields\` value is a STRING on every target (\`[String: String]\` natively) — serialize numbers/dates yourself. For iOS and Android \`perUser\` can only be \`false\`: their records stay when \`resetScope('user')\` runs. See also: useSecureStorage, useStorage (in @pyreon/storage).`,
     mistakes: `- Storing a number or boolean directly in \`fields\` — every value is a STRING on every target (native \`[String: String]\`); serialize (\`String(n)\`) on write, parse on read
 - Expecting \`get\`/\`find\` to be async — the whole point is a SYNCHRONOUS API matching the native container; no \`await\`, no promise
 - Using this for a real dataset — it is \`localStorage\`-backed (~5 MB/origin) with a linear-scan \`find\`, meant for small app-state record sets, not a production database
@@ -11640,9 +11641,10 @@ import { config } from '@pyreon/ui-core'
 const { css } = config
 const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#222' }, css })
 // → padding: var(--gap); color: #222; --gap: 8px;`,
-    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
+    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property that more than one browser or the CSS types know has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderTopRadius`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`) or a newer one (`"row-rule": "1px solid"`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Among the keys of one box the side wins in any order: `{ borderTopWidth: 0, borderWidth: 1 }` has no line on top, as with `paddingTop` and `padding` (since 0.63). Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
     mistakes: `- Giving a CSS variable a plain number and expecting a length — \`"--gap": 8\` writes \`--gap: 8\`, because a variable can hold a plain number; write \`"8px"\`
-- Misspelling a key — nothing is written for a key that is no CSS property. \`ITheme\` refuses it`,
+- Misspelling a key — nothing is written for a key that is no CSS property, and \`ITheme\` refuses it
+- Writing the side at the end (\`borderWidthTop\`, \`borderRadiusTopLeft\`) — since 0.63 the key is \`borderTopWidth\` / \`borderTopLeftRadius\`; the old name draws nothing, is a type error, and is named in the console in development`,
   },
 
   'unistyle/alignContent': {
@@ -11771,9 +11773,9 @@ const Box = cpseStyled('div')
 // one shared class; gap/padding delivered as inline custom properties
 
 <Box styles={() => ({ gap: signal() })} />  // dynamic — updates the inline var only`,
-    notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class and pay ONE resolve — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect` — the class itself never re-resolves. See also: cpseRewrite / cpseVarName / extractStyleVar.',
+    notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect`; the class changes only with the shape, for example when a side comes or goes (since 0.63), or with a value that is written as it is, such as `var(--x)`. See also: cpseRewrite / cpseVarName / extractStyleVar.',
     mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes property keys (\`paddingX\`, \`scrollMarginTop\`, \`"--gap"\`) in a flat object, not arbitrary CSS text
-- Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still resolves once per distinct shape`,
+- Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still writes one class per distinct shape`,
   },
   // <gen-docs:api-reference:end @pyreon/unistyle>
 
@@ -16065,7 +16067,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,
+    borderTopWidth: 1,
     '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },

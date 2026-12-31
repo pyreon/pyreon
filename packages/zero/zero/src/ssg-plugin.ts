@@ -32,11 +32,13 @@ import { pathToFileURL } from 'node:url'
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import { safeRedirectLocation } from '@pyreon/router'
+import { ISLANDS_ONLY_MARKER } from '@pyreon/server'
 import { _stylesheetLinks } from '@pyreon/server/internal'
 import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import { HostConfigError } from './adapters/host-config-error'
+import { filesOfPage, listedPages, pagesAt, type SsgFormat } from './adapters/page-files'
 import { PRERENDERED_PATHS } from './adapters/stage'
 import {
   SSG_BUILD_FLAG,
@@ -80,7 +82,7 @@ import {
   renderModulePreloadLinks,
 } from './ssg-modulepreload'
 import { ensureNoindexMeta } from './not-found'
-import { warnStaticGates } from './static-gate-check'
+import { checkStaticGates } from './static-gate-check'
 import { createSsgWorkerPool, type SsgWorkerPool } from './ssg-worker-pool'
 import {
   absoluteOgUrl,
@@ -265,6 +267,11 @@ export default async function renderPath(path, options) {
     url: (__ssgBase ?? "").replace(/\\/$/, "") + path,
     ...(__ssgBase ? { base: __ssgBase } : {}),
   })
+  // A \`404.html\` is the not-found page, whatever page its own address would have: \`routes/[slug].tsx\` has one for
+  // every name. The router shows it as it shows a guard's \`notFound()\`: the nearest above \`notFoundAbove\`. So neither
+  // the guards nor the loaders of a page run, only the guards of the layouts around the not-found page.
+  const isNotFoundFile = options?.notFoundAbove !== undefined
+  if (isNotFoundFile) router._guardNotFound = { path: router.currentRoute().path, at: options.notFoundAbove, isNew: true }
 
   // Phase 1 (render-pipeline unification): the per-page sequence — preload →
   // redirect catch → render → styler collect → loader script → status →
@@ -276,31 +283,33 @@ export default async function renderPath(path, options) {
   // DRIFTED from the handler (styler tag, noindex, serializer — see
   // render-page.ts's docstring for the receipts).
   //
-  // PR C semantics preserved: \`isNotFound\` → \`skipLoaders\` so parent-layout
+  // PR C semantics preserved: a \`404.html\` skips the loaders, so parent-layout
   // loaders that touch auth resources don't fire during the static 404
   // build. PR B semantics preserved: a loader-thrown \`redirect()\` comes
   // back as \`{ kind: 'redirect' }\` for the redirect manifest.
   const result = await renderPage(App, router, path, {
-    skipLoaders: options?.isNotFound === true,
+    skipLoaders: isNotFoundFile,
     collectStyles: __pyreonGetStylerTag,
     clientStyles: __clientStyles,
     // Server-island markers on a prerendered page are signed (no expiry)
     // with the shared PYREON_ISLAND_SECRET — see prerenderServerIslandLocals.
     locals: prerenderServerIslandLocals(path, __ssgBase),
     // A static file answers every query of its path.
-    stored: options?.isNotFound !== true,
+    stored: !isNotFoundFile,
   })
   if (result.kind === "guardNotFound") return { kind: "notFound" }
+  // A guard that says no leaves the page hidden, and that is no page for a file.
+  if (isNotFoundFile && router._initialGate?.() === true) return { kind: "notFound" }
   // A guard or route middleware refused the page or sent it elsewhere. It ran
   // without a visitor, so its answer is written for nobody.
-  const asks = options?.isNotFound === true ? undefined : _guardedInBuild(router, result.kind === "redirect" ? "redirect" : "page")
+  const asks = isNotFoundFile ? undefined : _guardedInBuild(router, result.kind === "redirect" ? "redirect" : "page")
   if (asks !== undefined) return { kind: "guarded", asks }
   if (result.kind === "redirect") {
     return { kind: "redirect", from: path, to: result.to, status: result.status }
   }
   // A static page is the page without a query: a route whose \`search\` refuses
   // that has none.
-  const problem = _searchProblem(path, routes)
+  const problem = isNotFoundFile ? undefined : _searchProblem(path, routes)
   if (problem !== undefined) throw new Error("[Pyreon] " + path + " was not prerendered. " + problem)
   // An \`<ErrorBoundary>\` rendered its fallback because a child threw
   // (#5185): the page answers at runtime, but a prerendered file would ship
@@ -321,7 +330,7 @@ export default async function renderPath(path, options) {
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).
   // A page whose guards did not approve it gets no card either.
-  const ogSvg = options?.isNotFound === true
+  const ogSvg = isNotFoundFile
     || router._initialGate?.() === true
     || router.currentRoute().isNotFound === true
     ? null
@@ -331,6 +340,7 @@ export default async function renderPath(path, options) {
     // No route matched, or a loader answered \`notFound()\`: the HTML is the
     // app's not-found page.
     notFoundPage: result.status === 404,
+    isEmpty: isNotFoundFile && router.currentRoute().matched.length === 0,
     appHtml: result.appHtml,
     head: result.head,
     htmlAttrs: result.htmlAttrs,
@@ -422,41 +432,24 @@ export const __notFoundComponentsByLocale = findNotFoundComponentsByLocale(route
 // that imported this export pre-PR) keep working.
 export const __notFoundComponent = __notFoundComponentsByLocale.get(null) ?? null
 
-// Render the not-found component THROUGH the router (PR L5). We navigate
-// to a synthetic non-matching probe URL per locale — \`resolveRoute\`
-// (post-L5) walks the route tree finding the deepest parent
-// \`notFoundComponent\` and builds a matched chain
-// \`[...ancestorLayouts, syntheticLeaf]\`. The leaf carries the
-// not-found component; rendering through the normal pipeline produces
-// HTML WITH layout chrome — same headers, footers, navigation as
-// regular pages. The locale prefix in the probe URL ensures the right
-// per-locale layout subtree matches (under PR H's prefix strategy).
+// Render the not-found page of \`404.html\`, or of \`<locale>/404.html\`, THROUGH
+// the router (PR L5): the chain is \`[...layouts, not-found page]\`, and the
+// normal pipeline produces HTML WITH layout chrome — same headers, footers,
+// navigation as regular pages. The page is the nearest above \`/\` or above
+// \`/<locale>\`, and the router is at the address of the file.
 //
-// Pre-L5 behavior (\`h(component, null)\` standalone) is preserved as a
-// fallback when the route tree has \`notFoundComponent\` at the root
-// but no \`isNotFound\` chain forms (older route shapes). The outer
-// plugin checks \`__notFoundComponentsByLocale\` first to gate emission
-// — if no notFoundComponent exists anywhere, \`__renderNotFound\` is
-// never called.
+// Where only a layout below that path has a \`_404.tsx\`, the file is an empty
+// shell: the app starts in it and shows that page for an address in the layout.
+// The outer plugin checks \`__notFoundComponentsByLocale\` first: if no
+// notFoundComponent exists anywhere, \`__renderNotFound\` is never called.
 export async function __renderNotFound(locale) {
-  // Probe URL chosen to be highly improbable as a real route. The
-  // suffix is deliberately literal (no \`Math.random\`) so build
-  // outputs are deterministic across runs.
-  const probePath = locale == null
-    ? "/__pyreon_not_found_probe__"
-    : \`/\${locale}/__pyreon_not_found_probe__\`
+  const above = locale == null ? "" : \`/\${locale}\`
 
-  // Try the router-driven path first. If the route tree has a parent
-  // \`notFoundComponent\` reachable from the probe URL, resolveRoute's
-  // fallback builds the chain through the layout and the normal render
-  // pipeline produces 404 HTML wrapped in layout chrome.
-  //
-  // PR C — pass \`isNotFound: true\` so renderPath skips parent-layout
-  // loaders. Layout loaders that hit auth resources / external APIs
+  // PR C — no loaders. Layout loaders that hit auth resources / external APIs
   // shouldn't fire when generating a static 404 page (the build has
   // no real request context). Lazy components still resolve; only
   // \`r.loader()\` invocations are skipped.
-  const result = await renderPath(probePath, { isNotFound: true })
+  const result = await renderPath(\`\${above}/404.html\`, { notFoundAbove: above || "/" })
   if (result && result.kind === "html") {
     return {
       appHtml: result.appHtml,
@@ -465,12 +458,12 @@ export async function __renderNotFound(locale) {
       bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
       stylesheets: result.stylesheets,
+      isEmpty: result.isEmpty,
     }
   }
 
-  // Fallback for tree shapes where the resolver returns empty matched
-  // (no notFoundComponent walkable from this probe path). Render the
-  // component standalone — same shape pre-L5.
+  // The guard of a layout around the page refused it or sent it elsewhere: the
+  // component alone, without layouts.
   const component = locale == null
     ? (__notFoundComponentsByLocale.get(null) ?? __notFoundComponent)
     : __notFoundComponentsByLocale.get(locale)
@@ -963,55 +956,17 @@ function formatPathCollisionError(duplicates: readonly string[]): string {
 }
 
 function resolveOutputPath(distDir: string, path: string): string {
-  if (path === '/') return join(distDir, 'index.html')
-  if (path.endsWith('.html')) return join(distDir, path)
-  return join(distDir, path, 'index.html')
+  return join(distDir, filesOfPage(path)[0]!)
 }
 
 /**
- * The file-form output target for a NORMAL route — `/resume` →
- * `dist/resume.html`, `/blog/post` → `dist/blog/post.html`. Callers
- * (`selectSsgTargets`) exclude `/` (no `dist/.html`) and already-`.html`
- * paths (those ARE the file form already), so this only ever sees a
- * leading-slash route with ≥1 segment.
- */
-function resolveFileOutputPath(distDir: string, path: string): string {
-  return join(distDir, `${path.replace(/^\/+/, '')}.html`)
-}
-
-export type SsgFormat = 'file' | 'directory' | 'both'
-
-/**
- * Resolve the on-disk file target(s) a route writes under `ssg.format`.
- * Pure — exposed via `_internal.selectSsgTargets` for unit tests.
- *
- * - The root route (`/`) and any path that already ends in `.html` have
- *   exactly ONE canonical target regardless of format: there is no
- *   `dist/.html`, and a `.html` path IS the file form. (`'file'` on root
- *   therefore still writes `dist/index.html`, never a sibling.)
- * - A normal route resolves to the directory form (`dist/<route>/index.html`),
- *   the file form (`dist/<route>.html`), or both — per `format`.
+ * The files that a route writes under `ssg.format`. Exposed via
+ * `_internal.selectSsgTargets` for unit tests.
  *
  * @internal
  */
-export function selectSsgTargets(
-  distDir: string,
-  path: string,
-  format: SsgFormat,
-): string[] {
-  if (path === '/' || path.endsWith('.html')) {
-    return [resolveOutputPath(distDir, path)]
-  }
-  const dir = resolveOutputPath(distDir, path)
-  const file = resolveFileOutputPath(distDir, path)
-  switch (format) {
-    case 'file':
-      return [file]
-    case 'both':
-      return [dir, file]
-    default:
-      return [dir]
-  }
+export function selectSsgTargets(distDir: string, path: string, format: SsgFormat): string[] {
+  return filesOfPage(path, format).map((file) => join(distDir, file))
 }
 
 /**
@@ -1333,6 +1288,13 @@ async function withPrerenderTimeout<T>(page: string, render: Promise<T>): Promis
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** Only a `_404.tsx` above the file gives it content. An address below another one gets that page when the app starts. */
+function warnIfNotFoundFileIsEmpty(page: string, isEmpty: boolean | undefined): void {
+  if (!isEmpty) return
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- a message of the build
+  console.warn(`[zero:ssg] ${page} has no content: every \`_404.tsx\` stands in a folder below. Put one in the root of the routes, or most missing addresses show an empty page.`)
 }
 
 // `injectIntoTemplate` is imported from `./ssr-build-shared` — single
@@ -1698,6 +1660,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           bodyAttrs?: Record<string, string>
           loaderScript: string
           stylesheets?: string[]
+          /** No not-found page stands above the file. */
+          isEmpty?: boolean
         } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
@@ -1748,11 +1712,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Read the user's built index.html template. Vite has just produced it
       // with hashed asset URLs (`/assets/index-XYZ.js`), preload links, etc.
-      // We inject the rendered head/body/loader-data into the placeholder
-      // comments, as dev and the server do (`injectIntoTemplate`).
       const template = await readFile(indexHtmlPath, 'utf-8')
-      const compose = (page: Parameters<typeof injectIntoTemplate>[1] & { stylesheets?: string[] }): string =>
-        injectIntoTemplate(template, { ...page, styles: _stylesheetLinks(page.stylesheets ?? [], nonce) })
 
       // Per-route modulepreload: each route's STATIC chunk closure, from the
       // client build manifest (enabled via the `config()` hook), can be
@@ -1780,9 +1740,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Resolve paths and render.
       const routesDir = join(root, 'src', 'routes')
-      const paths = await resolvePaths(config, routesDir, registry, errors, (line) => logInfo(`[zero:ssg] ${line}`))
+      const listed = await resolvePaths(config, routesDir, registry, errors, (line) => logInfo(`[zero:ssg] ${line}`))
 
-      if (paths.length === 0) {
+      if (listed.length === 0) {
         cannotPrerender('ssg.paths lists no page. List at least one path, or remove the option to prerender every static route.')
 
         return
@@ -1798,7 +1758,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // tests: removing the call → fixture with dupes proceeds to render
       // and silently overwrites; restoring → throws with the formatted
       // error listing every duplicate URL.
-      assertNoPathCollisions(paths)
+      assertNoPathCollisions(listed)
+      // One spelling from here on, the router's: it renders `/docs/team` for
+      // `/docs/team/`, so the mode and the checks have to be those of that page.
+      const paths = pagesAt(listed)
 
       // Phase 2 — per-route mode partition, via the ENTRY's resolver (the
       // same record-tree resolution the runtime dispatch uses).
@@ -1918,6 +1881,20 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               }
             })()
           : null
+
+      // Every rendered page becomes its file's HTML here, the not-found pages
+      // too, so none misses a step: `cssMode: 'asset'` links the CSS of the
+      // styler's tags in their place, and the head, body and loader data go into
+      // the placeholder comments, as in dev and on the server.
+      const compose = async (page: Parameters<typeof injectIntoTemplate>[1] & { stylesheets?: string[] }): Promise<string> => {
+        const { head, stylesheets = [] } = page
+
+        return injectIntoTemplate(template, {
+          ...page,
+          head: cssAsset ? await linkStylerCss(head, cssAsset.write, stylesheets.length > 0) : head,
+          styles: _stylesheetLinks(stylesheets, nonce),
+        })
+      }
 
       // Phase 6 — per-path stylesheets and modulepreload hrefs for `Link:`
       // headers (`ssg.earlyHints`). Append-only under the concurrent worker pool
@@ -2043,11 +2020,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             earlyHints.set(p, { stylesheets, modules })
           }
 
-          // Phase 6 — cssMode 'asset': the CSS of the styler's tags is written
-          // ONCE as content-hashed shared files, linked in the place of the tags.
-          if (cssAsset) result.head = await linkStylerCss(result.head, cssAsset.write, stylesheets.length > 0)
-
-          let html = compose(result)
+          let html = await compose(result)
           // Route OG image: rasterize the SVG the entry rendered from the
           // route's `og` export, write it as a content-hashed PNG, and point
           // this page's og:image at it.
@@ -2185,7 +2158,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...notFoundPages, ...redirects.map((r) => r.from)],
         shells: [...spaShellPaths, ...guardedShells],
       }
-      await warnStaticGates(root, config, written, logInfo)
+      await checkStaticGates(root, config, written, logInfo)
 
       // Clean up the Vite build manifest — it's an internal artifact this
       // plugin enabled (via `config()`) only to drive per-route modulepreload;
@@ -2203,7 +2176,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // list after this plugin. It holds nothing else: on some hosts the file is
       // deployed. Without a server nothing reads it, so there is none.
       if (served && writtenPaths.length > 0) {
-        await writeFileAtomic(join(distDir, PRERENDERED_PATHS), `${JSON.stringify({ paths: writtenPaths }, null, 2)}\n`)
+        await writeFileAtomic(join(distDir, PRERENDERED_PATHS), `${JSON.stringify({ paths: listedPages(writtenPaths) }, null, 2)}\n`)
       }
 
       // PR C — Auto-emit dist/404.html from _404.tsx convention.
@@ -2251,6 +2224,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               ? [null]
               : []
 
+        // A static host answers the app's dynamic 'spa' addresses with this file too. There it has to start the app,
+        // also when the not-found page is islands-only.
+        const isAlsoShell = needsSpaFallbackShell(handlerMod.__routeModeEntries as RouteModeEntry[] | undefined)
         for (const locale of localeEntries) {
           const page = locale == null ? '404.html' : `${locale}/404.html`
           try {
@@ -2264,7 +2240,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               // passes the HTML through unchanged. Same helper that
               // render404Page uses, so the contract is identical across
               // build-time SSG emit and runtime dev/SSR emit paths.
-              const rendered = ensureNoindexMeta(compose(result))
+              const rendered = ensureNoindexMeta(await compose(isAlsoShell ? { ...result, head: result.head.replace(ISLANDS_ONLY_MARKER, '') } : result))
               // The host reuses this HTML at arbitrary missing URLs. Tell the
               // client it is a fallback, rather than SSR for the requested route.
               const fallbackMeta = '<meta name="pyreon-ssg-fallback" content="404">'
@@ -2283,6 +2259,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                 await mkdir(join(distDir, locale), { recursive: true })
               }
               await writeFile(filePath, html, 'utf-8')
+              warnIfNotFoundFileIsEmpty(page, result.isEmpty)
               emitted404Count++
               // M2.3 — track per-locale 404 emits.
               if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.404Emit')

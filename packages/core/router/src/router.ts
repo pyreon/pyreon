@@ -19,6 +19,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
+  _readPath,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -777,29 +778,19 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
 
+  // The names to compare, read once. A `:param` takes every name.
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
+
   return () => {
-    const current = router.currentRoute().path
-    if (exact) {
-      return matchSegments(current, path, true)
-    }
-    if (path === '/') return current === '/'
-    // Segment-aware prefix: /admin matches /admin/users but NOT /admin-panel
-    return matchSegments(current, path, false)
+    const current = segmentsOf(_readPath(router.currentRoute().path))
+    if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
+
+    // By segment: /admin is active on /admin/users, and not on /admin-panel.
+    return names.every((name, i) => name === null || name === current[i])
   }
 }
 
-/** Match current path segments against a pattern that may contain `:param` segments. */
-function matchSegments(current: string, pattern: string, exact: boolean): boolean {
-  const cs = current.split('/').filter(Boolean)
-  const ps = pattern.split('/').filter(Boolean)
-  if (exact) {
-    if (cs.length !== ps.length) return false
-    return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-  }
-  if (ps.length > cs.length) return false
-
-  return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-}
+const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
  * The search of the current page as its route's `search` reads it: typed and
@@ -3130,7 +3121,7 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps. Nobody is left: `from` is what the client of a data request says.
     const walk: Walk = { gen, from, isFirst: true, asked: new Set(), nth: 0 }
-    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, true), route, walk)
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, !served!.isNew), route, walk)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
@@ -3156,7 +3147,7 @@ export function createRouter<TNames extends string = string>(
   function startInitialNavigation(supersededBy?: 'navigate'): Promise<InitialNavigationOutcome> {
     if (_initialNav) return _initialNav
     const to = resolvePage(initialPath, routes)
-    const hasWork = hasInitialWork(to)
+    const hasWork = hasInitialWork(to) || !!router._guardNotFound?.isNew
     if (hasWork) initialGate.set(true)
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
@@ -3705,10 +3696,10 @@ function normalizeBase(raw: string): string {
 /** Strip the base prefix from a full URL path. Returns the app-relative path. */
 function stripBase(path: string, base: string): string {
   if (!base) return path
-  if (path === base || path === `${base}/`) return '/'
-  if (path.startsWith(`${base}/`)) return path.slice(base.length)
+  const segments = path.split('/')
+  const { length } = base.split('/')
 
-  return path
+  return _readPath(segments.slice(0, length).join('/')) === _readPath(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */

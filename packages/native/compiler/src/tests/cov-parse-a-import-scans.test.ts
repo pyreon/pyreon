@@ -74,7 +74,7 @@ describe('unlowered control-flow warnings (@pyreon/core)', () => {
   it('an ARBITRARY-STRING import name is read through its literal value', () => {
     // ES2022 `import { "Switch" as Sw }` binds the same export; the scan must
     // read `imported.value`, not only `imported.name`.
-    expect(has(mod(`import { 'Switch' as Sw } from '@pyreon/core'`), '<Switch> has NO native lowering')).toBe(true)
+    expect(has(mod(`import { 'Switch' as Sw } from '@pyreon/core'`), '<Sw> has NO native lowering')).toBe(true)
   })
 
   it('the same name from a USER module is untouched', () => {

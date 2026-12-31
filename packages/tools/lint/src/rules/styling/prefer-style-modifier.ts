@@ -27,7 +27,7 @@ import {
  *
  * Not an autofix: the fix edits the component's DEFINITION (often another
  * file) and turns CSS text into unistyle keys (`border-top-width` is
- * `borderWidthTop`), neither of which is safe to do blindly. The message
+ * `borderTopWidth`), neither of which is safe to do blindly. The message
  * carries the snippet to add instead, built from the declarations when the
  * `css` is a plain `css\`…\`` template.
  *
@@ -79,7 +79,7 @@ function message(tag: string, value: any): string {
 
   return (
     `\`css\` on <${tag}> passes CSS through a prop. Instead, ${first}; ${second}; a product-wide look is a variant. ` +
-    "Keys are unistyle's (`borderWidthTop`). " +
+    "Keys are the CSS names in camel case (`borderTopWidth`). " +
     'Keep `css` only for a selector or an at-rule, with `// pyreon-lint-disable-next-line pyreon/prefer-style-modifier` and the reason.'
   )
 }
