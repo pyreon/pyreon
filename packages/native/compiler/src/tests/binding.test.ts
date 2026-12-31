@@ -81,7 +81,7 @@ import { For, Show } from '@pyreon/core'
 export function App() { const n = cell(1); return <Box><Show when={() => n() > 0}><Text>{n()}</Text></Show><For each={[1]} by={(i) => i}>{(i) => <Text>{i}</Text>}</For></Box> }`)
     expect(of('Box')).toEqual({ kind: 'package', module: '@pyreon/primitives', name: 'Stack', from: '@pyreon/primitives', written: 'Box' })
     expect(of('Show')).toEqual({ kind: 'package', module: '@pyreon/core', name: 'Show', from: '@pyreon/core', written: 'Show' })
-    expect(of('n')).toEqual({ kind: 'local', written: 'n' })
+    expect(of('n')).toEqual({ kind: 'local', at: expect.any(Number), written: 'n' })
   })
 
   it('the same export from every package that passes it on, also under another name', () => {
@@ -261,7 +261,7 @@ function Task(props: { title: string }) { return <Text>{props.title}</Text> }
 export function App() { const net = useNet(); return <Stack><Task title="a" /><Text>{net() ? 'on' : 'off'}</Text></Stack> }`
     const { of } = bindings({ 'App.tsx': source })
     expect(of('Task')).toMatchObject({ kind: 'app', is: 'component', written: 'Task' })
-    expect(of('net')).toEqual({ kind: 'local', written: 'net' })
+    expect(of('net')).toEqual({ kind: 'local', at: expect.any(Number), written: 'net' })
   })
 
   it('stays when the props are taken apart, when the component is an arrow, and in Plain Mode', () => {
@@ -281,7 +281,7 @@ export function App() { const net = useNet(); return <Stack><Task title="a" /><T
       'lib/math.ts': `export function sum(n: number): number { return n + 1 }\n`,
     })
     expect(of('sum')).toEqual({ kind: 'app', file: join(dir, 'lib/math.ts'), name: 'sum', is: 'function', from: '../lib/math', written: 'sum' })
-    expect(of('base')).toEqual({ kind: 'local', written: 'base' })
+    expect(of('base')).toEqual({ kind: 'local', at: expect.any(Number), written: 'base' })
   })
 })
 
@@ -300,16 +300,28 @@ describe('a node of the compiler', () => {
     const repo = resolve(import.meta.dirname, '../../../../..')
     const files = globSync(['packages/*/*/native-golden/*.tsx', 'packages/native/compiler/src/{fixtures,golden-fixtures}/*.tsx', 'examples/native-*/src/**/*.tsx'], { cwd: repo })
     const missing = new Set<string>()
+    const stopped = new Set<string>()
+    /** What the emitters get. Nothing, when the build stops before them: the golden file holds the message of such a source. */
+    const given = (file: string, target: TargetLanguage): Named[] => {
+      try {
+        return namedNodes(readFileSync(join(repo, file), 'utf8'), target, join(repo, file))
+      } catch (error) {
+        if (!String(error).includes('[Pyreon] ')) throw error
+        stopped.add(file)
+
+        return []
+      }
+    }
     let names = 0
     for (const file of files) {
-      const source = readFileSync(join(repo, file), 'utf8')
       for (const target of TARGETS) {
-        const nodes = namedNodes(source, target, join(repo, file)).filter((n) => n.kind !== 'member')
+        const nodes = given(file, target).filter((n) => n.kind !== 'member')
         names += nodes.length
         for (const node of nodes) if (bindingOf(node) === undefined) missing.add(`${file}: ${node.kind === 'identifier' ? node.name : `<${node.tag}>`}`)
       }
     }
     expect([...missing]).toEqual([])
+    expect([...stopped].filter((file) => !file.includes('/native-golden/'))).toEqual([])
     expect(names).toBeGreaterThan(10_000)
   })
 })

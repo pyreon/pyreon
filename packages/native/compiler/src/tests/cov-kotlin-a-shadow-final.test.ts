@@ -68,7 +68,7 @@ describe('Kotlin: db.insert with a non-literal `fields` argument', () => {
     const out = kt(`import { useDatabase } from '@pyreon/storage'
 import { Stack, Text, Press } from '@pyreon/primitives'
 export function App() {
-  const db = useDatabase('app')
+  const db = useDatabase()
   const f: Record<string, string> = { at: 'x' }
   const add = () => { db.insert('notes', { id: 'n1', fields: f }) }
   return (<Stack><Press onPress={add}><Text>go</Text></Press></Stack>)

@@ -238,7 +238,7 @@ CSS with a function inside (`` css`color: ${(p) => p.theme.colors.primary};` ``)
 
 Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderRadiusTop` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
 
-**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. The sides of a border have two names, `borderWidthTop` and the CSS one, `borderTopWidth`. In development a key that is no property is named in the console.
+**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. The sides of a border have two names, `borderWidthTop` and the CSS one, `borderTopWidth`.
 
 **A key with a hyphen is a CSS name already.** It is written as it is, with the value you give. Use it to set a CSS variable, or a property that only one browser has:
 

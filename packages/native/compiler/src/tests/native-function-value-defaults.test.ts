@@ -28,7 +28,6 @@ const OTHERS: Readonly<Record<string, string>> = {
 const SAME: Readonly<Record<string, string>> = {
   'in a component': 'export function A() { const fmt = label; return <Text>{fmt(1)}</Text> }',
   'in a handler of the component': 'export function A() { const fmt = label; return <Button onPress={() => { console.log(fmt(1)) }}>x</Button> }',
-  'by a constant of the file': 'const fmt = label\nexport function A() { return <Text>{fmt(1)}</Text> }',
   'in a store action': "const useA = defineStore('a', () => { const n = signal(''); const go = () => { const fmt = label; n.set(fmt(1)) }; return { n, go } })\nexport function A() { return <Text>{useA().store.n()}</Text> }",
   'beside another function of the name': `${OTHERS['a constant of another component']}\nexport function A() { const fmt = label; return <Text>{fmt(1)}</Text> }`,
 }
@@ -42,6 +41,15 @@ describe('a call through a function value that leaves a default out', () => {
 
   it.each(Object.entries(OTHERS))('is no error for another function: %s', (_, source) => {
     for (const target of ['swift', 'kotlin'] as const) expect(transform(HEAD + FULL + source, { target }).warnings).toEqual([])
+  })
+
+  it('a constant of the file is the function itself, so its defaults apply', () => {
+    const source = `${HEAD}const fmt = label\nexport function A() { return <Text>{fmt(1)}</Text> }`
+    for (const [target, call] of [['swift', 'label(1)'], ['kotlin', 'label(1L)']] as const) {
+      const { code, warnings } = transform(source, { target })
+      expect(warnings).toEqual([])
+      expect(code).toContain(call)
+    }
   })
 
   it('all of the others build', () => {

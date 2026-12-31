@@ -1487,6 +1487,12 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
  * a parent `notFoundComponent` is the closest fallback for the URL. */
 const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
+const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRecord => ({
+  path: SYNTHETIC_NOT_FOUND_PATH,
+  component: notFoundComponent as RouteComponent,
+  ...(notFoundMeta && { meta: notFoundMeta }),
+})
+
 /**
  * Walk the route tree finding records with `notFoundComponent`. Return
  * the chain `[...ancestors, parentWithNotFound, syntheticLeaf]` for the
@@ -1525,12 +1531,7 @@ function findNotFoundFallback(
   // leaf renders the notFoundComponent inside the layout's
   // `<RouterView />`.
   if (layout) {
-    const syntheticLeaf: RouteRecord = {
-      path: SYNTHETIC_NOT_FOUND_PATH,
-      component: layout.record.notFoundComponent as RouteComponent,
-    }
-
-    return [...layout.chain, syntheticLeaf]
+    return [...layout.chain, notFoundLeaf(layout.record)]
   }
 
   // Layout-less fallback. The user has a page-level `notFoundComponent`
@@ -1554,12 +1555,8 @@ function findNotFoundFallback(
       path: page.fullPath,
       component: _defaultChromeLayout,
     }
-    const syntheticLeaf: RouteRecord = {
-      path: SYNTHETIC_NOT_FOUND_PATH,
-      component: page.record.notFoundComponent as RouteComponent,
-    }
 
-    return [syntheticChromeLayout, syntheticLeaf]
+    return [syntheticChromeLayout, notFoundLeaf(page.record)]
   }
 
   return null
