@@ -1,14 +1,14 @@
 /**
- * What two schemas mean together, for every pair of shapes, written out and by reference, in both orders.
+ * What two schemas mean together, for every pair of shapes but unions, written out and by reference, in both orders.
  *
  * A pair meets in one `allOf`, or as one field that a base model declares and a child model declares again. Either way a
  * value has to satisfy both. The generated validators are asked, and the answer is compared with the meaning of the two
- * schemas, which is written by hand here.
+ * schemas, which is written by hand here. Next to a union the later declaration counts, see below.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { IrType } from '../core/ir'
 import { loadOpenApi } from '../input/openapi'
-import { ANSWERS, MERGED_UNIONS } from './fixtures/native-models-merged'
+import { ANSWERS, UNIONS_DECLARED_AGAIN } from './fixtures/unions-declared-again'
 import { cleanupGenerated, loadGeneratedSchemas, type StdSchema } from './helpers/generated-schemas'
 
 type Schema = Record<string, unknown>
@@ -38,11 +38,6 @@ const SHAPES: Record<string, Shape> = {
   Named: { schema: object({ name: text }, ['name']), accepts: hasName },
   Aged: { schema: object({ age: { type: 'integer' } }, ['age']), accepts: hasAge },
   Bare: { schema: { type: 'object' }, accepts: isObject },
-  TextOrNamed: { schema: { oneOf: [text, object({ name: text }, ['name'])] }, accepts: (v) => typeof v === 'string' || hasName(v) },
-  NumberOrAged: {
-    schema: { oneOf: [{ type: 'number' }, object({ age: { type: 'integer' } }, ['age'])] },
-    accepts: (v) => typeof v === 'number' || hasAge(v),
-  },
   Texts: { schema: { type: 'array', items: text }, accepts: isListOfTexts },
   Two: { schema: { type: 'array', minItems: 2 }, accepts: (v) => Array.isArray(v) && v.length >= 2 },
   MaybeText: { schema: { type: 'string', nullable: true }, accepts: (v) => v === null || typeof v === 'string' },
@@ -123,11 +118,18 @@ describe('two schemas for one value are both checked', () => {
 const read = (schemas: Record<string, Schema>) => {
   const { doc } = loadOpenApi(JSON.stringify({ openapi: '3.0.3', info: { title: 'T', version: '1' }, servers: [{ url: 'https://api.test' }], paths: {}, components: { schemas } }))
 
-  return { notes: doc.notes, typeOf: (name: string): IrType | undefined => doc.models.find((m) => m.name === name)?.type }
+  return { notes: doc.notes, models: doc.models.length, typeOf: (name: string): IrType | undefined => doc.models.find((m) => m.name === name)?.type }
 }
 
 const fieldOf = (type: IrType | undefined, name: string): IrType | undefined =>
   type?.kind === 'object' ? type.fields.find((f) => f.name === name)?.type : undefined
+
+/** A model for each declaration of the field `x`, each made of the model before it, and `Last` for the last of them. */
+const inTurn = (declared: readonly Schema[]): Record<string, Schema> => {
+  const models = declared.map((schema, i) => [`M${i}`, { allOf: [...(i > 0 ? [ref(`M${i - 1}`)] : []), object({ x: schema })] }])
+
+  return { ...Object.fromEntries(models), Last: { allOf: [ref(`M${declared.length - 1}`), object({})] } }
+}
 
 describe('a limit without a type narrows what it can limit', () => {
   const LIMITS: [string, Schema, Schema, object][] = [
@@ -187,7 +189,6 @@ describe('a bare object type is left out only next to a reference that is an obj
 
   const OTHERS: Record<string, Record<string, Schema>> = {
     'an object or null': { X: { ...NAMED, nullable: true } },
-    'a union with a text in it': { X: { oneOf: [text, ref('Y')] }, Y: NAMED },
     'a union that leads back to itself': { X: { oneOf: [ref('X'), text] } },
     'a schema without a type': { X: { description: 'Anything.' } },
   }
@@ -199,149 +200,40 @@ describe('a bare object type is left out only next to a reference that is an obj
   }
 })
 
-describe('a union declared again keeps the names of its members', () => {
-  const animal = (kind: string): Schema => object({ kind: { type: 'string', enum: [kind] } }, ['kind'])
-  const older = (name: string): Schema => ({ allOf: [ref(name), object({ age: { type: 'integer' } })] })
-  const NARROWER: [string, Schema, object][] = [
-    ['one member', ref('Cat'), { kind: 'ref', name: 'Cat' }],
-    ['two members', { oneOf: [ref('Cat'), ref('Dog')] }, { kind: 'union', options: [{ kind: 'ref', name: 'Cat' }, { kind: 'ref', name: 'Dog' }] }],
-    ['a smaller union', ref('Small'), { kind: 'ref', name: 'Small' }],
-    ['the same members', { oneOf: [ref('Cat'), ref('Dog'), ref('Bird')] }, { kind: 'ref', name: 'Pet' }],
-    ['a model made of a member', ref('Kitten'), { kind: 'ref', name: 'Kitten' }],
-    ['models made of members', { oneOf: [ref('Kitten'), ref('Puppy')] }, { kind: 'union', options: [{ kind: 'ref', name: 'Kitten' }, { kind: 'ref', name: 'Puppy' }] }],
+describe('next to a union the later declaration counts', () => {
+  const NAMED = object({ name: text })
+  const UNION_MEMBERS = [{ type: 'number' }, ref('Named')]
+  const UNION = { kind: 'union', options: [{ kind: 'number' }, { kind: 'ref', name: 'Named' }] }
+  const FIELDS: [string, Schema[], object][] = [
+    ['a union after a text', [text, { oneOf: UNION_MEMBERS }], UNION],
+    ['a union by name after a text', [text, ref('Union')], { kind: 'ref', name: 'Union' }],
+    ['a text after a union', [ref('Union'), text], { kind: 'string' }],
+    ['a model after a union that lists it', [ref('Union'), ref('Named')], { kind: 'ref', name: 'Named' }],
+    ['a union with a text before and after it', [text, ref('Union'), { ...text, nullable: true }], { kind: 'string' }],
+    ['two unions, and a text between them', [ref('Union'), text, { oneOf: [text, ref('Named')] }], { kind: 'union', options: [{ kind: 'string' }, { kind: 'ref', name: 'Named' }] }],
+    ['a union between two numbers', [{ type: 'integer', minimum: 1 }, ref('Union'), { type: 'number', maximum: 5 }], { kind: 'number', integer: true, minimum: 1, maximum: 5 }],
+    ['two declarations after a union are both checked', [ref('Union'), { type: 'integer', minimum: 1 }, { type: 'number', maximum: 5 }], { kind: 'number', integer: true, minimum: 1, maximum: 5 }],
+    ['a schema that says nothing does not count', [ref('Union'), ref('Anything')], { kind: 'ref', name: 'Union' }],
+    ['a limit alone does not count', [ref('Union'), { maximum: 5 }], { kind: 'ref', name: 'Union' }],
+    ['a model that turns out to be a union', [text, ref('Alias')], { kind: 'ref', name: 'Alias' }],
   ]
-  it.each(NARROWER)('%s', (_name, again, kept) => {
+  it.each(FIELDS)('%s', (_name, declared, kept) => {
     const { typeOf, notes } = read({
-      Pet: { oneOf: [ref('Cat'), ref('Dog'), ref('Bird')] },
-      Small: { oneOf: [ref('Cat'), ref('Bird')] },
-      Cat: animal('cat'),
-      Dog: animal('dog'),
-      Bird: animal('bird'),
-      Kitten: older('Cat'),
-      Puppy: older('Dog'),
-      Base: object({ pet: ref('Pet') }),
-      Child: { allOf: [ref('Base'), object({ pet: again })] },
-      Inside: object({ pet: { allOf: [ref('Pet'), again] } }),
+      ...inTurn(declared),
+      Union: { oneOf: UNION_MEMBERS },
+      Alias: ref('Union'),
+      Named: NAMED,
+      Anything: {},
     })
-    expect(fieldOf(typeOf('Child'), 'pet')).toMatchObject(kept)
-    expect(fieldOf(typeOf('Inside'), 'pet')).toMatchObject(kept)
+    expect(fieldOf(typeOf('Last'), 'x')).toMatchObject(kept)
     expect(notes).toEqual([])
-  })
-
-  it('too many shapes: a field keeps its later declaration, and a note says so', () => {
-    const texts = (prefix: string): Schema => ({ oneOf: Array.from({ length: 9 }, (_, i) => ({ type: 'string', pattern: `${prefix}${i}` })) })
-    const { typeOf, notes } = read({ Base: object({ x: texts('a') }), Child: { allOf: [ref('Base'), object({ x: texts('b') })] } })
-    const x = fieldOf(typeOf('Child'), 'x')
-    expect(x?.kind === 'union' && x.options).toHaveLength(9)
-    expect(x).toMatchObject({ options: [{ pattern: 'b0' }, { pattern: 'b1' }, {}, {}, {}, {}, {}, {}, {}] })
-    expect(notes.map((n) => n.code)).toEqual(['unsupported-schema'])
-  })
-
-  it('members that contradict each other do not count as shapes', () => {
-    const names = Array.from({ length: 80 }, (_, i) => `M${i}`)
-    const { typeOf, notes } = read({
-      ...Object.fromEntries(names.map((name) => [name, animal(name)])),
-      First: { oneOf: names.slice(0, 50).map(ref) },
-      Last: { oneOf: names.slice(30).map(ref) },
-      Both: { allOf: [ref('First'), ref('Last')] },
-    })
-    const both = typeOf('Both')
-    expect(both?.kind === 'union' && both.options).toEqual(names.slice(30, 50).map((name) => ({ kind: 'ref', name })))
-    expect(notes).toEqual([])
-  })
-
-  it('a model that many ways lead to is looked at once', () => {
-    /** How often a map is read for a chain of models that are each made of the two before. */
-    const readsFor = (levels: number): number => {
-      const chain = Array.from({ length: levels }, (_, i) => ['P', 'Q'].map((side) => [`${side}${i + 1}`, { allOf: [ref(`P${i}`), ref(`Q${i}`), object({ [`${side}${i}`]: text })] }]))
-      const schemas = { P0: object({ p: text }), Q0: object({ q: text }), ...Object.fromEntries(chain.flat()) }
-      const { get } = Map.prototype
-      let reads = 0
-      const counted = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
-        // Without a limit the count doubles with every level, and the test would not end.
-        if (++reads > 1_000_000) throw new Error('more than 1,000,000 reads')
-
-        return get.call(this, key)
-      })
-      try {
-        read(schemas)
-      } finally {
-        counted.mockRestore()
-      }
-
-      return reads
-    }
-    expect(readsFor(24)).toBeLessThan(6 * readsFor(12))
-  })
-})
-
-/** A type in one line: `cat: Cat | dog: Dog by kind`. */
-const written = (type: IrType | undefined): string => {
-  if (type?.kind === 'ref') return type.name
-  if (type?.kind === 'object') return `{${type.fields.map((f) => (f.type.kind === 'enum' ? `${f.name} ${f.type.values.join()}` : f.name)).join(', ')}}`
-  if (type?.kind !== 'union') return type?.kind ?? 'nothing'
-  const { declared, discriminator, options } = type
-  const members = options.map((o, i) => (declared ? `${declared.tags[i]?.join()}: ${written(o)}` : written(o)))
-
-  return `(${members.join(' | ')}${discriminator ? ` by ${discriminator}` : ''}${declared ? `, tags of ${declared.property}` : ''})`
-}
-
-describe('a merged union keeps its discriminator', () => {
-  const member = (tag: string, more: string): Schema => object({ kind: { type: 'string', enum: [tag] }, [more]: text }, ['kind'])
-  const tagged = (property: string, ...names: string[]): Schema => ({
-    oneOf: names.map(ref),
-    discriminator: { propertyName: property, mapping: Object.fromEntries(names.map((name) => [name.toLowerCase(), `#/components/schemas/${name}`])) },
-  })
-  const MODELS = {
-    Cat: member('cat', 'meows'),
-    Dog: member('dog', 'barks'),
-    Fish: member('fish', 'swims'),
-    Pet: tagged('kind', 'Cat', 'Dog'),
-    PetOrFish: { oneOf: [ref('Pet'), ref('Fish')] },
-    Car: object({ kind: text, doors: text }, ['kind']),
-    Boat: object({ kind: text, sails: text }, ['kind']),
-    Vehicle: tagged('kind', 'Car', 'Boat'),
-    Note: object({ note: text }),
-  }
-  const byPhoneOrMail = { anyOf: [object({ phone: text }, ['phone']), object({ mail: text }, ['mail'])] }
-  const MERGES: [string, Schema[], string][] = [
-    ['a union in a union stays one member', [ref('PetOrFish'), ref('Note')], '(cat,dog: (cat: {note, kind cat, meows} | dog: {note, kind dog, barks} by kind, tags of kind) | fish: {note, kind fish, swims}, tags of kind)'],
-    ['next to a union without tags, each tag leads to one member', [byPhoneOrMail, ref('Pet')], '(cat: ({phone, kind cat, meows} | {mail, kind cat, meows}) | dog: ({phone, kind dog, barks} | {mail, kind dog, barks}), tags of kind)'],
-    ['the tags are those of the union with the discriminator', [{ oneOf: [ref('Note')], discriminator: { propertyName: 'note' } }, ref('Pet')], '(cat: {note, kind cat, meows} | dog: {note, kind dog, barks} by kind, tags of kind)'],
-    ['a tag that a value can have keeps its member', [ref('Vehicle'), ref('Car')], '(car: Car | boat: {kind, doors, sails}, tags of kind)'],
-    ['a member that contradicts the others goes with its tag', [ref('PetOrFish'), object({ kind: { type: 'string', enum: ['dog', 'fish'] } })], '(dog: {kind dog, barks} | fish: {kind fish, swims}, tags of kind)'],
-  ]
-  it.each(MERGES)('%s', (_name, allOf, expected) => {
-    const { typeOf } = read({ ...MODELS, Both: { allOf } })
-    expect(written(typeOf('Both'))).toBe(expected)
-  })
-
-  it('a discriminator that would be lost: every member is kept, and a note names the place', () => {
-    const petOrCar = { oneOf: [ref('Pet'), ref('Car')] }
-    const dogOrCar = object({ kind: { type: 'string', enum: ['dog', 'car'] } })
-    const { typeOf, notes } = read({ ...MODELS, Both: { allOf: [petOrCar, dogOrCar] }, Base: object({ x: petOrCar }), Child: { allOf: [ref('Base'), object({ x: dogOrCar })] } })
-    const notesOf = (name: string): string[] => notes.filter((n) => n.at.startsWith(`#/components/schemas/${name}/`)).map((n) => n.at)
-    expect(written(typeOf('Both'))).toBe('((cat: {kind cat, meows} | dog: {kind dog, barks} by kind, tags of kind) | {kind dog,car, doors})')
-    expect(notesOf('Both')).toEqual(['#/components/schemas/Both/properties/kind'])
-    // A field keeps its later declaration.
-    expect(written(fieldOf(typeOf('Child'), 'x'))).toBe('{kind dog,car}')
-    expect(notesOf('Child')).toEqual(['#/components/schemas/Child/properties/x'])
-  })
-
-  const AGAIN: [string, Schema, Schema, string][] = [
-    ['a member by name', ref('Vehicle'), ref('Car'), 'Car'],
-    ['the union of a child model keeps its tags', ref('Car'), ref('Vehicle'), '(car: Car | boat: {kind, doors, sails}, tags of kind)'],
-  ]
-  it.each(AGAIN)('a field declared again: %s', (_name, first, again, expected) => {
-    const { typeOf } = read({ ...MODELS, Base: object({ x: first }), Child: { allOf: [ref('Base'), object({ x: again })] } })
-    expect(written(fieldOf(typeOf('Child'), 'x'))).toBe(expected)
   })
 
   for (const validator of ['pyreon', 'zod'] as const) {
-    it(`${validator} accepts one answer per member`, async () => {
-      const { schemas } = await loadGeneratedSchemas(MERGED_UNIONS, validator, 'merged-unions')
-      const refused = ANSWERS.filter(({ model, json }) => 'issues' in (schemas[model]?.['~standard'].validate(JSON.parse(json)) ?? { issues: [] }))
-      expect(refused).toEqual([])
+    it(`${validator} gives every property of an answer back`, async () => {
+      const { schemas } = await loadGeneratedSchemas(UNIONS_DECLARED_AGAIN, validator, 'unions-declared-again')
+      const read = ANSWERS.map(({ model, json }) => schemas[model]?.['~standard'].validate(JSON.parse(json)))
+      expect(read).toEqual(ANSWERS.map(({ json }) => ({ value: JSON.parse(json) })))
     })
   }
 })
@@ -389,5 +281,82 @@ describe('a field declared again leads back to its models', () => {
   it('the same reference again keeps its name', () => {
     const { typeOf } = read({ Base: object({ x: { nullable: true, allOf: [ref('X')] } }), Child: { allOf: [ref('Base'), object({ x: ref('X') })] }, X: object({ name: text }) })
     expect(fieldOf(typeOf('Child'), 'x')).toEqual({ kind: 'ref', name: 'X' })
+  })
+})
+
+describe('parts that contradict each other: what fits the kept one stays', () => {
+  const AT_LEAST = { type: 'integer', minimum: 1 }
+  const AT_MOST = { type: 'number', maximum: 5 }
+  const BOTH = { kind: 'number', integer: true, minimum: 1, maximum: 5 }
+
+  it('in an allOf', () => {
+    const { typeOf, notes } = read({ A: object({ x: { allOf: [{ allOf: [AT_LEAST, AT_MOST] }, { ...text, nullable: true }] } }) })
+    expect(fieldOf(typeOf('A'), 'x')).toMatchObject(BOTH)
+    expect(notes.map((n) => n.code)).toEqual(['unsupported-schema'])
+  })
+
+  const AGAIN: [string, Schema[], object][] = [
+    ['two after the other', [text, AT_LEAST, AT_MOST], BOTH],
+    ['one before and one after the other', [ref('Named'), text, object({ age: text })], { kind: 'object', fields: [{ name: 'age' }, { name: 'name' }] }],
+    ['the first one again', [ref('Named'), text, ref('Named')], { kind: 'ref', name: 'Named' }],
+  ]
+  it.each(AGAIN)('a field declared again: %s', (_name, declared, kept) => {
+    const { typeOf } = read({ ...inTurn(declared), Named: object({ name: text }) })
+    expect(fieldOf(typeOf('Last'), 'x')).toMatchObject(kept)
+  })
+})
+
+describe('merges stay in proportion to the spec', () => {
+  /** How often a map is read. */
+  const readsFor = (schemas: Record<string, Schema>): number => {
+    const { get } = Map.prototype
+    let reads = 0
+    const counted = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+      // Without a limit the count doubles with every model, and the test would not end.
+      if (++reads > 1_000_000) throw new Error('more than 1,000,000 reads')
+
+      return get.call(this, key)
+    })
+    try {
+      read(schemas)
+    } finally {
+      counted.mockRestore()
+    }
+
+    return reads
+  }
+  /** Models whose fields lead to the other models in different orders, and a merge of them all. */
+  const inEveryOrder = (count: number, wrap: (next: Schema) => Schema): Record<string, Schema> => {
+    const names = Array.from({ length: count }, (_, i) => `M${i}`)
+    const swapped = [names[1], names[0], ...names.slice(2)]
+    const models = names.map((name, i) => [name, object({ next: wrap(ref(names[(i + 1) % count] ?? '')), other: wrap(ref(swapped[i] ?? '')), [`own${i}`]: text })])
+
+    return { ...Object.fromEntries(models), All: { allOf: names.map(ref) } }
+  }
+
+  it('a model that many ways lead to is looked at once', () => {
+    const chain = (levels: number): Record<string, Schema> => {
+      const pairs = Array.from({ length: levels }, (_, i) => ['P', 'Q'].map((side) => [`${side}${i + 1}`, { allOf: [ref(`P${i}`), ref(`Q${i}`), object({ [`${side}${i}`]: text })] }]))
+
+      return { P0: object({ p: text }), Q0: object({ q: text }), ...Object.fromEntries(pairs.flat()) }
+    }
+    expect(readsFor(chain(24))).toBeLessThan(6 * readsFor(chain(12)))
+  })
+
+  it('the same models in another order are the same merge', () => {
+    // The 7 models, `All`, and what its fields lead to: one for each model that can be declared last.
+    expect(read(inEveryOrder(7, (next) => next)).models).toBe(15)
+  })
+
+  it('the items of many lists are merged at once', () => {
+    const lists = (count: number) => inEveryOrder(count, (items) => ({ type: 'array', items }))
+    expect(readsFor(lists(12))).toBeLessThan(10 * readsFor(lists(6)))
+  })
+
+  it('models that meet in ever new sets: a limit, and one note', () => {
+    const steps = Array.from({ length: 20 }, (_, i) => [`M${i + 1}`, object({ a: ref(`M${i + 2}`), b: ref(`M${i + 2}`) })])
+    const { notes } = read({ M0: object({ a: ref('M0'), b: { allOf: [ref('M0'), ref('M1')] } }), ...Object.fromEntries(steps), M21: object({ end: text }) })
+    expect(notes.map((n) => n.code)).toEqual(['unsupported-schema'])
+    expect(notes[0]?.message).toContain('more than 1000 shapes')
   })
 })

@@ -9,15 +9,15 @@
  * decodes WRONG fails here. Skips per toolchain, like Lathe's other native
  * tests; see `helpers/native-toolchain.ts` for what each skip means.
  *
- * A second program reads one answer per member of merged unions, and writes it
- * back (`fixtures/native-models-merged.ts`).
+ * A second program reads a field that a child model declares again as a union,
+ * and writes it back (`fixtures/unions-declared-again.ts`).
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
-import { ANSWERS, MERGED_UNIONS, writtenBack } from './fixtures/native-models-merged'
+import { ANSWERS, UNIONS_DECLARED_AGAIN, writtenBack } from './fixtures/unions-declared-again'
 import {
   hasKotlinc,
   hasSwiftc,
@@ -249,8 +249,8 @@ describe.skipIf(!hasSwiftc() && !required)('swift models against swiftc', () => 
     expect(lines).toContain('date-roundtrip=true')
   }, 300_000)
 
-  it('one answer per member of a merged union comes back whole', () => {
-    const { swift } = files({}, MERGED_UNIONS)
+  it('an answer for a union declared again comes back whole', () => {
+    const { swift } = files({}, UNIONS_DECLARED_AGAIN)
     const r = swiftRun({ 'Models.swift': swift, 'main.swift': SWIFT_ANSWERS })
     expect(r.ok, r.output).toBe(true)
     expect(writtenBack(r.output)).toEqual(ANSWERS.map((a) => a.json))
@@ -284,9 +284,9 @@ describe.skipIf(!kx && !required)('kotlin models against kotlinc + the real kotl
     expect(lines).toContain('equal=true')
   }, 300_000)
 
-  it('one answer per member of a merged union comes back whole', () => {
+  it('an answer for a union declared again comes back whole', () => {
     const pkg = 'com.example.api'
-    const { kotlin } = files({ kotlinPackage: pkg }, MERGED_UNIONS)
+    const { kotlin } = files({ kotlinPackage: pkg }, UNIONS_DECLARED_AGAIN)
     if (!kx) throw new Error('[Pyreon] kotlinx.serialization toolchain missing under PYREON_REQUIRE_NATIVE_VALIDATE=1')
     const r = kotlinRun({ 'Models.kt': kotlin, 'Main.kt': KOTLIN_ANSWERS(pkg) }, `${pkg}.MainKt`, kx)
     expect(r.ok, r.output).toBe(true)

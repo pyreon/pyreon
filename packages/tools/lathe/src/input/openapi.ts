@@ -36,7 +36,7 @@ import { documentTypes, usesBigInt, visitTypes } from '../core/walk'
 import { assignNames, ident, modelIdent, operationIdent, operationIdFrom, tagFile, typeStem } from '../core/naming'
 import { applyPatches, type LatheSpecPatch } from '../core/patch'
 import { bundle, collectDocuments, isRemote, referencedDocuments, type ReadOutcome } from './bundle'
-import { splitByDirection } from './direction'
+import { claimInputNames, splitByDirection } from './direction'
 import { nameCopiedShapes, type CopiedShapes } from './copied-shapes'
 import { isSwagger2, upgradeSwagger2 } from './swagger2'
 import { parseSpecText } from './yaml'
@@ -286,12 +286,7 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
     converting: new Set(),
     copied: new Map(),
     pointers: new Map(),
-    waiting: new Map(),
-    settling: new Set(),
-    mergedFrom: new Map(),
-    sameMerge: new Map(),
-    limits: new Map(),
-    narrows: new Map(),
+    ...noMerges(),
     refStack: [],
     hoisted: new Map(),
     stems: new Map(),
@@ -360,12 +355,14 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
   // RECURSIVE were hoisted into named models while converting; they join the
   // document here, after every conversion that could add one.
   models.push(...ctx.extraModels)
-  models.push(...nameCopiedShapes({ models, operations, webhooks }, ctx.copied, (base) => claimName(base, ctx), ctx.stems))
+  const claim = (base: string): string => claimName(base, ctx)
+  const inputNames = claimInputNames(models, claim)
+  models.push(...nameCopiedShapes({ models, operations, webhooks }, ctx.copied, claim, ctx.stems))
   dropAliasCycles(models, ctx)
 
   // readOnly / writeOnly: request and response shapes of one model. Before the
   // union pass, so a discriminator is validated against the final shapes.
-  splitByDirection(models, operations, (base) => claimName(base, ctx), webhooks)
+  splitByDirection(models, operations, claim, webhooks, inputNames)
 
   // Post-pass: two union shapes a real spec produces that the emitted schema
   // DSL cannot express. Runs here, after models exist, because deciding either
@@ -648,7 +645,9 @@ interface Ctx {
   waiting: Map<IrType, () => IrType>
   /** Placeholders whose merge is being done right now: they still read as `unknown`. */
   settling: Set<IrType>
-  /** What each placeholder merges. */
+  /** Placeholders of fields whose merge was met inside another one (`MAX_INNER_MERGES`). */
+  inner: Set<IrType>
+  /** What each placeholder merges. An `allOf` with a union has no entry (see `putOff`). */
   mergedFrom: Map<IrType, readonly MergePart[]>
   /** The placeholder of a merge by what it merges: the same merge in two places is one shape. */
   sameMerge: Map<string, IrType>
@@ -708,6 +707,11 @@ function modelType(key: string, ctx: Ctx): IrType | undefined {
   ctx.modelTypes.set(key, t)
 
   return t
+}
+
+/** What a document's merges keep, before the first one. */
+function noMerges(): Pick<Ctx, 'waiting' | 'settling' | 'inner' | 'mergedFrom' | 'sameMerge' | 'limits' | 'narrows'> {
+  return { waiting: new Map(), settling: new Set(), inner: new Set(), mergedFrom: new Map(), sameMerge: new Map(), limits: new Map(), narrows: new Map() }
 }
 
 function markCopied(type: IrType, at: string, ctx: Ctx): void {
@@ -2220,6 +2224,12 @@ function resolvePart(t: IrType, at: string, ctx: Ctx, followed: readonly string[
 const MAX_DISTRIBUTION = 64
 
 /**
+ * How many merges may come out of other merges. Models that lead to each other can meet in ever new sets, so a field that
+ * merges two of them can lead to exponentially many shapes.
+ */
+const MAX_INNER_MERGES = 1000
+
+/**
  * Merge the operands of an `allOf` (or a union with sibling properties).
  *
  * The previous flattening kept the FIRST declaration of each field and dropped
@@ -2254,8 +2264,12 @@ function mergeParts(parts: readonly MergePart[], at: string, ctx: Ctx): IrType {
     if (one) return one
   }
   const root = [...ctx.converting].at(-1)
-  if (root !== undefined && at !== ptr('components', 'schemas', root)) return putOff('allOf', speaking, at, ctx, (all) => mergeNow(all, at, ctx))
-  const merged = mergeNow(speaking, at, ctx)
+  if (root !== undefined && at !== ptr('components', 'schemas', root)) {
+    const kind = speaking.some((p) => isUnion(p.type, ctx)) ? 'union' : 'allOf'
+
+    return putOff(kind, speaking, at, ctx, (all) => mergeOperands(operandsOf(all, at, ctx), at, ctx))
+  }
+  const merged = mergeOperands(operandsOf(speaking, at, ctx), at, ctx)
   // Every model is converted, so what this merge put off can be done, unless a `$ref` outside the models is being read.
   if (root === undefined && ctx.refStack.length === 0) settleAll(ctx)
 
@@ -2284,28 +2298,52 @@ function oneName(types: readonly IrType[]): IrType | undefined {
  * The placeholder of a merge that is done when every model is converted: one for the same merge in two places.
  *
  * A part that was put off itself is replaced by what it merges. Without that a field that leads back to its own merge
- * (`Node.next` is a `Node` and more) would be a new merge at every level, without an end.
+ * (`Node.next` is a `Node` and more) would be a new merge at every level, without an end. In an `allOf` with a union the
+ * order of the parts counts, and so does each of them, so there they stay as they are.
  */
-function putOff(kind: Reading['kind'], parts: readonly MergePart[], at: string, ctx: Ctx, merge: (parts: readonly MergePart[]) => IrType): IrType {
-  const all = new Map<string, MergePart>()
-  for (const p of parts.flatMap((part) => partsOf(part, ctx))) {
-    // A shape held by several places counts by identity, so this reads as much as the spec wrote here and no more.
-    const key = JSON.stringify(p, (_key, value) => ctx.copied.get(value)?.id ?? ctx.limits.get(value) ?? value)
-    if (!all.has(key)) all.set(key, p)
-  }
-  const whole = parts.find((p) => p.required.length === 0 && ctx.mergedFrom.get(p.type)?.length === all.size)
-  if (whole) return whole.type
-  const same = `${kind} ${[...all.keys()].join()}`
+function putOff(kind: MergeKind | 'union', parts: readonly MergePart[], at: string, ctx: Ctx, merge: (parts: readonly MergePart[]) => IrType): IrType {
+  // A shape held by several places counts by identity, so this reads as much as the spec wrote here and no more.
+  const keyOf = (part: MergePart): string => JSON.stringify(part, (_key, value) => ctx.copied.get(value)?.id ?? ctx.limits.get(value) ?? value)
+  const lastOf = (some: readonly MergePart[]): string => some.slice(-1).map(keyOf).join()
+  const inOrder = kind === 'union'
+  const merged = inOrder ? parts : different(kind, parts.flatMap((p) => partsOf(p, ctx)), keyOf)
+  const isWhole = (some: readonly MergePart[] = []): boolean => some.length === merged.length && lastOf(some) === lastOf(merged)
+  const whole = parts.find((p) => p.required.length === 0 && isWhole(ctx.mergedFrom.get(p.type)))
+  if (whole && !inOrder) return whole.type
+  // Models that lead to each other can meet in every order. Of a field's order only the last declaration counts.
+  const same = `${kind} ${kind === 'field' ? `${merged.map(keyOf).toSorted().join()} ${lastOf(merged)}` : merged.map(keyOf).join()}`
   const known = ctx.sameMerge.get(same)
   if (known) return known
+  if (kind === 'field' && isPastLimit(at, ctx)) return (parts.at(-1) as MergePart).type
   const placeholder: IrType = { kind: 'unknown', reason: 'merged later' }
-  const flat = [...all.values()]
+  if (kind === 'field' && ctx.settling.size > 0) ctx.inner.add(placeholder)
   ctx.sameMerge.set(same, placeholder)
-  ctx.mergedFrom.set(placeholder, flat)
+  if (!inOrder) ctx.mergedFrom.set(placeholder, merged)
   markCopied(placeholder, at, ctx)
-  ctx.waiting.set(placeholder, () => merge(flat))
+  ctx.waiting.set(placeholder, () => merge(merged))
 
   return placeholder
+}
+
+/** The parts without those that are there twice. Of the same declaration of a field, the later one stays. */
+function different(kind: MergeKind | 'union', parts: readonly MergePart[], keyOf: (part: MergePart) => string): MergePart[] {
+  const byKey = new Map<string, MergePart>()
+  for (const part of parts) {
+    const key = keyOf(part)
+    if (kind === 'field') byKey.delete(key)
+    if (!byKey.has(key)) byKey.set(key, part)
+  }
+
+  return [...byKey.values()]
+}
+
+/** Whether a merge met inside another one is one too many (`MAX_INNER_MERGES`). One note says so. */
+function isPastLimit(at: string, ctx: Ctx): boolean {
+  if (ctx.settling.size === 0 || ctx.inner.size < MAX_INNER_MERGES) return false
+  const message = `the fields that these models declare more than once lead to more than ${MAX_INNER_MERGES} shapes — for the rest the later declaration counts.`
+  if (!ctx.notes.some((n) => n.message === message)) ctx.notes.push({ code: 'unsupported-schema', at, message })
+
+  return true
 }
 
 /** What a part merges, if it was put off (`null` or a merge is each of its parts, or `null`), else the part. */
@@ -2319,6 +2357,31 @@ function partsOf(part: MergePart, ctx: Ctx): readonly MergePart[] {
   return part.required.length > 0 ? [...all, requiredOnly(part.required)] : all
 }
 
+/**
+ * Whether `t` is a union, or can turn out to be one. Asked before a merge is put off, when a model may not be converted
+ * yet, so a model counts by its schema.
+ */
+function isUnion(t: IrType, ctx: Ctx): boolean {
+  if (t.kind === 'nullable') return isUnion(t.inner, ctx)
+  if (t.kind === 'ref') {
+    const key = ctx.modelKeys.get(t.name)
+    const pointer = key === undefined ? [...ctx.hoisted].find(([, name]) => name === t.name)?.[0] : ptr('components', 'schemas', key)
+
+    return isUnionSchema({ $ref: pointer }, ctx)
+  }
+
+  return t.kind === 'union' || (isOpen(t, ctx) && !ctx.mergedFrom.has(t))
+}
+
+function isUnionSchema(schema: Json, ctx: Ctx, seen: Set<Json> = new Set()): boolean {
+  if (seen.has(schema)) return false
+  seen.add(schema)
+  const isOne = (part: unknown): boolean => isUnionSchema(obj(part) ?? {}, ctx, seen)
+  if (arr(schema.oneOf).length > 0 || arr(schema.anyOf).length > 0 || arr(schema.type).filter((t) => t !== 'null').length > 1) return true
+
+  return arr(schema.allOf).some(isOne) || (str(schema.$ref) !== undefined && isOne(deref(schema, '', { ...ctx, notes: [] })))
+}
+
 /** A part whose references were followed. */
 interface Operand {
   type: IrType
@@ -2326,98 +2389,122 @@ interface Operand {
   required: readonly string[]
   /** The part as it was written: by name, if it is a reference. */
   written: IrType
-  /** Where it stands among the parts. */
-  place: number
+  /** The unions it was chosen from, from the outside in. */
+  within: readonly IrType[]
 }
 
 /** No value satisfies the parts of a merge. */
 type Nothing = { kind: 'none' }
 
 /**
- * What parts say together, or why that has no type: nothing satisfies them, it takes too many shapes to write, or a
- * discriminator would be lost (`losesTag`).
+ * An `allOf`, or a field declared more than once. They differ in a typed `additionalProperties`: it applies to every key
+ * that its own schema does not declare, and that is how a field is read. In an `allOf`, specs write it for the keys that
+ * no part declares, and it is read that way.
  */
-type Merged = IrType | Nothing | { kind: 'wide'; width: number | string } | { kind: 'mixed' }
+type MergeKind = 'allOf' | 'field'
+
+const UNCONSTRAINED: IrType = { kind: 'unknown', reason: 'allOf of unconstrained parts' }
 
 /** The parts that say something. */
-function operandsOf(parts: readonly MergePart[], at: string, ctx: Ctx): Operand[] {
-  return parts.flatMap((p, place) => {
+function operandsOf(parts: readonly MergePart[], at: string, ctx: Ctx, within: readonly IrType[] = []): Operand[] {
+  return parts.flatMap((p) => {
     const r = resolvePart(p.type, at, ctx) ?? { type: { kind: 'unknown', reason: 'cyclic' } as const, nullable: false }
     const silent = r.type.kind === 'unknown' && !ctx.limits.has(r.type) && p.required.length === 0
 
-    return silent ? [] : [{ ...r, required: p.required, written: p.type, place }]
+    return silent ? [] : [{ ...r, required: p.required, written: p.type, within }]
   })
 }
 
-/** What a merge does where a spec contradicts itself, or leaves open what it means. */
-interface Reading {
-  /**
-   * An `allOf`, or a field declared more than once. They differ in three places:
-   *
-   *  - a typed `additionalProperties` applies to every key that its own schema does not declare. That is how a field is
-   *    read. In an `allOf`, specs write it for the keys that no part declares, and it is read that way;
-   *  - where two operands contradict each other in a field, the later one counts. In an `allOf` that is a union's member,
-   *    wherever the union stands, so its own refinement of a shared field (its discriminator tag) survives;
-   *  - in an `allOf` the tags of every union lead to their members. In a field those of the last declaration do, and an
-   *    earlier one can lose its discriminator to a name (`Cat` next to `Pet` is `Cat`).
-   */
-  kind: 'allOf' | 'field'
-  /**
-   * What stands for operands that nothing satisfies (none of them a union). Without it they are left out. With it every
-   * member of a union is written next to every other one.
-   */
-  none?: (operands: readonly Operand[]) => IrType
+/** The merge of an `allOf`. Where the spec contradicts itself, the generated schema stays usable and a note says so. */
+function mergeOperands(operands: readonly Operand[], at: string, ctx: Ctx): IrType {
+  const union = operands.find((p) => p.type.kind === 'union')
+  if (union) return distribute(union, operands, at, ctx)
+  const merged = intersect(operands, at, ctx, 'allOf')
+  if (merged.kind !== 'none') return merged
+  const values = operands.filter((p) => p.type.kind !== 'object' && p.type.kind !== 'unknown').map((p) => p.type)
+  const isObject = operands.some((p) => p.type.kind === 'object')
+  const enums = values.every((v) => v.kind === 'enum')
+  let message = 'allOf of incompatible non-object schemas — kept the first.'
+  if (isObject) message = `allOf mixes object and non-object parts (${values.map((v) => v.kind).join(', ')}) — the non-object parts are dropped.`
+  else if (enums) message = 'allOf of enums without a common value — kept the last.'
+  ctx.notes.push({ code: 'unsupported-schema', at, message })
+
+  if (isObject) return mergeObjects(operands, at, ctx, 'allOf')
+  // One of them refuses `null`, or `null` would satisfy them all.
+  const notNull = operands.map((p) => ({ ...p, nullable: false, written: p.type }))
+
+  return keepFrom(enums ? notNull.toReversed() : notNull, at, ctx, 'allOf')
 }
 
-/** The merge of an `allOf`. Where the spec contradicts itself, the generated schema stays usable and a note says so. */
-function mergeNow(parts: readonly MergePart[], at: string, ctx: Ctx): IrType {
-  const operands = operandsOf(parts, at, ctx)
-  const note = (message: string): void => void ctx.notes.push({ code: 'unsupported-schema', at, message })
-  const none = (contradicting: readonly Operand[]): IrType => {
-    const values = contradicting.filter((p) => p.type.kind !== 'object' && p.type.kind !== 'unknown').map((p) => p.type)
-    if (contradicting.some((p) => p.type.kind === 'object')) {
-      // Objects that contradict each other in a field have their note there.
-      if (values.length > 0) note(`allOf mixes object and non-object parts (${values.map((v) => v.kind).join(', ')}) — the non-object parts are dropped.`)
+/** Of operands that contradict each other: the first, and each one after it that fits those before. */
+function keepFrom(operands: readonly Operand[], at: string, ctx: Ctx, kind: MergeKind): IrType {
+  const kept: Operand[] = []
+  for (const next of operands) if (valueOf([...kept, next], ctx).kind !== 'none') kept.push(next)
+  const merged = intersect(kept, at, ctx, kind)
 
-      return mergeObjects(contradicting, at, ctx, 'allOf')
-    }
-    const enums = values.every((v) => v.kind === 'enum')
-    // `string ∧ integer` accepts nothing.
-    note(enums ? 'allOf of enums without a common value — kept the last.' : 'allOf of incompatible non-object schemas — kept the first.')
+  return merged.kind === 'none' ? UNCONSTRAINED : merged
+}
 
-    return values.at(enums ? -1 : 0) as IrType
+/** `A ∧ (B ∨ C)` is `(A ∧ B) ∨ (A ∧ C)`: each member of a union next to the other operands, with the union's discriminator. */
+function distribute(union: Operand, operands: readonly Operand[], at: string, ctx: Ctx): IrType {
+  const type = union.type as Extract<IrType, { kind: 'union' }>
+  const wrap = (result: IrType): IrType => (admitsNull(operands) ? nullable(result) : result)
+  const width = operands.reduce((n, p) => n * (p.type.kind === 'union' ? p.type.options.length : 1), 1)
+  if (width > MAX_DISTRIBUTION) {
+    ctx.notes.push({
+      code: 'unsupported-schema',
+      at,
+      message: `merging these parts would expand to ${width} shapes — kept the first union's members without the other constraints.`,
+    })
+
+    return wrap(type)
   }
-  const strict = intersect(operands, at, ctx, { kind: 'allOf' })
-  const merged = strict.kind === 'none' || strict.kind === 'mixed' ? intersect(operands, at, ctx, { kind: 'allOf', none }) : strict
-  if (merged.kind !== 'wide') return merged as IrType
-  note(`merging these parts would expand to ${merged.width} shapes — kept the first union's members without the other constraints.`)
-  const union = operands.find((p) => p.type.kind === 'union')?.type as IrType
+  const others = operands.filter((p) => p !== union)
+  const within = [...union.within, type]
+  // The union's members come AFTER the shared parts, so a member's own
+  // refinement of a shared field (its discriminator tag) is what survives.
+  const options = type.options.flatMap((member, i): IrType[] => {
+    const chosen = operandsOf([{ type: member, required: [] }], at, ctx, within)
+    // A union that is a member of itself adds no member.
+    if (chosen.some((p) => within.includes(p.type))) return []
+    const option = mergeOperands([...others, ...chosen], at, ctx)
+    if (option.kind === 'ref') return [option]
+    const own = { ...option }
+    markCopied(own, sub(at, member.kind === 'ref' ? member.name : `option${i + 1}`), ctx)
 
-  return admitsNull(operands) ? nullable(union) : union
+    return [own]
+  })
+
+  return options.length > 0 ? wrap({ ...type, options }) : mergeOperands(others, at, ctx)
 }
 
 /**
  * One value declared more than once: a field that several parts of an `allOf` declare, or the items of a list. It has to
- * satisfy every declaration, by reference or written out. If it cannot, the later one is kept, with a note.
+ * satisfy all of them. If it cannot, or one of them is a union, the later one is kept, and what fits it.
  */
 function refineTypes(types: readonly IrType[], at: string, ctx: Ctx): IrType {
   const speaking = types.filter((t) => !saysNothing(t, ctx))
-  const [first, second] = speaking
-  if (!first || !second) return first ?? (types.at(-1) as IrType)
-  const one = oneName(speaking)
+  const one = speaking.length === 1 ? speaking[0] : oneName(speaking)
   if (one) return one
+  if (speaking.length === 0) return types.at(-1) as IrType
   const merge = (parts: readonly MergePart[]): IrType => {
-    const merged = intersect(operandsOf(parts, at, ctx), at, ctx, { kind: 'field' })
-    if (merged.kind !== 'none' && merged.kind !== 'wide' && merged.kind !== 'mixed') return merged
-    const why = merged.kind === 'none' ? 'no value satisfies both' : merged.kind === 'mixed' ? 'the members of both have no tags that tell them apart' : `both together would expand to ${merged.width} shapes`
-    ctx.notes.push({ code: 'unsupported-schema', at, message: `declared more than once, and ${why} — kept the later declaration.` })
-
+    const operands = operandsOf(parts, at, ctx)
+    const merged = intersect(operands, at, ctx, 'field')
+    if (merged.kind !== 'none') return merged
+    if (!operands.some((p) => p.type.kind === 'union')) {
+      ctx.notes.push({ code: 'unsupported-schema', at, message: 'declared more than once, and no value satisfies both — kept the later declaration.' })
+    }
     // An enum says more than the plain type of another value.
-    return settle(speaking.reduce((a, b) => (a.kind === 'enum' && isScalar(b) ? a : b)), ctx)
-  }
-  const parts = speaking.map((type) => ({ type, required: [] }))
+    const last = speaking.reduce((a, b) => (a.kind === 'enum' && isScalar(b) ? a : b))
 
-  return speaking.some((t) => needsModels(t, ctx)) ? putOff('field', parts, at, ctx, merge) : merge(parts)
+    return keepFrom(operandsOf([...partsFor([last]), ...parts.toReversed()], at, ctx), at, ctx, 'field')
+  }
+
+  return speaking.some((t) => needsModels(t, ctx)) ? putOff('field', partsFor(speaking), at, ctx, merge) : merge(partsFor(speaking))
+}
+
+function partsFor(types: readonly IrType[]): MergePart[] {
+  return types.map((type) => ({ type, required: [] }))
 }
 
 function isScalar(t: IrType): boolean {
@@ -2426,309 +2513,9 @@ function isScalar(t: IrType): boolean {
 
 /** Whether reading `t` can lead to a model, or back to a merge. */
 function needsModels(t: IrType, ctx: Ctx): boolean {
-  if (t.kind === 'ref' || ctx.copied.has(t)) return true
   if (t.kind === 'nullable') return needsModels(t.inner, ctx)
 
-  return t.kind === 'union' && t.options.some((o) => needsModels(o, ctx))
-}
-
-/** The type of the values that satisfy every operand. */
-function intersect(operands: readonly Operand[], at: string, ctx: Ctx, reading: Reading): Merged {
-  const last = Math.max(...operands.map((p) => p.place))
-  const isAllOf = reading.kind === 'allOf'
-  const merge: UnionMerge = { ctx, reading, isKept: (union) => isAllOf || union.place === last, untagged: new Set(), isMixed: false }
-  // Dispatched unions stay outermost: a value finds its member by the tag first. Of a field, the last declaration does.
-  const order = (p: Operand): number => (!isAllOf && p.place === last ? 0 : isTagged(p) ? 1 : 2)
-  const unions = operands.filter((p) => p.type.kind === 'union').toSorted((a, b) => order(a) - order(b))
-  const shared = operands.filter((p) => p.type.kind !== 'union').reduce<readonly Operand[]>((all, p) => narrowed(all, p, ctx), [])
-  let cases: Case[] = [{ all: shared, path: [] }]
-  for (const union of unions) {
-    // In an `allOf` a member comes after the shared parts.
-    const members = membersOf(isAllOf ? { ...union, place: union.place + MAX_CASES } : union, at, ctx)
-    const next = members && distribute(cases, members, merge)
-    if (!next) return { kind: 'wide', width: `more than ${MAX_CASES}` }
-    cases = next
-  }
-  if (cases.length > MAX_DISTRIBUTION && !wholeOf(cases, 0, merge)) return { kind: 'wide', width: cases.length }
-
-  const type = unionOf(cases, 0, at, merge)
-
-  return merge.isMixed && reading.none === undefined ? { kind: 'mixed' } : type
-}
-
-/** One merge of unions. */
-interface UnionMerge {
-  ctx: Ctx
-  reading: Reading
-  /** Whether each tag of this union has to lead to its member in the result. */
-  isKept: Unions
-  /** The other unions that lost a member to one with another tag: their tags would refuse a value that fits. */
-  untagged: Set<Operand>
-  /** A discriminator was lost (`losesTag`). */
-  isMixed: boolean
-}
-
-/** One member of a union, or what is left of it next to other operands. */
-interface Case {
-  all: readonly Operand[]
-  /** The unions it was chosen from, from the outside in. */
-  path: readonly Step[]
-}
-
-/** The choice of one member of a union. */
-interface Step {
-  union: Operand
-  index: number
-  /** The name of the member's model. */
-  name: string | undefined
-  /** The property that dispatches the union, and its values for this member. */
-  property: string | undefined
-  tags: readonly IrLiteral[]
-  /** Every case of that union on its own. */
-  cases: readonly Case[]
-}
-
-/** How many cases are compared with each other before a merge is given up. */
-const MAX_CASES = 1024
-
-/** How many pairs of cases are tried for that. Most of them contradict each other where both sides have tags. */
-const MAX_PAIRS = 16_384
-
-function isTagged({ type }: Operand): boolean {
-  return type.kind === 'union' && (type.discriminator !== undefined || type.declared !== undefined)
-}
-
-/**
- * The members of a union, and those of the unions among them, each with the way to it. A union that is a member of
- * itself adds no value to it, and one that was met before adds none either, unless a tag leads to it. `undefined`: too many.
- */
-function membersOf(union: Operand, at: string, ctx: Ctx, above: readonly Step[] = [], seen: { union: Operand; path: readonly Step[] }[] = []): Case[] | undefined {
-  const { options, discriminator, declared } = union.type as Extract<IrType, { kind: 'union' }>
-  const property = discriminator ?? declared?.property
-  const cases: Case[] = []
-  seen.push({ union, path: above })
-  for (const [index, option] of options.entries()) {
-    const own = memberOf(union, option, at, ctx)
-    const name = option.kind === 'ref' ? option.name : undefined
-    const step: Step = { union, index, name, property, tags: fixedValues(own?.type, property) ?? declared?.tags[index] ?? [], cases }
-    const path = [...above, step]
-    if (own?.type.kind !== 'union') {
-      cases.push({ all: own ? [own] : [], path: [step] })
-      continue
-    }
-    if (seen.some((u) => isWithin(own, u.union, ctx) && (path.some((s) => s.union === u.union) || sameTags(path, u.path, EVERY)))) continue
-    const inner = seen.length > MAX_CASES ? undefined : membersOf(own, at, ctx, path, seen)
-    if (!inner || cases.length + inner.length > MAX_CASES) return undefined
-    cases.push(...inner.map((c) => ({ ...c, path: [step, ...c.path] })))
-  }
-
-  return cases
-}
-
-/** One member with what its union says about every member. `undefined`: it says nothing. */
-function memberOf(union: Operand, option: IrType, at: string, ctx: Ctx): Operand | undefined {
-  const [m] = operandsOf([{ type: option, required: union.required }], at, ctx)
-  const orNull = union.nullable && !m?.nullable
-
-  return m && { ...m, place: union.place, nullable: m.nullable || union.nullable, written: orNull ? nullable(m.written) : m.written }
-}
-
-/** The values that an object type fixes for a property (`kind: { enum: [cat] }`). */
-function fixedValues(type: IrType | undefined, property: string | undefined): readonly IrLiteral[] | undefined {
-  const field = type?.kind === 'object' ? type.fields.find((f) => f.name === property)?.type : undefined
-
-  return field?.kind === 'enum' ? field.values : undefined
-}
-
-/** Which unions count for a question. */
-type Unions = (union: Operand) => boolean
-
-const EVERY: Unions = () => true
-
-/** Whether the discriminators on both ways lead to the same members. */
-function sameTags(a: readonly Step[], b: readonly Step[], unions: Unions): boolean {
-  const tagged = (path: readonly Step[]): Step[] => path.filter((s) => s.property !== undefined && unions(s.union))
-  const others = tagged(b)
-
-  return tagged(a).length === others.length && tagged(a).every((s, i) => s.union.type === others[i]?.union.type && s.index === others[i]?.index)
-}
-
-/**
- * `A ∧ (B ∨ C)` is `(A ∧ B) ∨ (A ∧ C)`, and `A` alone if all of it is in `B`. A case that contradicts itself is left out,
- * and one that is another case and more: `Cat ∧ Dog` next to `Dog`. `undefined`: too many.
- */
-function distribute(cases: readonly Case[], members: readonly Case[], merge: UnionMerge): Case[] | undefined {
-  const { ctx, reading, isKept } = merge
-  // A union that lists only itself says nothing.
-  if (members.length === 0) return [...cases]
-  const byTag = members.some((m) => m.path.some((s) => s.property !== undefined))
-  const next: Case[] = []
-  let pairs = 0
-  for (const c of cases) {
-    const around = reading.none ? [] : members.filter((m) => m.all.every((p) => c.all.some((q) => isWithin(q, p, ctx))))
-    for (const m of byTag || around.length === 0 ? members : around.slice(0, 1)) {
-      if (++pairs > MAX_PAIRS) return undefined
-      const all = m.all.reduce((known, p) => narrowed(known, p, ctx), c.all)
-      const path = [...c.path, ...m.path]
-      // All of `c` is in a member, so another one adds nothing that no tag leads to.
-      if (around.length > 0 && !around.includes(m) && !hasTag({ all, path }, EVERY)) continue
-      const nothing = reading.none === undefined && isImpossible(all, ctx, reading)
-      if (nothing && !admitsNull(all)) continue
-      next.push({ all: nothing ? [ONLY_NULL] : all, path })
-      if (next.length > MAX_CASES) return undefined
-    }
-  }
-  if (reading.none) return next
-  const kept = leaveOut(next, isKept)
-  dropTags(next, kept, merge)
-
-  return kept
-}
-
-/** Find the unions whose tags lead nowhere now that only the cases of `kept` are left. */
-function dropTags(cases: readonly Case[], kept: readonly Case[], { isKept, untagged }: UnionMerge): void {
-  for (const c of cases) {
-    const isServed = hasTag(c, EVERY) ? kept.some((d) => holds(d, c) && sameTags(c.path, d.path, EVERY)) : !kept.includes(c)
-    if (!isServed) for (const s of c.path) if (!isKept(s.union)) untagged.add(s.union)
-  }
-}
-
-/**
- * The cases without those that are another one and more. One stays if a tag leads to it and not to the other: a value
- * with that tag would have no member. If no value can have its tags, or another case has them, nothing needs it.
- */
-function leaveOut(cases: readonly Case[], isKept: Unions): Case[] {
-  const left = new Set(cases)
-  const reachable = cases.filter((c) => hasTag(c, EVERY))
-  const isNeeded = (c: Case): boolean => {
-    const isFree = !hasTag(c, isKept) || (!hasTag(c, EVERY) && reachable.some((d) => sameTags(c.path, d.path, isKept)))
-    for (const d of left) if (d !== c && holds(d, c) && (isFree || sameTags(c.path, d.path, isKept))) return false
-
-    return true
-  }
-  // Those that no tag leads to go first, and of two equal ones the later.
-  for (const c of [...reachable, ...cases.filter((d) => !reachable.includes(d))].toReversed()) if (!isNeeded(c)) left.delete(c)
-
-  return [...left]
-}
-
-/** What is left of two types that share no value but `null`. */
-const ONLY_NULL: Operand = { type: { kind: 'null' }, nullable: true, required: [], written: { kind: 'null' }, place: 0 }
-
-/** Whether case `c` is case `d` and more, so that each value of `c` is one of `d`. */
-function holds(d: Case, c: Case): boolean {
-  return d.all.every((p) => c.all.some((q) => q.type === p.type && q.nullable === p.nullable && p.required.every((r) => q.required.includes(r))))
-}
-
-/** Whether a value can have a tag that leads to this case through each of the unions on its way. */
-function hasTag(c: Case, unions: Unions): boolean {
-  return c.path.every((s) => s.property === undefined || !unions(s.union) || tagValues(c, s.property, unions)?.length !== 0)
-}
-
-/** The values that a property can have in a case, by the tags on its way and the values its parts fix. `undefined`: any. */
-function tagValues({ all, path }: Case, property: string, unions: Unions): readonly IrLiteral[] | undefined {
-  const tags = path.filter((s) => s.property === property && s.tags.length > 0 && unions(s.union)).map((s) => s.tags)
-  const [first, ...others] = [...tags, ...all.map((p) => fixedValues(p.type, property)).filter((values) => values !== undefined)]
-
-  return first?.filter((v) => others.every((values) => values.includes(v)))
-}
-
-/**
- * The union that the cases are, with the unions among them where they were: each keeps its own discriminator and the tags
- * of its own members. The cases of one tag that are more than one shape are a union of their own.
- */
-function unionOf(cases: readonly Case[], depth: number, at: string, merge: UnionMerge): IrType | Nothing {
-  const [first, second] = cases
-  if (!first) return { kind: 'none' }
-  const whole = wholeOf(cases, depth, merge)
-  if (whole) return whole.written
-  if (!second) return typeOfCase(first, at, merge)
-  const groups = new Map<number, Case[]>()
-  for (const c of cases) {
-    const { index } = c.path[depth] as Step
-    groups.set(index, [...(groups.get(index) ?? []), c])
-  }
-  if (groups.size === 1) return unionOf(cases, depth + 1, at, merge)
-  const steps = [...groups.values()].map(([own]) => own?.path[depth] as Step)
-  const { union } = steps[0] as Step
-  const { type } = union
-  const options = [...groups.values()].map((own, i) => unionOf(own, depth + 1, sub(at, steps[i]?.name ?? `option${i + 1}`), merge) as IrType)
-  const isDispatched = (p: Operand): boolean => !merge.untagged.has(p)
-  if (type.kind === 'union' && isTagged(union) && isDispatched(union)) return { kind: 'union', options, discriminator: type.discriminator, declared: declaredBy(steps) }
-  const declared = tagsApart([...groups.values()], isDispatched)
-  if (!declared && losesTag([...groups.values()], depth + 1, isDispatched)) merge.isMixed = true
-
-  return { kind: 'union', options, discriminator: undefined, declared }
-}
-
-/**
- * Whether one member of a union without tags was a union with tags, and has one member left. On its own that member does
- * not check its tag in Swift and Kotlin, so it would take the values of the members after it.
- */
-function losesTag(groups: readonly (readonly Case[])[], depth: number, unions: Unions): boolean {
-  return groups.some(([first, ...rest], i) =>
-    first?.path.slice(depth).some(({ union, index, property, cases }, d) => {
-      const isOnly = rest.every((c) => c.path[depth + d]?.union === union && c.path[depth + d]?.index === index)
-      if (!isOnly || property === undefined || !unions(union) || cases.length < 2) return false
-      const own = tagValues(first, property, unions)
-      const others = groups.slice(i + 1).flat().filter((c) => c.all.some((p) => p.type.kind === 'object' && p.type.fields.some((f) => f.name === property)))
-
-      return others.some((c) => tagValues(c, property, unions)?.every((v) => own?.includes(v)) !== true)
-    }),
-  )
-}
-
-/** One case. A merge that is a member of a union is a shape of its own, which can get a name. */
-function typeOfCase({ all, path }: Case, at: string, { ctx, reading }: UnionMerge): IrType | Nothing {
-  const merged = mergeCase(all.toSorted((a, b) => a.place - b.place), at, ctx, reading)
-  if (merged.kind === 'ref' || merged.kind === 'none' || path.length === 0) return merged
-  const copy = { ...merged }
-  markCopied(copy, at, ctx)
-
-  return copy
-}
-
-/** The tag values of the members that are left, as a member fixes them itself or as its union declares them. */
-function declaredBy(steps: readonly Step[]): Extract<IrType, { kind: 'union' }>['declared'] {
-  const property = steps[0]?.property
-  const tags = steps.map((s) => s.tags.filter((v) => typeof v === 'string'))
-
-  return property !== undefined && tags.some((values) => values.length > 0) ? { property, tags } : undefined
-}
-
-/** The tags of a union without a discriminator: a property that every member requires, with other values in each. */
-function tagsApart(groups: readonly (readonly Case[])[], unions: Unions): Extract<IrType, { kind: 'union' }>['declared'] {
-  const [first] = groups[0] ?? []
-  const fields = first?.all.flatMap((p) => (p.type.kind === 'object' ? p.type.fields.map((f) => f.name) : [])) ?? []
-  for (const property of new Set([...(first?.path.map((s) => s.property) ?? []), ...fields])) {
-    if (property === undefined || !groups.flat().every((c) => requires(c, property, unions))) continue
-    const tags = groups.map((cases) => [...new Set(cases.flatMap<IrLiteral | undefined>((c) => tagValues(c, property, unions) ?? [undefined]))])
-    const all = tags.flat()
-    if (all.every((v) => typeof v === 'string') && tags.every((own) => own.length > 0) && new Set(all).size === all.length) return { property, tags: tags as string[][] }
-  }
-
-  return undefined
-}
-
-function requires({ all, path }: Case, property: string, unions: Unions): boolean {
-  const isRequired = (p: Operand): boolean => p.required.includes(property) || (p.type.kind === 'object' && p.type.fields.some((f) => f.name === property && f.required))
-
-  return path.some((s) => s.property === property && unions(s.union)) || all.some(isRequired)
-}
-
-/** The union that has exactly these cases, a named one if there is one. Its name must not hide a discriminator that still counts. */
-function wholeOf(cases: readonly Case[], depth: number, { isKept }: UnionMerge): Operand | undefined {
-  const isTag = (s: Step): boolean => s.property !== undefined
-  const whole = (cases[0]?.path ?? []).slice(depth).filter((step) => {
-    if (step.union.required.length > 0 || !sameCases(cases, step.cases)) return false
-    const own = step.cases.flatMap((c) => c.path)
-    const known = new Set(own.map((s) => s.union))
-
-    return own.every(isTag) || !cases.some((c) => c.path.slice(depth).some((s) => isTag(s) && isKept(s.union) && !known.has(s.union)))
-  })
-  const isNamed = ({ union: { written } }: Step): boolean => (written.kind === 'nullable' ? written.inner : written).kind === 'ref'
-
-  return (whole.find(isNamed) ?? whole[0])?.union
+  return t.kind === 'ref' || ctx.copied.has(t)
 }
 
 /** Whether every value of `a` is known to be one of `b`: the same type, or one that was merged from it. */
@@ -2746,12 +2533,6 @@ function narrowed(all: readonly Operand[], next: Operand, ctx: Ctx): readonly Op
   return all.some((p) => isWithin(p, next, ctx)) ? all : [...all.filter((p) => !isWithin(next, p, ctx)), next]
 }
 
-function sameCases(cases: readonly Case[], members: readonly Case[]): boolean {
-  const same = (a: Operand | undefined, b: Operand | undefined): boolean => a?.type === b?.type && a?.nullable === b?.nullable && !a?.required.length
-
-  return cases.length === members.length && cases.every((c, i) => c.all.length === 1 && same(c.all[0], members[i]?.all[0]))
-}
-
 /** `null` satisfies every part only if every CONSTRAINING part admits it. */
 function admitsNull(operands: readonly Operand[]): boolean {
   const constraining = operands.filter((p) => p.type.kind !== 'unknown')
@@ -2759,35 +2540,52 @@ function admitsNull(operands: readonly Operand[]): boolean {
   return constraining.length > 0 && constraining.every((p) => p.nullable || p.type.kind === 'null')
 }
 
-/** The operands together, none of them a union. */
-function mergeCase(operands: readonly Operand[], at: string, ctx: Ctx, reading: Reading): IrType | Nothing {
-  const constraining = operands.filter((p) => p.type.kind !== 'unknown')
-  const [first, second] = constraining
+/** The type of the values that satisfy every operand. */
+function intersect(operands: readonly Operand[], at: string, ctx: Ctx, kind: MergeKind): IrType | Nothing {
+  const all = operands.reduce<readonly Operand[]>((some, p) => narrowed(some, p, ctx), [])
+  const value = valueOf(all, ctx)
+  if (value.kind === 'none') return value
+  const constraining = all.filter((p) => p.type.kind !== 'unknown')
+  const [first] = constraining
   if (!first) {
-    const limits = operands.flatMap((p) => ctx.limits.get(p.type) ?? [])
-    const free: IrType = { kind: 'unknown', reason: 'allOf of unconstrained parts' }
+    const limits = all.flatMap((p) => ctx.limits.get(p.type) ?? [])
+    const free: IrType = { ...UNCONSTRAINED }
     if (limits.length > 0) ctx.limits.set(free, limits)
 
     return free
   }
-  const applying = applyingLimits(first.type, operands, ctx)
-  if (!second && applying.length === 0 && operands.every((p) => p.required.length === 0)) return first.written
-  if (isImpossible(operands, ctx, reading)) return admitsNull(operands) ? { kind: 'null' } : (reading.none?.(operands) ?? { kind: 'none' })
-  const merged = mergeTypes(operands, applying, at, ctx, reading)
+  let merged = value
+  if (constraining.length === 1 && value === first.type && all.every((p) => p.required.length === 0)) return first.written
+  if (value.kind === 'object') merged = mergeObjects(all, at, ctx, kind)
+  // The items of all lists at once: two at a time, each step would be a merge of its own.
+  const items = constraining.flatMap((p) => (p.type.kind === 'array' ? [p.type.items] : []))
+  if (value.kind === 'array' && items.length > 1) merged = { ...value, items: refineTypes(items, sub(at, 'items'), ctx) }
   if (!constraining.some((p) => p.type === merged)) ctx.narrows.set(merged, constraining.map((p) => p.type))
 
-  return admitsNull(operands) ? nullable(merged) : merged
+  return admitsNull(all) ? nullable(merged) : merged
 }
 
-function mergeTypes(operands: readonly Operand[], limits: readonly IrType[], at: string, ctx: Ctx, reading: Reading): IrType {
-  const [first, ...others] = operands.filter((p) => p.type.kind !== 'unknown').map((p) => p.type) as [IrType, ...IrType[]]
-  if (first.kind === 'object') return mergeObjects(operands, at, ctx, reading.kind)
+/**
+ * The type of the values that satisfy every operand, before the fields of objects and the items of lists are merged. A
+ * union fits nothing but itself here: `distribute` merges it.
+ */
+function valueOf(operands: readonly Operand[], ctx: Ctx): IrType | Nothing {
+  const [first, ...others] = operands.filter((p) => p.type.kind !== 'unknown')
+  if (!first) return UNCONSTRAINED
+  if (others.some((p) => p.type !== first.type) && [first, ...others].some((p) => p.type.kind === 'union')) return { kind: 'none' }
+  const nothing: IrType | Nothing = { kind: admitsNull(operands) ? 'null' : 'none' }
+  if (others.some((p) => (p.type.kind === 'object') !== (first.type.kind === 'object'))) return nothing
+  if (first.type.kind === 'object') return first.type
+  // A limit says nothing about another kind of value.
+  const limits = operands.flatMap((p) => ctx.limits.get(p.type) ?? []).filter((l) => valueFamily(l) === valueFamily(first.type))
+  let value: IrType | Nothing = first.type
+  for (const t of [...others.map((p) => p.type), ...limits]) if (value.kind !== 'none') value = refineValue(value, t)
 
-  return [...others, ...limits].reduce((merged, t) => refineValue(merged, t, at, ctx) as IrType, first)
+  return value.kind === 'none' ? nothing : value
 }
 
 /** The object operands together: every field, and what each part requires. */
-function mergeObjects(operands: readonly Operand[], at: string, ctx: Ctx, kind: Reading['kind']): IrType {
+function mergeObjects(operands: readonly Operand[], at: string, ctx: Ctx, kind: MergeKind): IrType {
   const fields = declaredFields(operands, kind).map(({ all, types, required }) => {
     const said = <K extends 'doc' | 'example'>(key: K): IrField[K] | undefined => all.map((f) => f[key]).filter((v) => v !== undefined).at(-1)
     const last = all.at(-1) as IrField
@@ -2800,7 +2598,7 @@ function mergeObjects(operands: readonly Operand[], at: string, ctx: Ctx, kind: 
 }
 
 /** Every field of the object operands: its declarations, the types it has to satisfy, and whether one of them requires it. */
-function declaredFields(operands: readonly Operand[], kind: Reading['kind']): { all: IrField[]; types: IrType[]; required: boolean }[] {
+function declaredFields(operands: readonly Operand[], kind: MergeKind): { all: IrField[]; types: IrType[]; required: boolean }[] {
   const objects = operands.flatMap((p) => (p.type.kind === 'object' ? [p.type] : []))
   const declared = new Map<string, IrField[]>()
   for (const f of objects.flatMap((o) => o.fields)) declared.set(f.name, [...(declared.get(f.name) ?? []), f])
@@ -2817,33 +2615,11 @@ function declaredFields(operands: readonly Operand[], kind: Reading['kind']): { 
   }))
 }
 
-/** The limits without a type among the operands that apply to a value of `type`. A limit says nothing about another kind of value. */
-function applyingLimits(type: IrType, operands: readonly Operand[], ctx: Ctx): IrType[] {
-  return operands.flatMap((p) => ctx.limits.get(p.type) ?? []).filter((l) => valueFamily(l) === valueFamily(type))
-}
-
-/** Whether no value but `null` can satisfy the operands, none of them a union. */
-function isImpossible(operands: readonly Operand[], ctx: Ctx, { kind }: Reading): boolean {
-  const types = operands.filter((p) => p.type.kind !== 'unknown').map((p) => p.type)
-  const [first] = types
-  if (!first) return false
-  if (first.kind !== 'object') return contradict([...types, ...applyingLimits(first, operands, ctx)], ctx)
-
-  return types.some((t) => t.kind !== 'object') || declaredFields(operands, kind).some((f) => f.required && contradict(f.types, ctx))
-}
-
-/** Whether no value can satisfy these, as far as that shows without reading a model. */
-function contradict(types: readonly IrType[], ctx: Ctx): boolean {
-  const [first] = types
-  if (!first || types.some((t) => ['unknown', 'ref', 'nullable', 'union'].includes(t.kind))) return false
-  if (!types.every((t) => isScalar(t) || t.kind === 'enum')) return types.some((t) => valueFamily(t) !== valueFamily(first))
-  const together = types.reduce<IrType | Nothing>((all, t) => (all.kind === 'none' ? all : refineValue(all, t, '', ctx)), first)
-
-  return together.kind === 'none'
-}
-
-/** Two types of one value that is not an object: the tighter limit of each kind, and the values of an enum that fit both. */
-function refineValue(a: IrType, b: IrType, at: string, ctx: Ctx): IrType | Nothing {
+/**
+ * Two types of one value that is not an object: the tighter limit of each kind, and the values of an enum that fit both.
+ * Of two lists, the items stay to be merged.
+ */
+function refineValue(a: IrType, b: IrType): IrType | Nothing {
   if (b.kind === 'enum') return enumWithin(b, a)
   if (a.kind === 'enum') return enumWithin(a, b)
   if (a.kind === 'string' && b.kind === 'string') {
@@ -2880,11 +2656,10 @@ function refineValue(a: IrType, b: IrType, at: string, ctx: Ctx): IrType | Nothi
       ...(a.acceptsBigInt || b.acceptsBigInt ? { acceptsBigInt: true as const } : {}),
     }
   }
-  // `{ type: array, minItems: 2 }` limits the length and says nothing about the items.
   if (a.kind === 'array' && b.kind === 'array') {
     return {
       kind: 'array',
-      items: refineTypes([a.items, b.items], sub(at, 'items'), ctx),
+      items: a.items,
       minItems: maxOf(a.minItems, b.minItems),
       maxItems: minOf(a.maxItems, b.maxItems),
       uniqueItems: a.uniqueItems || b.uniqueItems,
