@@ -326,6 +326,7 @@ export class StyleSheet {
   // reindexing (only the numeric index shifts), so eviction can locate
   // and remove the exact DOM rules without fragile index bookkeeping.
   private domRules = new Map<string, CSSRule[]>()
+  // Gets the new rules. A browser always has one (`mount`), the server has none.
   private sheet: CSSStyleSheet | null = null
   // Client only: every sheet with rules of this one. The parts of a streamed
   // page, then `sheet`, which gets all new rules.
@@ -859,7 +860,7 @@ export class StyleSheet {
   /** Record a class that is new, and in the browser write its rules. */
   private write(className: string, rules: string[]): void {
     this.cache.set(className, '')
-    if (this.isSSR || !this.sheet) return
+    if (!this.sheet) return
     for (const rule of rules) {
       try {
         const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
@@ -1085,10 +1086,10 @@ export class StyleSheet {
 
     const rule = `@keyframes ${name}{${closeCSS(body)}}`
 
-    if (this.isSSR) {
+    if (!this.sheet) {
       this.ssrRules.set(name, { order: AMBIENT, rules: [rule] })
       this.addAmbient(name, AMBIENT)
-    } else if (this.sheet) {
+    } else {
       try {
         const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
         this.trackDomRule(name, this.sheet.cssRules[at])
@@ -1127,10 +1128,10 @@ export class StyleSheet {
     // is not is written as the same rules the client inserts.
     const css = closeCSS(cssText)
 
-    if (this.isSSR) {
+    if (!this.sheet) {
       this.ssrRules.set(key, { order: RENDERED, rules: css === cssText ? [css] : splitTopLevelRules(css) })
       this.useGlobal(key, ambient, order)
-    } else if (this.sheet) {
+    } else {
       // When @layer isn't supported (e.g. happy-dom in tests, pre-2022
       // engines), the init probe leaves `supportsLayer` false. The scoped
       // `insert()` path already skips the @layer wrap in that case;
@@ -1244,7 +1245,7 @@ export class StyleSheet {
    * Idempotent by `key` (the resolver's FNV hash of the bundle).
    */
   injectRules(rules: readonly string[], key: string, ambient = false): void {
-    if (this.isSSR) {
+    if (!this.sheet) {
       // Every request that renders the bundle needs its rules, also when an
       // earlier one injected them: the text is kept per instance, and `pushSSR`
       // copies it once per request. The `bundle-` prefix keeps a bundle hash
@@ -1262,8 +1263,7 @@ export class StyleSheet {
   }
 
   /** Client: write whole rules at the end of a live sheet. */
-  private appendRules(sheet: CSSStyleSheet | null | undefined, rules: readonly string[]): void {
-    if (!sheet) return
+  private appendRules(sheet: CSSStyleSheet, rules: readonly string[]): void {
     for (const rule of rules) {
       try {
         sheet.insertRule(rule, sheet.cssRules.length)
@@ -1532,11 +1532,13 @@ export class StyleSheet {
         else sheet.deleteRule(i)
       }
     }
-    // `mount` declares the order of the layers once.
-    if (this.supportsLayer) this.sheet?.insertRule(LAYER_ORDER_STATEMENT, 0)
-    // Whoever injected the bundles does not do it again. (The root variables are
-    // not in this sheet, and stay.)
-    this.injectedBundles.forEach((rules) => this.appendRules(this.sheet, rules))
+    if (this.sheet) {
+      // `mount` declares the order of the layers once.
+      if (this.supportsLayer) this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
+      // Whoever injected the bundles does not do it again. (The root variables are
+      // not in this sheet, and stay.)
+      for (const rules of this.injectedBundles.values()) this.appendRules(this.sheet, rules)
+    }
     fireSheetClearSubscribers()
   }
 
