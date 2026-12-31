@@ -782,7 +782,7 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
   const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
 
   return () => {
-    const current = segmentsOf(_readPath(router.currentRoute().path))
+    const current = segmentsOf(router.currentRoute().path)
     if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
 
     // By segment: /admin is active on /admin/users, and not on /admin-panel.
