@@ -7,6 +7,6 @@
     "lighthouse": "13.6.0"
   },
   "overrides": {
-    "glob": "^15.0.5"
+    "glob": "^15.0.14"
   }
 }
