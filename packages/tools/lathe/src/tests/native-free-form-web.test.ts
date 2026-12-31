@@ -40,9 +40,13 @@ afterEach(() => {
 })
 afterAll(() => cleanEmitted('native-free-form'))
 
+function serverAnswers(answer: unknown): void {
+  globalThis.fetch = (async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+}
+
 /** What the component hands to its children at the end, for an answer of the server. */
 async function shown(component: DataComponent, answer: unknown): Promise<unknown> {
-  globalThis.fetch = (async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+  serverAnswers(answer)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   let last: unknown = 'never called'
@@ -65,16 +69,28 @@ async function shown(component: DataComponent, answer: unknown): Promise<unknown
 }
 
 describe.each(['zod', 'pyreon'] as const)('free-form JSON in a native module, on the web, with %s', (validator) => {
-  it.each(SHAPES)('%s', async (name, schema, values) => {
-    const root = `native-free-form/${validator}-${name.replace(/[^a-z]+/gi, '-')}`
-    const config = { target: 'multiplatform', validator, plugins: ['schemas', 'client', 'queries'] } as const
-    const field = emitToDisk(`${root}-field`, spec({ type: 'object', properties: { f: schema }, required: ['f'] }), config)
-    const whole = emitToDisk(`${root}-whole`, spec(schema), config)
-    const asField = await field.load<{ GetThingData: DataComponent }>('things.native.tsx')
-    const asAnswer = await whole.load<{ GetThingData: DataComponent }>('things.native.tsx')
-    for (const value of values) {
-      expect(await shown(asField.GetThingData, { f: value })).toEqual({ f: value })
-      expect(await shown(asAnswer.GetThingData, value)).toEqual(value)
+  const config = { target: 'multiplatform', validator, plugins: ['schemas', 'client', 'queries'] } as const
+  const folder = (name: string): string => `native-free-form/${validator}-${name.replace(/[^a-z]+/gi, '-')}`
+
+  it.each(SHAPES)('%s, in a field', async (name, schema, values) => {
+    const out = emitToDisk(folder(`${name}-field`), spec({ type: 'object', properties: { f: schema }, required: ['f'] }), config)
+    const { GetThingData } = await out.load<{ GetThingData: DataComponent }>('things.native.tsx')
+    for (const value of values) expect(await shown(GetThingData, { f: value })).toEqual({ f: value })
+  })
+
+  it.each(SHAPES.filter(([name]) => name !== 'any value'))('%s, as the whole answer', async (name, schema, values) => {
+    const out = emitToDisk(folder(`${name}-whole`), spec(schema), config)
+    const { GetThingData } = await out.load<{ GetThingData: DataComponent }>('things.native.tsx')
+    for (const value of values) expect(await shown(GetThingData, value)).toEqual(value)
+  })
+
+  it('any value, as the whole answer: the endpoint gives it as it is, and there is no component', async () => {
+    const out = emitToDisk(folder('any-whole'), spec({}), config)
+    const things = await out.load<{ getThing: () => Promise<unknown> }>('things.native.tsx')
+    expect(Object.keys(things)).toEqual(['getThing'])
+    for (const value of SHAPES[0]![2]) {
+      serverAnswers(value)
+      expect(await things.getThing()).toEqual(value)
     }
   })
 })
