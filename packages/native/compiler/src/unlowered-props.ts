@@ -36,8 +36,8 @@ const ADVICE: Record<UnloweredProp, string> = {
   external:
     'the link still routes INTERNALLY, so a tap tries to match the URL as an in-app route instead of ' +
     'handing it to the browser. Both PyreonLink runtimes call `router.push(to)` unconditionally. Until the ' +
-    'runtimes take an external flag, open the URL yourself: `const linking = useLinking()` in the component ' +
-    '(from `@pyreon/hooks`), and `linking.openUrl(url)` in `onPress` of a `<Button>`. It lowers on both targets',
+    'runtimes take an external flag, open the URL yourself: `const linking = useLinking()` in the component, ' +
+    'and `linking.openUrl(url)` in `onPress` of a `<Button>`. It lowers on both targets',
   wrap: 'Compose has `FlowRow`; SwiftUI has no wrapping stack and needs a custom `Layout`. Until both ' +
     'targets can agree, wrap the row yourself (a `<For>` over pre-chunked rows lowers on both), or use ' +
     'an explicit `<NativeIOS>` / `<NativeAndroid>` branch',
