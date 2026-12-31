@@ -1,8 +1,10 @@
+import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { describe, expect, it } from 'vitest'
 import { CandlestickChart } from './CandlestickChart'
 import { PlotChart } from './Chart'
+import type { PlotChartProps } from './Chart'
 import { HeatmapChart } from './HeatmapChart'
 import { createChartLink } from './link'
 import { MapChart } from './MapChart'
@@ -34,19 +36,20 @@ const wheel = (c: HTMLCanvasElement, deltaY: number): void => {
 
 const size = { animate: false, width: 400, height: 200 } as const
 const SQUARE = [{ name: 'A', rings: [[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]] }]
-const ROWS = Array.from({ length: 60 }, (_, i) => ({ k: `r${i}`, v: ((i * 7) % 11) + 1 }))
+interface Row { k: string; v: number }
+const ROWS: Row[] = Array.from({ length: 60 }, (_, i) => ({ k: `r${i}`, v: ((i * 7) % 11) + 1 }))
 const CELLS = [{ x: 'a', y: 'r', v: 5 }, { x: 'b', y: 'r', v: 80 }]
 
-const map = (): unknown => MapChart({ ...size, roam: true, map: SQUARE, values: { A: 1 } })
-const plot = (extra: object = {}): unknown => PlotChart({ ...size, data: ROWS, x: (d) => d.k, marks: [bars((d) => d.v)], dataZoom: true, initialZoom: { start: 0.5, end: 0.8 }, ...extra })
+const map = (): VNodeChild => MapChart({ ...size, roam: true, map: SQUARE, values: { A: 1 } })
+const plot = (extra: Partial<PlotChartProps<Row>> = {}): VNodeChild => PlotChart<Row>({ ...size, data: ROWS, x: (d) => d.k, marks: [bars<Row>((d) => d.v)], dataZoom: true, initialZoom: { start: 0.5, end: 0.8 }, ...extra })
 
-const candles = (): unknown =>
+const candles = (): VNodeChild =>
   CandlestickChart({ ...size, data: ROWS, x: (d) => d.k, open: (d) => d.v, close: (d) => d.v + 3, low: () => 0, high: () => 20, zoom: { slider: false, window: { start: 0.5, end: 0.8 } } })
 
 /** The upper handle of the colour legend, and how often it has changed the range. */
 const handle = { x: 0, y: 0, changes: 0 }
 
-const heat = (): unknown =>
+const heat = (): VNodeChild =>
   HeatmapChart({ ...size, data: CELLS, x: (d) => d.x, y: (d) => d.y, value: (d) => d.v, visualMap: visualMap({ domain: [0, 100], calculable: true, stops: ['#000000', '#0000ff'] }), onVisualMapChange: () => handle.changes++ })
 
 /** Looks for the handle in the right half and keeps the pointer on it. */
@@ -67,8 +70,8 @@ const press: Step = (c) => pointer(c, 'pointerdown', 100, 100)
 const pan: Step = (c, k) => pointer(c, 'pointermove', 100 + 12 * k, 100)
 
 /** Moves the chart in twenty frames and compares the frame after the last step with the chart at rest. */
-async function follow(chart: () => unknown, begin: Step, step: Step, shown = canvasOf): Promise<{ changed: boolean; isAtRest: boolean }> {
-  const { container, unmount } = mountInBrowser(chart as never)
+async function follow(chart: () => VNodeChild, begin: Step, step: Step, shown = canvasOf): Promise<{ changed: boolean; isAtRest: boolean }> {
+  const { container, unmount } = mountInBrowser(chart)
   await flush()
   await settle()
   const moved = canvasOf(container)
@@ -87,7 +90,7 @@ async function follow(chart: () => unknown, begin: Step, step: Step, shown = can
 }
 
 describe('a chart follows the pointer (real browser)', () => {
-  it.each<[string, () => unknown, Step, Step]>([
+  it.each<[string, () => VNodeChild, Step, Step]>([
     ['a map that is dragged', map, press, pan],
     ['a map under the wheel', map, () => {}, (c) => wheel(c, -20)],
     ['a handle of a colour legend', heat, takeHandle, (c, k) => pointer(c, 'pointermove', handle.x, handle.y + 4 * k)],
@@ -100,7 +103,7 @@ describe('a chart follows the pointer (real browser)', () => {
   it('a chart that shares the window of the dragged one follows too', async () => {
     const link = createChartLink()
     link.zoom.set({ start: 0.5, end: 0.8 })
-    const both = (): unknown => [plot({ link }), plot({ link, marks: [bars<(typeof ROWS)[0]>((d) => 12 - d.v)] })]
+    const both = (): VNodeChild => [plot({ link }), plot({ link, marks: [bars<Row>((d) => 12 - d.v)] })]
     expect(await follow(both, press, pan, (container) => container.querySelectorAll('canvas')[1]!)).toEqual({ changed: true, isAtRest: true })
   })
 })
@@ -118,16 +121,16 @@ describe('a chart whose data changes', () => {
     return 0
   }
 
-  const CHARTS: Record<string, (value: () => number) => unknown> = {
-    'a plot': (value) => PlotChart({ ...size, data: () => [{ v: value() }], marks: [bars((d) => d.v, { color: RED })], yDomain: { min: 0, max: 130 } }),
+  const CHARTS: Record<string, (value: () => number) => VNodeChild> = {
+    'a plot': (value) => PlotChart<{ v: number }>({ ...size, data: () => [{ v: value() }], marks: [bars<{ v: number }>((d) => d.v, { color: RED })], yDomain: { min: 0, max: 130 } }),
     'a family chart': (value) =>
       CandlestickChart({ ...size, data: () => [{ c: value() }], open: () => 0, close: (d) => d.c, low: () => 0, high: () => 130, candle: { upColor: RED, downColor: RED, widthRatio: 0.9 } }),
   }
 
   /** The height of the bar in each frame, while its value grows by 1 a frame and the chart is told of it `every` so many frames. */
-  async function heights(chart: (value: () => number) => unknown, every: number): Promise<{ at: number[]; rest: number }> {
+  async function heights(chart: (value: () => number) => VNodeChild, every: number): Promise<{ at: number[]; rest: number }> {
     const value = signal(1)
-    const { container, unmount } = mountInBrowser(() => chart(value) as never)
+    const { container, unmount } = mountInBrowser(() => chart(value))
     await flush()
     await settle()
     const c = canvasOf(container)
@@ -149,8 +152,6 @@ describe('a chart whose data changes', () => {
     const step = (rest - at[0]!) / (FRAMES - 1)
     expect(step).toBeGreaterThan(0.5)
     const behind = at.map((h, k) => k - 1 - (h - at[0]!) / step)
-    // eslint-disable-next-line no-console
-    console.log(`BEHIND ${name} every ${every}: ${Math.max(...behind).toFixed(1)} frames; at 30, 60, 90, 120: ${[30, 60, 90, 120].map((k) => behind[k]!.toFixed(1)).join(' ')}`)
     expect(at.every((h, k) => k === 0 || h >= at[k - 1]!)).toBe(true)
     // A third of the transition, and the frames the chart was not told of the change.
     expect(Math.max(...behind)).toBeLessThan(12 + every)
@@ -158,7 +159,7 @@ describe('a chart whose data changes', () => {
 
   it('still moves there after the pointer has moved the chart', async () => {
     const value = signal(20)
-    const { container, unmount } = mountInBrowser(() => CHARTS['a plot']!(value) as never)
+    const { container, unmount } = mountInBrowser(() => CHARTS['a plot']!(value))
     await flush()
     await settle()
     const c = canvasOf(container)

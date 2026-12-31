@@ -573,11 +573,11 @@ DRAW LIST (two frames of the same shape interpolate command by command), so a
 treemap cell glides to its new rect and a slice sweeps to its new angle
 without the host knowing what a value is.
 
-What a finger, the mouse or the wheel moves (a pan, a zoom, a handle) is shown
-at once: each of its drawings is one frame of a movement already. When data
-changes again before an update tween ends, the next tween goes on from the frame
-on screen, so a chart with live data keeps moving, about a third of
-`updateDuration` behind its data. Set `updateAnimation={false}` to show each
+Since 0.63 what a finger, the mouse or the wheel moves (a pan, a zoom, a handle)
+is shown at once: each of its drawings is one frame of a movement already. When
+data changes again before an update tween ends, the next tween goes on from the
+frame on screen, so a chart with live data keeps moving, about a third of
+`updateDuration` behind its data. Before, it stood still until the changes stopped. Set `updateAnimation={false}` to show each
 value at once.
 
 Animation lives in the engine as a parameter, not in the hosts as an effect:
