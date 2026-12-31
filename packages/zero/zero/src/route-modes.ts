@@ -24,7 +24,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import { createTerm } from '@pyreon/ansi'
 import { colorizeMode, type ColorLevel } from './build-summary'
-import { matchesRouteGlob, ruleSpecificity } from './route-globs'
+import { matchesRouteGlob, pagePath, ruleSpecificity } from './route-globs'
 import type { FramePolicy } from './security-headers'
 import type { RenderMode } from './types'
 
@@ -46,7 +46,9 @@ function recordRenderMode(record: RouteRecord): RenderMode | undefined {
 /**
  * Central per-path overrides (Nuxt's routeRules idiom): `renderMode`,
  * `hydrate` and `frame`. Keys are path globs: `*` matches exactly one segment,
- * `**` matches any depth (including zero segments). `renderMode` and `hydrate`
+ * `**` matches any depth (including zero segments). Every other segment is a
+ * name as you read it, `/café`, and never a parameter: `ruleKeyProblems` stops
+ * the build. `renderMode` and `hydrate`
  * apply to every matching route that does NOT declare its own (route-file
  * declarations are closest to the code and always win):
  *
@@ -106,9 +108,10 @@ export function matchRouteRule<K extends keyof RouteRule>(
   key: K,
 ): { glob: string; value: NonNullable<RouteRule[K]> } | undefined {
   if (!rules) return undefined
+  const address = pagePath(path)
   const keys = Object.keys(rules).sort((a, b) => ruleSpecificity(b) - ruleSpecificity(a))
   for (const glob of keys) {
-    if (matchesRouteGlob(glob, path)) {
+    if (matchesRouteGlob(glob, address)) {
       const value = rules[glob]?.[key]
       if (value !== undefined && value !== null) return { glob, value: value as NonNullable<RouteRule[K]> }
     }
@@ -138,7 +141,11 @@ export function resolveRenderModeForPath(
   }
   // Central overrides sit between the file declaration and the app mode:
   // file (closest to the code) > routeRules > app default.
-  return matchRouteRules(rules, path) ?? appMode
+  const mode = matchRouteRules(rules, path) ?? appMode
+  if (mode !== 'isr' || !/%2f/i.test(path)) return mode
+  // `%2F` has two readings: text in a name, and a `/` for a catch-all param (see `frameAt`). The page is only kept when
+  // both say so.
+  return (matchRouteRules(rules, path.replace(/%2f/gi, '/')) ?? appMode) === 'isr' ? 'isr' : 'ssr'
 }
 
 /** One enumerated page route with its effective mode (build-time walk). */

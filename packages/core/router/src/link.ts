@@ -3,7 +3,7 @@ import { cx, h, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
 import type { Effect } from '@pyreon/reactivity'
 import { effect, isClient } from '@pyreon/reactivity'
 import { prefetchChain } from './loader'
-import { _readPath } from './match'
+import { _readAddress } from './match'
 import { getActiveRouter } from './router'
 import type { NavigateOptions, RouterInstance } from './types'
 import { type CheckHref, classifyHref, type LinkKind, toRouterPath } from './typed-routes'
@@ -222,7 +222,7 @@ function linkOf<const T extends string = string>(props: LinkProps<T>) {
     if (!router || !isInternal()) return false
     const path = toRouterPath(to()).split(/[?#]/, 1)[0] as string
     if (path[0] !== '/') return false
-    const target = closed(_readPath(path))
+    const target = closed(_readAddress(path))
     const current = closed(router.currentRoute().path)
 
     return exact || target === '/' ? current === target : current.startsWith(target)

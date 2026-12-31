@@ -17,7 +17,7 @@
  * its `//`-fold made this fuzz fail in bulk — the suite detects behavioral
  * drift, which is its job; it is trivially green when impl === oracle.
  */
-import { _readPath, _scanCleanPathForTest, _scanFirstSlashForTest } from '../match'
+import { _readAddress, _scanCleanPathForTest, _scanFirstSlashForTest } from '../match'
 
 /** The pre-rewrite char-loop implementation (the oracle). Whether a sign has to be read it asks the reader; an accent always goes there. */
 function oracleScan(path: string): { count: number; firstSlash: number } {
@@ -32,7 +32,7 @@ function oracleScan(path: string): { count: number; firstSlash: number } {
       if (firstSlash < 0) firstSlash = i
       prevSlash = true
     } else {
-      if (c > 127 || c === 37 || _readPath(path[i]!) !== path[i]) return { count: -1, firstSlash: -2 }
+      if (c > 127 || c === 37 || _readAddress(path[i]!) !== path[i]) return { count: -1, firstSlash: -2 }
       if (prevSlash) {
         count++
         prevSlash = false
@@ -97,7 +97,7 @@ describe('scanCleanPath — seeded differential fuzz vs the char-loop oracle', (
       }
       expect(scan(path), `path=${JSON.stringify(path)}`).toEqual(oracleScan(path))
       // What the scan lets through is the path of the route as it is.
-      if (scan(path).count >= 0) expect(_readPath(path)).toBe(path)
+      if (scan(path).count >= 0) expect(_readAddress(path)).toBe(path)
     }
   })
 })

@@ -43,7 +43,7 @@ it.each([
   ['404.html', 'Not here', /rgb\(4, ?5, ?6\)/],
 ])('%s has its rules in a file', (file, text, rule) => {
   const html = readFileSync(join(ROOT, 'dist', file), 'utf8')
-  const [, href] = /<link rel="stylesheet" href="(\/assets\/pyreon-ssg\.[^"]+\.css)">/.exec(html) ?? []
+  const [, href] = /<link rel="stylesheet"[^>]* href="(\/assets\/pyreon-ssg\.[^"]+\.css)">/.exec(html) ?? []
 
   expect(html).toContain(text)
   expect(html).not.toContain('<style')

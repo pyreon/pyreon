@@ -20,7 +20,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
-  _readPath,
+  _readAddress,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -778,7 +778,7 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
     )
 
   // The names to compare, read once. A `:param` takes every name.
-  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readPath(name, true)))
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readAddress(name, true)))
 
   return () => {
     const current = segmentsOf(router.currentRoute().path)
@@ -3713,7 +3713,7 @@ function stripBase(path: string, base: string): string {
   const segments = path.split('/')
   const { length } = base.split('/')
 
-  return _readPath(segments.slice(0, length).join('/')) === _readPath(base, true) ? `/${segments.slice(length).join('/')}` : path
+  return _readAddress(segments.slice(0, length).join('/')) === _readAddress(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */

@@ -61,17 +61,17 @@ function safeDecodeURIComponent(raw: string): string {
   }
 }
 
-/** A path that every reading leaves as it is. The usual case, so it is asked first. */
-const PLAIN_PATH = /^[\w./~!$&'()*+,;=:@[\]-]*$/
-/** The same for one character, for `scanCleanPath`: by its code, up to 127. */
-const PLAIN_SIGNS = Array.from({ length: 128 }, (_, code) => PLAIN_PATH.test(String.fromCharCode(code)))
-/** What stays an escape in a name: `/`, `?`, `#`, `%`, `\\`, `<`, `>`, `"`, `^`, `|`, `{`, `}`, a backtick, a space, a control character. */
-const NOT_IN_A_NAME = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
+/** `path` with each segment decoded, and the `signs` in it as escapes. */
+const readSegments = (path: string, isName: boolean, signs: RegExp): string =>
+  path.replace(/[^/]+/g, (segment) => {
+    const text = safeDecodeURIComponent(segment)
+
+    return (isName ? text.normalize('NFC') : text).replace(signs, encodeURIComponent)
+  })
 
 /**
- * `path`, or one segment of a path, as you read it, and the one form in which
- * names are compared: `/caf%c3%a9` is `/café`. It is still an address: a space
- * and signs such as `/`, `?`, `%` and `<` stay escapes, so `a%2Fb` is one name
+ * `path`, or one segment of a path, as names are compared: `/caf%c3%a9` is
+ * `/café`. Inside a segment `/` and `%` stay escapes, so `a%2Fb` is one name
  * and never two. A segment that does not decode counts as it is written.
  *
  * `isName`: the path of a route or a rule, not an address. An accent can be a
@@ -81,13 +81,23 @@ const NOT_IN_A_NAME = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
  * @internal
  */
 export const _readPath = (path: string, isName = false): string =>
-  PLAIN_PATH.test(path)
-    ? path
-    : path.replace(/[^/]+/g, (segment) => {
-        const text = safeDecodeURIComponent(segment)
+  isName || path.includes('%') ? readSegments(path, isName, /[%/]/g) : path
 
-        return (isName ? text.normalize('NFC') : text).replace(NOT_IN_A_NAME, encodeURIComponent)
-      })
+/** An address that reading leaves as it is. The usual case, so it is asked first. */
+const PLAIN_ADDRESS = /^[\w./~!$&'()*+,;=:@[\]-]*$/
+/** The same for one character, for `scanCleanPath`: by its code, up to 127. */
+const PLAIN_SIGNS = Array.from({ length: 128 }, (_, code) => PLAIN_ADDRESS.test(String.fromCharCode(code)))
+/** What stays an escape in an address: `/`, `?`, `#`, `%`, `\\`, `<`, `>`, `"`, `^`, `|`, `{`, `}`, a backtick, a space, a control character. */
+const NOT_IN_AN_ADDRESS = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
+
+/**
+ * `_readPath` for the `path` of a route, which is still an address: a space and
+ * signs such as `?` and `<` stay escapes, too. The names of routes are compared
+ * in this form. Two paths are the same in it when they are the same for
+ * `_readPath`, but never compare one form with the other.
+ */
+export const _readAddress = (path: string, isName = false): string =>
+  PLAIN_ADDRESS.test(path) ? path : readSegments(path, isName, NOT_IN_AN_ADDRESS)
 
 /**
  * Decode a query component: `+` → space (per application/x-www-form-urlencoded),
@@ -210,7 +220,7 @@ export function stringifyQuery(query: Record<string, string>): string {
  * Avoids repeated split()/filter()/startsWith(":") on hot paths.
  */
 interface CompiledSegment {
-  /** The segment as it is written; a name as `_readPath` reads it */
+  /** The segment as it is written; a name as `_readAddress` reads it */
   raw: string
   /** true if this segment is a `:param` */
   isParam: boolean
@@ -288,7 +298,7 @@ function compileSegment(raw: string): CompiledSegment {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
 
-  return { raw: _readPath(raw, true), isParam: false, isSplat: false, isOptional: false, paramName: '' }
+  return { raw: _readAddress(raw, true), isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
 function compileRoute(route: RouteRecord): CompiledRoute {
@@ -538,11 +548,11 @@ const holdsPages = ({ layout, children }: RouteRecord): boolean => layout === tr
 const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
 
 /**
- * The parts of a path as they are compared here: a name as `_readPath` reads it. Only in the path of a route
+ * The parts of a path as they are compared here: a name as `_readAddress` reads it. Only in the path of a route
  * (`isRoute`) does a `:` start a parameter, so at the start of a name it is written `%3A`.
  */
 const partsOf = (path: string, isRoute: boolean): string[] =>
-  splitPath(path).map((part) => (isRoute && part.startsWith(':') ? part : _readPath(part, isRoute).replace(/^:/, '%3A')))
+  splitPath(path).map((part) => (isRoute && part.startsWith(':') ? part : _readAddress(part, isRoute).replace(/^:/, '%3A')))
 
 /** Every record at its path and at each `alias`, in the order of `routes`. */
 function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
@@ -825,7 +835,7 @@ let _scanFirstSlash = -1
 
 /**
  * Single-pass scan of a clean path (no query/hash): returns the segment
- * count when the path is "plain" (only signs that `_readPath` leaves as they
+ * count when the path is "plain" (only signs that `_readAddress` leaves as they
  * are, no `//`, no trailing slash), or -1 when it must be read first and goes
  * to the general split-based matcher. On success it
  * also records the first internal `/` offset in `_scanFirstSlash` (see above).
@@ -968,7 +978,7 @@ function matchPatternSegment(
     return 'continue'
   }
 
-  return _readPath(pp, true) === _readPath(pt) ? 'continue' : 'fail'
+  return _readAddress(pp, true) === _readAddress(pt) ? 'continue' : 'fail'
 }
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
@@ -1220,7 +1230,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   let cleanPath = sentPath
   if (plainLength < 0) {
     // The lookup again: `//` is the page `/`, which the lanes below do not have.
-    cleanPath = _readPath(sentPath).replace(/\/{2,}/g, '/')
+    cleanPath = _readAddress(sentPath).replace(/\/{2,}/g, '/')
     staticMatch = index.staticMap[cleanPath]
   }
   if (staticMatch) {
