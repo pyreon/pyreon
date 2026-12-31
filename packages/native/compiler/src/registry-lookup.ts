@@ -806,12 +806,13 @@ export function pluginExprMemberType(e: ExtExprIR, property: string): TypeIR | u
 }
 
 /**
- * The type of `<value>.<property>` for a value of a plugin RUNTIME generic (`ExprEmitter.typing.resultTypes`), or
- * `undefined` when no active plugin declares a result type named `t.name`.
+ * The type of `<value>.<property>` for a value of a type of a plugin's runtime (`typing.resultTypes` of an `ExprEmitter` or a
+ * `DeclEmitter`), or `undefined` when no active plugin declares a result type named `t.name`.
  */
 export function pluginResultTypeMember(t: Extract<TypeIR, { kind: 'typeRef' }>, property: string): TypeIR | undefined {
-  for (const exprs of activeRegistries().items.exprEmitters.values()) {
-    for (const emitter of exprs.values()) {
+  const { items, calls } = activeRegistries()
+  for (const emitters of [...items.exprEmitters.values(), ...calls.emitters.values()]) {
+    for (const emitter of emitters.values()) {
       for (const rt of emitter.typing?.resultTypes ?? []) if (rt.name === t.name) return rt.member(t.args, property)
     }
   }

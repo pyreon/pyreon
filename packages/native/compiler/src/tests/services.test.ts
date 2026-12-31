@@ -179,8 +179,11 @@ describe('service descriptors — emit shape per hook × target', () => {
     })
   }
 
-  it('the table covers exactly the SERVICES entries', () => {
-    expect(EXPECTED.map((e) => e.hook).sort()).toEqual(SERVICES.map((s) => s.hook).sort())
+  it('the table covers the SERVICES entries, and the two hooks that left them because they take options', () => {
+    // Their declarations are code (`hook-options.ts` in @pyreon/hooks), since a descriptor cannot carry a value of the call.
+    // Without options they are written and read as before, which this file keeps holding.
+    const withOptions = ['useClipboard', 'useGeolocation']
+    expect(EXPECTED.map((e) => e.hook).sort()).toEqual([...SERVICES.map((s) => s.hook), ...withOptions].sort())
   })
 
   it('substitutes {id} with the ESCAPED Kotlin identifier and escapes the Swift one', () => {
@@ -505,9 +508,7 @@ export function App() {
     expect(flagged).toEqual(
       [
         'useAppState',
-        'useClipboard',
         'useCrashReporter',
-        'useGeolocation',
         'useOnline',
         'usePayments',
         'usePush',
@@ -515,9 +516,8 @@ export function App() {
     )
   })
 
-  it('optionalFields type a member read as nullable (geolocation / push / payments)', () => {
+  it('an optional member is typed as nullable (geolocation / push / payments)', () => {
     for (const [hook, member] of [
-      ['useGeolocation', 'latitude'],
       ['usePush', 'error'],
       ['usePayments', 'purchasing'],
     ] as const) {
