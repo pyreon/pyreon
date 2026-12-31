@@ -14,7 +14,11 @@ function keySegment(segment: string): string {
   // `[...path]`, `[[id]]`, `:path*` and `:id?` can be more than one segment, or none.
   if (/^\[(?:\.\.\.|\[).*\]$|^:.*[*+?]$/.test(segment)) return '**'
 
-  return /^:|\*|\[.+\]/.test(_readPath(segment)) ? '*' : segment
+  const name = _readPath(segment)
+  const open = name.indexOf('[')
+  const hasBrackets = open !== -1 && name.lastIndexOf(']') > open + 1
+
+  return name.startsWith(':') || name.includes('*') || hasBrackets ? '*' : segment
 }
 
 /** The key for the pages of a route: `/shop/*` for `/shop/:id`. */

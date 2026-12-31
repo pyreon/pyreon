@@ -48,7 +48,7 @@ describe('a key has names, `*` and `**`', () => {
   })
 
   it('a name has any other sign', () => {
-    const names = ['about', 'v1.2', 'a b', 'café', 'caf%C3%A9', '@acme', 'a_b', 'a-b', '~me', 'Talk:Main', 'c++', 'what?', '東京']
+    const names = ['about', 'v1.2', 'a b', 'café', 'caf%C3%A9', '@acme', 'a_b', 'a-b', '~me', 'Talk:Main', 'c++', 'what?', 'a[]', 'b]a[', '東京']
     const rules: RouteRules = Object.fromEntries(['/', '/*', '/**', '/**/a/*', ...names.map((name) => `/${name}`)].map((key) => [key, { renderMode: 'spa' as const }]))
     expect(ruleKeyProblems(rules)).toEqual([])
     expect(() => validateZeroConfig({ routeRules: rules })).not.toThrow()
