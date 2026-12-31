@@ -573,6 +573,16 @@ DRAW LIST (two frames of the same shape interpolate command by command), so a
 treemap cell glides to its new rect and a slice sweeps to its new angle
 without the host knowing what a value is.
 
+Since 0.63 what a finger, the mouse or the wheel moves (a pan, a zoom, a handle)
+is shown at once: each of its drawings is one frame of a movement already. Data
+that changes during a drag is shown at its end with the next move. When data
+changes again before an update tween ends, the next tween goes on from the frame
+on screen, so a chart with live data keeps moving, about a third of
+`updateDuration` behind its data. Before, it stood still until the changes
+stopped. A curve in `updateEasing` shapes a tween that starts from rest; one that
+goes on from a running tween takes the default. Set `updateAnimation={false}` to
+show each value at once.
+
 Animation lives in the engine as a parameter, not in the hosts as an effect:
 `renderChart` at `progress: 0.4` is a pure function returning the 40%-grown
 frame, which makes every frame testable and means a native executor animates

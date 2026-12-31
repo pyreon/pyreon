@@ -180,7 +180,7 @@ Keep this order. The selectors are equally strong, so the last one that matches 
 
 ### The property names
 
-The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. A name with a hyphen is written as it is, so you can set a CSS variable: `'--gap': '8px'`. A name that is no CSS property writes no CSS, and the console names it in development. TypeScript can [find some wrong names](#check-the-property-names).
+The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. A name with a hyphen is written as it is, so you can set a CSS variable: `'--gap': '8px'`. A name that is no CSS property writes no CSS. TypeScript can [find some wrong names](#check-the-property-names).
 
 ## The Factory
 
@@ -463,8 +463,8 @@ Each group becomes a rule for its state:
 | `readOnly` | `[readonly]` |
 | `focus` | `:focus-visible`: when the keyboard moves the focus to a button, and not when somebody clicks it. A text field shows it always. |
 | `active` | `:active` |
-| `disabled` | `:disabled`, also inside a disabled `<fieldset>`, and `[aria-disabled="true"]` for a link or another tag that cannot be disabled |
 | `pressed` | only with the `pressed` prop, or [from a parent](#react-to-a-parent) |
+| `disabled` | `:disabled`, also inside a disabled `<fieldset>`, and `[aria-disabled="true"]` for a link or another tag that cannot be disabled |
 
 When two groups set the same value, the one further down in the table wins.
 
@@ -736,7 +736,7 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 **A value for `tablet` has no effect, or the CSS contains `NaNrem`.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
 
-**One property has no effect.** Check its name. Since 0.63 the console names an old key in development, such as `borderWidthTop`, with the one to write: `borderTopWidth`. In 0.61 it is the other way round: `borderWidthTop` draws the line, and `borderTopWidth` has no effect. See [How values become CSS](#how-values-become-css).
+**One property has no effect.** Check its name. Since 0.63 the console names an old key in development, such as `borderWidthTop`, with the one to write: `borderTopWidth`. 0.62 takes both names, and 0.61 only `borderWidthTop`. See [How values become CSS](#how-values-become-css).
 
 **The factory got a tag name.**
 

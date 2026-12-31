@@ -21,6 +21,12 @@ export interface SourceOptions {
    * goes by it is changed. Default `false`.
    */
   isExcerpt?: boolean | undefined
+  /**
+   * A compat layer runs the file, so the packages of its framework stand where Pyreon's would: TanStack's `useQuery`, the
+   * `<For>` of Chakra UI. A finding that goes by such a name needs its import from Pyreon. Without this, the name is enough
+   * for a finding: the file may be on its way to Pyreon. Default `false`.
+   */
+  isCompat?: boolean | undefined
 }
 
 /** Pyreon's packages, without the compat layers: the names of those are the names of their framework. */
@@ -29,9 +35,11 @@ const PYREON_PACKAGE = /^@pyreon\/(?!.*-compat)/
 export class PyreonNames {
   private readonly scopes = new LexicalScopes()
   private readonly isExcerpt: boolean
+  private readonly isCompat: boolean
 
   constructor(options: SourceOptions = {}) {
     this.isExcerpt = options.isExcerpt ?? false
+    this.isCompat = options.isCompat ?? false
   }
 
   /** What the file itself says that `id` is. */
@@ -51,6 +59,11 @@ export class PyreonNames {
       PYREON_PACKAGE.test(moduleSpecifier.text) &&
       (specifier.propertyName ?? specifier.name).text === name
     )
+  }
+
+  /** Is `id` right as it is, because it only has the name of Pyreon's `name`? */
+  isAnothers(id: ts.Identifier, name: string): boolean {
+    return this.isCompat && !this.isPyreons(id, name)
   }
 
   /** `true` for a name that only an excerpt leaves open. */

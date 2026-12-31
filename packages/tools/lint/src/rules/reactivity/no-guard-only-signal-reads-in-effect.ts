@@ -98,6 +98,7 @@ function alwaysTerminates(node: any): boolean {
   if (node.type === 'BlockStatement') {
     return (node.body ?? []).some((s: any) => isTerminator(s))
   }
+
   return false
 }
 
@@ -118,6 +119,7 @@ function patternNames(node: any, out: string[] = []): string[] {
     for (const p of node.properties ?? []) {
       patternNames(p.value ?? p.argument, out)
     }
+
     return out
   }
   if (node.type === 'ArrayPattern') {
@@ -126,6 +128,7 @@ function patternNames(node: any, out: string[] = []): string[] {
   }
   if (node.type === 'AssignmentPattern') return patternNames(node.left, out)
   if (node.type === 'RestElement') return patternNames(node.argument, out)
+
   return out
 }
 
@@ -135,6 +138,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
     category: 'reactivity',
     description:
       "Flag effects whose EVERY reactive read sits behind a non-reactive guard — the first run can short-circuit before any read, so the effect subscribes to nothing and never re-runs.",
+    about: ['effect'],
     severity: 'info',
     fixable: false,
     schema: { exemptPaths: 'string[]' },
@@ -180,6 +184,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
       if (isSignalReadCall(node)) return false
       if (isNonSubscribingCall(node)) return false
       const callee = node.callee
+
       return (
         callee?.type === 'Identifier' ||
         (callee?.type === 'MemberExpression' && !isPropsRead(callee))
@@ -208,6 +213,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
         for (const a of node.arguments ?? []) {
           if (!isFunctionNode(a)) scanReads(a, out)
         }
+
         return
       }
       for (const key of Object.keys(node)) {
@@ -280,6 +286,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
             for (const a of node.arguments ?? []) {
               if (!isFunctionNode(a)) walk(a, g)
             }
+
             return
           }
           if (isPeekCall(node)) {
@@ -295,12 +302,14 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
           }
           walk(node.callee, g)
           for (const a of node.arguments ?? []) walk(a, g)
+
           return
         }
         case 'MemberExpression': {
           if (isPropsRead(node)) mark(g)
           walk(node.object, g)
           if (node.computed) walk(node.property, g)
+
           return
         }
         case 'IfStatement': {
@@ -317,6 +326,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
           }
           walk(node.consequent, true)
           walk(node.alternate, true)
+
           return
         }
         case 'ConditionalExpression': {
@@ -329,6 +339,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
           }
           walk(node.consequent, true)
           walk(node.alternate, true)
+
           return
         }
         case 'LogicalExpression': {
@@ -348,6 +359,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
             if (reads.possible && !g) sawUnguarded = true
             if (reads.proven && (sawUnguarded || g)) break
           }
+
           return
         }
         case 'TryStatement': {
@@ -359,6 +371,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
             if (reads.possible && !g) sawUnguarded = true
           }
           walk(node.finalizer, g)
+
           return
         }
         // Loop BODIES stay at the INHERITED guardedness: a loop over a
@@ -381,6 +394,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
           walk(node.test, g)
           walk(node.body, g)
           walk(node.update, g)
+
           return
         }
         case 'ForOfStatement':
@@ -391,6 +405,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
           for (const n of names) shadowed.add(n)
           walk(node.body, g)
           for (const n of names) shadowed.delete(n)
+
           return
         }
         case 'BlockStatement': {
@@ -411,6 +426,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
             }
             if (isTerminator(stmt)) break
           }
+
           return
         }
         default:
@@ -455,6 +471,7 @@ export const noGuardOnlySignalReadsInEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
