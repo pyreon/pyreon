@@ -387,7 +387,6 @@ describe('who is asked, and whose view goes', () => {
       (['says', 'leaves'] as const).flatMap((where): [where: 'says' | 'leaves', what: string, isGuarded: boolean, step: Answer, errors: number][] => [
         [where, 'throws', isGuarded, breaks, 1],
         [where, 'throws `notFound()`', isGuarded, () => notFound(), 0],
-        [where, 'throws `redirect()`', isGuarded, () => redirect('/plain'), 0],
       ]),
     ),
   )('behind the loaders a leave guard (%s) that %s ends the navigation like one in front of them, a global guard: %s', async (where, _what, isGuarded, step, errors) => {
@@ -411,6 +410,23 @@ describe('who is asked, and whose view goes', () => {
     }
     const cancelled = ['cancelled', [], errors ? [expect.stringContaining('guard')] : []]
     expect(ends).toEqual([cancelled, cancelled, cancelled, cancelled])
+  })
+
+  test.each(['says', 'leaves'] as const)('a leave guard (%s) that throws `redirect()` sends the visitor there, in front of the loaders and behind them', async (where) => {
+    for (const to of ['/user/1', '/shop/9']) {
+      const app = open('/shop/1')
+      await app.settled()
+      let isFirst = true
+      app.log[where].shop = () => {
+        if (!isFirst) return
+
+        isFirst = false
+        redirect('/plain')
+      }
+      const { result, gone } = await app.go(to)
+      expect([result, app.router.currentRoute().path, gone.toSorted(), app.log.errors]).toEqual(['committed', '/plain', ['shop', 'shop.item'], []])
+      app.close()
+    }
   })
 
   test('Back to an address that has no page any more: a layout that says no gets the old address back', async () => {
