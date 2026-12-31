@@ -236,9 +236,9 @@ CSS with a function inside (`` css`color: ${(p) => p.theme.colors.primary};` ``)
 
 ### `styles({ theme, css, rootSize })`
 
-Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderRadiusTop` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
+Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderTopRadius` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
 
-**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. The sides of a border have two names, `borderWidthTop` and the CSS one, `borderTopWidth`.
+**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. That is every property that more than one browser or the CSS types know. Write a newer one with its CSS name: `'row-rule': '1px solid'`. A name that a newer one replaced has no key: write `printColorAdjust`, not `colorAdjust`.
 
 **A key with a hyphen is a CSS name already.** It is written as it is, with the value you give. Use it to set a CSS variable, or a property that only one browser has:
 
@@ -257,7 +257,29 @@ A plain number gets no unit there, because a variable can hold a plain number: w
 
 **The later key wins,** as in a stylesheet. `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
 
-Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins.
+Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins. About 55 rarely used properties, such as `pageBreakBefore`, `strokeColor` and `hangingPunctuation`, have their key since 0.63.
+
+#### Names of the sides
+
+The side stands where CSS puts it, and the short forms for two sides or two corners follow the same rule:
+
+| One side | Two sides | All |
+| --- | --- | --- |
+| `paddingTop` | `paddingX`, `paddingY` | `padding` |
+| `borderTopWidth` | `borderXWidth`, `borderYWidth` | `borderWidth` |
+| `borderTopStyle` | `borderXStyle`, `borderYStyle` | `borderStyle` |
+| `borderTopColor` | `borderXColor`, `borderYColor` | `borderColor` |
+| `borderTopLeftRadius` | `borderTopRadius`, `borderLeftRadius` | `borderRadius` |
+
+Among these keys the order has no meaning: one side wins over two, and two win over all. `{ borderTopWidth: 0, borderWidth: 1 }` has no line on top. So a variant that sets `borderWidth` keeps the `borderTopWidth` of the base look.
+
+Each key writes its own declaration, so a side stands beside a value with several parts or a keyword: `{ padding: '4px 8px', paddingTop: 2 }`, `{ borderColor: 'red', borderBottomColor: 'inherit' }`. In 0.62 the two were joined to one value, which no browser accepts.
+
+For every other key the later one wins, also where it sets a side: `border` replaces the `borderTopColor` before it, and of `paddingLeft` and `paddingInlineStart` the later one counts.
+
+Since 0.63 these are the only names. The old ones, such as `borderWidthTop`, `borderWidthX` and `borderRadiusTopLeft`, draw nothing: they are a type error, and in development the console says which key to write. `pyreon upgrade` renames them. In 0.62 both names work, and of `borderTopWidth` and `borderWidth` the later one wins.
+
+In development the console also names a key that is a CSS property under a name nobody draws, such as `WebkitLineClamp`. Write the CSS name, `'-webkit-line-clamp'`. A key of your own is never named.
 
 ## Unit Helpers
 
