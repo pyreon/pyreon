@@ -14,4 +14,4 @@ A route table you write by hand works as before: a record with a `component` and
 
 The dashboard template of `create-zero` sends `/app` to its overview.
 
-Upgrade: a folder with a layout needs an `index.tsx` for its own address; an empty one is enough. In a route table by hand nothing changes.
+Upgrade: manual — a folder with a layout needs an `index.tsx` for its own address; an empty one is enough. In a route table by hand nothing changes.
