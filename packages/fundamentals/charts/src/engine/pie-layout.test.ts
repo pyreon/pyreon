@@ -139,6 +139,8 @@ describe('layoutPieLabels — rotation and edge alignment', () => {
 describe('truncateLabel', () => {
   it('no room is no text; text that fits stays whole', () => {
     expect(truncateLabel('abc', 1, 10, (t) => t.length * 10)).toBe('')
+    // An emoji takes two code units and is never cut in half.
+    for (let width = 1; width < 120; width++) expect(truncateLabel('a🚀🚀b🚀c', width, 10, (t) => t.length * 10).isWellFormed(), String(width)).toBe(true)
     expect(truncateLabel('ab', 100, 10, (t) => t.length * 10)).toBe('ab')
   })
 })

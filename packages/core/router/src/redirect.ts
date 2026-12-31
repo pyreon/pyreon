@@ -28,8 +28,8 @@ interface RedirectInfo {
  *
  * @example
  * ```ts
- * // src/routes/app/_layout.tsx
- * export const loader = async ({ request }) => {
+ * // src/routes/account.server.ts: runs on the server, for the first page and for a click
+ * export const serverLoader = async ({ request }) => {
  *   const session = await getSession(request)
  *   if (!session) redirect('/login')
  *   return { user: session.user }
