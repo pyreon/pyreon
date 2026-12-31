@@ -60,6 +60,7 @@ function localNames(fn: any): Set<string> {
   const decls: any[] = []
   collect(fn.body, decls, 'VariableDeclarator')
   for (const d of decls) if (d.id?.type === 'Identifier') out.add(String(d.id.name))
+
   return out
 }
 
@@ -69,6 +70,7 @@ export const noUnguardedAsyncSignalWrite: Rule = {
     category: 'reactivity',
     description:
       'An async function that writes captured signal state after an `await` with no staleness guard — a slow earlier response resolves last and clobbers newer data (leak class F).',
+    about: ['signal'],
     severity: 'warn',
     optIn: true,
     // Application code only. A test or a bench awaits and writes constantly and
@@ -133,6 +135,7 @@ export const noUnguardedAsyncSignalWrite: Rule = {
           message: `\`${name}.${method}()\` runs after an \`await\` on captured state, with nothing to tell a stale resolution from a fresh one. If this can be called again before it settles, a SLOW earlier call resolves last and overwrites the newer value — the UI shows the wrong answer, intermittently. Capture a version before the await and discard when it has moved, or forward an \`AbortSignal\`.`,
           span: getSpan(call),
         })
+
         return
       }
     }
@@ -153,6 +156,7 @@ export const noUnguardedAsyncSignalWrite: Rule = {
       ArrowFunctionExpression: enter,
       'ArrowFunctionExpression:exit': exit,
     }
+
     return callbacks
   },
 }
