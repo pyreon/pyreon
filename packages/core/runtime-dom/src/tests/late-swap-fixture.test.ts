@@ -15,7 +15,7 @@ import { transformJSX_JS } from '@pyreon/compiler'
 import { transformSync } from 'esbuild'
 import { ErrorBoundary, Fragment, _fuse, _pk, _pp, _rp, h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { _esc, _escSole, _ssr, _ssrDeferred, _ssrNode, renderToStream, renderToString } from '@pyreon/runtime-server'
+import { _esc, _escSole, _ssr, _ssrDeferred, _ssrNode, _ssrRows, renderToStream, renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it, vi } from 'vitest'
 import { LATE_SWAP_CASES } from './_late-swap-cases'
 
@@ -49,8 +49,8 @@ function compiledApp(): () => VNodeChild {
   const out = transformJSX_JS(COMPILED_SRC, 'late.tsx', { ssr: true, ssrTemplate: true })
   expect(out.code).toContain('_ssrDeferred(')
   const lowered = transformSync(out.code.replace(/^import\s+.*$/gm, ''), { loader: 'jsx', jsxFactory: 'h', jsxFragment: 'Fragment' }).code
-  const names = ['h', 'Fragment', 'ErrorBoundary', '_pk', '_pp', '_rp', '_fuse', '_ssr', '_ssrNode', '_ssrDeferred', '_esc', '_escSole']
-  const vals = [h, Fragment, ErrorBoundary, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole]
+  const names = ['h', 'Fragment', 'ErrorBoundary', '_pk', '_pp', '_rp', '_fuse', '_ssr', '_ssrNode', '_ssrDeferred', '_esc', '_escSole', '_ssrRows']
+  const vals = [h, Fragment, ErrorBoundary, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole, _ssrRows]
   // oxlint-disable-next-line no-new-func
   const App = new Function(...names, `${lowered}\nreturn App`)(...vals) as () => VNodeChild
 

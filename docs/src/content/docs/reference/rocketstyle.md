@@ -278,7 +278,7 @@ const Card = rs({ name: 'Card', component: 'div' })
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,
+    borderTopWidth: 1,
     '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },

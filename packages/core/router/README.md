@@ -279,7 +279,7 @@ loader: async ({ params }) => {
 }
 ```
 
-`notFound()` and `redirect()` throw discriminated-union errors. The router catches them; `@pyreon/server`'s SSR handler returns real HTTP `404` / `302` / `307` responses (no layout HTML leaks server-side). An `<ErrorBoundary>` lets both pass. In your own `try`/`catch`, check with `isNotFoundError(err)` / `isRedirectError(err)` and throw the error on; `getRedirectInfo(err)` gives the target and the status.
+`notFound()` and `redirect()` throw discriminated-union errors. Throw them in a loader, a guard or route middleware, and `redirect()` in a route's own `redirect` function, too. The router catches them; `@pyreon/server`'s SSR handler returns real HTTP `404` / `302` / `307` responses (no layout HTML leaks server-side). An `<ErrorBoundary>` lets both pass. In your own `try`/`catch`, check with `isNotFoundError(err)` / `isRedirectError(err)` and throw the error on; `getRedirectInfo(err)` gives the target and the status.
 
 Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
 

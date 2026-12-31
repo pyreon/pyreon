@@ -1,7 +1,7 @@
-import { centerUnderPointer } from '@atlaskit/pragmatic-drag-and-drop/utils/center-under-pointer'
-import { pointerOutsideOfPreview } from '@atlaskit/pragmatic-drag-and-drop/utils/pointer-outside-of-preview'
-import { preserveOffsetOnSource } from '@atlaskit/pragmatic-drag-and-drop/utils/preserve-offset-on-source'
-import { setCustomNativeDragPreview } from '@atlaskit/pragmatic-drag-and-drop/utils/set-custom-native-drag-preview'
+import { centerUnderPointer } from '#drag/utils/center-under-pointer'
+import { pointerOutsideOfPreview } from '#drag/utils/pointer-outside-of-preview'
+import { preserveOffsetOnSource } from '#drag/utils/preserve-offset-on-source'
+import { setCustomNativeDragPreview } from '#drag/utils/set-custom-native-drag-preview'
 import type { DragPreview, DragPreviewOptions } from './types'
 
 /**

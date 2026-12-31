@@ -12,7 +12,7 @@ export function UserShadow() {
       <Col size={4}><Text>user</Text></Col>
       <Element><Text>user element</Text></Element>
       <Container />
-      <Grid><Text>renamed import is not claimed</Text></Grid>
+      <Grid><Text>renamed import is the container</Text></Grid>
     </Row>
   )
 }

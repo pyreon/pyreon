@@ -41,6 +41,8 @@ import {
   verdict,
   writeOut,
 } from '@pyreon/ansi'
+import type { CompatLayer } from '@pyreon/lint/internal'
+import { type Finders, pyreonFindings } from './compat-findings'
 import { changedFiles, listPaths } from './project-files'
 
 export interface CheckOptions {
@@ -87,15 +89,18 @@ function resolveTargets(opts: CheckOptions): Targets {
 
 type Analyze = typeof import('@pyreon/compiler/analyze')
 
-/** Both detector sets' findings for one file, each behind its cheap pre-filter. */
-function detectFindings(analyze: Analyze, code: string, file: string): Finding[] {
+/**
+ * Both detector sets' findings for one file, each behind its cheap pre-filter.
+ * `layer`: the compat layer that runs the file, whose framework's code is right in it.
+ */
+function detectFindings(analyze: Analyze & Finders, code: string, file: string, layer: CompatLayer | null): Finding[] {
   const out: Finding[] = []
   if (analyze.hasPyreonPatterns(code)) {
-    for (const d of analyze.detectPyreonPatterns(code, file)) {
+    for (const d of pyreonFindings(analyze, code, file, layer)) {
       out.push({ file, line: d.line, column: d.column, code: d.code, source: 'pyreon', message: d.message, suggested: d.suggested, fixable: d.fixable })
     }
   }
-  if (analyze.hasReactPatterns(code)) {
+  if (layer === null && analyze.hasReactPatterns(code)) {
     for (const d of analyze.detectReactPatterns(code, file)) {
       out.push({ file, line: d.line, column: d.column, code: d.code, source: 'react', message: d.message, suggested: d.suggested, fixable: d.fixable })
     }
@@ -152,9 +157,11 @@ async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit
     } else {
       await writeOut(renderCheckEmpty(createTerm(), fromGit, skipped))
     }
+
     return 0
   }
 
+  const { compatLayerOf, inNativeComponent } = await import('@pyreon/lint/internal')
   let fixedCount = 0
   const findings: Finding[] = []
 
@@ -166,6 +173,7 @@ async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit
       continue
     }
     const rel = relative(opts.cwd, abs) || abs
+    const layer = compatLayerOf(abs, code)
 
     // The detectors parse with a recovering parser, so a file that does not
     // parse yields no findings and would pass. Its first syntax error is a
@@ -176,7 +184,8 @@ async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit
 
     if (opts.fix && !syntaxError) {
       const p = migratePyreonCode(code, rel)
-      const r = migrateReactCode(p.code, rel)
+      // In an app on a compat layer React is what the code is written in, and not what is left to migrate.
+      const r = layer === null ? migrateReactCode(p.code, rel) : { code: p.code, changes: [], manual: [] }
       const fixedCode = r.code
       const n = p.changes.length + r.changes.length
       if (n > 0 && fixedCode !== code) {
@@ -193,7 +202,7 @@ async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit
     }
 
     // Re-detect on the (possibly fixed) code so `--fix` reports only what remains.
-    findings.push(...detectFindings(analyze, code, rel))
+    findings.push(...detectFindings({ ...analyze, inNativeComponent }, code, rel, layer))
   }
 
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column)
@@ -300,6 +309,7 @@ export function renderCheckText(t: Term, run: CheckRun): string {
       elapsed,
     ]),
   )
+
   return lines.join('\n')
 }
 

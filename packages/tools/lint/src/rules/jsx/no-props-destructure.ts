@@ -1,6 +1,8 @@
 import { detectPlain } from '@pyreon/compiler/plain'
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isDestructuring } from '../../utils/ast'
+import { compatLayerOf } from '../../utils/compat-layer'
+import { nativeComponents } from '../../utils/native-components'
 
 function containsJSXReturn(node: any, allowH = false): boolean {
   if (!node) return false
@@ -27,6 +29,7 @@ function containsJSXReturn(node: any, allowH = false): boolean {
       }
     }
   }
+
   return false
 }
 
@@ -44,6 +47,7 @@ function getDestructuredNames(pattern: any): string[] {
       names.push(prop.key.name)
     }
   }
+
   return names
 }
 
@@ -68,6 +72,7 @@ const COMPONENT_FACTORY_NAMES = new Set([
   'styled',
   'attrs',
   'kinetic',
+  'nativeCompat',
 ])
 
 function isComponentFactoryCall(call: any): boolean {
@@ -87,6 +92,9 @@ export const noPropsDestructure: Rule = {
     category: 'jsx',
     description:
       'Disallow destructuring props in component functions — breaks reactive prop tracking. Use props.x or splitProps().',
+    // Solid asks for the same as Pyreon: its props are read where they are used.
+    notInCompat: ['react', 'preact', 'vue', 'svelte'],
+    inNativeCompat: true,
     severity: 'error',
     fixable: false,
     schema: { exemptPaths: 'string[]' },
@@ -96,6 +104,8 @@ export const noPropsDestructure: Rule = {
     // `pyreon/plain-mode-footgun` reports the patterns it has to keep.
     if (detectPlain(context.getSourceText())) return {}
 
+    /** In a file of a compat layer: the components that are Pyreon's all the same. */
+    let native: ReadonlySet<object> | undefined
     let functionDepth = 0
     // oxc visitor doesn't pass `parent` to callbacks — previous
     // `parent?.type === 'CallExpression'` check was silently inert. Pre-mark
@@ -108,7 +118,16 @@ export const noPropsDestructure: Rule = {
     // as `callArgFns`: the visitor gets no `parent`.
     const pascalFns = new WeakSet<any>()
 
+    const check = (node: any): void => {
+      if (!native || native.has(node)) checkFunction(node, context, functionDepth, callArgFns, pascalFns)
+    }
+
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        if (context.isNamed()) return
+        const layer = compatLayerOf(context.getFilePath(), context.getSourceText())
+        if (layer && noPropsDestructure.meta.notInCompat?.includes(layer)) native = nativeComponents(node)
+      },
       VariableDeclarator(node: any) {
         const init = node.init
         if (
@@ -132,26 +151,27 @@ export const noPropsDestructure: Rule = {
       },
       ArrowFunctionExpression(node: any) {
         functionDepth++
-        checkFunction(node, context, functionDepth, callArgFns, pascalFns)
+        check(node)
       },
       'ArrowFunctionExpression:exit'() {
         functionDepth--
       },
       FunctionDeclaration(node: any) {
         functionDepth++
-        checkFunction(node, context, functionDepth, callArgFns, pascalFns)
+        check(node)
       },
       'FunctionDeclaration:exit'() {
         functionDepth--
       },
       FunctionExpression(node: any) {
         functionDepth++
-        checkFunction(node, context, functionDepth, callArgFns, pascalFns)
+        check(node)
       },
       'FunctionExpression:exit'() {
         functionDepth--
       },
     }
+
     return callbacks
   },
 }
@@ -172,6 +192,7 @@ function unwrapInitializer(expr: any): any {
   ) {
     e = e.expression
   }
+
   return e
 }
 

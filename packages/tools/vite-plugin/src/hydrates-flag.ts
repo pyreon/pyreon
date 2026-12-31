@@ -14,6 +14,7 @@
  */
 import type { Plugin, ResolvedConfig } from 'vite'
 import { findInDependencies } from './project-files'
+import { packageNameOf } from './pyreon-package-file'
 import { buildsAnApp, projectDir, sharesPyreon } from './users-flag'
 
 export const HYDRATES_FLAG = 'globalThis.__PYREON_HYDRATES__'
@@ -28,7 +29,7 @@ export const answerHydrates: RenderChunk = {
   handler(code, _chunk, _options, { chunks }) {
     const { config } = this.environment
     if (!buildsAnApp(config)) return null
-    const answer = String(isOpen(config) || mayHydrate(chunks) || mayHaveServer(projectDir(config)))
+    const answer = String(isOpen(config) || hasCopy(chunks) || mayHydrate(chunks) || mayHaveServer(projectDir(config)))
 
     // As long as the name was, so the source map stays right.
     return { code: code.replaceAll(HYDRATES_FLAG, answer.padEnd(HYDRATES_FLAG.length)), map: null }
@@ -38,6 +39,17 @@ export const answerHydrates: RenderChunk = {
 /** Whether something else may run on the page than what is in these chunks, or no minifier takes the code out. */
 function isOpen({ build: { minify, rolldownOptions }, plugins }: ResolvedConfig): boolean {
   return !minify || rolldownOptions.external !== undefined || (Array.isArray(rolldownOptions.output) && rolldownOptions.output.length > 1) || sharesPyreon(plugins)
+}
+
+/**
+ * Whether the file of another package has a copy of Pyreon in it: a widget that
+ * was built with all it needs. The answer would be written into that copy too,
+ * and what it calls has names of its own there, or none.
+ */
+function hasCopy(chunks: Chunks): boolean {
+  return Object.values(chunks)
+    .flatMap(({ modules }) => Object.entries(modules))
+    .some(([id, { code }]) => code?.includes(HYDRATES_FLAG) && !packageNameOf(id).startsWith('@pyreon/'))
 }
 
 /**

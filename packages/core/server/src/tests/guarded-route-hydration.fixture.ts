@@ -96,6 +96,7 @@ export const routes: RouteRecord[] = [
   // Approved on the server, decided differently in the browser (a
   // prerendered, ISR- or CDN-cached page behind a client-only guard).
   { path: '/deny', component: page('deny'), beforeEnter: guard('deny', () => isServer) },
+  { path: '/deny-both', component: page('denyBoth'), beforeEnter: guard('denyBoth', () => false) },
   { path: '/deny-async', component: page('denyAsync'), beforeEnter: guard('denyAsync', () => (isServer ? true : later(30, false))) },
   { path: '/redirect', component: page('redirect'), beforeEnter: guard('redirect', () => (isServer ? true : later(30, '/login'))) },
   {
@@ -166,6 +167,10 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"deny\"><input id=\"deny-q\" /><p>deny</p></section></div></main>"
     },
+    "/deny-both": {
+      "status": 403,
+      "html": "<main><div data-pyreon-router-view></div></main>"
+    },
     "/deny-async": {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"denyAsync\"><input id=\"denyAsync-q\" /><p>denyAsync</p></section></div></main>"
@@ -229,6 +234,10 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
     "/deny": {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"deny\"><input id=\"deny-q\" /><p>deny</p></section></div></main>"
+    },
+    "/deny-both": {
+      "status": 403,
+      "html": "<main><div data-pyreon-router-view></div></main>"
     },
     "/deny-async": {
       "status": 200,

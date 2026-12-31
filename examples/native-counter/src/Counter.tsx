@@ -32,7 +32,7 @@ import {
   useAudioRecorder,
   useBluetooth,
 } from '@pyreon/hooks'
-import { signal, effect } from '@pyreon/reactivity'
+import { computed, signal, effect } from '@pyreon/reactivity'
 import { createI18n } from '@pyreon/i18n/core'
 import { createMachine } from '@pyreon/machine'
 import { Background, Controls, createFlow, Flow, Handle, NodeResizer, NodeToolbar, Panel, Position, type ConnectionLineProps, type NodeComponentProps } from '@pyreon/flow'
@@ -45,6 +45,7 @@ import {
   Stack,
   Text,
   Toggle,
+  Transition,
   useNativeModule,
 } from '@pyreon/primitives'
 import rocketstyle from '@pyreon/rocketstyle'

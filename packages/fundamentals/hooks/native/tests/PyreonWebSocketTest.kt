@@ -33,6 +33,19 @@ fun testWsReceivedAccumulates() {
     check(ws.messages.value == listOf("a", "b")) { "messages accumulate in order" }
 }
 
+fun testWsMaxMessagesKeepsTheNewest() {
+    fun kept(max: Double?): List<String> {
+        val ws = PyreonWebSocket(max)
+        for (frame in listOf("a", "b", "c")) ws.received(frame)
+        check(ws.lastMessage.value == "c") { "lastMessage is the newest frame with maxMessages $max" }
+        return ws.messages.value
+    }
+    check(kept(2.0) == listOf("b", "c")) { "maxMessages keeps the newest frames" }
+    check(kept(3.0) == listOf("a", "b", "c")) { "as many frames as maxMessages stay" }
+    check(kept(0.0).isEmpty() && kept(-1.0).isEmpty()) { "0 keeps none" }
+    check(kept(null) == listOf("a", "b", "c")) { "without maxMessages every frame stays" }
+}
+
 fun testWsFailedSetsErrorAndDisconnects() {
     val ws = PyreonWebSocket()
     ws.opened()
@@ -207,6 +220,7 @@ fun testWsReactiveFieldsAreMutableState() {
 }
 
 fun main() {
+    testWsMaxMessagesKeepsTheNewest()
     testWsInitialState()
     testWsOpenedFlips()
     testWsReceivedAccumulates()

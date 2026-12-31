@@ -18,7 +18,7 @@ import type { VNode, VNodeChild } from '@pyreon/core'
 import { _fuse, h } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
-import { _esc, _escSole, _ssr, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, _ssrChildren, _ssrDeferred, _ssrItem, renderToString } from '@pyreon/runtime-server'
+import { _esc, _escSole, _ssr, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, _ssrChildren, _ssrDeferred, _ssrItem, _ssrRows, renderToString } from '@pyreon/runtime-server'
 
 function mulberry32(seed: number) {
   let a = seed >>> 0
@@ -388,6 +388,7 @@ function evalFast(src: string, ctx: FuzzCtx): VNode {
     '_ssr',
     '_ssrChildren',
     '_ssrItem',
+    '_ssrRows',
     '_ssrDeferred',
     '_esc',
     '_escSole',
@@ -404,7 +405,7 @@ function evalFast(src: string, ctx: FuzzCtx): VNode {
     `${body}\nreturn Node`,
   )
 
-  return fn(_ssr, _ssrChildren, _ssrItem, _ssrDeferred, _esc, _escSole, _fuse, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, ctx.data, ctx.sigs.s0, ctx.sigs.s1, ctx.sigs.s2, ctx.arrs.a0, ctx.arrs.a1)
+  return fn(_ssr, _ssrChildren, _ssrItem, _ssrRows, _ssrDeferred, _esc, _escSole, _fuse, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, ctx.data, ctx.sigs.s0, ctx.sigs.s1, ctx.sigs.s2, ctx.arrs.a0, ctx.arrs.a1)
 }
 
 // Override with PYREON_FUZZ_SEEDS=5000 when the SSR emit shape changes.

@@ -16,7 +16,7 @@ import { _handleMessage, _resetOpenDocuments, _setNotify, diagnosticsForDocument
 import { main, mainWithPlugins } from '../cli'
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), '../../bin/pyreon-native.js')
-const APP = 'export function Example() { return <ReleaseBadge /> }'
+const APP = 'declare function ReleaseBadge(): VNodeChild; export function Example() { return <ReleaseBadge /> }'
 const PLUGIN = `export default {
   name: 'release-badge', apiVersion: 2,
   transformIR(module) {

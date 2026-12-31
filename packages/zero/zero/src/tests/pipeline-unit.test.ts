@@ -125,4 +125,12 @@ describe('trimTrailingSlashes / matchPattern', () => {
     expect(matchPattern('/docs/:rest*', '/docs/a/b')).toBe(true)
     expect(matchPattern('/docs/:rest*', '/other/a')).toBe(false)
   })
+
+  it('compares names as the router does, however the address writes them', () => {
+    for (const path of ['/město/a', '/m%C4%9Bsto/a', '/m%c4%9bsto/a']) expect([path, matchPattern('/město/:rest*', path)]).toEqual([path, true])
+    expect(matchPattern('/docs/@acme', '/docs/%40acme')).toBe(true)
+    expect(matchPattern(`/${'café'.normalize('NFD')}`, '/caf%C3%A9')).toBe(true)
+    expect(matchPattern('/a/b', '/a%2Fb')).toBe(false)
+    expect(matchPattern('/město/:rest*', '/mesto/a')).toBe(false)
+  })
 })

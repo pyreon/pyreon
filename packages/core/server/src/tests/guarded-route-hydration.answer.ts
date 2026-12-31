@@ -16,6 +16,7 @@ export const PATHS = [
   '/sync',
   '/async',
   '/deny',
+  '/deny-both',
   '/deny-async',
   '/redirect',
   '/throws',

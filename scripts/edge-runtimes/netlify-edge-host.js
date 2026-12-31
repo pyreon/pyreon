@@ -5,7 +5,7 @@
 //
 // It imports the edge function zero's netlifyAdapter emitted, UNCHANGED, and
 // applies Netlify's documented request order for it:
-//   1. an edge function whose `config.pattern` matches (and whose
+//   1. an edge function whose `config.pattern` and `method` match (and whose
 //      `excludedPattern` does not) runs FIRST — before static files;
 //      `context.next()` (or returning undefined) continues down the chain;
 //   2. otherwise the file from the publish dir is served;
@@ -23,7 +23,7 @@ for await (const entry of Deno.readDir(edgeDir)) {
   if (!entry.isDirectory) continue
   const mod = await import(new URL(`${entry.name}/${entry.name}.js`, edgeDir).href)
   const list = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]).map((p) => new RegExp(p))
-  fns.push({ name: entry.name, run: mod.default, pattern: list(mod.config?.pattern), excluded: list(mod.config?.excludedPattern) })
+  fns.push({ name: entry.name, run: mod.default, pattern: list(mod.config?.pattern), excluded: list(mod.config?.excludedPattern), method: mod.config?.method })
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.txt': 'text/plain', '.json': 'application/json', '.svg': 'image/svg+xml' }
@@ -48,6 +48,7 @@ Deno.serve({ port: Number(portArg) }, async (request) => {
   const next = async () => (await serveStatic(pathname)) ?? new Response('Not Found', { status: 404 })
   for (const fn of fns) {
     if (!fn.pattern.some((re) => re.test(pathname)) || fn.excluded.some((re) => re.test(pathname))) continue
+    if (fn.method && !fn.method.includes(request.method)) continue
     const res = await fn.run(request, { next, geo: {}, ip: '127.0.0.1', requestId: crypto.randomUUID(), site: {}, deploy: {}, server: { region: 'local' } })
     if (res instanceof Response) {
       const headers = new Headers(res.headers)

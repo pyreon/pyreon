@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { createComponentContextTracker } from '../../utils/component-context'
 
 const STORAGE_OBJECTS = new Set(['localStorage', 'sessionStorage'])
@@ -13,6 +14,9 @@ export const noRawLocalStorage: Rule = {
       'Suggest useStorage() instead of raw localStorage/sessionStorage inside a component or hook.',
     severity: 'info',
     fixable: false,
+    // `useStorage` works in a component of a layer too, once for each run of its body.
+    // What the framework has for this is right there, so there is nothing to suggest.
+    notInCompat: COMPAT_LAYERS,
   },
   create(context) {
     // The rule's premise — "use the reactive, cross-tab synced wrapper" —
@@ -41,6 +45,7 @@ export const noRawLocalStorage: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
