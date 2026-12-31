@@ -202,6 +202,8 @@ async function headersFileRules(plan: SecurityPlan, options: HeadersFileOptions,
   const { join } = await import('node:path')
   const toml = options.projectRoot === undefined ? '' : await readText(join(options.projectRoot, 'netlify.toml'))
   const portable = options.dialect === 'portable'
+  // Before anything about the app's file: the lines for such a key cannot be written there either.
+  if (!portable) for (const { glob } of plan.rules) cloudflarePaths(plan.base, glob)
   const files = portable && options.singlePage !== true ? await listStaticFiles(options.dir, { assetsDir: options.assetsDir, html: true }) : []
   const own = readOwnHeaders(plan, [headersFile(existing, options.dialect), netlifyTomlFile(toml)], {
     allOrNone: portable && files.length === 0,

@@ -2,6 +2,7 @@ import { ALL_ENCODINGS } from './compression-engine'
 import { validateIsrConfig } from './isr-config'
 import { globSegments, namesEveryPage } from './route-globs'
 import { isRoutePath } from './route-path'
+import { ruleProblems } from './rule-conflicts'
 import { resolveSecurity } from './security-headers'
 import type { ISRConfig, ZeroConfig } from './types'
 
@@ -200,6 +201,7 @@ export function validateZeroConfig(input: unknown): void {
     }
   }
   try {
+    problems.push(...ruleProblems((cfg as ZeroConfig).routeRules))
     resolveSecurity(cfg as ZeroConfig)
   } catch (err) {
     problems.push((err as Error).message.replace('[Pyreon] ', ''))
