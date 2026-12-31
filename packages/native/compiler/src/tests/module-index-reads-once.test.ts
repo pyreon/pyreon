@@ -9,6 +9,7 @@ const APP: Record<string, string> = {
   '/app/List.tsx': "import { Stack } from '@pyreon/primitives'\nimport { Card, type Item as Entry } from './index'\ninterface Props { first: Entry; second: Entry }\nexport function List(props: Props) { return <Stack><Card item={props.first} /><Card item={props.second} /></Stack> }\n",
   '/app/App.tsx': "import { List } from './List'\nimport type { Item, CardProps } from './index'\nconst one: Item = { id: '1', label: 'One' }\nconst card: CardProps = { item: one }\nexport function App() { return <List first={one} second={card.item} /> }\n",
 }
+
 const PAGES = ['/app/Card.tsx', '/app/List.tsx', '/app/App.tsx']
 
 describe('the files of a build', () => {
