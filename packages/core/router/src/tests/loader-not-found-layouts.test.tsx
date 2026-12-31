@@ -133,6 +133,34 @@ const PLACES: Place[] = [
     expected: ['site', 'nothing in site'],
   },
   {
+    what: 'a layout with a parameter, beside another one for the same folder',
+    address: '/1/items/9',
+    routes: (as, step) => [
+      layout(as, 'site', '/', true, [layout(as, 'user', '/:user', true, [page('/:user')]), layout(as, 'shop', '/:shop', true, [page('/:shop/items/:id', step)])]),
+    ],
+    expected: ['site', 'shop', 'nothing in shop'],
+  },
+  {
+    what: 'a layout whose path starts at the one around it',
+    address: '/app/shop/9',
+    routes: (as, step) => [layout(as, 'site', '/', true, [layout(as, 'app', '/app', true, [layout(as, 'shop', 'shop', true, [page(':id', step)])])])],
+    expected: ['site', 'app', 'shop', 'nothing in shop'],
+  },
+  {
+    what: 'a layout whose name is written in two ways',
+    address: '/caf%C3%A9/9',
+    routes: (as, step) => [layout(as, 'site', '/', true, [layout(as, 'cafe', '/caf%C3%A9', true, [page('/café/:id', step)])])],
+    expected: ['site', 'cafe', 'nothing in cafe'],
+  },
+  {
+    what: 'a layout with a # in its name, beside a group for the same folder',
+    address: '/c%23/9',
+    routes: (as, step) => [
+      layout(as, 'site', '/', true, [layout(as, 'group', '/c#', true, [page('/c#/more')]), layout(as, 'sharp', '/c#', true, [page('/c#/:id', step)])]),
+    ],
+    expected: ['site', 'sharp', 'nothing in sharp'],
+  },
+  {
     what: 'a layout at its other path',
     address: '/laden/9',
     routes: (as, step) => [layout(as, 'app', '/', true, [page('/dash')]), { ...layout(as, 'shop', '/shop', true, [page(':id', step)]), alias: '/laden' }],
