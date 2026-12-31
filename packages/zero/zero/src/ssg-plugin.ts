@@ -37,7 +37,7 @@ import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } f
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import { HostConfigError } from './adapters/host-config-error'
-import { filesOfPage, listedPages, type SsgFormat } from './adapters/page-files'
+import { filesOfPage, listedPages, pagesAt, type SsgFormat } from './adapters/page-files'
 import { PRERENDERED_PATHS } from './adapters/stage'
 import {
   SSG_BUILD_FLAG,
@@ -1743,9 +1743,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Resolve paths and render.
       const routesDir = join(root, 'src', 'routes')
-      const paths = await resolvePaths(config, routesDir, registry, errors, (line) => logInfo(`[zero:ssg] ${line}`))
+      const listed = await resolvePaths(config, routesDir, registry, errors, (line) => logInfo(`[zero:ssg] ${line}`))
 
-      if (paths.length === 0) {
+      if (listed.length === 0) {
         cannotPrerender('ssg.paths lists no page. List at least one path, or remove the option to prerender every static route.')
 
         return
@@ -1761,7 +1761,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // tests: removing the call → fixture with dupes proceeds to render
       // and silently overwrites; restoring → throws with the formatted
       // error listing every duplicate URL.
-      assertNoPathCollisions(paths)
+      assertNoPathCollisions(listed)
+      // One spelling from here on, the router's: it renders `/docs/team` for
+      // `/docs/team/`, so the mode and the checks have to be those of that page.
+      const paths = pagesAt(listed)
 
       // Phase 2 — per-route mode partition, via the ENTRY's resolver (the
       // same record-tree resolution the runtime dispatch uses).

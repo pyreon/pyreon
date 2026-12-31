@@ -26,8 +26,11 @@ function withoutEndSlash(path: string): string {
   return path.slice(0, end)
 }
 
-/** The pages at `paths` for the list that a server gets ({@link PRERENDERED_PATHS}): each once, and none that only an address with an empty part would ask for. */
-export const listedPages = (paths: readonly string[]): string[] => [...new Set(paths.map(withoutEndSlash))].filter((page) => !page.includes('//'))
+/** The pages at `paths`, each once and in one spelling. */
+export const pagesAt = (paths: readonly string[]): string[] => [...new Set(paths.map(withoutEndSlash))]
+
+/** The pages at `paths` for the list that a server gets ({@link PRERENDERED_PATHS}): none that only an address with an empty part would ask for. */
+export const listedPages = (paths: readonly string[]): string[] => pagesAt(paths).filter((page) => !page.includes('//'))
 
 /**
  * The files of the page at `path` in the client folder, the one that a server

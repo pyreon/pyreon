@@ -269,6 +269,26 @@ it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
   expect(home.gates).toEqual([])
 }, BUILD_MS)
 
+it('a slash at the end of a listed address asks for the same page', async () => {
+  // Both spellings are the page `team/index.tsx`, not `[...slug].tsx`.
+  const files = {
+    'routes/index.tsx': page('HOME'),
+    'routes/docs/[...slug].tsx': page('ANY') + STATIC,
+    'routes/docs/live.tsx': `${page('LIVE')}export const renderMode = 'ssr'\n`,
+    'routes/docs/team/_layout.tsx': LAYOUT + MIDDLEWARE,
+    'routes/docs/team/index.tsx': page('TEAM') + STATIC,
+  }
+  const config = (paths: string[]) => ({ mode: 'ssr', adapter: 'node', ssg: { paths } }) satisfies ZeroUserConfig
+  for (const path of ['/docs/team', '/docs/team/']) {
+    await expect(buildApp(config([path]), files), path).rejects.toThrow('• /docs/team (docs/team/index.tsx): middleware in docs/team/_layout.tsx')
+  }
+
+  const app = await buildApp(config(['/docs/a', '/docs/a/', '/docs/live/']), files)
+  expect(app.html('/docs/a')).toContain('ANY')
+  // This page asks for a server.
+  expect(app.html('/docs/live')).toBeUndefined()
+}, BUILD_MS)
+
 it('an address with a _layout and no page stops the build when the layout has middleware', async () => {
   const files = { 'routes/index.tsx': page('HOME'), 'routes/dash/_layout.tsx': LAYOUT + MIDDLEWARE, 'routes/dash/[id].tsx': page('ONE') }
   const config = { mode: 'ssg', ssg: { paths: ['/', '/dash'] } } satisfies ZeroUserConfig
