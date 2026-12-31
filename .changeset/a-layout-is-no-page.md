@@ -2,6 +2,7 @@
 "@pyreon/router": minor
 "@pyreon/zero": minor
 "@pyreon/create-zero": patch
+"@pyreon/compiler": patch
 ---
 
 The address of a folder that has a `_layout.tsx` and no `index.tsx` is not found: status 404 and the not-found page, on the server, in the browser, in a static build and in development. Until now it showed the empty layout with status 200, and with a layout at `[lang]/_layout.tsx` so did every unknown address of one part. An address that only such a layout had goes to another route now that matches it, for example `[page].tsx`, or the `index.tsx` of another route group. In development the console names the missing file once.
