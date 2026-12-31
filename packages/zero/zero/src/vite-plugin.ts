@@ -45,6 +45,7 @@ import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
 import { ruleWarnings } from './rule-conflicts'
+import { keysWithFolders } from './rule-folders'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
 
@@ -257,6 +258,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	// True for `vite build`, false for the dev server. Captured in
 	// configResolved; decides whether the client route module carries hmrIds.
 	let isBuild = false;
+	let warnOnce: (text: string) => void = () => {};
 	// PZ-11 — `server.proxy` context keys, captured in configResolved. The
 	// dev middlewares below register during `configureServer` (which runs
 	// BEFORE Vite installs its internal middlewares, proxy included), so
@@ -393,7 +395,8 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
 			});
 			if (innerBuildFlagSet()) return;
-			for (const text of ruleWarnings(config.routeRules)) resolvedConfig.logger.warnOnce(`[Pyreon] ${text}`);
+			warnOnce = (text) => resolvedConfig.logger.warnOnce(text);
+			for (const text of ruleWarnings(config.routeRules)) warnOnce(`[Pyreon] ${text}`);
 			if (isBuild) checkOtherBuild(config, resolvedConfig);
 		},
 
@@ -416,6 +419,9 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 			// nested SSR/SSG sub-builds share the outer build's memoized scan.
 			if (!innerBuildFlagSet() && !innerBuildActiveInProcess()) {
 				invalidateRouteScanCache(routesDir);
+				const { problems, warnings } = keysWithFolders(config.routeRules, await scanRouteFiles(routesDir).catch(() => []));
+				if (problems.length > 0) throw new Error(`[Pyreon] ${problems.join("\n")}`);
+				for (const text of warnings) warnOnce(`[Pyreon] ${text}`);
 			}
 			// Typed routes (opt-in): generate src/pyreon-routes.d.ts once at
 			// build/dev start so `<Link to>` autocomplete is available.

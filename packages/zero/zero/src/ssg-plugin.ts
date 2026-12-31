@@ -194,6 +194,7 @@ import {
   _appComponent,
   _guardedInBuild,
   _searchProblem,
+  _serverModeTag,
   h,
   renderOgSvgFromLoaded,
   renderPage,
@@ -475,7 +476,7 @@ export async function __renderNotFound(locale) {
 
     const styleTag = __pyreonGetStylerTag()
     const isEmpty = !styleTag || styleTag.indexOf("></style>") !== -1
-    const finalHead = isEmpty ? head : styleTag + "\\n" + head
+    const finalHead = [_serverModeTag(), isEmpty ? "" : styleTag, head].filter(Boolean).join("\\n")
 
     return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "", stylesheets: __clientStyles?.shared }
   })

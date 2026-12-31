@@ -72,6 +72,11 @@ export interface ResolvedRoute<
   P extends Record<string, string | undefined> = Record<string, string>,
   Q extends Record<string, string> = Record<string, string>,
 > {
+  /**
+   * The address without base, query and hash, as you read it: `/café`, in one
+   * form for every way to write it. A space and signs such as `/`, `?`, `%`,
+   * `<` and `"` in a name stay escapes: `/a%20b`, `%2F` for a slash.
+   */
   path: string
   params: P
   query: Q
@@ -376,13 +381,15 @@ export interface RouteMiddlewareContext {
   to: ResolvedRoute
   /** The route being navigated from. */
   from: ResolvedRoute
-  /** Shared data — middleware can accumulate state here for downstream middleware/components. */
+  /** Values for the next middleware and for `useMiddlewareData()`. The router never sends them to the browser. */
   data: Record<string, unknown>
 }
 
 /**
  * Route middleware function. Called before the `beforeEnter` of its route,
- * after the global guards and the steps of the parent routes.
+ * after the global guards and the steps of the parent routes. For the first page
+ * of a server-rendered app it runs on the server and again in the browser, so a
+ * second run must change nothing.
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
@@ -478,7 +485,8 @@ export interface LoaderContextBase {
    * replaces it; reading it back still marks.
    *
    * @example
-   * loader: ({ request }) => {
+   * // src/routes/account.server.ts, with zero. A `loader` also runs in the browser, where `request` is undefined.
+   * export const serverLoader = ({ request }: LoaderContext) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
    *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')

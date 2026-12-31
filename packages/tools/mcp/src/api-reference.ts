@@ -1160,8 +1160,8 @@ const Badge = () => {
 <ColorModeProvider mode="dark">
   <Badge />
 </ColorModeProvider>`,
-    notes: `The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so \`<PyreonUI>\`, charts, flow and the code editor agree. Resolution, nearest first: a \`<ColorModeProvider mode>\` / \`provideColorMode(mode)\` above the component (\`<PyreonUI mode>\` calls it), else the page's scheme (the CSS \`color-scheme\` \`<html>\` declares, when it names exactly one — a site's own theme toggle), else \`prefers-color-scheme\`; light on the server. \`mode\` is \`'light'\`, \`'dark'\` or \`'system'\`, or an accessor over one. \`systemColorMode()\` is the page/OS half alone, a document-lifetime singleton. On native a literal \`mode\` is a compile-time scope; a reactive one follows the platform scheme. See also: createReactiveContext, provide.`,
-    mistakes: `- Calling \`useColorMode()()\` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders
+    notes: `The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so \`<PyreonUI>\`, charts, flow and the code editor agree. Resolution, nearest first: a \`<ColorModeProvider mode>\` / \`provideColorMode(mode)\` above the component (\`<PyreonUI mode>\` calls it), else the page's scheme (the CSS \`color-scheme\` \`<html>\` declares, when it names exactly one — a site's own theme toggle), else \`prefers-color-scheme\`; light on the server (zero: the theme of the request). While server HTML hydrates, a read in JSX, an effect or a computed gives the server's mode and the browser's before the next paint, also in a part that hydrates later. \`mode\` is \`'light'\`, \`'dark'\` or \`'system'\`, or an accessor over one. \`systemColorMode()\` is the page/OS half alone, a document-lifetime singleton. On native a literal \`mode\` is a compile-time scope; a reactive one follows the platform scheme. See also: createReactiveContext, provide.`,
+    mistakes: `- Calling \`useColorMode()()\` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders. A read at setup has the mode of the browser at once and can differ from the HTML of the server
 - Adding a separate mode prop to each library component — \`<PyreonUI mode>\` or \`<ColorModeProvider mode>\` sets it for everything below; a component that takes its own mode prop should treat it as an override of \`useColorMode()\`, not the source
 - Reading \`matchMedia('(prefers-color-scheme: dark)')\` directly — it ignores both an app's pinned mode and the page's declared \`color-scheme\`
 - Calling it in an event handler, a timer or after an \`await\` — no component is active there, so it returns the mode of the page and the system, not a provider's (dev warns once); call it in setup and call the accessor in the handler`,
@@ -2295,14 +2295,16 @@ const isExactAdmin = useIsActive("/admin", { exact: true })  // exact only
   'router/useMiddlewareData': {
     signature: 'useMiddlewareData(): () => Record<string, unknown>',
     example: `// Middleware:
-const authMiddleware: RouteMiddleware = async (ctx) => {
-  ctx.data.user = await getUser(ctx.to)
+const region: RouteMiddleware = (ctx) => {
+  ctx.data.region = regionOf(ctx.to.path)
 }
 
 // Component:
 const data = useMiddlewareData()
-// data().user is available`,
-    notes: 'Returns a reactive accessor for data set by `RouteMiddleware` in the middleware chain. Middleware functions receive `ctx` with a mutable `ctx.data` object — properties set there are read by calling the returned accessor inside a reactive scope. The data is per-navigation: it resets to `{}` when a navigation whose chain has no middleware commits. (Stored on the router at commit time — the in-flight route object never becomes `currentRoute()`, which is why the pre-fix accessor always returned `{}`.) See also: createRouter, useLoaderData.',
+// data().region is available`,
+    notes: `Returns a reactive accessor for data set by \`RouteMiddleware\` in the middleware chain. Middleware functions receive \`ctx\` with a mutable \`ctx.data\` object — properties set there are read by calling the returned accessor inside a reactive scope. The data is per-navigation: it resets to \`{}\` when a navigation whose chain has no middleware commits. For the first page of a server-rendered app the middleware runs on the server and again in the browser, and the router never sends \`ctx.data\`: after hydration this holds what the browser's own run wrote, so a value that only the server can read is missing. Return what the page shows from a loader: its data comes with the page. See also: createRouter, useLoaderData.`,
+    mistakes: `- Reading a value that only the server's run of the middleware wrote — it is there in the server's HTML and missing after hydration. Return it from a \`loader\`
+- Adding to a value in middleware or a guard (\`count++\`, \`list.push()\`) — for the first page of a server-rendered app they run twice. Set the value, or do it in an action or an API route`,
   },
 
   'router/useLoaderData': {
@@ -2335,22 +2337,20 @@ const Search = () => {
 
   'router/redirect': {
     signature: 'redirect(url: string, status?: 301 | 302 | 303 | 307 | 308): never',
-    example: `// src/routes/app/_layout.tsx
+    example: `// src/routes/account.server.ts: runs on the server, for the first page and for a click
 import { redirect, type LoaderContext } from "@pyreon/router"
 
-export async function loader(ctx: LoaderContext) {
-  // SSR: read from request headers; CSR: read from document.cookie
-  const cookie = ctx.request?.headers.get("cookie")
-    ?? (typeof document !== "undefined" ? document.cookie : "")
+export async function serverLoader(ctx: LoaderContext) {
+  const cookie = ctx.request?.headers.get("cookie") ?? ""
   const sid = /(?:^|; ?)sid=([^;]+)/.exec(cookie)?.[1]
   if (!sid) redirect("/login")
   const session = await getSession(sid)
   if (!session) redirect("/login")
   return { session }
 }`,
-    notes: `Throw inside a route loader to redirect the navigation BEFORE the layout renders. On SSR (initial nav), the thrown error is converted by \`@pyreon/server\`'s handler into a real HTTP \`302\`/\`307\` \`Location:\` response — no layout HTML leaves the server. On CSR (subsequent nav), the redirect propagates through the navigate flow and triggers \`router.replace()\` before any matched route's component mounts. A target is a path of the app, without the router's \`base\`, on the server as in the browser: under \`base: '/app'\`, \`redirect('/login')\` leads to \`/app/login\`. Replaces the fragile \`onMount + router.push()\` workaround for auth-gates under nested-layout dev SSR + hydration. Default status is \`307\` (Temporary Redirect, method-preserving). See also: notFound, useLoaderData, isRedirectError.`,
-    mistakes: `- Calling \`redirect()\` outside a loader (in a component body, an event handler, etc.) — the helper expects to be caught by the loader-runner. For imperative redirects from event handlers, use \`router.replace(target)\` instead. (A string-mode server render does answer one thrown from a component as a redirect, and no \`ErrorBoundary\` swallows it, but a stream has already sent its status and the browser does not navigate.)
-- Forgetting to make \`LoaderContext.request\` access optional. It's populated only on SSR; CSR loaders see \`request: undefined\`. Read both: \`ctx.request?.headers.get('cookie') ?? document.cookie\`. Reading it on the server makes the page per-visitor (never ISR-cached).
+    notes: `Throw inside a route loader, a guard, route middleware or the route's own \`redirect\` function to redirect the navigation BEFORE the layout renders. In all but a loader it is the same as returning the path. On SSR (initial nav), the thrown error is converted by \`@pyreon/server\`'s handler into a real HTTP \`302\`/\`307\` \`Location:\` response — no layout HTML leaves the server. On CSR (subsequent nav), the redirect propagates through the navigate flow and triggers \`router.replace()\` before any matched route's component mounts. A target is a path of the app, without the router's \`base\`, on the server as in the browser: under \`base: '/app'\`, \`redirect('/login')\` leads to \`/app/login\`. Replaces the fragile \`onMount + router.push()\` workaround for auth-gates under nested-layout dev SSR + hydration. Default status is \`307\` (Temporary Redirect, method-preserving). See also: notFound, useLoaderData, isRedirectError.`,
+    mistakes: `- Calling \`redirect()\` outside a loader, a guard, middleware or a \`redirect\` function (in a component body, an event handler, etc.) — the helper expects to be caught by the router. For imperative redirects from event handlers, use \`router.replace(target)\` instead. (A string-mode server render does answer one thrown from a component as a redirect, and no \`ErrorBoundary\` swallows it, but a stream has already sent its status and the browser does not navigate.)
+- Forgetting to make \`LoaderContext.request\` access optional. A \`loader\` also runs in the browser, where \`request\` is \`undefined\`, and \`document.cookie\` does not have an \`HttpOnly\` cookie. Check the session in a \`serverLoader\`, or let the loader ask your API. Reading it on the server makes the page per-visitor (never ISR-cached).
 - Reading \`location\`, \`useRoute()\` or another ambient value of the page (its locale) in a loader: in the browser the PREVIOUS page is still on screen while the loader runs. Read \`ctx.path\`, \`ctx.params\` and \`ctx.query\`.
 - Using \`redirect()\` for control-flow that should be a \`<Match>\` / \`<Show>\` conditional — the helper is for redirecting the URL, not for branching the rendered output.
 - Returning \`redirect()\` instead of throwing it. The helper has return type \`never\` and throws — \`return redirect(...)\` is misleading and may suppress the throw under TS strict-null checks.
@@ -11641,9 +11641,10 @@ import { config } from '@pyreon/ui-core'
 const { css } = config
 const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#222' }, css })
 // → padding: var(--gap); color: #222; --gap: 8px;`,
-    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
+    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property that more than one browser or the CSS types know has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderTopRadius`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`) or a newer one (`"row-rule": "1px solid"`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Among the keys of one box the side wins in any order: `{ borderTopWidth: 0, borderWidth: 1 }` has no line on top, as with `paddingTop` and `padding` (since 0.63). Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
     mistakes: `- Giving a CSS variable a plain number and expecting a length — \`"--gap": 8\` writes \`--gap: 8\`, because a variable can hold a plain number; write \`"8px"\`
-- Misspelling a key — nothing is written for a key that is no CSS property. \`ITheme\` refuses it`,
+- Misspelling a key — nothing is written for a key that is no CSS property, and \`ITheme\` refuses it
+- Writing the side at the end (\`borderWidthTop\`, \`borderRadiusTopLeft\`) — since 0.63 the key is \`borderTopWidth\` / \`borderTopLeftRadius\`; the old name draws nothing, is a type error, and is named in the console in development`,
   },
 
   'unistyle/alignContent': {
@@ -11772,9 +11773,9 @@ const Box = cpseStyled('div')
 // one shared class; gap/padding delivered as inline custom properties
 
 <Box styles={() => ({ gap: signal() })} />  // dynamic — updates the inline var only`,
-    notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class and pay ONE resolve — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect` — the class itself never re-resolves. See also: cpseRewrite / cpseVarName / extractStyleVar.',
+    notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect`; the class changes only with the shape, for example when a side comes or goes (since 0.63), or with a value that is written as it is, such as `var(--x)`. See also: cpseRewrite / cpseVarName / extractStyleVar.',
     mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes property keys (\`paddingX\`, \`scrollMarginTop\`, \`"--gap"\`) in a flat object, not arbitrary CSS text
-- Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still resolves once per distinct shape`,
+- Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still writes one class per distinct shape`,
   },
   // <gen-docs:api-reference:end @pyreon/unistyle>
 
@@ -14908,12 +14909,12 @@ if (isBypass) {
 
 // Strict CSP:
 cspMiddleware({ directives: { scriptSrc: ["'self'", colorModeScriptCspHash] } })`,
-    notes: `The light/dark/system colour mode of a zero app, with no flash of the wrong mode (FOWT), also from the subpath \`@pyreon/zero/color-mode\`. \`colorMode\` is the EXPLICIT user choice (\`'light'|'dark'|'system'\`, persisted to \`localStorage\`); \`resolvedColorMode()\` is what you actually render from — it resolves \`'system'\` against the live OS \`prefers-color-scheme\` (reactive: it subscribes to BOTH the explicit choice AND OS-preference changes, so a user flipping their OS theme updates the page live). \`setColorMode\`/\`toggleColorMode\` write the explicit choice. \`initColorMode()\` (called automatically by \`<ColorModeToggle>\`, or call it yourself once in a layout) wires the \`localStorage\` read + \`matchMedia\` listener + the reactive \`data-theme\` sync effect — it is REFCOUNTED, so multiple \`<ColorModeToggle>\` instances (header + footer) share ONE underlying listener rather than piling up N. \`colorModeScript\` is a pre-paint inline \`<script>\` string for \`<head>\` (before any stylesheet) that sets \`data-theme\` synchronously before first paint, eliminating FOWT; \`colorModeScriptCspHash\` is its precomputed \`sha256-…\` CSP hash for a strict \`script-src\` policy with no \`'unsafe-inline'\`. \`setSSRColorModeDefault('dark')\` sets the server-side fallback used when \`colorMode === 'system'\` and there is no way to detect OS preference server-side. On the server, \`colorMode\`, \`setColorMode\` and \`setSSRColorModeDefault\` are per request: called outside a request (at startup) they set every request's default; called during a request (a layout reading a theme cookie) they affect that request only, and no request ever changes the default another sees. See also: ColorModeToggle, cspMiddleware.`,
+    notes: `The light/dark/system colour mode of a zero app, with no flash of the wrong mode (FOWT), also from the subpath \`@pyreon/zero/color-mode\`. \`colorMode\` is the EXPLICIT user choice (\`'light'|'dark'|'system'\`, persisted to \`localStorage\`); \`resolvedColorMode()\` is what you actually render from — it resolves \`'system'\` against the live OS \`prefers-color-scheme\` (reactive: it subscribes to BOTH the explicit choice AND OS-preference changes, so a user flipping their OS theme updates the page live). \`setColorMode\`/\`toggleColorMode\` write the explicit choice. \`initColorMode()\` (called automatically by \`<ColorModeToggle>\`, or call it yourself once in a layout) reads the choice from \`localStorage\` and keeps \`<html data-theme>\` in step — it is REFCOUNTED, so multiple \`<ColorModeToggle>\` instances (header + footer) share ONE effect rather than piling up N. \`resolvedColorMode()\` follows the system without it. \`colorModeScript\` is a pre-paint inline \`<script>\` string for \`<head>\` (before any stylesheet) that sets \`data-theme\` synchronously before first paint, eliminating FOWT; \`colorModeScriptCspHash\` is its precomputed \`sha256-…\` CSP hash for a strict \`script-src\` policy with no \`'unsafe-inline'\`. \`setSSRColorModeDefault('dark')\` sets the server-side fallback used when \`colorMode === 'system'\` and there is no way to detect OS preference server-side. On the server, \`colorMode\`, \`setColorMode\` and \`setSSRColorModeDefault\` are per request: called outside a request (at startup) they set every request's default; called during a request (a layout reading a theme cookie) they affect that request only, and no request ever changes the default another sees. While the page hydrates, \`resolvedColorMode()\` gives the theme the server used, and the visitor's before the next paint; a page that is not light says so in a \`<meta>\` of its head. \`useColorMode()\` from \`@pyreon/core\` follows the same theme on the server. See also: ColorModeToggle, cspMiddleware.`,
     mistakes: `- Reading \`colorMode()\` directly to decide what CSS/classes to apply — \`colorMode\` can be \`'system'\`, which is not a renderable value; use \`resolvedColorMode()\` for the actual \`'light'|'dark'\` to render
 - Placing \`colorModeScript\` AFTER a stylesheet \`<link>\` in \`<head>\` — the whole point is running it BEFORE the browser paints anything styled, so it must be the FIRST thing in \`<head>\`
-- Calling \`initColorMode()\` per component instance expecting isolated state — it is a single shared refcounted subscription (one \`matchMedia\` listener, one \`data-theme\` sync effect) across the whole page, by design
+- Calling \`initColorMode()\` per component instance expecting isolated state — it is a single shared refcounted subscription (one \`data-theme\` sync effect) across the whole page, by design
 - Setting the theme in middleware for the page — middleware runs in its own scope and the page never sees it; call \`setColorMode\` / \`setSSRColorModeDefault\` during the render (a layout), or pass the value in \`ctx.locals\`
-- Forgetting \`setSSRColorModeDefault\` — without it, \`resolvedColorMode()\` on the server defaults to \`'light'\` for \`colorMode === 'system'\` users, which can visibly flash on a dark-preferring client before \`colorModeScript\` corrects it post-load`,
+- Setting the theme of the request below a component that has read it already — on the server nothing renders twice, so set it in a layout, above everything that reads it`,
   },
 
   'zero/Meta / buildMetaTags': {
@@ -16066,7 +16067,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,
+    borderTopWidth: 1,
     '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },

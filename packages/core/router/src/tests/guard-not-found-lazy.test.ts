@@ -316,22 +316,24 @@ describe('a later global guard refuses the not-found page', () => {
     expect(onError.mock.calls.map(([error]) => error)).toEqual([failure])
   })
 
-  it('on the first load an error of the page is reported once, a thrown redirect() is not: both show the error state of a refused page', async () => {
+  it('on the first load an error of the page is reported once, and the error state of a refused page shows', async () => {
     const failure = new Error('guard failed')
-    for (const [thrower, reported] of [
-      [() => redirect('/home'), []],
-      [
-        () => {
-          throw failure
-        },
-        [failure],
-      ],
-    ] as const) {
-      const { router, onError } = await start(thrower, '/app')
-      expect(onError.mock.calls.map(([error]) => error)).toEqual(reported)
-      expect(router._initialError.peek()).toMatchObject({ path: '/app', isRefused: true })
-      expect(router.currentRoute().matched).toEqual([])
-    }
+    const { router, onError } = await start(() => {
+      throw failure
+    }, '/app')
+    expect(onError.mock.calls.map(([error]) => error)).toEqual([failure])
+    expect(router._initialError.peek()).toMatchObject({ path: '/app', isRefused: true })
+    expect(router.currentRoute().matched).toEqual([])
+  })
+
+  it.each([
+    ['a click', '/home'],
+    ['the first load', '/app'],
+  ])('a thrown redirect() is followed (%s)', async (_what, url) => {
+    const { router, onError } = await start(() => redirect('/home?from=app'), url)
+    if (url === '/home') expect(await router.push('/app')).toBe('committed')
+    expect(router.currentRoute()).toMatchObject({ path: '/home', query: { from: 'app' } })
+    expect(onError).not.toHaveBeenCalled()
   })
 
   it('a cancel is not reported: the denial stays bare', async () => {

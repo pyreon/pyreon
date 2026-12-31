@@ -15,17 +15,17 @@ const render = (theme: Record<string, unknown>): string =>
     .trim()
 
 const mapKeys = propertyMap.flatMap((d): string[] => {
-  if (d.kind === 'simple' || d.kind === 'convert') return [d.key]
   if (d.kind === 'special') return [d.id, ...(d.keys ?? [])]
 
-  return Object.values(d.keys)
+  return d.kind === 'convert_fallback' ? d.keys : [d.key]
 })
 
 describe('the property list and the ITheme type', () => {
   it('name the same keys', () => {
     // The types are gone at runtime, so this reads the source.
     const source = readFileSync(resolve(import.meta.dirname, '../styles/styles/types.ts'), 'utf8')
-    const body = source.slice(source.indexOf('interface ITheme'), source.indexOf('\n}\n'))
+    const start = source.indexOf('interface ITheme')
+    const body = source.slice(start, source.indexOf('\n}\n', start))
     const typed = [...body.matchAll(/^ {2}(\w+)\?:/gm)].map((m) => m[1]!)
 
     expect(typed.length).toBeGreaterThan(500)
@@ -150,7 +150,25 @@ describe('the order of the declarations', () => {
   })
 
   it('writes a declaration once, however many keys it reads', () => {
-    expect(render({ paddingY: 8, paddingX: 16, padding: 0 })).toBe('padding: 0.5rem 1rem;')
+    expect(render({ size: 8, width: 16 })).toBe('width: 1rem; height: 0.5rem;')
+  })
+})
+
+describe('the sides of a border and the corners of a radius', () => {
+  it('every key stands where CSS puts the side', () => {
+    expect(mapKeys.filter((key) => /^border(?:Width|Style|Color|Radius)./.test(key))).toEqual([])
+  })
+
+  it('a key is the name of a CSS property, but for the short forms', () => {
+    // Short forms and flags of our own. A new one belongs in the docs of `styles()`.
+    const own = /^(?:(?:inset|margin|padding)[XY]|border[XY](?:Width|Style|Color)|size|minSize|maxSize|keyframe|fullScreen|hideEmpty|clearFix|extendCss)$/
+    const drawn = new Set(
+      propertyMap.flatMap((d): readonly string[] => (d.kind === 'side' ? d.css : d.kind === 'special' ? [] : [d.css])),
+    )
+    const others = mapKeys.filter((key) => !own.test(key) && !drawn.has(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
+    const missing = others.filter((key) => !render({ [key]: 'x' }).includes(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
+    // the two corners of a side: `border-top-radius` is a draft, so both are written
+    expect([...new Set(missing)].sort()).toEqual(['borderBottomRadius', 'borderLeftRadius', 'borderRightRadius', 'borderTopRadius'])
   })
 })
 
@@ -170,3 +188,9 @@ export const accepted: ITheme[] = [
 
 // @ts-expect-error — a misspelt key is still an error
 export const refused: ITheme = { paddng: 8 }
+// @ts-expect-error — `borderTopWidth` is the key
+export const refusedOrder: ITheme = { borderWidthTop: 1 }
+// @ts-expect-error — `'-webkit-line-clamp'` is the key
+export const refusedPrefix: ITheme = { WebkitLineClamp: 3 }
+// @ts-expect-error — no browser has it
+export const refusedClamp: ITheme = { lineClamp: 3 }

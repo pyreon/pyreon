@@ -118,7 +118,7 @@ describe('column names with too little room', () => {
     const names = long(24)
     const plot = heatPlotFor(gridOf(names), 320, 220, size, measure)
     const left = measure('Mon', size) + 8
-    const axis = fitNames({ names, at: [], left, room: 320 - left - 4, fontSize: size, mode: 'auto' }, measure)
+    const axis = fitNames({ names, at: [], left, room: 320 - left - 4, right: 4, height: 220, fontSize: size, mode: 'auto' }, measure)
     expect([axis.rotate, axis.every, axis.left]).toEqual([-45, 2, plot.x])
     expect(drawnNames(names, 320).map((c) => c.text)).toEqual(names.filter((_, i) => i % 2 === 0))
   })
