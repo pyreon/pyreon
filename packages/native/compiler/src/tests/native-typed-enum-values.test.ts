@@ -116,7 +116,7 @@ export function T() {
   return <Text>{plain + m}</Text>
 }
 `
-    expect(transform(src, { target: 'swift' }).code).toContain('let plain = NAME')
-    expect(transform(src, { target: 'kotlin' }).code).toContain('val plain = NAME')
+    expect(transform(src, { target: 'swift' }).code).toContain('let plain_ = NAME')
+    expect(transform(src, { target: 'kotlin' }).code).toContain('val plain_ = NAME')
   })
 })
