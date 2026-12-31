@@ -20,8 +20,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { isPackageManifest } from '@pyreon/compiler/build-output'
 
+const caches: { clear(): void }[] = []
+
+/** Keep what was read about projects in `cache`, until {@link _resetProjectDepsCache}. */
+export function aboutProjects<C extends { clear(): void }>(cache: C): C {
+  caches.push(cache)
+
+  return cache
+}
+
 /** dir → resolved package.json path (or null if none up the tree). */
-const manifestPathCache = new Map<string, string | null>()
+const manifestPathCache = aboutProjects(new Map<string, string | null>())
 
 /** The fields of a `package.json` that make it importable. */
 export interface Manifest {
@@ -33,7 +42,7 @@ export interface Manifest {
 }
 
 /** package.json path → Set of every declared dependency name. */
-const depsCache = new Map<string, Set<string>>()
+const depsCache = aboutProjects(new Map<string, Set<string>>())
 
 function findNearestManifest(fromDir: string): string | null {
   let dir = resolve(fromDir)
@@ -75,8 +84,29 @@ function findPackageManifest(filePath: string): string | null {
   return manifest ?? nearest
 }
 
+/** The folder of the package that `filePath` belongs to, `null` without a `package.json` above it. */
+export function packageFolder(filePath: string): string | null {
+  const manifest = findPackageManifest(filePath)
+
+  return manifest && dirname(manifest)
+}
+
+/** The names under which Vite looks for its config, in its order. */
+const VITE_CONFIGS = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'].map((ext) => `vite.config.${ext}`)
+
+/** The Vite config of the package in `folder`, `undefined` without a readable one. */
+export function viteConfig(folder: string): { file: string; source: string } | undefined {
+  const file = VITE_CONFIGS.map((name) => join(folder, name)).find((path) => existsSync(path))
+  if (!file) return undefined
+  try {
+    return { file, source: readFileSync(file, 'utf8') }
+  } catch {
+    return undefined
+  }
+}
+
 /** package.json path → does it describe a package? */
-const packageManifestCache = new Map<string, boolean>()
+const packageManifestCache = aboutProjects(new Map<string, boolean>())
 
 function describesPackage(manifestPath: string): boolean {
   const is = packageManifestCache.get(manifestPath) ?? isPackageManifest(manifestPath)
@@ -175,11 +205,9 @@ export function isApplicationFile(filePath: string): boolean {
   }
 }
 
-/** Test-only: clear the memoized manifest/deps caches. */
+/** Test-only: forget everything that was read about projects. */
 export function _resetProjectDepsCache(): void {
-  manifestPathCache.clear()
-  packageManifestCache.clear()
-  depsCache.clear()
+  for (const cache of caches) cache.clear()
 }
 
 /**
@@ -203,7 +231,7 @@ export function isEsmFile(filePath: string): boolean {
 }
 
 /** package.json path → its `type` field (or null when absent/unparseable). */
-const moduleTypeCache = new Map<string, string | null>()
+const moduleTypeCache = aboutProjects(new Map<string, string | null>())
 
 function readModuleType(manifestPath: string): string | null {
   const cached = moduleTypeCache.get(manifestPath)
