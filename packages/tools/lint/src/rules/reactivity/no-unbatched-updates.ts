@@ -32,6 +32,7 @@ function alwaysReturns(node: any): boolean {
       if (node.finalizer && alwaysReturns(node.finalizer)) return true
       const tryReturns = alwaysReturns(node.block)
       const handlerReturns = !node.handler || alwaysReturns(node.handler.body)
+
       return tryReturns && handlerReturns
     }
     default:
@@ -67,6 +68,7 @@ function containsTopLevelAwait(node: any): boolean {
       if (containsTopLevelAwait(val)) return true
     }
   }
+
   return false
 }
 
@@ -103,6 +105,7 @@ function isNonSignalSetCall(node: any): boolean {
   ) {
     return true
   }
+
   return false
 }
 
@@ -216,6 +219,7 @@ function maxPathSets(node: any): number {
         // statements are dead — stop walking.
         if (alwaysReturns(stmt)) break
       }
+
       return Math.max(cumulative, branchMax, segmentMax)
     }
     case 'ExpressionStatement':
@@ -241,6 +245,7 @@ function maxPathSets(node: any): number {
       const tryMax = maxPathSets(node.block)
       const catchMax = node.handler ? maxPathSets(node.handler.body) : 0
       const finallyMax = maxPathSets(node.finalizer)
+
       return Math.max(tryMax, catchMax) + finallyMax
     }
     case 'ForStatement':
@@ -297,6 +302,7 @@ export const noUnbatchedUpdates: Rule = {
     category: 'reactivity',
     description:
       'Warn when 3+ .set() calls can fire on the SAME execution path in a function without batch().',
+    about: ['signal'],
     severity: 'warn',
     fixable: false,
     plainLowered: true,
@@ -376,6 +382,7 @@ export const noUnbatchedUpdates: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

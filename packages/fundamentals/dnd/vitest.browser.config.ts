@@ -1,5 +1,6 @@
 import { playwright } from '@vitest/browser-playwright'
 import { defineBrowserConfig } from '@pyreon/vitest-config'
+import pkg from './package.json' with { type: 'json' }
 
 // Real-Chromium browser tests for `@pyreon/dnd` hooks. The unit suite
 // in `src/tests/dnd.test.ts` covers signal surfaces under happy-dom,
@@ -14,7 +15,11 @@ import { defineBrowserConfig } from '@pyreon/vitest-config'
 // The JSX override routes `.browser.test.tsx` JSX through the `@pyreon/core`
 // automatic runtime (`h()`), same as ui-primitives' browser config — needed by
 // the cross-list spec, which mounts a real `<For>`-rendered board.
+//
+// Vite looks for dependencies before the first page and does not follow `#drag/…`. Without the list it would find the
+// drag library in the middle of a test and reload the page.
 export default defineBrowserConfig(playwright(), {
+  optimizeDeps: { include: Object.values(pkg.imports).map((target) => target.default) },
   oxc: {
     jsx: {
       runtime: 'automatic',

@@ -1,15 +1,15 @@
 /* oxlint-disable max-params, max-lines-per-function -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing; and its hydration and client halves share one closure state (key, nodes, anchor), which splitting into functions cost bytes in every bundle that imports it (the runtime-dom size budget) */
 import type { VNodeChild } from '@pyreon/core'
-import { batch, runUntracked } from '@pyreon/reactivity'
-import type { KeepingEffect } from '@pyreon/reactivity/internal'
-import { _b, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { batch, getContextOwner, runUntracked } from '@pyreon/reactivity'
+import type { KeepingEffect, Owner } from '@pyreon/reactivity/internal'
+import { _b, _contentOwner, _directRunner, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect, _waits } from '@pyreon/reactivity/internal'
 import { _at, _call } from './child-ns'
 import { mountOwned } from './mount'
 import { runMount } from './on-mount'
 import { _detachAsUnit } from './nodes'
 import { _hydration, type SlotHydrator } from './hydration-seam'
 import { contentEnd } from './portal-targets'
-import { _tpl } from './template'
+import { type DirectSource, _tpl } from './template'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -25,10 +25,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 export type CondBranch = string | (() => VNodeChild) | null | 0
 
 /** A `_cond` test: a signal or computed (direct tier), or any callable. */
-export type CondTest = (() => unknown) & {
-  _v?: unknown
-  direct?: (fn: () => void) => () => void
-}
+export type CondTest = (() => unknown) & DirectSource
 
 /** Never equal to a key: the boundary has mounted nothing yet. */
 const COND_UNSET = {}
@@ -80,6 +77,9 @@ function falsyText(v: unknown): VNodeChild {
  *   `row.done` for `{row.done() ? …}`, with the receiver rule `_bindText`
  *   uses) and branches that run no user code subscribe directly: no effect.
  *   Otherwise one effect-grade boundary (`_effectOwned`, keeping) owns the reads.
+ *   Both are part of the content around them: they wait for the condition above
+ *   (`_waits`), rest while that content leaves, and an `<ErrorBoundary>` around
+ *   them shows what a computed `test` throws.
  *
  * Teardown disposes the branch's bindings and leaves its nodes: `_cond` is only
  * emitted inside a template's bind, so its anchor and branch are inside the
@@ -97,8 +97,8 @@ function falsyText(v: unknown): VNodeChild {
  * inside another: on a client mount and in hydration alike.
  *
  * ORDER: the boundary always subscribes to the test BEFORE any binding of the
- * branch it builds (the effect reads the test first; the direct tier subscribes
- * before its first run), so on a flip it disposes the branch before those
+ * branch it builds (the effect reads the test first; the arms of the direct tier
+ * have no bindings), so on a flip it disposes the branch before those
  * bindings see the new value: `{user() ? <b>{user().name}</b> : null}` never
  * reads `null.name`, on a client mount or after hydration.
  *
@@ -157,10 +157,14 @@ export function _cond(
   // The paths differ only in obtain. See the BATCH CONTRACT above.
   // A signal test whose arms run no user code subscribes directly (no effect).
   const direct = test.direct !== undefined && typeof a !== 'function' && typeof b !== 'function'
+  // What a direct subscription belongs to (an effect asks for itself). Set after the first run, which its owner is building just now.
+  let owner: Owner | null = null
+  const place = getContextOwner()
   // ONE closure is both the subscriber (direct tier) and the effect body: the
   // per-instance closures are what a `_cond` retains for the row's lifetime.
   // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
+    if (direct && _waits(owner, _directRunner(update), place)) return
     const reads = _b.u
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
@@ -222,11 +226,13 @@ export function _cond(
     })
   }
   if (direct) {
-    // Subscribe BEFORE the first run builds the branch (see ORDER above). The
-    // first run needs no batch here: the direct tier's arms are static HTML,
-    // `null` or the `&&` falsy value, so no user code can write during it.
-    const unsub = (test.direct as (fn: () => void) => () => void)(update)
+    // The first run needs no batch here: the direct tier's arms are static HTML,
+    // `null` or the `&&` falsy value, so no user code can write during it. The
+    // subscription comes after it, as in `_bindDirect`: before, `update` could
+    // not say what it belongs to.
     update()
+    owner = _contentOwner()
+    const unsub = test.direct!(update, true)
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
 
     return unsub
