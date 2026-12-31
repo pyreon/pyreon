@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { renameAttributeFix } from '../../utils/fix'
 
 // `onInput` (keypress-by-keypress) is only the right idiom for TEXT-like
@@ -29,9 +30,11 @@ function readInputType(node: any): string | null {
       // string literal → the type; anything else (`type={t()}`) is dynamic.
       if (v?.type === 'Literal' && typeof v.value === 'string') return v.value
       if (v?.type === 'JSXText' && typeof v.value === 'string') return v.value
+
       return null // dynamic type — cannot prove text-like
     }
   }
+
   return 'text' // no `type` → defaults to text
 }
 
@@ -41,6 +44,7 @@ function isTextLike(tag: string, node: any): boolean {
   if (tag === 'select') return false
   // <input>: only for text-like (or absent) type; dynamic type → skip.
   const t = readInputType(node)
+
   return t !== null && TEXT_INPUT_TYPES.has(t)
 }
 
@@ -54,6 +58,9 @@ export const noOnChange: Rule = {
       'Prefer `onInput` over `onChange` on input elements for keypress-by-keypress updates.',
     severity: 'warn',
     fixable: true,
+    // React's and Preact's `onChange` run with each key. In the others it is the browser's `change` event,
+    // so with `onInput` the handler would run at another time.
+    notInCompat: COMPAT_LAYERS,
   },
   create(context) {
     let currentTag: string | null = null
@@ -85,6 +92,7 @@ export const noOnChange: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

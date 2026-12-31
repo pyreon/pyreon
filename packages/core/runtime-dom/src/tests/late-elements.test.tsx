@@ -756,7 +756,7 @@ describe.each(backends)('%s: a compiled element is built when it is mounted', (_
       expect(host.querySelector('p')!.outerHTML.replace(/<!--[^>]*-->/g, '')).toBe('<p title="c">c c!</p>')
     })
 
-    it.each(MIXED)('takes a plain value next to a live one where the JSX stands: %s', async (what, body, page, atRender) => {
+    it.each(MIXED)('takes a plain value next to a live one where the JSX stands: %s', async (_what, body, page, atRender) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const onServer = mode === 'hydrate from templates' ? (atRender ?? page.replaceAll('?', 'a')) : false
       const { host, scope } = await start(compile, body, () => ({ x: signal('a') }), mode, onServer)
@@ -764,8 +764,7 @@ describe.each(backends)('%s: a compiled element is built when it is mounted', (_
       ;(scope.x as reactivity.Signal<string>).set('b')
       expect(clean(host)).toBe(page.replaceAll('?', 'b'))
       // The plain server render reads the whole text when it renders the element, as in 0.59.
-      // A list with keys is corrected without a warning.
-      const isReported = what !== 'a counter in a keyed .map()' && (mode === 'hydrate' || (mode !== 'mount' && atRender !== undefined))
+      const isReported = mode === 'hydrate' || (mode !== 'mount' && atRender !== undefined)
       expect(warn.mock.calls.length > 0).toBe(isReported)
     })
 

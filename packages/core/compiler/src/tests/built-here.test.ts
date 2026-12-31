@@ -228,13 +228,13 @@ describe.each(backends)('an element that calls something (%s)', (_, transform) =
   })
 
   it.each([
-    ['in a row', `let n = 0; list.map(() => { n++; return <>${ROW}</> })`, '{_ssr(["<li>", "</li>"], _escSole(format(n)))}'],
-    ['behind a component', `return <><Kid/>${ROW}</>`, '{_ssr(["<li>", "</li>"], _escSole(format(n)))}'],
+    ['in a row', `let n = 0; list.map(() => { n++; return <>${ROW}</> })`, '{_ssr(["<li>", "</li>"], _escSole(_ssrRows(format(n))))}'],
+    ['behind a component', `return <><Kid/>${ROW}</>`, '{_ssr(["<li>", "</li>"], _escSole(_ssrRows(format(n))))}'],
     // Known limit, as in 0.59: `Card` can hide it until there is something to read, and it is read here.
-    ['in the content of a component', `return <Card><>${ROW}</></Card>`, '{_ssr(["<li>", "</li>"], _escSole(format(n)))}'],
+    ['in the content of a component', `return <Card><>${ROW}</></Card>`, '{_ssr(["<li>", "</li>"], _escSole(_ssrRows(format(n))))}'],
     // A function runs here too.
     ['with a function', 'const el = <><li>{() => format(1)}</li></>; return <Card>{el}</Card>', '{_ssr(["<li>", "</li>"], _escSole(() => format(1)))}'],
-    ['with a function and a call', 'const el = <><li title={() => format(1)}>{format(2)}</li></>; return <Card>{el}</Card>', '{_ssr(["<li", ">", "</li>"], _ssrAttrGen("title", () => format(1)), _escSole(format(2)))}'],
+    ['with a function and a call', 'const el = <><li title={() => format(1)}>{format(2)}</li></>; return <Card>{el}</Card>', '{_ssr(["<li", ">", "</li>"], _ssrAttrGen("title", () => format(1)), _escSole(_ssrRows(format(2))))}'],
     ['with a plain value, in the content of a component', 'return <Card><><li>{list.name}</li></></Card>', '{_ssr(["<li>", "</li>"], _escSole(list.name))}'],
     ['without anything to read, in the content of a component', 'return <Card><><li>x</li></></Card>', '{_ssr(["<li>x</li>"])}'],
   ])('is rendered on the server where it stands, in a fragment: %s', (_what, body, html) => {

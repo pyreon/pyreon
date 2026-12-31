@@ -51,7 +51,7 @@ export {
   setContextStackProvider,
 } from './context'
 export { _loadOutsideRequest } from './load-outside-request'
-export { _serverParts } from './server-parts'
+export { _countServerPart, _serverParts } from './server-parts'
 export {
   type PortalHost,
   type PortalListener,

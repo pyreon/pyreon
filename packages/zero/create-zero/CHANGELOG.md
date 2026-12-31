@@ -1,5 +1,33 @@
 # create-zero
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5767](https://github.com/pyreon/pyreon/pull/5767) [`aa3717a`](https://github.com/pyreon/pyreon/commit/aa3717a5052172de33b5a8545189295ba6130ecf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `--preset` sets the rendering mode and the deployment target that belong to it, as its documentation says. `npm create @pyreon/zero@latest my-app -- --preset minimal --yes` makes a client-only app for a static host now; before, only the features came from the preset, and the app was rendered on a server and set up for Vercel. The presets `standard`, `dashboard` and `full` give the same project as before.
+
+  `--mode` and `--adapter` win over the preset, and a template with a fixed mode (`blog`, `dashboard`) keeps its own mode and target.
+
+  Upgrade: manual — for the project that `--preset minimal` made before, add `--mode ssr-stream --adapter vercel`.
+
+- [#5787](https://github.com/pyreon/pyreon/pull/5787) [`c4493f1`](https://github.com/pyreon/pyreon/commit/c4493f18aa219b4b42f90bcba89ed6479461c266) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On your machine, server code reads the app's `.env` files from `process.env`: loaders, API routes, actions, middleware and prerendered pages, with `zero dev`, `zero build` and `zero preview`, and with `vite` itself. The files are Vite's (`.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local`, in `envDir`), a variable of your shell wins, and the dev server has a changed value after the restart it does by itself. A deployed server has what its host sets, a test has what it sets, and no value without a public prefix gets into the files of a build.
+
+  `publicEnv()` reads the files in Vite's `envDir`. The server's part of a build uses the `mode`, `envDir` and `envPrefix` of the app, so `publicEnv()` and `import.meta.env` have the same values in the page as in the browser.
+
+  A new project with the Supabase or email integration has no `loadEnv` block in its `vite.config.ts`.
+
+  Upgrade: manual — look at what `.env`, `.env.local` and `.env.production` set, because a prerendered page of `zero build` has these values now. If your `vite.config.ts` has the block `Object.assign(process.env, loadEnv(…))`, remove it with its import: with the block, a changed value needs a new start of the dev server.
+
+### Patch Changes
+
+- [#5767](https://github.com/pyreon/pyreon/pull/5767) [`aa3717a`](https://github.com/pyreon/pyreon/commit/aa3717a5052172de33b5a8545189295ba6130ecf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The "GitHub" button on the start page of a new project opens `github.com/pyreon/pyreon`. It opened an archived repository.
+
+  Upgrade: manual — in a project you made before, change the link in `src/routes/index.tsx`.
+
+- [#5767](https://github.com/pyreon/pyreon/pull/5767) [`aa3717a`](https://github.com/pyreon/pyreon/commit/aa3717a5052172de33b5a8545189295ba6130ecf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The question about typed routes and `--help` of `@pyreon/create-zero` name the prop of `<Link>` as it is, `to`.
+
+  Upgrade: none
+
 ## 0.61.1
 
 No changes in this release.
