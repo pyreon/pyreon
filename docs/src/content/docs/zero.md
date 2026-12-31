@@ -1370,6 +1370,8 @@ export async function POST(ctx: ApiContext) {
 | `src/routes/api/posts/[id].ts`  | `/api/posts/:id`     |
 | `src/routes/api/[...path].ts`   | `/api/*` (catch-all) |
 
+An API route has one address, the text that middleware reads in `ctx.url.pathname`. For a name with an accent or a space it is the escaped one (since 0.63): `src/routes/api/café.ts` answers `/api/caf%C3%A9`.
+
 Wire them via the virtual module. They run before SSR and dispatch by URL + HTTP method; unsupported methods return `405` with an `Allow` header. API routes also work in dev (the plugin dispatches them in the dev server).
 
 ```ts title="src/entry-server.ts"

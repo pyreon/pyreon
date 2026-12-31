@@ -71,6 +71,26 @@ describe('route middleware cannot be bypassed', () => {
     expect((await named(req('/mesto/users', { headers: { authorization: 'ok' } }))).status).toBe(404)
   })
 
+  it('an API route answers the one address that middleware reads for it', async () => {
+    const read: string[] = []
+    const named = createServer({
+      routes: routes(),
+      apiRoutes: ['/api/město', '/api/@acme/list'].map((pattern) => ({ pattern, module: { GET: () => new Response(pattern) } })),
+      middleware: [(ctx) => void read.push(ctx.url.pathname)],
+      notFoundComponent: Page,
+    })
+    const ask = async (path: string): Promise<[number, string[]]> => {
+      read.length = 0
+      const { status } = await named(req(path))
+
+      return [status, [...read]]
+    }
+    expect(await ask('/api/m%C4%9Bsto')).toEqual([200, ['/api/m%C4%9Bsto']])
+    expect(await ask('/api/m%c4%9bsto')).toEqual([200, ['/api/m%C4%9Bsto']])
+    expect(await ask('/api/@acme/list')).toEqual([200, ['/api/@acme/list']])
+    expect((await ask('/api/%40acme/list'))[0]).toBe(404)
+  })
+
   it('is gated under a base path and under an i18n locale prefix', async () => {
     const based = createServer({
       routes: routes(),

@@ -79,10 +79,37 @@ describe('matchApiRoute', () => {
     })
   })
 
-  it('compares names as the router does, and a param keeps the text that was sent', () => {
+  it.each([
+    ['/api/město', '/api/m%C4%9Bsto'],
+    [`/api/${'café'.normalize('NFD')}`, '/api/caf%C3%A9'],
+    ['/api/a b', '/api/a%20b'],
+    ['/api/faq?', '/api/faq%3F'],
+    ['/api/a#b', '/api/a%23b'],
+    ['/api/caf%C3%A9', '/api/caf%C3%A9'],
+    ['/api/a%2Fb', '/api/a%2Fb'],
+    ['/api/@acme', '/api/@acme'],
+    ['/api/%40acme', '/api/%40acme'],
+  ])('%s has the one address %s', (pattern, address) => {
+    expect(matchApiRoute(pattern, address)).toEqual({})
+    // What a request for it reads as, and no other text.
+    expect(new URL(address, 'http://localhost').pathname).toBe(address)
+  })
+
+  it.each([
+    ['/api/město', '/api/mesto'],
+    ['/api/a/b', '/api/a%2Fb'],
+    ['/api/@acme', '/api/%40acme'],
+    ['/api/%40acme', '/api/@acme'],
+    ['/api/faq?', '/api/faq'],
+    ['/api/a#b', '/api/a'],
+    ['/api/a\\b', '/api/a/b'],
+    ['/api/a%2520b', '/api/a%20b'],
+  ])('%s does not answer %s', (pattern, address) => {
+    expect(matchApiRoute(pattern, address)).toBeNull()
+  })
+
+  it('a param after a name with an accent keeps the text that was sent', () => {
     expect(matchApiRoute('/api/město/:id', '/api/m%C4%9Bsto/%40a')).toEqual({ id: '%40a' })
-    expect(matchApiRoute('/api/město', '/api/mesto')).toBeNull()
-    expect(matchApiRoute('/api/a/b', '/api/a%2Fb')).toBeNull()
   })
 
   it('rejects extra segments', () => {
