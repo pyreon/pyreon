@@ -205,6 +205,79 @@ export function App() { const a = signal<Book$>({ title: 'x' }); const b = signa
     },
     types: both({ 'App.tsx': ['Book_', 'Book_App'] }),
   },
+  'a type whose name a file that uses it has for something else': {
+    files: {
+      'models.ts': `export interface Row { title: string }
+export interface Element { title: string }
+export interface Caption { title: string }
+export interface Label { title: string }
+export interface Cell { width: number }
+export interface Plain { title: string }`,
+      'ui.ts': `export { Text as Label } from '@pyreon/primitives'`,
+      'Grid.tsx': `import { Row } from '@pyreon/coolgrid'
+import { Text } from '@pyreon/primitives'
+import type { Row as Entry } from './models'
+const titleOf = (entry: Entry): string => entry.title
+export function Grid() { return <Row><Text>{titleOf({ title: 'x' })}</Text></Row> }`,
+      'Box.tsx': `import { Element } from '@pyreon/elements'
+import { Text } from '@pyreon/primitives'
+import type * as models from './models'
+const nameOf = (entry: models.Element): string => entry.title
+export function Box() { return <Element><Text>{nameOf({ title: 'x' })}</Text></Element> }`,
+      'Alias.tsx': `import { Text as Caption } from '@pyreon/primitives'
+import type { Caption as Entry } from './models'
+const captionOf = (entry: Entry): string => entry.title
+export function Alias() { return <Caption>{captionOf({ title: 'x' })}</Caption> }`,
+      'Passed.tsx': `import { Label } from './ui'
+import type { Label as Entry } from './models'
+const labelOf = (entry: Entry): string => entry.title
+export function Passed() { return <Label>{labelOf({ title: 'x' })}</Label> }`,
+      'Inside.tsx': `${HEAD}import type { Cell as Entry, Plain as Free } from './models'
+const doubled = (entry: Entry): number => { const Cell = 2; return entry.width * Cell }
+const plain = (entry: Free): string => entry.title
+export function Inside() { return <Text>{doubled({ width: 4 })}{plain({ title: 'x' })}</Text> }`,
+    },
+    types: both({ 'Grid.tsx': ['Row_models'], 'Box.tsx': ['Element_models'], 'Alias.tsx': ['Caption_models'], 'Passed.tsx': ['Label_models'], 'Inside.tsx': ['Cell_models', 'Plain'] }),
+  },
+  'a type and the second constant of a declaration': {
+    files: {
+      'mode.tsx': `export interface Mode { title: string }
+export const titleOf = (mode: Mode): string => mode.title`,
+      'App.tsx': `${HEAD}import { titleOf } from './mode'
+export const one = 1, Mode = 'dark'
+export function App() { return <Text>{Mode}{one}{titleOf({ title: 'x' })}</Text> }`,
+    },
+    types: both({ 'mode.tsx': ['Mode'], 'App.tsx': [] }),
+  },
+  'types that a file reads through a file that a barrel passes on, and through an import in their place': {
+    files: {
+      'lists/rows.ts': `export interface Row { title: string }`,
+      'lists/index.ts': `export * as rows from './rows'
+import type * as modes from '../modes'
+export type { modes }`,
+      'modes.ts': `export interface Mode { title: string }
+export interface Side { title: string }
+export const Mode = 'dark'`,
+      'App.tsx': `${HEAD}import type { modes, rows } from './lists'
+const titleOf = (row: rows.Row): string => row.title
+const modeOf = (mode: modes.Mode): string => mode.title
+const sideOf = (side: import('./modes').Side): string => side.title
+export function App() { return <Text>{titleOf({ title: 'x' })}{modeOf({ title: 'y' })}{sideOf({ title: 'z' })}</Text> }`,
+    },
+    types: both({ 'App.tsx': ['Mode', 'Row', 'Side'] }),
+  },
+  'a parameter with the name of a namespace import': {
+    files: {
+      'modes.ts': `export type Mode = 'light' | 'dark'
+export const Mode: Mode = 'dark'
+export interface Row { title: string }`,
+      'App.tsx': `${HEAD}import type * as modes from './modes'
+const modeOf = (modes: { Mode: string; at: string }): string => modes.Mode + modes.at
+const titleOf = (row: modes.Row): string => row.title
+export function App() { return <Text>{modeOf({ Mode: 'x', at: 'y' })}{titleOf({ title: 'z' })}</Text> }`,
+    },
+    types: both({ 'App.tsx': ['ModeOfModesType', 'Row'] }),
+  },
   'a hook of another file, with a type that this file has too': {
     files: {
       'useRow.tsx': `${HEAD}interface Row { title: string }
@@ -279,6 +352,14 @@ describe('each type of an app has one native name', () => {
     }
   })
 
+  it('a message names an element beside a type of its name by the name it has', () => {
+    const files = {
+      'models.ts': `export interface Image { title: string }`,
+      'A.tsx': `import { Image } from '@pyreon/primitives'\nimport type { Image as Photo } from './models'\nexport const titleOf = (photo: Photo): string => photo.title\nexport function A() { return <Image src="/a.png" alt="a" /> }`,
+    }
+    for (const target of TARGETS) expect(compile(files, target)['A.tsx']!.warnings).toEqual([expect.stringMatching(/^<Image src="\/a\.png">/)])
+  })
+
   it('a file compiled alone, from memory, has its own types', () => {
     for (const target of TARGETS) {
       for (const [build, name] of [
@@ -319,6 +400,11 @@ function anyApp(seed: number): Files {
     const own: string[] = []
     const out: string[] = []
     const taken = new Set<string>()
+    for (const name of ['Row', 'Card']) {
+      if (next(5) > 0) continue
+      taken.add(name)
+      lines.push(`import { ${pick([name, `Text as ${name}`])} } from '@pyreon/coolgrid'`)
+    }
     for (const [from, names] of exports) {
       for (const name of names) {
         const local = next(2) === 0 ? name : `${pick(NAMES)}`
@@ -366,6 +452,11 @@ describe('in any app', () => {
       const declared = Object.entries(after).flatMap(([path, code]) => [...code.matchAll(/^(?:export )?(?:interface|type|enum|function) ([^\s({]+)/gm)].map((m) => ({ path, name: m[1]! })))
       expect(new Set(declared.map(({ name }) => name)).size, shown).toBe(declared.length)
       for (const { name } of declared) expect(target === 'swift' ? swiftIdent(name) : kotlinIdent(name), shown).toBe(name)
+      for (const [path, code] of Object.entries(after)) {
+        const imported = [...code.matchAll(/^import (?:type )?\{ ([^}]*) \}/gm)].flatMap((m) => m[1]!.split(', ')).map((part) => part.replace(/^type |^.* as /g, ''))
+        const names = [...imported, ...declared.filter((d) => d.path === path).map(({ name }) => name)]
+        expect(new Set(names).size, `${path}: a name comes twice\n${shown}`).toBe(names.length)
+      }
       const again = createModuleIndex({ readModule: (path) => after[path], compiledModules: Object.keys(after) })
       const view = { key: 'after', rewrite: (source: string) => source, written: (name: string) => name, spelled: (name: string) => name, isRuntime: false }
       for (const [path, code] of Object.entries(after)) {

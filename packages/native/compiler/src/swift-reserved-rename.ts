@@ -255,8 +255,8 @@ export abstract class Renamer {
   /** `M.Task` where `M` is a namespace import of an app module: the member is the sibling's (renamed) name, of a type or of a value. */
   protected abstract namespaceMember(object: Node, member: Node, isType: boolean): void
 
-  /** `import('./models').Task`: the sibling's export, renamed as an import of it is. `head` is the name after the import. */
-  protected abstract importTypeName(spec: string, head: Node): void
+  /** `import('./models').Task` (`n`): the sibling's export, renamed as an import of it is. `head` is the name after the import. */
+  protected abstract importTypeName(n: Node, head: Node): void
 
   protected abstract importDeclaration(n: Node): void
 
@@ -304,7 +304,7 @@ export abstract class Renamer {
     if (typeof n.source?.value === 'string') {
       let head = n.qualifier
       while (head?.type === 'TSQualifiedName') head = head.left
-      if (head?.type === 'Identifier') this.importTypeName(n.source.value, head)
+      if (head?.type === 'Identifier') this.importTypeName(n, head)
     }
     this.visit(n.typeArguments)
   }
@@ -329,8 +329,8 @@ class ReservedRenamer extends Renamer {
     if (object?.type === 'Identifier' && this.reserved.namespaces.has(object.name)) this.renameReserved(member)
   }
 
-  protected importTypeName(spec: string, head: Node): void {
-    if (isAppModule(spec)) this.renameReserved(head)
+  protected importTypeName(n: Node, head: Node): void {
+    if (isAppModule(n.source.value)) this.renameReserved(head)
   }
 
   protected importDeclaration(n: Node): void {

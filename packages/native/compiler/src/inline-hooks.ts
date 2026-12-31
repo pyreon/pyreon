@@ -1259,7 +1259,8 @@ function loadModule(
 /**
  * The module that DECLARES the type `name` as the module at `path` sees it: `path` itself when it declares it, else the
  * module its (non-aliased) import of `name` leads to, through re-exports. `undefined` when neither. Natively one name is
- * one type across the app (an aliased type import is refused), so a type is identified by its name and this module.
+ * one type across the app (`type-names.ts` writes an aliased type import with the type's name), so a type is identified
+ * by its name and this module.
  */
 export function typeHome(path: string, name: string, readModule: (p: string) => string | undefined, modules: Map<string, ModuleTypes | null> = new Map()): string | undefined {
   const mod = loadModule(path, readModule, modules)
@@ -1432,7 +1433,8 @@ function mergeRequirements(
   return undefined
 }
 
-function rebase(spec: string, fromFile: string, toFile: string): string {
+/** The relative path `spec` of `fromFile` as `toFile` writes it. */
+export function rebase(spec: string, fromFile: string, toFile: string): string {
   if (!isRelative(spec) || fromFile === '' || fromFile === toFile) return spec
   const target = resolve(dirname(fromFile), spec).replace(/\.(c|m)?[jt]sx?$/, '')
   let rel = relative(dirname(toFile), target).split('\\').join('/')
