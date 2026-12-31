@@ -240,6 +240,16 @@ describe('routeRules hydrate', () => {
     expect(hydrateOf(routes, '/blog/new')).toBe('"islands"')
   })
 
+  it('an exact key wins over a pattern for the page both are for', () => {
+    const routes = applyHydrateRules(
+      routesFrom({ 'index.tsx': page(), 'blog/index.tsx': page(), 'blog/new.tsx': page() }, 'ssr'),
+      { '/**': { hydrate: 'islands' }, '/': { hydrate: 'app' }, '/blog/**': { hydrate: 'islands' }, '/blog': { hydrate: 'app' } },
+    )
+    expect(hydrateOf(routes, '/')).toBe('"app"')
+    expect(hydrateOf(routes, '/blog')).toBe('"app"')
+    expect(hydrateOf(routes, '/blog/new')).toBe('"islands"')
+  })
+
   it('no rule declares hydrate: the routes come back untouched', () => {
     const routes = routesFrom({ 'index.tsx': page() }, 'ssg')
     expect(applyHydrateRules(routes, { '/**': { renderMode: 'ssg' } })).toBe(routes)
