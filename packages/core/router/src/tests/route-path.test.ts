@@ -116,7 +116,7 @@ it('random names: one path for every way to write them, and it is a plain addres
     return ((t ^ (t >>> 14)) >>> 0) % n
   }
   const LETTERS = ['a', 'B', '7', 'é', 'ž', '日', '😀', '@', ':', '*', '+', '~', '.', "'", '&', ' ', '%', '/', '?', '#', '\\', '<', '"', '\n', '\u00a0', '\u2028', '{', '|']
-  const name = (): string => `n${Array.from({ length: random(5) }, () => LETTERS[random(LETTERS.length)]).join('')}`
+  const name = (): string => `${['n', 'é', '日', '@', '😀', '~'][random(6)]}${Array.from({ length: random(5) }, () => LETTERS[random(LETTERS.length)]).join('')}`
   /** One way to write a sign: as it is where that is possible, or as an escape with small or large digits. */
   const write = (sign: string): string => {
     const escape = [...new TextEncoder().encode(sign)].map((byte) => `%${byte.toString(16).padStart(2, '0')}`).join('')

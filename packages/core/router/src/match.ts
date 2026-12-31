@@ -63,6 +63,8 @@ function safeDecodeURIComponent(raw: string): string {
 
 /** A path that every reading leaves as it is. The usual case, so it is asked first. */
 const PLAIN_PATH = /^[\w./~!$&'()*+,;=:@[\]-]*$/
+/** The same for one character, for `scanCleanPath`: by its code, up to 127. */
+const PLAIN_SIGNS = Array.from({ length: 128 }, (_, code) => PLAIN_PATH.test(String.fromCharCode(code)))
 /** What stays an escape in a name: a sign that means something in a URL or in HTML (`/`, `?`, `#`, `%`, `\\`, `<`, `"`), a space, a control character. */
 const NOT_IN_A_NAME = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
 
@@ -855,8 +857,8 @@ function decodeSafe(s: string): string {
 // and only materializes segments that become param values, dropping dynamic
 // resolves from ~5 allocations to ~2.
 //
-// It only runs for "plain" paths — no `%` escapes, no `//` empty segments, no
-// trailing slash, all of which change segment-boundary semantics.
+// It only runs for "plain" paths — nothing that has to be read (escapes,
+// accents), no `//` empty segments, no trailing slash.
 // `scanCleanPath` detects those in the same pass that counts segments and
 // returns -1, so every edge shape falls back to the general matcher and stays
 // byte-identical by construction.
@@ -875,8 +877,9 @@ let _scanFirstSlash = -1
 
 /**
  * Single-pass scan of a clean path (no query/hash): returns the segment
- * count when the path is "plain" (no `%`, no `//`, no trailing slash), or
- * -1 when the general split-based matcher must be used instead. On success it
+ * count when the path is "plain" (only signs that `_readPath` leaves as they
+ * are, no `//`, no trailing slash), or -1 when it must be read first and goes
+ * to the general split-based matcher. On success it
  * also records the first internal `/` offset in `_scanFirstSlash` (see above).
  */
 function scanCleanPath(path: string): number {
@@ -896,7 +899,7 @@ function scanCleanPath(path: string): number {
       if (firstSlash < 0) firstSlash = i // first internal boundary (for the fast-lane key)
       prevSlash = true
     } else {
-      if (c === 37 /* % */) return -1 // encoded char — needs decode path
+      if (!PLAIN_SIGNS[c]) return -1 // an escape, an accent, … — has to be read
       if (prevSlash) {
         count++
         prevSlash = false
@@ -1264,9 +1267,13 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   let staticMatch = index.staticMap[sentPath]
   // From here on there is one form for every way to write an address. The
   // route has it as its `path`, so a guard that compares `to.path` sees the
-  // names that decide which page is shown.
-  const cleanPath = staticMatch ? sentPath : _readPath(sentPath).replace(/\/{2,}/g, '/')
-  staticMatch ??= index.staticMap[cleanPath]
+  // names that decide which page is shown. A plain path has it already.
+  const plainLength = staticMatch ? 0 : scanCleanPath(sentPath)
+  let cleanPath = sentPath
+  if (plainLength < 0) {
+    cleanPath = _readPath(sentPath).replace(/\/{2,}/g, '/')
+    staticMatch = index.staticMap[cleanPath]
+  }
   if (staticMatch) {
     return {
       path: cleanPath,
@@ -1281,11 +1288,10 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
 
   // First-char fail-fast (see RouteIndex.firstCharMask): after the static
   // miss, a path whose first-segment char no non-wildcard route starts with
-  // can only match a wildcard — return it directly, skipping the plain-shape
-  // scan, dispatch, and general matcher (the first-char fail a radix tree
-  // gets for free; a 12-char miss paid ~4ns/char here). The path is
-  // read by now, as the names of the routes are, so their first characters are
-  // the same. `charCodeAt(1)` is NaN for the bare root `'/'` and for `''` —
+  // can only match a wildcard — return it directly, skipping the dispatch and
+  // the general matcher (the first-char fail a radix tree gets for free). The
+  // path is read by now, as the names of the routes are, so their first
+  // characters are the same. `charCodeAt(1)` is NaN for the bare root `'/'` and for `''` —
   // both fail `cc < 128` and jump: correct, since a root route would have hit
   // the staticMap above, and the general lane resolves both to the same
   // wildcard/not-found tail.
@@ -1318,15 +1324,14 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   }
 
   // Split path for segment-based matching
-  // Fast lane: plain paths (no `%`, no `//`, no trailing slash — the
-  // overwhelmingly common shape) match via the offset walker: static
-  // pattern segments compare in place, only param values are sliced, no
+  // Fast lane: plain paths (the overwhelmingly common shape) match via the
+  // offset walker: static pattern segments compare in place, only param values
+  // are sliced, no
   // parts array is allocated. `scanCleanPath` certifies the shape in a
   // single pass and returns -1 for anything that needs the general
   // split-based matcher, which is preserved below byte-for-byte.
-  const fastLen = scanCleanPath(cleanPath)
-  if (fastLen >= 0) {
-    if (fastLen > 0) {
+  if (plainLength >= 0) {
+    if (plainLength > 0) {
       // `_scanFirstSlash` was just set by `scanCleanPath` — reuse it to slice
       // the first segment instead of re-scanning with `indexOf('/', 1)`.
       const first =
@@ -1335,7 +1340,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       if (dispatch !== undefined) {
         // Candidates: count-indexed when the bucket is all-fixed (null =
         // bucket has splat/optional candidates → ordered flat scan).
-        const candidates = dispatch !== null ? dispatch.exact[fastLen] : index.segmentMap[first]
+        const candidates = dispatch !== null ? dispatch.exact[plainLength] : index.segmentMap[first]
         if (candidates) {
           for (let i = 0; i < candidates.length; i++) {
             const f = candidates[i]
@@ -1343,7 +1348,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
             // Every candidate in this bucket is keyed by `first` (its static
             // `firstSegment`), so segment 0 is a guaranteed match — skip it via
             // `_scanFirstSlash`.
-            const params = matchFlattenedFast(f, cleanPath, fastLen, _scanFirstSlash)
+            const params = matchFlattenedFast(f, cleanPath, plainLength, _scanFirstSlash)
             if (params) {
               return {
                 path: cleanPath,
@@ -1364,7 +1369,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       const f = dyn[i]
       if (!f) continue
       // Param-first routes: segment 0 is NOT pre-validated — match from the top.
-      const params = matchFlattenedFast(f, cleanPath, fastLen, -1)
+      const params = matchFlattenedFast(f, cleanPath, plainLength, -1)
       if (params) {
         return {
           path: cleanPath,
