@@ -438,6 +438,10 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'PyreonISODates', file: 'PyreonDate.swift' },
   { name: 'pyreonSlice', file: 'PyreonSlice.swift' },
   { name: 'pyreonSliceIndex', file: 'PyreonSlice.swift' },
+  // The ends of a count loop and the length of a list that are not known to be whole (swift-range.ts).
+  { name: 'pyreonLastTurn', file: 'PyreonSlice.swift' },
+  { name: 'pyreonFirstTurn', file: 'PyreonSlice.swift' },
+  { name: 'pyreonLength', file: 'PyreonSlice.swift' },
   { name: 'pyreonSubstring', file: 'PyreonSlice.swift' },
   { name: 'pyreonCharAt', file: 'PyreonSlice.swift' },
   // A bounds-checked indexed read whose receiver or index cannot be named twice (destructure-absence.ts).
