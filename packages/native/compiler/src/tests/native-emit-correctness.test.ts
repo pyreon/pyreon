@@ -215,7 +215,6 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
   const ROW = 'type Row = { a: number }\n'
   const OPTIONAL_OPERAND: readonly [string, string, string][] = [
     ['a hoisted `b && row`', `${ROW}export function f(b: boolean, row: Row | undefined) { const t = b && row; return t }`, 'right operand (`Row | undefined`)'],
-    ['an inline `b && row` in a condition', `${ROW}export function f(b: boolean, row: Row | undefined): number { if (b && row) return 1; return 0 }`, 'right operand (`Row | undefined`)'],
   ]
   it.each(OPTIONAL_OPERAND)('%s is named, once, on both targets, and does not compile', (_name, src, named) => {
     for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
@@ -232,9 +231,10 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
   it.each([
     ['hoisted', `export function f(b: boolean, v: string | undefined) { const t = b && v; return t }`],
     ['in a condition', `export function f(b: boolean, v: string | undefined): number { if (b && v) return 1; return 0 }`],
+    ['in a condition, an object', `${ROW}export function f(b: boolean, row: Row | undefined): number { if (b && row) return 1; return 0 }`],
     ['hoisted, read by a schema literal', `${SCHEMA}export function f(b: boolean, v: string | undefined) { const tag = b && v; return Opt.parse({ id: 'i', tag }) }`],
     ['in a schema literal', `${SCHEMA}export function f(b: boolean, v: string | undefined) { return Opt.parse({ id: 'i', tag: b && v }) }`],
-  ])('`b && v` with an optional string lowers: %s', (_name, src) => {
+  ])('`b && v` with a `v` that may be absent lowers: %s', (_name, src) => {
     for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
       expect(r.warnings.filter((w) => w.includes('non-boolean'))).toEqual([])
       const v = target === 'swift' ? (isSwiftcAvailable() ? validateSwiftWithStubs(r.code) : undefined) : isKotlincAvailable() ? validateKotlin(r.code) : undefined

@@ -3280,7 +3280,14 @@ function emitKotlinViewBlock(b: ViewBlock, indent: number): string[] {
           ])
           const rewritten = narrowViewBlock(present, plan.n.subject, binder)
           if (rewritten !== null) {
-            const bound = `${pad}val ${kotlinIdent(binder)} = ${kotlinBoundSubject(plan.n, indent)}`
+            const subject = kotlinBoundSubject(plan.n, indent)
+            // A signal of the component is a local of the same block: a `val` of its name beside it is declared twice.
+            if (plan.n.subject.kind === 'call' && plan.n.subject.callee.kind === 'identifier' && plan.n.subject.callee.name === binder) {
+              const shown = withKotlinLocals([[binder, plan.n.unwrapped]], () => inner(rewritten))
+
+              return [`${pad}when (val ${kotlinIdent(binder)} = ${subject}) { null -> {${inner(other)}} else -> {${shown}} }`]
+            }
+            const bound = `${pad}val ${kotlinIdent(binder)} = ${subject}`
             const body = withKotlinLocals([[binder, plan.n.unwrapped]], () =>
               branches(`${kotlinIdent(binder)} != null`, rewritten, other),
             )

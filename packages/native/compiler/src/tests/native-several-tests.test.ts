@@ -102,6 +102,12 @@ export function Later() {
     expect(transform(source, { target: 'kotlin' }).warnings).toEqual([])
   })
 
+  it('a choice stays whole where what a test finds is read by the next test only', () => {
+    const source = `type Cfg = { title?: string }
+export function f(on: boolean, cfg: Cfg): number { return on && cfg.title !== undefined && cfg.title !== '' ? 12 : 34 }`
+    for (const target of TARGETS) expect(emit(source, target).match(/34/g), target).toHaveLength(1)
+  })
+
   it.runIf(isSwiftcAvailable())('compiles for iOS', () => {
     expect(validateSwiftWithStubs(emit(SOURCE, 'swift'))).toMatchObject({ ok: true })
   }, 600_000)

@@ -39,7 +39,7 @@ export function c_map_mixed(): string { return [1, 2, 3].map((n) => (n > 1 ? n :
 type Cell = string | number
 function text(v: Cell): string { return `<${v}>` + String(v) + v }
 export function c_param_text(): string { return text('a') + text(1) + text(2.5) }
-function texts(vs: Cell[]): string { return vs.map((c) => String(c)).join(',') + '|' + vs.map((c) => `<${c}>`).join('') + '|' + vs[0] + '|' + vs.join('-') }
+function texts(vs: Cell[]): string { return vs.map((c) => String(c)).join(',') + '|' + vs.map((c) => `<${c}>`).join('') + '|' + vs.at(0) + '|' + vs.join('-') }
 export function c_list_param(): string { return texts(['a', 1, 2.5]) + texts([]) }
 type Row = { cell: Cell; more: Cell[]; note?: Cell | null }
 function row(r: Row): string { return `${r.cell} ${r.more.length} ${r.note ?? '-'};` }
@@ -105,8 +105,8 @@ export function c_empty_list_in_list(): string { const xs = [['a', 'b'], []]; re
 export function c_empty_list_beside_value(): string { return [1, [], 'a'].join('+') + '|' + `${[1, []]}` + '|' + `${[true, ['b'], []]}` }
 export function c_empty_list_read(): string { const xs = [[1], []]; return String(xs[0]!.length + xs[1]!.length + xs.length) }
 type Held = { v: unknown }
-function held(h: Held): string { return `<${h.v}>` }
-export function c_empty_list_anywhere(): string { const v: unknown = []; const vs: unknown[] = [[], 1]; vs.push([]); const r: Record<string, unknown> = { a: [], b: [[], 1] }; return `<${v}>` + show2([]) + show2([1, []]) + show2([['a'], []]) + vs.join('+') + `<${r['a']}><${r['b']}>` + held({ v: [] }) }
+function boxed(h: Held): string { return `<${h.v}>` }
+export function c_empty_list_anywhere(): string { const v: unknown = []; const vs: unknown[] = [[], 1]; vs.push([]); const r: Record<string, unknown> = { a: [], b: [[], 1] }; return `<${v}>` + show2([]) + show2([1, []]) + show2([['a'], []]) + vs.join('+') + `<${r['a']}><${r['b']}>` + boxed({ v: [] }) }
 export function c_empty_list_or_value(): string { const pick = (on: boolean): string => { const v: unknown = on ? [] : 1; return `<${v}>` + show2(on ? [] : 2) }; return pick(true) + pick(false) }
 export function c_unknown_later(): string { let z: unknown; const a = `${z}`; z = 1; const b = `${z}`; z = []; const c = `${z}`; z = ['q', 2]; return a + b + c + `${z}` + (z === undefined ? 'none' : 'some') }
 

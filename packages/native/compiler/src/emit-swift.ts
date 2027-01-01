@@ -3499,7 +3499,9 @@ function swiftElementText(t: TypeIR, v: string): string {
   if (n.kind === 'array') return swiftArrayText(n, v)
   if (namedEnum(n, _enumTyping) !== undefined) return enumRawValue(v, false)
 
-  // `String(…)` has no form for a struct. This one takes every value, also one whose kind is known only at run time.
+  // `String(…)` has no form for a struct, and an interpolation takes every value.
+  if (n.kind === 'typeRef') return `"\\(${v})"`
+
   return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `pyreonOptionalText(${v}, "")`
 }
 
@@ -3942,13 +3944,17 @@ function swiftMixedText(e: ExprIR, indent: number, place: MixedPlace = 'string')
   return mixed === null ? undefined : emitSwiftLogicalValue(mixed, indent)
 }
 
-/** A choice between two kinds as a value (`Any?`), which Swift has to be told where the place does not say it. */
+/** Whether the place says that it holds a value of any type. */
+const isToldAny = (): boolean => _expectedType !== undefined && isAny(_expectedType)
+
+/** A choice between two kinds as a value (`Any?`). Swift has to be told its type where the place, or a closure, does not say it. */
+const swiftAsAny = (value: string): string => (isToldAny() || value.startsWith('{') ? value : `(${value} as Any?)`)
+
 function swiftMixedValue(e: Extract<ExprIR, { kind: 'logical' | 'ternary' }>, indent: number): string | undefined {
-  const isTold = _expectedType !== undefined && isAny(_expectedType)
-  if (isTold && e.kind === 'ternary') return undefined
+  if (isToldAny() && e.kind === 'ternary') return undefined
   const value = swiftMixedText(e, indent, 'value')
 
-  return value === undefined || isTold || value.startsWith('{') ? value : `(${value} as Any?)`
+  return value === undefined ? undefined : swiftAsAny(value)
 }
 
 /** `a && b` / `a || b` as the operand it gives (logical-value.ts). */
@@ -7946,7 +7952,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       {
         const value = logicalValue(e, _activeInferCtx)
-        if (value !== null) return emitSwiftLogicalValue(value, indent)
+        if (value !== null) return isAny(value.type) ? swiftAsAny(emitSwiftLogicalValue(value, indent)) : emitSwiftLogicalValue(value, indent)
       }
       warnNonBooleanLogical(e.op, e.left, e.right, (x) => inferType(x, _activeInferCtx))
 

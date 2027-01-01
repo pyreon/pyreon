@@ -947,10 +947,15 @@ export function narrowingTernary(e: ExprIR, ctx: InferenceCtx, propsParamName: s
   const isBoth = cond.op === '&&'
   const present = isBoth ? x.then : x.otherwise
   const inner: ExprIR = { kind: 'ternary', cond: cond.right, then: x.then, otherwise: x.otherwise }
-  const later = narrowingTernary(inner, ctx, propsParamName)
   const binds = (one: ExprIR, after: ExprIR[]): boolean => bindsFor(narrowingFor(one, ctx, propsParamName), isBoth, after, ctx)
-  if (later === null && !binds(cond.left, [cond.right, present]) && !binds(cond.right, [present])) return null
-  const rest = later ?? inner
+  // What a later test finds for the tests behind it alone is bound inside the condition (`narrowingLogical`).
+  const isLater = (tests: ExprIR): boolean => {
+    const t = unparen(tests)
+
+    return t.kind === 'logical' && t.op === cond.op ? isLater(t.left) || isLater(t.right) : binds(tests, [present])
+  }
+  if (!binds(cond.left, [cond.right, present]) && !isLater(cond.right)) return null
+  const rest = narrowingTernary(inner, ctx, propsParamName) ?? inner
 
   return { kind: 'ternary', cond: cond.left, then: isBoth ? rest : x.then, otherwise: isBoth ? x.otherwise : rest }
 }
