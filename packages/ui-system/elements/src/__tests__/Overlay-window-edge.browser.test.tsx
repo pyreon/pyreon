@@ -1,5 +1,5 @@
 /** @jsxImportSource @pyreon/core */
-/** A centered layer near an edge of the window stays in the window. Real layout: happy-dom has none. */
+/** A layer near an edge of the window stays in the window, where it fits there. Real layout: happy-dom has none. */
 import { query } from '@pyreon/test-utils'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -78,5 +78,44 @@ describe.each([
   it('shows its start when it is longer than the window', async () => {
     const { start } = await place(align, 0.45, 1.2)
     expect(start).toBeCloseTo(0)
+  })
+})
+
+/** All in parts of the window: a button 0.2 long that starts at `at`, and a layer of `size`, both in the direction that is short of room. */
+async function between(where: { align: Side; alignX?: 'left' | 'right'; alignY?: 'top' | 'bottom' }, at: number, size: number, wide: boolean) {
+  const room = wide ? window.innerWidth : window.innerHeight
+  const px = (part: number): string => `${part * room}px`
+  const trigger = wide ? `left: ${px(at)}; top: 100px; width: ${px(0.2)}; height: 20px` : `top: ${px(at)}; left: 100px; height: ${px(0.2)}; width: 20px`
+  unmount()
+  ;({ unmount } = mountInBrowser(
+    <Overlay
+      isOpen
+      type="dropdown"
+      {...where}
+      trigger={(t) => <button ref={t.ref} style={`position: fixed; padding: 0; border: 0; ${trigger}`} />}
+    >
+      {(c) => <div ref={c.ref} id="layer" style={wide ? `width: ${px(size)}; height: 40px` : `height: ${px(size)}; width: 40px`} />}
+    </Overlay>,
+  ))
+  const element = query<HTMLElement>(document, '#layer')
+  await expect.poll(() => element.style.top).toMatch(/px|rem/)
+  const box = element.getBoundingClientRect()
+
+  return wide ? [box.left / room, box.right / room] : [box.top / room, box.bottom / room]
+}
+
+describe('a layer without room on either side of its button', () => {
+  it.each([
+    ['below, starts with it', { align: 'bottom', alignX: 'left' }, 0.2, 0.95, true, 0.05],
+    ['below, ends with it', { align: 'bottom', alignX: 'right' }, 0.6, 0.95, true, 0],
+    ['below, higher than both sides', { align: 'bottom', alignX: 'left' }, 0.3, 0.7, false, 0.3],
+    ['above, higher than both sides', { align: 'top', alignX: 'left' }, 0.5, 0.7, false, 0],
+    ['at the right, starts with it', { align: 'right', alignY: 'top' }, 0.2, 0.95, false, 0.05],
+    ['at the right, ends with it', { align: 'right', alignY: 'bottom' }, 0.6, 0.95, false, 0],
+    ['at the right, wider than both sides', { align: 'right', alignY: 'top' }, 0.3, 0.7, true, 0.3],
+  ] as const)('%s', async (_, where, at, size, wide, start) => {
+    const [from, to] = await between(where, at, size, wide)
+    expect(from).toBeCloseTo(start)
+    expect(to).toBeCloseTo(start + size)
   })
 })

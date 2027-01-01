@@ -24,10 +24,31 @@ export type PositionResult = {
   resolvedAlignY: AlignY
 }
 
-const sel = <T,>(cond: boolean, a: T, b: T): T => (cond ? a : b)
-
 const ALIGN_X = { start: 'left', center: 'center', end: 'right' } as const
 const ALIGN_Y = { start: 'top', center: 'center', end: 'bottom' } as const
+
+/** A layer that starts `at` and does not fit there, moved into the window. One that is longer than the window shows its start. */
+const inWindow = (at: number, size: number, room: number): number => Math.max(0, Math.min(at, room - size))
+
+/**
+ * Place a layer of `size` in a window of `room`: `toEnd` is its start when it goes from the trigger to the end of the
+ * window, `toStart` when it goes to the start. Without room on the side that is wanted it takes the other one, and
+ * without room on both the one where it runs out less, moved into the window. That can cover the trigger.
+ */
+const sideIn = (
+  toEnd: number,
+  toStart: number,
+  wantsEnd: boolean,
+  size: number,
+  room: number,
+): { at: number; isToEnd: boolean } => {
+  const endOut = toEnd + size - room
+  const startOut = -toStart
+  const isToEnd = wantsEnd ? endOut <= 0 || endOut <= startOut : startOut > 0 && endOut < startOut
+  const at = isToEnd ? toEnd : toStart
+
+  return { at: endOut > 0 && startOut > 0 ? inWindow(at, size, room) : at, isToEnd }
+}
 
 /**
  * Center a layer of `size` on the trigger, which goes `from` … `to`, in a window of `room`. One that runs out on a
@@ -43,10 +64,9 @@ const centerIn = (
 ): { at: number; aligned: keyof typeof ALIGN_X } => {
   const center = from + (to - from) / 2 - size / 2
   if (center >= 0 && center + size <= room) return { at: center, aligned: 'center' }
-  const inWindow = (at: number): number => Math.max(0, Math.min(at, room - size))
-  if (center < 0) return { at: inWindow(from + offset), aligned: 'start' }
+  if (center < 0) return { at: inWindow(from + offset, size, room), aligned: 'start' }
 
-  return { at: inWindow(to - offset - size), aligned: 'end' }
+  return { at: inWindow(to - offset - size, size, room), aligned: 'end' }
 }
 
 export const calcDropdownVertical = (
@@ -69,22 +89,15 @@ export const calcDropdownVertical = (
   const leftPos = t.left + offsetX
   const rightPos = t.right - offsetX - c.width
 
-  const fitsTop = topPos >= 0
-  const fitsBottom = bottomPos + c.height <= window.innerHeight
-  const fitsLeft = leftPos + c.width <= window.innerWidth
-  const fitsRight = rightPos >= 0
-
-  const useTop = sel(align === 'top', fitsTop, !fitsBottom)
-  pos.top = sel(useTop, topPos, bottomPos)
-  const resolvedAlignY: AlignY = sel(useTop, 'top', 'bottom')
+  const side = sideIn(bottomPos, topPos, align === 'bottom', c.height, window.innerHeight)
+  pos.top = side.at
+  const resolvedAlignY: AlignY = side.isToEnd ? 'bottom' : 'top'
 
   let resolvedAlignX: AlignX = alignX
-  if (alignX === 'left') {
-    pos.left = sel(fitsLeft, leftPos, rightPos)
-    resolvedAlignX = sel(fitsLeft, 'left', 'right')
-  } else if (alignX === 'right') {
-    pos.left = sel(fitsRight, rightPos, leftPos)
-    resolvedAlignX = sel(fitsRight, 'right', 'left')
+  if (alignX !== 'center') {
+    const edge = sideIn(leftPos, rightPos, alignX === 'left', c.width, window.innerWidth)
+    pos.left = edge.at
+    resolvedAlignX = edge.isToEnd ? 'left' : 'right'
   } else {
     const { at, aligned } = centerIn(t.left, t.right, c.width, window.innerWidth, offsetX)
     pos.left = at
@@ -110,22 +123,15 @@ export const calcDropdownHorizontal = (
   const topPos = t.top + offsetY
   const bottomPos = t.bottom - offsetY - c.height
 
-  const fitsLeft = leftPos >= 0
-  const fitsRight = rightPos + c.width <= window.innerWidth
-  const fitsTop = topPos + c.height <= window.innerHeight
-  const fitsBottom = bottomPos >= 0
-
-  const useLeft = sel(align === 'left', fitsLeft, !fitsRight)
-  pos.left = sel(useLeft, leftPos, rightPos)
-  const resolvedAlignX: AlignX = sel(useLeft, 'left', 'right')
+  const side = sideIn(rightPos, leftPos, align === 'right', c.width, window.innerWidth)
+  pos.left = side.at
+  const resolvedAlignX: AlignX = side.isToEnd ? 'right' : 'left'
 
   let resolvedAlignY: AlignY = alignY
-  if (alignY === 'top') {
-    pos.top = sel(fitsTop, topPos, bottomPos)
-    resolvedAlignY = sel(fitsTop, 'top', 'bottom')
-  } else if (alignY === 'bottom') {
-    pos.top = sel(fitsBottom, bottomPos, topPos)
-    resolvedAlignY = sel(fitsBottom, 'bottom', 'top')
+  if (alignY !== 'center') {
+    const edge = sideIn(topPos, bottomPos, alignY === 'top', c.height, window.innerHeight)
+    pos.top = edge.at
+    resolvedAlignY = edge.isToEnd ? 'top' : 'bottom'
   } else {
     const { at, aligned } = centerIn(t.top, t.bottom, c.height, window.innerHeight, offsetY)
     pos.top = at

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   adjustForAncestor,
   calcDropdownHorizontal,
@@ -50,6 +50,61 @@ describe('positioning helpers — browser path (happy-dom)', () => {
     const beside = calcDropdownHorizontal(rect(0, 0, 40, size * h), rect(at * h, 300, 20, 0.1 * h), 'right', 'center', 0, 0.01 * h)
     expect(beside.pos.top).toBeCloseTo(start * h)
     expect(beside.resolvedAlignY).toBe({ start: 'top', center: 'center', end: 'bottom' }[aligned])
+  })
+
+  describe('without room on either side, in a window of 360 × 640', () => {
+    beforeEach(() => {
+      vi.stubGlobal('innerWidth', 360)
+      vi.stubGlobal('innerHeight', 640)
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    // The trigger is a button, `at` in the direction that is tested. `start` is where the layer begins.
+    it.each([
+      ['starts with the button', 'left', 60, 344, 16, 'left'],
+      ['ends with the button', 'right', 213, 344, 0, 'right'],
+      ['runs out less on the other side', 'left', 213, 344, 0, 'right'],
+      ['is longer than the window', 'left', 60, 400, 0, 'left'],
+    ] as const)('a layer below the button that %s', (_, alignX, at, size, start, says) => {
+      const { pos, resolvedAlignX } = calcDropdownVertical(rect(0, 0, size, 40), rect(100, at, 87, 30), 'bottom', alignX, 0, 0)
+      expect([pos.left, resolvedAlignX]).toEqual([start, says])
+      expect(pos.top).toBe(130)
+    })
+
+    it.each([
+      ['more room below it', 'bottom', 300, 400, 240, 'bottom'],
+      ['more room above it', 'bottom', 320, 400, 0, 'top'],
+      ['more room below it, for a layer above', 'top', 300, 400, 240, 'bottom'],
+      ['less room than the window has', 'bottom', 300, 700, 0, 'bottom'],
+    ] as const)('a button with %s', (_, align, at, size, start, says) => {
+      const { pos, resolvedAlignY } = calcDropdownVertical(rect(0, 0, 80, size), rect(at, 60, 87, 30), align, 'left', 0, 0)
+      expect([pos.top, resolvedAlignY]).toEqual([start, says])
+      expect(pos.left).toBe(60)
+    })
+
+    it.each([
+      ['starts with the button', 'top', 200, 600, 40, 'top'],
+      ['ends with the button', 'bottom', 410, 600, 0, 'bottom'],
+    ] as const)('a layer beside the button that %s', (_, alignY, at, size, start, says) => {
+      const { pos, resolvedAlignY } = calcDropdownHorizontal(rect(0, 0, 40, size), rect(at, 100, 87, 30), 'right', alignY, 0, 0)
+      expect([pos.top, resolvedAlignY]).toEqual([start, says])
+      expect(pos.left).toBe(187)
+    })
+
+    it.each([
+      ['left', 180, 'left', 0],
+      ['left', 90, 'right', 60],
+      ['right', 180, 'left', 0],
+      ['right', 90, 'right', 60],
+    ] as const)('a layer at the %s of a button at %i stands where more room is', (align, at, says, start) => {
+      const { pos, resolvedAlignX } = calcDropdownHorizontal(rect(0, 0, 300, 40), rect(100, at, 87, 30), align, 'top', 0, 0)
+      expect([pos.left, resolvedAlignX]).toEqual([start, says])
+    })
+
+    it('a layer goes out of the window with its button', () => {
+      const place = (top: number) => calcDropdownVertical(rect(0, 0, 80, 40), rect(top, 60, 87, 30), 'bottom', 'left', 0, 0).pos.top
+      expect([place(-200), place(900)]).toEqual([-170, 860])
+    })
   })
 
   it('calcModalPos: centers horizontally and vertically', () => {
