@@ -336,10 +336,11 @@ describe('Grid, AutoGrid and Wrap', () => {
 describe('Box and Icon', () => {
   it('Box: padding from the space scale; the specific side wins within a breakpoint', async () => {
     const r = await render(<Box pad={200} padTop={225} padX={{ xs: 150, md: 500 }}>x</Box>)
-    // `.params()`: unistyle folds the sides into the `padding` shorthand
-    // (top, x, bottom) and renders px as rem (rootSize 16).
-    expect(r.css['|padding']).toBe('1.125rem 0.75rem 1rem')
-    expect(Object.entries(r.css).some(([k, v]) => k.startsWith('@media') && k.endsWith('|padding') && v === '1.125rem 2.5rem 1rem')).toBe(true)
+    // `.params()`: one declaration per side, px as rem (rootSize 16).
+    const paddings = (block: string) =>
+      Object.fromEntries(Object.entries(r.css).filter(([key]) => key.startsWith(block) && key.includes('|padding')).map(([key, value]) => [key.split('|').at(-1), value]))
+    expect(paddings('|')).toEqual({ 'padding-top': '1.125rem', 'padding-right': '0.75rem', 'padding-bottom': '1rem', 'padding-left': '0.75rem' })
+    expect(paddings('@media')).toEqual({ 'padding-right': '2.5rem', 'padding-left': '2.5rem' })
     expect(r.css['|align-items']).toBe('stretch')
     expect(r.css['|margin']).toBeUndefined()
   })

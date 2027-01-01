@@ -89,7 +89,7 @@ describe('jsx.ts — attribute values that are NOT expression containers', () =>
 describe('jsx.ts (SSR) — operands that keep the h() walk', () => {
   it('a `.map` ROW carrying an entity bails the whole map', () => {
     const out = s('<ul>{items.map((i) => <li>a &amp; b</li>)}</ul>')
-    expect(out).toContain('_escSole(items.map(')
+    expect(out).toContain('_escSole(_ssrRows(items.map(')
     expect(out).not.toContain('_ssrChildren')
   })
 

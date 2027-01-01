@@ -5,7 +5,8 @@ import { createCompiler, transform, SUPPORTED_PLUGIN_API_VERSIONS, NATIVE_COMPIL
 import { parsePyreon } from '../parse'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable, validateKotlin, validateSwiftTypecheck, validateSwiftWithStubs } from '../validate'
 const APP = 'export function Example() { return <Text>hello</Text> }'
-const BADGE = 'export function Example() { return <ReleaseBadge /> }'
+const BADGE = 'declare function ReleaseBadge(): null\nexport function Example() { return <ReleaseBadge /> }'
+
 const plugin = (extra: Partial<CompilerPlugin> = {}): CompilerPlugin => ({
   name: 'test',
   apiVersion: 2,

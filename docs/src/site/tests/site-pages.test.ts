@@ -275,6 +275,10 @@ describe('release history', () => {
   it('takes the first sentence, keeping inline code intact', () => {
     expect(firstSentence('Apply `checked.` props as live DOM state. Then more.')).toBe('Apply `checked.` props as live DOM state.')
     expect(firstSentence('**Bold** [link](https://x) text')).toBe('Bold link text')
+    // Marks go from the prose only; in code they are part of the code.
+    expect(firstSentence('**A key** has `*` for one segment and `**` for any number.')).toBe('A key has `*` for one segment and `**` for any number.')
+    expect(firstSentence('`__proto__` and `a[0](b)` stay, [`http`](https://x) is __code__ too.')).toBe('`__proto__` and `a[0](b)` stay, `http` is code too.')
+    expect(firstSentence('It says `` use a `by` prop `` now.')).toBe("It says `use a 'by' prop` now.")
     const long = firstSentence(`${'word '.repeat(60)}\`code span that is long\` end`)
     expect(long.length).toBeLessThanOrEqual(221)
     expect((long.match(/`/g) ?? []).length % 2).toBe(0)

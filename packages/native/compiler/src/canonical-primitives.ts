@@ -52,6 +52,10 @@
 // Canonical primitive name set
 // ============================================================================
 
+import { elementBinding } from './binding'
+import { packageRoot } from './package-exports'
+import type { JsxElementIR } from './types'
+
 /**
  * All canonical primitive tag names. Single source of truth — the dispatchers
  * use `isCanonicalPrimitive` to decide whether to route through canonical
@@ -105,18 +109,27 @@ const WRITTEN_ON_BOTH = [
   'Web', 'WebView', 'NativeIOS', 'NativeAndroid',
 ]
 
-const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
+export const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
   swift: new Set(WRITTEN_ON_BOTH),
   kotlin: new Set([...WRITTEN_ON_BOTH, 'Text', 'Button', 'Spacer', 'Gesture', 'Canvas', 'RouterView']),
 }
 
-/** Stops the build at `<Text>` where `Text` is a component of the app and the target would show its built-in element instead. */
-export function refuseOwnComponentTag(tag: string, isOwn: (tag: string) => boolean, target: 'swift' | 'kotlin'): void {
-  if (!WRITTEN_BY_EMITTER[target].has(tag) || !isOwn(tag)) return
-  const platform = WRITTEN_BY_EMITTER.swift.has(tag) ? 'a native build for iOS or Android' : 'a native build for Android'
-  throw new Error(
-    `[Pyreon] \`<${tag}>\` is a component of this app with the name of a built-in element, and ${platform} would show the built-in one in its place. Give the component another name, for example \`App${tag}\`.`,
-  )
+/** Whether an element that the compiler makes with this tag is a built-in one. */
+export const isBuiltInTag = (tag: string): boolean => CANONICAL_PRIMITIVES.has(tag) || WRITTEN_BY_EMITTER.kotlin.has(tag)
+
+/** Whether `e` can be a component of the app. An export of a package is none, and neither is a built-in element that the compiler makes. */
+export function isOfApp(e: JsxElementIR): boolean {
+  const { kind } = elementBinding(e)
+
+  return kind !== 'package' && !(kind === 'made' && isBuiltInTag(e.tag))
+}
+
+/** Whether `e` is the element `tag` of the package `module`: imported from it, or without an import. */
+export function isElementOf(e: JsxElementIR, tag: string, module: string): boolean {
+  const binding = elementBinding(e)
+  if (e.tag !== tag || binding.kind === 'app' || binding.kind === 'local') return false
+
+  return binding.kind !== 'package' || packageRoot(binding.module) === module
 }
 
 // ============================================================================

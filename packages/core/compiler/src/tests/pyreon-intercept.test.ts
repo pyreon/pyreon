@@ -609,6 +609,22 @@ describe('detectPyreonPatterns', () => {
     })
   })
 
+  it.each([
+    ['props-destructured-body', '(props) => { const { title } = props; return <h2>{title}</h2> }'],
+    ['props-object-copy', '(props) => { const all = { ...props }; return <h2>{all.title}</h2> }'],
+    ['props-early-return-conditional', '(props) => { if (props.loading) return <Spinner />; return <h2>{props.title}</h2> }'],
+    ['static-early-return-conditional', '() => { const open = useOpen(); if (!open()) return <Spinner />; return <h2>text</h2> }'],
+    ['static-return-null-conditional', '() => { const open = useOpen(); if (!open()) return null; return <h2>text</h2> }'],
+  ])('%s: the function that `nativeCompat` gets is a component, also without a name', (code, component) => {
+    const codes = (source: string) => detectPyreonPatterns(source).map((d) => d.code)
+    expect(codes(`export default nativeCompat(${component})`)).toEqual([code])
+    expect(codes(`export const Card = nativeCompat(${component})`)).toEqual([code])
+    // Another function, or another argument, says nothing about what it gets.
+    expect(codes(`export default draw(${component})`)).toEqual([])
+    expect(codes(`export default compat.nativeCompat(Card, ${component})`)).toEqual([])
+    expect(codes(`export default nativeCompat(Card, ${component})`)).toEqual([])
+  })
+
   describe('static-return-null-conditional', () => {
     it('flags `if (cond) return null` at the top of a component body', () => {
       const code = `
@@ -1670,6 +1686,25 @@ describe('detectPyreonPatterns', () => {
       expect(hasPyreonPatterns(`useQuery(() => ({ queryKey: ['k'] }))`)).toBe(
         false,
       )
+    })
+  })
+
+  describe('in the file of a compat layer', () => {
+    const codes = (code: string, isCompat: boolean) => detectPyreonPatterns(code, 'input.tsx', { isCompat }).map((d) => d.code)
+
+    it.each([
+      ['For', '@pyreon/core', 'for-missing-by', 'const A = () => <For each={rows}>{draw}</For>'],
+      ['useQuery', '@pyreon/query', 'query-options-as-function', "const all = useQuery({ queryKey: ['all'] })"],
+      ['signal', '@pyreon/reactivity', 'signal-write-as-call', 'const count = signal(0)\ncount(1)'],
+      ['computed', '@pyreon/reactivity', 'signal-write-as-call', 'const count = computed(() => 1)\ncount(1)'],
+      ['VNodeChild', '@pyreon/core', 'as-unknown-as-vnodechild', 'const a = <p /> as unknown as VNodeChild'],
+    ])('`%s` has to come from %s for %s', (name, from, found, code) => {
+      const imported = (module: string): string => `import { ${name} } from '${module}'\n${code}`
+      expect(codes(imported(from), true)).toEqual([found])
+      for (const text of [code, imported('./own'), imported('@pyreon/react-compat')]) {
+        expect(codes(text, true), text).toEqual([])
+        expect(codes(text, false), text).toEqual([found])
+      }
     })
   })
 })

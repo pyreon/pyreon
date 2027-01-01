@@ -7,6 +7,7 @@ export const noSubmitWithoutValidation: Rule = {
     id: 'pyreon/no-submit-without-validation',
     category: 'form',
     description: 'Warn when useForm() has onSubmit but no validators or schema.',
+    about: ['useForm'],
     severity: 'warn',
     fixable: false,
   },
@@ -49,6 +50,7 @@ export const noSubmitWithoutValidation: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

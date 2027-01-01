@@ -12,7 +12,7 @@
 import { transformJSX_JS } from '@pyreon/compiler'
 import { Fragment, Suspense, _fuse, _pk, _pp, _rp, h } from '@pyreon/core'
 import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
-import { _esc, _escSole, _ssr, _ssrDeferred, _ssrNode, renderToStream, renderToString } from '@pyreon/runtime-server'
+import { _esc, _escSole, _ssr, _ssrDeferred, _ssrNode, _ssrRows, renderToStream, renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Boundary } from './_stream-places'
@@ -48,7 +48,7 @@ function compiled(source: string, scope: Record<string, unknown> = {}): Componen
   const out = transformJSX_JS(source, 'page.tsx', { ssr: true, ssrTemplate: true })
   expect(out.code).toContain('_ssr(')
   const lowered = transformSync(out.code.replace(/^import\s+.*$/gm, ''), { loader: 'jsx', jsxFactory: 'h', jsxFragment: 'Fragment' }).code
-  const all = { h, Fragment, Suspense, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole, ...scope }
+  const all = { h, Fragment, Suspense, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole, _ssrRows, ...scope }
 
   // oxlint-disable-next-line no-new-func
   return new Function(...Object.keys(all), `${lowered}\nreturn Page`)(...Object.values(all)) as ComponentFn<Record<string, unknown>>

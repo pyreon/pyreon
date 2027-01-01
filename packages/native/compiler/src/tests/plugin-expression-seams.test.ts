@@ -195,22 +195,13 @@ export function Plain() { return <path d="M0 0" /> }`,
     expect(compile(`export function App() { const toy = createToy(); return <Text>x</Text> }`, plugin).code).toContain('LIFE()')
   })
 
-  it('elements.aliasable: an aliased import claims only for a lowering that opts in', () => {
-    const el = (aliasable: boolean): CompilerPlugin =>
-      toyPlugin({
-        elements: [
-          {
-            module: '@acme/toy',
-            tags: ['ToyView'],
-            aliasable,
-            emit: { swift: () => 'ToyViewNative()', kotlin: () => 'ToyViewNative()' },
-          },
-        ],
-      })
+  it('elements: a claim holds under the name the file imports the element with', () => {
+    const plugin = toyPlugin({
+      elements: [{ module: '@acme/toy', tags: ['ToyView'], emit: { swift: () => 'ToyViewNative()', kotlin: () => 'ToyViewNative()' } }],
+    })
     const src = `import { ToyView as Hosted } from '@acme/toy'
 export function App() { return <Hosted /> }`
-    expect(testNativePlugin(el(true), src, { target }).code).toContain('ToyViewNative()')
-    expect(testNativePlugin(el(false), src, { target }).code).not.toContain('ToyViewNative()')
+    expect(testNativePlugin(plugin, src, { target }).code).toContain('ToyViewNative()')
   })
 
   it('ParseContext: args/typeArg/expr/resolveStatic/propKey read a literal config the plugin recognises', () => {

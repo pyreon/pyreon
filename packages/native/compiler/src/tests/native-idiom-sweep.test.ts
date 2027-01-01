@@ -160,7 +160,9 @@ const CORPUS: Array<[string, string, string?]> = [
   // This-session silent-drop fixes — LOCKED loud: each now emits a NAMED
   // warning (was a silent mis-emit). If a future change makes any of them
   // warning-free AND uncompilable (a naive re-attempt), the canary fails.
-  ['computed object key', `  const k = "a"; const out = computed(() => { const o = { [k]: 1 }; return String(o) })`, 'out()'],
+  ['computed object key', `  const out = computed(() => { const o = { [s()]: 1 }; return String(o) })`, 'out()'],
+  // A constant key is that field, so nothing warns: it has to compile.
+  ['constant object key', `  const k = "a"; const out = computed(() => { const o = { [k]: 1 }; return String(o.a) })`, 'out()'],
   ['regex literal test', `  const out = computed(() => /he/.test(s()))`],
   ['call-arg spread', `  function f(a: number, b: number) { return a + b }; const out = computed(() => { const xs = [1, 2]; return f(...xs) })`],
   // Unmapped Array/String methods. Every one of these used to reach the

@@ -1,4 +1,5 @@
 import { _jsxPath } from '@pyreon/core/internal'
+import { untrack } from '@pyreon/reactivity'
 import type { LoaderAnswer, ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
 // What a record's loader came to is told by the two maps, never by the value (#5408):
@@ -9,6 +10,11 @@ import type { LoaderAnswer, ResolvedRoute, RouteRecord, RouterInstance } from '.
 
 /** Whether `record` has a loader. */
 export const hasLoader = (record: RouteRecord): boolean => !!(record.loader || record.serverLoader || record.hasServerLoader)
+
+/** Whether a loader of the page at the path has not answered. */
+export const lacksData = (router: RouterInstance): boolean =>
+  (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false &&
+  untrack(router._routeAtPath).matched.some((record) => hasLoader(record) && !router._loaderDataKeys.has(record))
 
 /**
  * Keep what the loader of `record` came to, together with the loader key it was

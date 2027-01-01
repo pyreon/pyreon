@@ -25,6 +25,7 @@
 
 import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
+import { forEachExpr } from './expr-walk'
 import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nameFields } from './known-keys'
@@ -167,6 +168,22 @@ export function truthinessFor(
   return n !== null && n.truth !== null ? n : null
 }
 
+/** Which variables the names in `e` are, for two reads of one text: the `id` of a callback is not the one outside it. */
+function variablesOf(e: ExprIR): string {
+  const own = new Set<string>()
+  const variables: string[] = []
+  forEachExpr(e, (x) => {
+    if (x.kind === 'arrow') for (const p of x.params) own.add(p)
+  })
+  forEachExpr(e, (x) => {
+    if (x.kind !== 'identifier' || own.has(x.name)) return
+    const binding = bindingOf(x)
+    variables.push(binding?.kind === 'local' ? `${binding.at}` : `${binding?.kind}`)
+  })
+
+  return variables.join(' ')
+}
+
 /**
  * The subject of a nil / truthiness test that is optional but NOT a
  * narrowable path — `items().find((i) => i.id === id) ? items().find(…).title
@@ -187,6 +204,7 @@ export function unnarrowableSubject(
   // non-null (`top()!.n`) is evaluated again, as on the web, and builds on both
   // targets: only an unasserted read needs the narrowing PMTC cannot give.
   const key = JSON.stringify(n.subject)
+  const variables = variablesOf(n.subject)
   let hit = false
   for (const r of readers) {
     substituteMatching(r, {
@@ -194,7 +212,8 @@ export function unnarrowableSubject(
         // `top()!`: matched as a whole (so its argument is not visited), and no hit.
         const y = unparen(x)
         const asserted = y.kind === 'unary' && y.op === 'non-null'
-        const same = JSON.stringify(unparen(asserted ? y.argument : y)) === key
+        const read = unparen(asserted ? y.argument : y)
+        const same = JSON.stringify(read) === key && variablesOf(read) === variables
         if (same && !asserted) hit = true
 
         return same && asserted
