@@ -1,5 +1,99 @@
 # @pyreon/router
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The address of a folder that has a `_layout.tsx` and no `index.tsx` is not found: status 404 and the not-found page, on the server, in the browser, in a static build and in development. Until now it showed the empty layout with status 200, and with a layout at `[lang]/_layout.tsx` so did every unknown address of one part. An address that only such a layout had goes to another route now that matches it, for example `[page].tsx`, or the `index.tsx` of another route group. In development the console names the missing file once.
+
+  The not-found page of a folder that has only a `_layout.tsx` and a `_404.tsx` stands in that layout now, as in any other folder.
+
+  A route table you write by hand works as before: a record with a `component` and `children` is a page at its own address. New is `layout: true` on a record, which says that the component is only the frame of its children.
+
+  `createServer({ notFoundComponent })`, for an app without a `_404.tsx`, asks the router which addresses are pages. It answered 404 for a page below a layout, such as `docs/start.tsx`, and at an address without its optional parameter.
+
+  The dashboard template of `create-zero` sends `/app` to its overview.
+
+  Upgrade: manual — a folder with a layout needs an `index.tsx` for its own address; an empty one is enough. In a route table by hand nothing changes.
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `notFound()` from a loader shows the not-found page of the layouts that the page itself stands in: the nearest `notFoundComponent` (in zero the `_404.tsx`) around it, inside those layouts. It is the same page on the server, in the browser that takes over the server's page and after a click.
+
+  This matters where layouts of two folders have the same path, as with a route group: `(open)/admin/export.tsx` stands in the root layout and not in `(app)/admin/_layout.tsx`, so its `notFound()` shows the root `_404.tsx`. A guard's `notFound()` is looked up by the same rule, among the layouts above the guard.
+
+  For an address that no route has nothing changes: it still shows the nearest not-found page on its path.
+
+  Upgrade: manual — when the page of a loader has no `_404.tsx` in its own folders and showed the one of another folder with the same path, put one beside its `_layout.tsx` or beside the root layout.
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An address without a page shows the not-found page of the nearest layout also when the path of that layout has a parameter. With `routes/[lang]/_404.tsx`, or a `notFoundComponent` on the route `/:lang`, `/de/unknown` had no page at all, or that of the root. Now it has the page of the language: `useParams()` has `lang: 'de'` in its layouts, and their guards, loaders and `meta` count as for any page.
+
+  The address goes down the routes as for a page, a written part before a parameter. So nothing below `/shop` gets the page of `[lang]`. A route written by hand has its not-found page below each `alias`, too.
+
+  Upgrade: manual — only for an app with such a not-found page. There an address that begins with an unknown part, such as `/unknown/page`, shows it too, with that part as the parameter. To show the page of the site for values you do not know, throw `notFound()` in the guard of the layout: a guard gets the not-found page above it.
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `hydrate` and `meta` exports of a `_404.tsx` count as those of a page: `export const hydrate = 'islands'` keeps the not-found page as static HTML with its islands, and `route.meta` has its `meta`. A `hydrate` of a layout above it counts too. In a route table that is `notFoundMeta`, beside `notFoundComponent`.
+
+  - A link in the app to such a page loads its document.
+  - `dist/404.html` of such a page starts no app, except in an app with a dynamic `'spa'` route, whose addresses the host answers with the same file.
+  - In an app with `mode: 'spa'` the build refuses `hydrate = 'islands'` on it, as on every page there.
+
+  For your own server, `lazy.always` of `clientStyles` is gone: `notFoundMeta: { hydrate: 'islands' }` says it for the not-found page.
+
+  Upgrade: manual — remove `export const hydrate = 'islands'` from a `_404.tsx` that needs the app: one with a handler outside an island, or one that shows pages of a dynamic route that were not prerendered.
+
+- [#5893](https://github.com/pyreon/pyreon/pull/5893) [`b816c7d`](https://github.com/pyreon/pyreon/commit/b816c7da4615fe768d59b569f6672b3761f9fb5b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A guard or route middleware that throws `redirect('/login')` redirects in the browser as well, on every navigation: the same as `return '/login'`. A route's own `redirect` function can throw it, too. So a function that a guard calls can send the visitor on, and one spelling works in loaders, guards and middleware, on the server and in the browser. On the server the redirect keeps its status, and development no longer reports it as a guard that failed.
+
+  Upgrade: manual — read each guard that throws `redirect()`: the browser goes to that page now, and `push()` resolves to `'committed'`. To stay on the page, return `false`.
+
+- [#5894](https://github.com/pyreon/pyreon/pull/5894) [`ac14fa8`](https://github.com/pyreon/pyreon/commit/ac14fa8cb79bba51e544d9cf15e7349065f9cc86) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `path` of a route (`to.path`, `from.path`, `useRoute().path`, `path` in a loader) is the address as you read it, in one form for every way to write it: `/café` for `/caf%C3%A9` and `/about` for `/%61bout`. So a guard that compares it reads the names that decide which page is shown. A space and signs such as `/`, `?`, `%`, `<` and `"` in a name stay escapes (`/a%20b`, and `%2F` for a slash), so it can still be used in a link. Params are as before. With `trailingSlash: 'strip'`, the default, any number of slashes at the end is taken off.
+
+  `reportWebVitals()` gives the first page the path of its route, without the `base` and in the same form as the pages after it.
+
+  Upgrade: manual — where you compare the path of a route with an escaped name, write the name: `to.path === '/café'` in place of `'/caf%C3%A9'`. For an HTTP header write `new URL(path, 'http://localhost').pathname`.
+
+### Patch Changes
+
+- [#5885](https://github.com/pyreon/pyreon/pull/5885) [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page whose name has an accent, a space or a sign answers every way to write its address, on the server, after a reload and after a click: `routes/café.tsx` is `/café` and `/caf%C3%A9`, and `/docs/@acme` is also `/docs/%40acme`. Links, `useIsActive()`, `matchPath()`, tabs, the not-found page of a layout and the middleware of a route compare the same way. An API route has one address, the one a URL writes: `routes/api/café.ts` is `/api/caf%C3%A9`.
+
+  A slash or a percent sign that belongs to a name is written `%2F` or `%25` in the path of a route. Params are as before.
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The not-found page stands in the layouts that let it. When a layout around it refuses the visitor, the `notFoundComponent` (in zero the `_404.tsx`) above that layout is shown.
+
+  - **A route group with a not-found page of its own**, for example `(app)/_404.tsx` beside `_404.tsx`: when the group's guard throws `notFound()`, the page above the group is shown. Until now the server answered 404 without a page, and the browser showed nothing.
+  - **A guard or middleware of such a layout that says `false`** to an address without a page, when it is the first one the browser opens: the page above that layout is shown. A `beforeEach` that says `false` stands around every layout, so only a not-found page without a layout is shown then. Until now the place stayed empty.
+
+  A server still answers `403` for a `false`, and a later navigation that a guard refuses still stays on the page the visitor is on.
+
+  Upgrade: none.
+
+- [#5850](https://github.com/pyreon/pyreon/pull/5850) [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A first page that a guard or route middleware refuses is never blank. `false` means "stay where you are", and on the first page there is no such place:
+
+  - In a client-only app `<RouterView>` shows the route's `errorComponent`, or a short message.
+  - On a page of the server, the server's HTML stays as it is, with links and forms that work, until a navigation has a page to show. Nothing of the refused page runs in the browser. When the server refused the page as well, the app starts and shows the error state in the empty place.
+
+  A click before the first page has been decided, one that a guard refuses or that fails, changes nothing about that page: its guards are asked again, and it shows. The server's page, and what was typed into it, stay as they are meanwhile.
+
+  It is the same when a redirect leads to a page that is refused. Development names the page once in the console and says to return a path instead, such as `'/login'`. A step that sends the browser elsewhere returns the address (`return 'https://login.example.com'`), and nothing shows on the way; one that calls `location.assign()` and returns `false` has refused the page.
+
+  Upgrade: manual — only for an app that takes its last `<RouterProvider>` off the page and shows the same router again later: when a `push()` beside it fails, because its guard throws, `onError` hears of it as before, and the page the router was on loads. It was the error page of the target.
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - What listens to the end of the page (`beforeunload`) comes with `useBlocker` now, so an app without a blocker does not carry it.
+
+  Upgrade: none.
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `404.html` of a static build is the not-found page in every app. Beside a page that has every address at its place, such as `routes/[slug].tsx` or `routes/[...all].tsx`, the build wrote that page into it, for an address that nobody opened. Now it asks for the not-found page itself, so no guard of a page is called for it, and `useRoute()` has the path `/404.html` in the layouts (`/de/404.html` for a language). The page stands in the layouts that let it: where the `guard` of a layout refuses or redirects, the file has the page without layouts.
+
+  When every `_404.tsx` stands in a folder below, the file has no content, and the build says so.
+
+  Upgrade: none.
+
+- [#5896](https://github.com/pyreon/pyreon/pull/5896) [`7423533`](https://github.com/pyreon/pyreon/commit/7423533c7f921f24b0e5c462756516bf92766ba0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The docs say how the steps of a route behave on the first page of a server-rendered app. `middleware` and guards run on the server and again in the browser before the page becomes interactive, so they decide and set values, and what the page shows comes from a loader. The router never sends `ctx.data`: after hydration `useMiddlewareData()` holds what the browser's own run wrote. A new section, "Who is signed in", shows a check that works for the first page and for a click, with zero and with the router alone.
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/runtime-dom@0.63.0
+  - @pyreon/core@0.63.0
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/sized-map@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes

@@ -1,5 +1,21 @@
 # @pyreon/native-runtime-kotlin
 
+## 0.63.0
+
+### Patch Changes
+
+- [#5891](https://github.com/pyreon/pyreon/pull/5891) [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Long names in a chart no longer lie over each other, and no longer push the bars out of it, on the web, iOS and Android.
+
+  - Two long names beside each other slant (or are left out, with `xLabels="thin"`), also when the other names are short. They were drawn over one another.
+  - Names beside a `horizontal` chart take 40 percent of its width at most, and slanted names 40 percent of the height. A longer name ends in `...`. The tooltip and the table for screen readers keep the whole name.
+  - Names that begin the same are cut before the word that differs too: `Production...7`, `https:...104/reviews...`. Where two different names would still look the same, they take up to 60 percent of the chart. Past that the bars win.
+  - Names of a boxplot and of `candlestickToSvg` slant as in every other chart.
+  - The same holds for the rows and columns of a heatmap.
+  - Task names of a Gantt chart end before the bars; they ran over them. A row of `layoutGantt` holds the drawn text in `shortLabel`; `label` is still the whole name.
+  - A name is cut between two characters: an accent stays with its letter, also in Hindi or Thai, and an emoji stays whole. This holds for the labels of a pie too, which were cut through an emoji.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of charts with long names.
+
 ## 0.62.0
 
 ### Minor Changes

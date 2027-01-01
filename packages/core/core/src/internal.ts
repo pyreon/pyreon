@@ -4,7 +4,7 @@
  * Helpers other `@pyreon/*` packages share with core (runtime-dom's mount,
  * hydration and error-boundary dispatch, the context-stack provider the SSR
  * renderer installs, the server's island ids, the open layers that share one Tab, the way a dynamic import leaves
- * the server request, the ui-system prop forwarders, the door for the components of a compat app, the reactive-prop brand) and the
+ * the server request, the errors of a request that are in the log, the ui-system prop forwarders, the door for the components of a compat app, the reactive-prop brand) and the
  * test-reset helpers core's own tests use. Nothing here carries a semver
  * promise: it can change in any release, in lockstep with the packages that
  * import it. Application code should not import from this entry. See
@@ -94,3 +94,4 @@ export {
   _runsInBrowser,
 } from './unique-id'
 export { _missingLocale } from './missing-locale'
+export { _logFailure, _noteReported } from './reported-errors'

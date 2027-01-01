@@ -18,6 +18,7 @@
  * })
  * ```
  */
+import { _noteReported } from '@pyreon/core/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { oncePerRequest } from '@pyreon/server/internal-shared'
 import { _readPath } from '@pyreon/router/internal'
@@ -158,6 +159,7 @@ function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean
     return
   }
   if (entry.reportedError !== undefined) {
+    _noteReported(entry.reportedError)
     // oxlint-disable-next-line no-console
     console.warn(line, entry.reportedError)
     return
