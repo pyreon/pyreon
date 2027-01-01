@@ -5271,7 +5271,7 @@ Write a name as you read it: `'/café'` and `'/a b'`.
 
 #### An exact key of `routeRules` wins
 
-**What changed.** For `renderMode`, `hydrate` and `frame`, an exact key wins over a pattern. Between patterns, the one with more segments that are a name or `*` wins, so `'/*'` wins over `'/*/**'`.
+**What changed.** For `renderMode`, `hydrate` and `frame`, an exact key wins over a pattern. Between patterns, the one with more segments that are a name or `*` wins. With the same number, the one with more names wins, and then the one with fewer `**`: `'/*'` wins over `'/*/**'`.
 
 ```ts
 routeRules: {
