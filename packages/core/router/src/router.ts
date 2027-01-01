@@ -15,6 +15,7 @@ import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
   buildPath,
+  notFoundAt,
   resolveLoaderNotFound,
   resolvePage,
   isInPlaceReplace,
@@ -39,6 +40,7 @@ import {
   type AfterEachHook,
   type Blocker,
   type BlockerFn,
+  type HeldBlocker,
   type BlockerOptions,
   type ComponentFn,
   type GuardNotFoundHost,
@@ -54,6 +56,7 @@ import {
   type NavigationGuardResult,
   type NavigateOptions,
   type NavigationResult,
+  type Refusal,
   type ResolvedRoute,
   type RouteMiddlewareContext,
   type RouteMeta,
@@ -112,7 +115,7 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
   return `${fn.name || kind} (${path})`
 }
 
-type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+type StepAnswer = Exclude<GuardStepOutcome, { action: 'threw' }>
 
 /** A step of a navigation: a guard, or route middleware. Where it stands: see `GuardStepOutcome`. */
 interface Step {
@@ -707,12 +710,6 @@ function removeUnloadBlocker(entry: UnloadBlocker): void {
   }
 }
 
-function removeRouterUnloadBlockers(router: RouterInstance): void {
-  for (const entry of _unloadBlockers) {
-    if (entry.router === router) removeUnloadBlocker(entry)
-  }
-}
-
 export function useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker {
   return _lastingWith(useBlocker, { fn, options }, makeBlocker)
 }
@@ -724,7 +721,9 @@ function makeBlocker(given: { fn: BlockerFn; options: BlockerOptions | undefined
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
   // Its own function: two that got the same one are two blockers, and the end of one leaves the other.
-  const own: BlockerFn = (to, from) => given.fn(to, from)
+  const own: HeldBlocker = (to, from) => given.fn(to, from)
+  // The router only knows this name, so an app without a blocker does not carry what listens to the end of the page.
+  own._end = () => removeUnloadBlocker(entry)
   router._blockers.add(own)
   const entry: UnloadBlocker = {
     fn: own,
@@ -1702,8 +1701,9 @@ export function createRouter<TNames extends string = string>(
           return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
         }
         const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
-        if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel') {
-          return { ...answer, by: isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}` }
+        if (answer.action === 'cancel') {
+          answer.pos = pos
+          if (process.env.NODE_ENV !== 'production') answer.by = isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
         }
         if (answer.action !== 'continue') return answer
       }
@@ -2897,7 +2897,7 @@ export function createRouter<TNames extends string = string>(
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
       // denied, rendered in place once its guards approve (#5114).
-      if (gate.action === 'threw' && opts.guardNotFound && gen === _navGen) {
+      if (opts.guardNotFound && gen === _navGen && isRefusal(gate, to, coldStart)) {
         gate = refusal(gate, await opts.guardNotFound(pageHost(path, walk), to, from, gate), { gen, href: path, isFirst: coldStart })
       }
       let end = ended(gate)
@@ -3042,7 +3042,11 @@ export function createRouter<TNames extends string = string>(
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
       runGlobals: (to) => runSteps(globalSteps(to, walk, 0, false), to, walk),
-      page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
+      page: (to, above) => {
+        const at = notFoundAt(above, routes)
+
+        return at === null ? null : resolveLoaderNotFound(to, routes, { path: to.path, at })
+      },
     }
   }
 
@@ -3050,12 +3054,22 @@ export function createRouter<TNames extends string = string>(
    * In the browser a `notFound()` is the answer to the first load already: a
    * host that waits for it takes the page the server sent off the screen now,
    * not when the not-found page (or its chunk) is there. The gate stays shut
-   * until then.
+   * until then. After a `false` that page stays until there is another one.
    */
-  function answerRefused(error: unknown): void {
-    if (!isClient || !isNotFoundError(error)) return
+  function answerRefused(gate: Refusal): void {
+    if (!isClient || gate.action === 'cancel' || !isNotFoundError(gate.error)) return
     initialError.set(undefined)
     _answerInitial?.({ kind: 'cancel' })
+  }
+
+  /**
+   * Whether the `guardNotFound` option looks for a not-found page above who
+   * refused `to`: when a step threw, and in the browser also when the first
+   * address has no page and a layout around its not-found page says `false`.
+   * There is no page to stay on then. The server says 403, as for any page.
+   */
+  function isRefusal(gate: GuardOutcome, to: ResolvedRoute, isFirst: boolean): gate is Refusal {
+    return gate.action === 'threw' || (gate.action === 'cancel' && isClient && isFirst && to.isNotFound === true)
   }
 
   /**
@@ -3126,8 +3140,8 @@ export function createRouter<TNames extends string = string>(
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
-    if (gate.action === 'threw' && route === to && opts.guardNotFound && gen === _navGen) {
-      answerRefused(gate.error)
+    if (route === to && opts.guardNotFound && gen === _navGen && isRefusal(gate, to, true)) {
+      answerRefused(gate)
       gate = refusal(gate, await opts.guardNotFound(pageHost(initialPath, walk), to, from, gate), { gen, href: initialPath, isFirst: true })
       if (isOver(gen, gate)) return { kind: 'superseded' }
     }
@@ -3507,7 +3521,7 @@ export function createRouter<TNames extends string = string>(
       memEntries.length = 0
       // The guards and hooks of the app stay: the next provider that shows this router must not show a page unguarded.
       // Release beforeunload for any remaining blockers
-      removeRouterUnloadBlockers(router)
+      for (const blocker of router._blockers) blocker._end?.()
       router._blockers.clear()
       componentCache.clear()
       router._loaderData.clear()

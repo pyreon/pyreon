@@ -273,7 +273,7 @@ import { notFound, redirect } from '@pyreon/router'
 // In a loader
 loader: async ({ params }) => {
   const user = await fetchUser(params.id)
-  if (!user) notFound()                     // → NotFoundBoundary fallback
+  if (!user) notFound()                     // → the nearest notFoundComponent of the page's own layouts, HTTP 404 on SSR
   if (!user.isVerified) redirect('/verify') // → router.replace, or HTTP 302/307 on SSR
   return user
 }
@@ -281,7 +281,7 @@ loader: async ({ params }) => {
 
 `notFound()` and `redirect()` throw discriminated-union errors. Throw them in a loader, a guard or route middleware, and `redirect()` in a route's own `redirect` function, too. The router catches them; `@pyreon/server`'s SSR handler returns real HTTP `404` / `302` / `307` responses (no layout HTML leaks server-side). An `<ErrorBoundary>` lets both pass. In your own `try`/`catch`, check with `isNotFoundError(err)` / `isRedirectError(err)` and throw the error on; `getRedirectInfo(err)` gives the target and the status.
 
-Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
+For a `notFound()` that a component throws while it renders, put `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
 
 A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114). A denied navigation is one run: no guard or middleware runs twice, the denier never again. The page keeps the layouts of the records that let it through, and nothing else of the route: when an earlier step of the denying record ran, a step of an approved record that is not one of the page's layouts, or another global guard before one that denies, the answer is the bare 404, because what that step loaded could be in the page. So load protected data in the route's loader and refuse in its first step (its `middleware` runs before its `beforeEnter`); an approved layout with steps of its own, between the page and the refusing route, needs its own `notFoundComponent`. What the global guards, the page's layouts' steps and the denying step itself wrote stays: decide before you write protected data. When a global guard denied, the ones after it run once with the page as `to`; of those, a redirect is followed (one to the URL being asked for gives the bare denial), and a cancel or a second `notFound()` leaves the bare denial. A thrown error is the navigation's error, as on any route (the server answers 500). This takes a value: `guardNotFoundPages()` on a server, `lazyGuardNotFoundPages()` in a browser, which loads the page selection on the first denial in the browser:
 

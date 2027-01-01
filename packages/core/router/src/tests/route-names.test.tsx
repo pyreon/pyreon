@@ -91,6 +91,24 @@ describe('the name of a route', () => {
     }
   })
 
+  it('of a layout: a sign that means something in the path of a route is only a sign in a name', () => {
+    const folder = (path: string): RouteRecord => ({ path, component: Page, notFoundComponent: Page, children: pages('menu') })
+    const routes = [folder('/'), folder('/%3Aa'), folder('/c#'), folder('/what?'), folder(`/${NFD}`), folder('/:lang/50%25')]
+    const layoutAt = (address: string): [string | undefined, Record<string, string>] => {
+      const { matched, params } = resolveRoute(address, routes)
+
+      return [matched[0]?.path, { ...params }]
+    }
+
+    for (const address of ['/%3Aa/x', '/%3aa/x', '/:a/x']) expect(layoutAt(address)).toEqual(['/%3Aa', {}])
+    expect(layoutAt('/c%23/x')).toEqual(['/c#', {}])
+    expect(layoutAt('/what%3F/x')).toEqual(['/what?', {}])
+    expect(layoutAt('/caf%C3%A9/x')).toEqual([`/${NFD}`, {}])
+    expect(layoutAt('/%64e/50%25/x')).toEqual(['/:lang/50%25', { lang: 'de' }])
+    // No parameter, so it is not for the names beside it.
+    expect(layoutAt('/b/x')).toEqual(['/', {}])
+  })
+
   it('in `matchPath()`', () => {
     expect(matchPath('/café/:id', '/caf%C3%A9/%40a')).toEqual({ id: '@a' })
     expect(matchPath('/café/:id', '/cafe/a')).toBeNull()

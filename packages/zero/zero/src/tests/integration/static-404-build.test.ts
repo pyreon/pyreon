@@ -108,6 +108,13 @@ describe('404.html of a static build', { timeout: 60_000 }, () => {
     expect([...asked].filter((address) => address.includes('404'))).toEqual([])
   })
 
+  it('a folder with a layout and no index.tsx has no page and no file', async () => {
+    const read = await build({ ...SITE, 'docs/_layout.tsx': LAYOUT.replace('The site', 'The docs'), 'docs/start.tsx': 'export default () => <h1>Start</h1>\n' })
+
+    expect(read('docs/index.html')).toBeUndefined()
+    expect(read('docs/start/index.html')).toContain('Start')
+  })
+
   describe('the not-found page stands in the layouts that let it', () => {
     const app = { '(app)/_404.tsx': notFound('Nothing in the app'), '(app)/board.tsx': 'export default () => <h1>Board</h1>\n' }
     const appLayout = LAYOUT.replace('The site', 'The app')

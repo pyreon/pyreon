@@ -1257,6 +1257,8 @@ export function generateRouteModuleFromRoutes(
       props.push(`${indent}errorComponent: ${errorName}`)
     }
     props.push(...notFoundProps.map((prop) => `${indent}${prop}`))
+    // Its own address is a page only when a child has it (`index.tsx`).
+    props.push(`${indent}layout: true`)
     // Also without any: that is how a layout differs from a page.
     props.push(children.length > 0 ? `${indent}children: [\n${children.join(',\n')}\n${indent}]` : `${indent}children: []`)
 

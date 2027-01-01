@@ -271,6 +271,8 @@ Parameter names may contain letters, digits, `_` and `-`: `[post-id].tsx` reads 
 
 A directory has each of them once, whatever the extension. `_layout.ts` beside `_layout.tsx`, or `_404.tsx` beside `_not-found.tsx`, stops the build and shows as an error in `zero dev`; the message names both files. Keep one of them.
 
+A `_layout.tsx` is a frame, not a page. The address of its folder is a page when the folder has an `index.tsx`; an empty one is enough. Without it the address is not found, as any other without a file, and in development the console names the missing file. Before 0.63 it showed the empty layout. The `index.tsx` can stand in a route group of the folder as well.
+
 :::warning{title="Don't double-mount the layout"}
 fs-router emits `_layout.tsx` as a **parent route**. Do **not** also pass it via `createApp({ layout })` / `startClient({ layout })` — that mounts the layout twice. `createApp` detects this collision and ignores the explicit `layout` with a dev warning, but the correct shape is to never pass it.
 :::
@@ -311,6 +313,8 @@ This is the canonical "different chrome per section, same URL space" shape: an
 authenticated `(app)` shell and a public `(marketing)` shell without `/app/` or
 `/marketing/` URL prefixes. Sibling groups are fully isolated — each group's
 specials apply only to its own subtree.
+
+An address without a page belongs to no group. So when a group has a `_404.tsx`, that page shows for every such address, in the layout of the group. What a loader does not find belongs to its page: since 0.63 its `notFound()` shows the nearest `_404.tsx` of the layouts that the page stands in, and never that of a layout that the page does not stand in. When the guard of the group refuses the visitor, [the `_404.tsx` above it shows](/docs/router#the-_404tsx-convention-no-route-matched) (since 0.63).
 
 ### Virtual Modules
 

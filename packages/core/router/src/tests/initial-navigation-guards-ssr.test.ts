@@ -644,15 +644,16 @@ describe('a guard that throws notFound() during SSR (#5114)', () => {
     expect(ran).toEqual(['root'])
   })
 
-  describe('limits: the bare 404, as main answers (put the not-found page on a layout above the guarded one)', () => {
-    it('a denying pathless group with its own not-found page shadows the root page at the same path', async () => {
-      const { routes, ran } = probe({ groupNf: true })
-      const { err, router } = await render(routes)
-      expect(isNotFoundError(err)).toBe(true)
-      expect(gateOf(router)).toBe(true)
-      expect(ran).toEqual([])
-    })
+  it("a denying pathless group with its own not-found page: the root's renders, at the same path", async () => {
+    const { routes, ran, RootNf } = probe({ groupNf: true })
+    const { route, router, blob } = await render(routes)
+    expect(components(route)).toEqual([routes[1]!.component, RootNf])
+    expect(gateOf(router)).toBe(false)
+    expect(blob.__pyreonNotFound).toBe('/#1')
+    expect(ran).toEqual(['root'])
+  })
 
+  describe('limits: the bare 404, as main answers (put the not-found page on a layout above the guarded one)', () => {
     it("a global beforeEach (above every record) with the root layout's not-found page", async () => {
       const { routes, ran } = probe({ groupDenies: false })
       const { err } = await render(routes, '/dash', { beforeEach: [(to) => (to.path === '/dash' ? notFound() : true)] })
