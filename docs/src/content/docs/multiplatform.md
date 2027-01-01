@@ -1920,7 +1920,7 @@ natively, so a fractional value throws too; the compiler names such fields (see
 
 **`JSON.stringify`** writes the bytes the web writes. iOS and Android have one
 empty value for `null` and `undefined`, so the type of a field decides: since
-0.63 a field typed `note: string | null` is written as `"note":null`, and one
+0.64 a field typed `note: string | null` is written as `"note":null`, and one
 typed `note?: string` is left out. A field typed `note?: string | null` can hold
 both, and so can a field that only some members of a union have. It is left out,
 with a warning that names it. One difference stays: an entry of a
