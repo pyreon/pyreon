@@ -7,7 +7,7 @@ description: "Common lifecycle & cleanup mistakes in Pyreon and how to fix them.
 
 ### Running a function of the app in a `computed()`
 
-A computed owns nothing. An `effect()` that the function makes goes to the component around it, so each run adds one and none ends before the component; one made in a run after the first ends never. An error is reported and the reader gets the last value, or `undefined` in the first run. Give each run an `effectScope()` with the context owner as its `_parent`, dispose the one before, add the last one to `_ownerScope()` (on a server that is the request), and hand the error out as a value that the reader throws. Reference: `Follow` in `packages/ui-system/ui-core/src/render.tsx`. Tests: `elements/src/__tests__/list-children.test.ts`.
+A computed owns nothing. An `effect()` that the function makes goes to the component around it, so each run adds one and none ends before the component; one made in a run after the first ends never. An error is reported and the reader gets the last value, or `undefined` in the first run. And when the function writes a signal it has read, it does not run again, so its value stays old. Run it in an `effect()` that puts the value into a signal: that ends what the run before set up, ends with the component (on a server with the request), and runs again after such a write. Hand an error out as a function that the reader calls and that throws. Call `_claimContextOwner()` before the effect, or a value that the function provides in a later run goes to the parent. Reference: `Follow` in `packages/ui-system/ui-core/src/render.tsx`. Tests: `elements/src/__tests__/list-children.test.ts`.
 
 ---
 
