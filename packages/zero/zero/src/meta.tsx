@@ -137,20 +137,19 @@ export function Meta(props: MetaProps): VNodeChild {
   // Auto-canonical: with an `origin` and no explicit `canonical`, derive
   // the page's address from both, so every page carries `<link rel="canonical">`
   // (+ `og:url`, which buildMetaTags reads from `canonical`) without
-  // per-route boilerplate. Guarded — `useRoute()` throws outside a router
-  // context (isolated component tests), where auto-canonical simply
-  // degrades to the prior no-canonical behaviour.
+  // per-route boilerplate. The route is asked for in any case: `origin` can come
+  // and `autoCanonical` can be switched on after mount, when it is too late to ask.
+  // Guarded — `useRoute()` throws outside a router context (isolated component
+  // tests), where there is no address to derive.
   let routeAccessor: (() => { path: string }) | null = null
-  if (props.autoCanonical !== false && props.origin) {
-    try {
-      routeAccessor = useRoute()
-    } catch {
-      routeAccessor = null
-    }
+  try {
+    routeAccessor = useRoute()
+  } catch {
+    routeAccessor = null
   }
   const deriveCanonical = (): string | undefined => {
     if (props.canonical) return props.canonical
-    if (!routeAccessor || !props.origin) return undefined
+    if (props.autoCanonical === false || !props.origin || !routeAccessor) return undefined
 
     return appAddress(props.origin, actionBase(getActiveRouter())) + routeAccessor().path
   }
