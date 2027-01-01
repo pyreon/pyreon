@@ -53,14 +53,14 @@ describe('Field dynamic placeholder — runtime-string lowering (signal + ternar
     // dynamic signal read → bare identifier (Swift @Observable, no `.value`)
     expect(out).toContain('TextField(hint, text: $draft)')
     // ternary of two literals → a native String conditional
-    expect(out).toContain('TextField(compact ? "short" : "a longer placeholder", text: $draft)')
+    expect(out).toContain('TextField(compact_ ? "short" : "a longer placeholder", text: $draft)')
   })
 
   it('Kotlin: dynamic placeholder lowers to Text(<expr>); static keeps Text("literal")', () => {
     const out = transform(APP, { target: 'kotlin' }).code
     expect(out).toContain('placeholder = { Text("Static hint") }')
     expect(out).toContain('placeholder = { Text(hint) }')
-    expect(out).toContain('placeholder = { Text(if (compact) "short" else "a longer placeholder") }')
+    expect(out).toContain('placeholder = { Text(if (compact_) "short" else "a longer placeholder") }')
   })
 
   it('no warnings on either target — a placeholder is a runtime String, never a compile-time token', () => {

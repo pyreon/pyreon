@@ -3,11 +3,13 @@ import { NODE_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
+import { pageFileRuntime } from './page-files'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { writeSecurityHeadersFile } from './host-headers'
 import { nodeStaticReadRuntime, precompressOptions, precompressStaticFiles } from './precompress'
 import { securityRuntime } from './security-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
+import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -118,6 +120,7 @@ try {
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 ${cacheControlRuntime(assetPrefix)}
+${pageFileRuntime(options.config.ssg?.format)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${nodeStaticReadRuntime(precompress !== null)}
@@ -168,11 +171,12 @@ async function serveStatic(pathname, acceptEncoding) {
       ...file.headers,
     },
   })
-  // Hybrid static-first: prerendered route → serve its index.html. File
-  // missing → the lookups below, then SSR.
-  if (prerenderedPaths.has(path)) {
-    const page = await read(path + "/index.html")
-    if (page !== null) return answer(page, "text/html", __pyreonCacheControl("/index.html"))
+  // Hybrid static-first: prerendered route → serve its file. File missing →
+  // the lookups below, then SSR.
+  const pageFile = __pyreonPageFile(prerenderedPaths, path, pathname)
+  if (pageFile !== null) {
+    const page = await read(pageFile)
+    if (page !== null) return answer(page, "text/html", __pyreonCacheControl(pageFile))
   }
   const file = await read(path)
   if (file === null) return null
@@ -203,7 +207,7 @@ function answerText(res, status, text) {
 // look complete). Never throws.
 function answerFailure(req, res, err) {
   try {
-    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+    __pyreonLogFailure("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
   } catch {}
   try {
     if (res.headersSent) {
@@ -385,7 +389,7 @@ async function respond(req, res) {
       // the client is gone.
       const reason = disconnect.signal.reason
       const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
-      if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
+      if (!ownAbort) __pyreonLogFailure("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
       answerText(res, 500, "Internal Server Error")
       return
@@ -462,7 +466,7 @@ async function respond(req, res) {
       // a truncated body look complete (and a truncated compressed body look
       // valid). Destroying the socket ends it as aborted: no terminating chunk,
       // or fewer bytes than its Content-Length.
-      console.error("[Pyreon] Response stream failed:", url.pathname, err)
+      __pyreonLogFailure("[Pyreon] Response stream failed:", url.pathname, err)
       res.destroy()
       return
     }
@@ -473,13 +477,27 @@ async function respond(req, res) {
   }
 }
 
+${UNHEARD_ERRORS_RUNTIME}
 // Honor \`$PORT\` at runtime (Vercel / Heroku / Cloud Run / CI all set it),
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
+// A port that the server does not get. node tells it as an event, and throws it
+// when nobody listens. That is not enough: an error that is thrown right after
+// an awaited file operation can be lost (seen on Node 26.1).
+const NO_PORT = {
+  EADDRINUSE: "Another program uses it. Stop that program, or set PORT to a free port.",
+  EACCES: "This user may not use it. Set PORT to a port from 1024 up, or give the process the right to use this one.",
+}
+function cannotListen(error) {
+  console.error("[Pyreon] The server cannot listen on port " + PORT + ". " + (NO_PORT[error.code] ?? ""), error)
+  process.exit(1)
+}
+server.once("error", cannotListen)
 // The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 server.listen(PORT, () => {
-  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
+  server.off("error", cannotListen)
+${REPORT_UNHEARD_ERRORS}  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
 })
 ${schedulerBlock}`.trimStart()
 

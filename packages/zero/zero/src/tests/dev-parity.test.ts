@@ -25,6 +25,7 @@ import { iconsPlugin } from '../icons-plugin'
 import { ogImagePlugin } from '../og-image'
 import * as pipeline from '../pipeline'
 import { staticPreviewPlugin } from '../static-preview'
+import { unheardErrorsPlugin } from '../unheard-errors-plugin'
 import { zeroPlugin } from '../vite-plugin'
 
 const SRC = join(import.meta.dirname, '..')
@@ -38,8 +39,9 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'https/index.ts': () => https(),
   'static-preview.ts': () => staticPreviewPlugin(),
   'host-headers-plugin.ts': () => hostHeadersPlugin({ mode: 'spa' }),
-  // `zero()` brings the plugin of the line above along; it is counted there.
-  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr', favicon: false })).filter((p) => p.name !== 'pyreon-zero-host-headers'),
+  'unheard-errors-plugin.ts': () => unheardErrorsPlugin(),
+  // `zero()` brings the plugins of the two lines above along; they are counted there.
+  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr', favicon: false })).filter((p) => !['pyreon-zero-host-headers', 'pyreon-zero-unheard-errors'].includes(p.name)),
 }
 
 /**

@@ -56,6 +56,19 @@ describe('connectPyreonSync over webSocketChannel', () => {
     }
   })
 
+  it('a function of the app called webSocketChannel is a custom channel', () => {
+    const imported = SRC.replace(', webSocketChannel }', ' }')
+    const ofTheFile = `${imported}\nfunction webSocketChannel(url: string): string { return url }`
+    const ofTheComponent = imported.replace("  const link =", "  const webSocketChannel = (url: string): string => url\n  const link =")
+    for (const source of [ofTheFile, ofTheComponent]) {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const out = transformOrRefusal(source, { target })
+        expect(out.warnings.join('\n')).toContain('connectPyreonSync `link`: native lowers')
+        expect(out.code).not.toContain('PyreonSyncWebSocketChannel')
+      }
+    }
+  })
+
   it.skipIf(!isSwiftcAvailable())('the Swift emit typechecks', () => {
     const r = validateSwiftWithStubs(transform(SRC, { target: 'swift' }).code)
     expect(r.ok, String(r.error)).toBe(true)

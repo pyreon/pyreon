@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { extractImportInfo } from '../../utils/imports'
 import { isProjectDependency } from '../../utils/project-deps'
 import {
@@ -40,6 +41,8 @@ export const noRawCssString: Rule = {
     description: 'In @pyreon/elements projects, a `css` / slot-css prop must not be a raw CSS string (unchecked text).',
     severity: 'error',
     requiresDependency: '@pyreon/elements',
+    // Emotion and Chakra UI have a `css` prop of their own.
+    notInCompat: COMPAT_LAYERS,
     fixable: false,
     schema: { exemptPaths: 'string[]' },
   },

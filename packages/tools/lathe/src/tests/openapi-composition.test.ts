@@ -150,12 +150,11 @@ describe('nullability reaches both the type and the validator', () => {
 })
 
 describe('the native dialect narrows what it cannot lower', () => {
-  it('widens null and unknown to string', () => {
-    // PMTC lowers a narrower subset. Emitting the web spelling there
-    // generates Swift that does not compile, and the failure surfaces at
-    // the consumer's native build with no line pointing at the spec.
-    expect(schemaExpr({ kind: 'null' }, { native: true })).toContain('string')
-    expect(schemaExpr({ kind: 'unknown', reason: 'x' }, { native: true })).toContain('string')
+  it('keeps null and unknown, because the web build checks its answers with the same schema', () => {
+    // The native module runs in the web app too. A `string()` there refuses every other value of the answer.
+    // The native compiler has no lowering for the two and says so by the name of the field.
+    expect(schemaExpr({ kind: 'null' }, { native: true })).toContain('null()')
+    expect(schemaExpr({ kind: 'unknown', reason: 'x' }, { native: true })).toContain('unknown()')
   })
 
   it('keeps them distinct on the WEB path', () => {

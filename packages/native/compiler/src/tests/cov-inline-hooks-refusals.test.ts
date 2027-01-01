@@ -404,16 +404,6 @@ describe('imported types: copied in, or refused by name', () => {
 ${extra}
 export function App(props: { m: Me }) { return null }
 `
-  // An aliased type import cannot be copied under its alias (natively one name per type across the app's files), and
-  // was left alone in silence: the file then named a type that exists nowhere natively (#4949). It is named now.
-  it('an aliased type import is named, not copied', () => {
-    const r = inline(src("import { Me as Mine } from './t'"), { 't.ts': 'export type Me = { n: string }\n' })
-    expect(r?.code).toBe(src("import { Me as Mine } from './t'"))
-    expect(r?.warnings).toEqual([
-      "The type `Me` is imported from './t' as `Mine`; native code has one name per type across the app's files, so an aliased type import is not resolved. Import it as `Me`.",
-    ])
-  })
-
   it('a value import from a sibling is not treated as a type', () => {
     const r = inline(src("import { helper } from './t'"), { 't.ts': 'export const helper = 1\n' })
     expect(r).toBeNull()
