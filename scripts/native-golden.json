@@ -2782,13 +2782,13 @@
       "warnings": 0
     },
     "golden-fixture:flow-45.tsx|swift": {
-      "sha": "d1c7db915f10b5029b14007e9037b1d2f32697e6bc6674ad8584b8467f0e82bb",
-      "bytes": 20399,
+      "sha": "c4ec103ee1b7d1267e34f7aec828e47bc9ee6ec013c7d7f770296d78e617284e",
+      "bytes": 20375,
       "warnings": 0
     },
     "golden-fixture:flow-45.tsx|kotlin": {
-      "sha": "58a3d5e4be2c6fe6545a3cdc34a43650dc0e6e2c6bf9ae6fb239de3ba7eaa906",
-      "bytes": 19632,
+      "sha": "897341b72db02e13317c506b23fe219e89c9d09f9ff2600a11ef680d20ae3320",
+      "bytes": 19608,
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
@@ -7492,13 +7492,13 @@
       "warnings": 0
     },
     "example:native-counter/Counter.tsx|swift": {
-      "sha": "140b90ca43b479942aa428ffc7a82ff45a41967cfb342fd8239f3869cc14930b",
-      "bytes": 23888,
+      "sha": "eb9e42c6e3dd112dcb5d69f17051021511d590ff8910084732e421197276bef1",
+      "bytes": 23864,
       "warnings": 0
     },
     "example:native-counter/Counter.tsx|kotlin": {
-      "sha": "52b9c04b1b491faeb62f75b5e4511ce2ac10c89ff52aa328eb0293a0949a2170",
-      "bytes": 22672,
+      "sha": "5c8f0f36bd8e442aa7d701c168e04811142b08f30bb447dbaee2fe2c722e5dbf",
+      "bytes": 22648,
       "warnings": 0
     },
     "example:native-finance/FinanceApp.tsx|swift": {
