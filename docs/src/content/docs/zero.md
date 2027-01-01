@@ -2161,7 +2161,7 @@ export default createServer({
 
 **Error reporting.** `onError` receives every unexpected server error with its phase: a throwing middleware or API route (`'middleware'`), a failed render (`'render'` / `'stream'`), a server action handler that threw (`'action'`), anything a middleware reports with `ctx.reportError`, and an error in a promise that nothing waited for (`'unhandled'`, below). It runs after the console line and never changes the response. It is a function, so it goes here, not in `zero({...})`. See [`@pyreon/server` error handling](/docs/server#reporting-errors-onerror).
 
-**An error that nothing waits for.** A `void save()` or a forgotten `await` can fail after the request it belongs to was answered. Since 0.63 the server that a build writes for Node, Bun and Deno reports such an error and goes on, and every request gets its answer. `zero dev` does the same and writes the error to the terminal.
+**An error that nothing waits for.** A `void save()` or a forgotten `await` can fail after the request it belongs to was answered. Since 0.64 the server that a build writes for Node, Bun and Deno reports such an error and goes on, and every request gets its answer. `zero dev` does the same and writes the error to the terminal.
 
 - The error goes to the log with its stack, and to `onError` with the phase `'unhandled'` and no `request`. It is reported after a second, or before the process ends (on Deno not when a stop signal ends it), and not at all if some code has waited for the promise by then.
 - Each error is reported once, also when several promises fail with it (`promise.finally(…)` beside `await promise`). When a request has failed with it, the log has it for that request.
