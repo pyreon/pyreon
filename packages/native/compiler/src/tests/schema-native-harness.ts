@@ -19,6 +19,8 @@ const swiftSchemaOf = (native: string): string => join(native, 'runtime-swift/So
 const kotlinSchemaOf = (native: string): string => join(native, 'runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonSchema.kt')
 /** `PyreonMap` / `PyreonSet`: a typed value's `Record` property is one, so the typed path compiles it in. */
 const swiftCollectionsOf = (native: string): string => join(native, 'runtime-swift/Sources/PyreonRuntime/PyreonCollections.swift')
+/** `@PyreonNullable`, on a field that is written as `null`. */
+const swiftJsonOf = (native: string): string => join(native, 'runtime-swift/Sources/PyreonRuntime/PyreonJSON.swift')
 const KOTLIN_SCHEMA = kotlinSchemaOf(NATIVE)
 
 /** The Swift half runs on macOS only: the shipped `PyreonSchema.swift` reads NSNumber booleans through CoreFoundation. */
@@ -44,7 +46,7 @@ export function schemaCode(
   return {
     code: options.keepSerialization
       ? lines.filter((l) => !/^\s*package\b/.test(l)).join('\n')
-      : lines.filter((l) => !/^\s*(import|package)\b/.test(l) && !/^\s*@Serializable\s*$/.test(l)).join('\n'),
+      : lines.filter((l) => !/^\s*(import|package)\b/.test(l) && !/^\s*@(?:Serializable|OptIn\(ExperimentalSerializationApi::class\))\s*$/.test(l)).join('\n').replaceAll('@EncodeDefault ', ''),
     warnings,
   }
 }
@@ -129,6 +131,10 @@ export function runSwiftSchema(
       writeFileSync(join(dir, 'PyreonCollections.swift'), readFileSync(swiftCollectionsOf(native), 'utf8'))
       sources.push('PyreonCollections.swift')
     }
+    if (code.includes('@PyreonNullable')) {
+      writeFileSync(join(dir, 'PyreonJSON.swift'), readFileSync(swiftJsonOf(native), 'utf8'))
+      sources.push('PyreonJSON.swift')
+    }
     const log = compile('Swift', 'swiftc', ['-module-cache-path', join(dir, 'mc'), ...sources.map((f) => join(dir, f)), '-o', join(dir, 'run')])
     const out = runProgram(join(dir, 'run'), [])
 
@@ -164,7 +170,7 @@ export function runKotlinTypedSchema(code: string, main: string, options: { /** 
     // The emit carries no imports (an app's build adds them); `@Serializable` must be kotlinx's.
     writeFileSync(
       join(dir, 'Main.kt'),
-      `package com.pyreon.runtime\n\nimport kotlinx.serialization.Serializable\n\n${code}\n\nfun main() {\n${main}\n}\n`,
+      `package com.pyreon.runtime\n\nimport kotlinx.serialization.EncodeDefault\nimport kotlinx.serialization.ExperimentalSerializationApi\nimport kotlinx.serialization.Serializable\n\n${code}\n\nfun main() {\n${main}\n}\n`,
     )
     writeFileSync(join(dir, 'PyreonSchema.kt'), readFileSync(kotlinSchemaOf(options.native ?? NATIVE), 'utf8'))
     const log = compile(
