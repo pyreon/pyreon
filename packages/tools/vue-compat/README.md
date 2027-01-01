@@ -57,7 +57,7 @@ const Counter = defineComponent({
 createApp(Counter).mount('#app')
 ```
 
-Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code.
+Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code. **With TypeScript**, set `"jsxImportSource": "@pyreon/vue-compat"` in `tsconfig.json`, and add a `src/compat.d.ts` that gives the imports of `vue` the types of this package: see [Compat layers](https://pyreon.dev/docs/typescript#compat-layers).
 
 ## Subpath exports
 

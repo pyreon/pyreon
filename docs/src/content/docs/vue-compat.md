@@ -80,6 +80,8 @@ createApp(Counter).mount('#app')
 
 Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code. The examples below do that.
 
+**With TypeScript**, set `"jsxImportSource": "@pyreon/vue-compat"` in `tsconfig.json`, and add a `src/compat.d.ts` that gives the imports of `vue` the types of this package, see [Compat layers](/docs/typescript#compat-layers). A new project made with `--compat vue` has both.
+
 Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
 ## What this layer is for

@@ -167,7 +167,7 @@ const flatTheme = (i: number) => ({
   backgroundColor: '#f0f0f0',
   fontSize: 14,
   borderRadius: 4,
-  borderWidthTop: 1,
+  borderTopWidth: 1,
   gap: 8,
   alignItems: 'center',
 })

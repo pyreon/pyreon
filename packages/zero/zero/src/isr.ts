@@ -1,3 +1,4 @@
+import { _logFailure } from '@pyreon/core/internal'
 import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
@@ -237,7 +238,7 @@ export function createISRHandler(
   // request's handler scope, so the per-visitor rule and the middleware
   // headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
-  const front = zeroServerParts(handler)?.front
+  const { front, unhandled } = zeroServerParts(handler) ?? {}
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') {
     // A cache around anything else (a widget, a feed) may well do without the rules of the app's pages.
     const goesOn = front === undefined ? { warn: consoleWarn, more: ISR_HANDLER_ONLY } : undefined
@@ -246,7 +247,7 @@ export function createISRHandler(
   const cache = _createISRHandler(handler, config, front)
   const purges = _purgesOf(cache)
   const serve = front === undefined ? cache : _withHandlerScope(withResponseHooks(front.wrap(cache)))
-  const parts: ZeroServerParts = { purges }
+  const parts: ZeroServerParts = { purges, ...(unhandled ? { unhandled } : {}) }
 
   return _withServerParts(Object.assign(serve, purges), parts)
 }
@@ -431,8 +432,7 @@ export function _createISRHandler(
     try {
       await ticket.write
     } catch (err) {
-      // oxlint-disable-next-line no-console
-      console.error(`[Pyreon ISR] The store failed while saving ${ticket.key}; the page is not cached:`, err)
+      _logFailure(`[Pyreon ISR] The store failed while saving ${ticket.key}; the page is not cached:`, err)
 
       return false
     }
@@ -966,8 +966,7 @@ export function _createISRHandler(
     } catch (err) {
       // An operator must be able to see a page that can no longer be
       // re-rendered: it keeps serving stale content indefinitely otherwise.
-      // oxlint-disable-next-line no-console
-      console.error(`[Pyreon ISR] Revalidation of ${key} failed; serving the stale entry:`, err)
+      _logFailure(`[Pyreon ISR] Revalidation of ${key} failed; serving the stale entry:`, err)
       // Revalidation failed / timed out — stale cache entry remains valid,
       // UNLESS the user opted into expire-on-timeout: then a TIMED-OUT
       // entry is dropped so the next request is a fresh miss instead of

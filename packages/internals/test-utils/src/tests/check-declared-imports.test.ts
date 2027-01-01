@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { entryFiles, packageOf, specifiersOf, undeclaredImports, type PackageJson } from '../../../../../scripts/check-declared-imports'
+import { entryFiles, importTargets, packageOf, specifiersOf, undeclaredImports, type PackageJson } from '../../../../../scripts/check-declared-imports'
 
 /**
  * `check-declared-imports` reads each published entry's built `lib/` and requires every bare import it reaches to be declared:
@@ -94,6 +94,23 @@ describe('undeclaredImports', () => {
     )
 
     expect(undeclaredImports(dir, json).offenders.map((o) => o.specifier).sort()).toEqual(['left-pad', 'lodash'])
+  })
+
+  it('a # import counts as what the imports of the package say, under every condition', () => {
+    const { dir, json } = pkgWith(
+      { 'lib/index.js': "import '#drag/a'\nimport '#own'\nimport '#nowhere'", 'lib/own.js': "import 'left-pad'" },
+      {
+        dependencies: { drag: '1' },
+        imports: { '#drag/*': { node: 'drag/dist/*.js', default: 'drag/*' }, '#own': { worker: 'lodash', default: './lib/own.js' } },
+      },
+    )
+
+    expect(importTargets('#drag/a', json.imports)).toEqual(['drag/dist/a.js', 'drag/a'])
+    expect(undeclaredImports(dir, json).offenders.map((o) => [o.file, o.specifier, o.reason])).toEqual([
+      ['lib/index.js', '#own', 'lodash is not in dependencies or peerDependencies'],
+      ['lib/index.js', '#nowhere', 'the `imports` of package.json have no such entry'],
+      ['lib/own.js', 'left-pad', 'left-pad is not in dependencies or peerDependencies'],
+    ])
   })
 
   it('a package that is not built is reported as such, not as clean', () => {

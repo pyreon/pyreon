@@ -10,7 +10,7 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h, onMount, onUnmount } from '@pyreon/core'
 import { effect, isServer } from '@pyreon/reactivity'
-import { lazy, lazySearch, RouterView, useLoaderData } from '@pyreon/router'
+import { lazy, lazySearch, RouterView, useLoaderData, useMiddlewareData } from '@pyreon/router'
 import type { RouteRecord } from '@pyreon/router'
 
 /**
@@ -67,6 +67,27 @@ const Loaded: ComponentFn = () => {
   return h('section', { id: 'loaded' }, h('input', { id: 'loaded-q' }), h('p', null, data))
 }
 
+/** What the server's middleware knows and no page may carry. */
+export const SESSION = 'session-of-the-server'
+
+/** A layout that shows the name its loader returned, and a page that notes what the middleware wrote. */
+const Account: ComponentFn = () => {
+  lifecycle('account')
+  const name = useLoaderData<string>()
+
+  return h('div', { id: 'account' }, h('b', null, name), h(RouterView, null))
+}
+
+const Orders: ComponentFn = () => {
+  lifecycle('orders')
+  const data = useMiddlewareData()
+  effect(() => {
+    ran.push(`orders-data ${JSON.stringify(data())}`)
+  })
+
+  return h('section', { id: 'orders' }, h('input', { id: 'orders-q' }))
+}
+
 const toQuery = (raw: Record<string, string>): Record<string, string> => raw
 
 export const routes: RouteRecord[] = [
@@ -75,6 +96,7 @@ export const routes: RouteRecord[] = [
   // Approved on the server, decided differently in the browser (a
   // prerendered, ISR- or CDN-cached page behind a client-only guard).
   { path: '/deny', component: page('deny'), beforeEnter: guard('deny', () => isServer) },
+  { path: '/deny-both', component: page('denyBoth'), beforeEnter: guard('denyBoth', () => false) },
   { path: '/deny-async', component: page('denyAsync'), beforeEnter: guard('denyAsync', () => (isServer ? true : later(30, false))) },
   { path: '/redirect', component: page('redirect'), beforeEnter: guard('redirect', () => (isServer ? true : later(30, '/login'))) },
   {
@@ -107,6 +129,18 @@ export const routes: RouteRecord[] = [
     beforeEnter: guard('loaded', () => true),
     loader: () => (ran.push('loaded-loader'), later(isServer ? 0 : 40, 'from the loader')),
   },
+  // The steps decide, on the server and in the browser. What the page shows comes from the loader.
+  {
+    path: '/account',
+    component: Account,
+    middleware: (ctx) => {
+      ran.push('account-middleware')
+      Object.assign(ctx.data, isServer ? { ranOn: 'server', session: SESSION } : { ranOn: 'browser' })
+    },
+    beforeEnter: guard('account', () => true),
+    loader: async () => (ran.push('account-loader'), 'Ada'),
+    children: [{ path: 'orders', component: Orders }],
+  },
   { path: '/lazy', component: lazy(() => Promise.resolve({ default: page('lazy') })), beforeEnter: guard('lazy', () => true) },
   { path: '/open', component: page('open') },
 ]
@@ -132,6 +166,10 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
     "/deny": {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"deny\"><input id=\"deny-q\" /><p>deny</p></section></div></main>"
+    },
+    "/deny-both": {
+      "status": 403,
+      "html": "<main><div data-pyreon-router-view></div></main>"
     },
     "/deny-async": {
       "status": 200,
@@ -168,6 +206,13 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
         "/loaded": "from the loader"
       }
     },
+    "/account/orders": {
+      "status": 200,
+      "html": "<main><div data-pyreon-router-view><div id=\"account\"><b>Ada</b><div data-pyreon-router-view><section id=\"orders\"><input id=\"orders-q\" /></section></div></div></div></main>",
+      "blob": {
+        "/account": "Ada"
+      }
+    },
     "/lazy": {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"lazy\"><input id=\"lazy-q\" /><p>lazy</p></section></div></main>"
@@ -189,6 +234,10 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
     "/deny": {
       "status": 200,
       "html": "<main><div data-pyreon-router-view><section id=\"deny\"><input id=\"deny-q\" /><p>deny</p></section></div></main>"
+    },
+    "/deny-both": {
+      "status": 403,
+      "html": "<main><div data-pyreon-router-view></div></main>"
     },
     "/deny-async": {
       "status": 200,
@@ -223,6 +272,13 @@ export const SERVER: Record<'string' | 'stream', Record<string, Answer>> = {
       "html": "<main><div data-pyreon-router-view><section id=\"loaded\"><input id=\"loaded-q\" /><p>from the loader</p></section></div></main>",
       "blob": {
         "/loaded": "from the loader"
+      }
+    },
+    "/account/orders": {
+      "status": 200,
+      "html": "<main><div data-pyreon-router-view><div id=\"account\"><b>Ada</b><div data-pyreon-router-view><section id=\"orders\"><input id=\"orders-q\" /></section></div></div></div></main>",
+      "blob": {
+        "/account": "Ada"
       }
     },
     "/lazy": {

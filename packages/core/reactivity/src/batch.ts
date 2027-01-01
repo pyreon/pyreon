@@ -86,15 +86,20 @@ interface BatchState {
   e: boolean
   /**
    * Put here by the first error boundary (error-boundary.ts in @pyreon/core): shows what `part` threw in the nearest
-   * one. `at` is where a computed without a reader was read. Says whether a boundary took it.
+   * one. `at` is when it failed, and where a computed without a reader was read. Says whether a boundary took it.
    */
   x: ((err: unknown, part: PagePart, at?: Answer) => boolean) | null
   /** Not `null` while a run is called only to answer: what it has answered (`_placeOf`). */
   q: Answer | null
+  /** How many fallbacks the error boundaries have shown. Only compared: did something fail before this one was shown? */
+  k: number
 }
 
-/** What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. */
-export type Answer = readonly [owner?: Owner | null | undefined, place?: unknown]
+/**
+ * What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. For a
+ * computed without a reader, where it was read. `failedAt`: `_b.k` when something failed there.
+ */
+export type Answer = readonly [owner?: Owner | null | undefined, place?: unknown, failedAt?: number]
 
 export const _b: BatchState = {
   d: 0,
@@ -116,6 +121,7 @@ export const _b: BatchState = {
   e: false,
   x: null,
   q: null,
+  k: 0,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of

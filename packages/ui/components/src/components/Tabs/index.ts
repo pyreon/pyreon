@@ -9,19 +9,19 @@ const Tabs = el.config({ name: 'Tabs', component: TabsBase })
   .theme((t) => ({
     display: 'flex',
     flexDirection: 'column',
-    borderWidthBottom: 1,
-    borderStyleBottom: 'solid',
-    borderColorBottom: t.color.system.base[200],
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: t.color.system.base[200],
     gap: 0,
   }))
   .variants((t) => ({
     line: {},
     enclosed: {
-      borderWidthBottom: 0,
+      borderBottomWidth: 0,
       gap: t.spacing.xxxSmall,
     },
     pills: {
-      borderWidthBottom: 0,
+      borderBottomWidth: 0,
       gap: t.spacing.xxxSmall,
     },
   }))
@@ -70,9 +70,9 @@ export const Tab = el.config({ name: 'Tab', component: TabBase })
     paddingBottom: t.spacing.xxSmall,
     paddingLeft: t.spacing.small,
     paddingRight: t.spacing.small,
-    borderWidthBottom: 2,
-    borderStyleBottom: 'solid',
-    borderColorBottom: 'transparent',
+    borderBottomWidth: 2,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'transparent',
     transition: t.transition.fast,
     whiteSpace: 'nowrap',
     hover: {
@@ -82,7 +82,7 @@ export const Tab = el.config({ name: 'Tab', component: TabBase })
     // The selected look. `active` alone compiles to `:active` (pointer held
     // down); the `.styles()` below also applies it to the selected tab.
     active: {
-      borderColorBottom: t.color.system.primary.base,
+      borderBottomColor: t.color.system.primary.base,
       color: tintText(t, m, 'primary'),
     },
     disabled: { ...disabledState(), pointerEvents: 'none' },
@@ -93,7 +93,7 @@ export const Tab = el.config({ name: 'Tab', component: TabBase })
       borderWidth: 1,
       borderStyle: 'solid',
       borderColor: 'transparent',
-      borderWidthBottom: 0,
+      borderBottomWidth: 0,
       borderRadius: `${t.borderRadius.base} ${t.borderRadius.base} 0 0`,
       active: {
         borderColor: t.color.system.base[200],
@@ -102,7 +102,7 @@ export const Tab = el.config({ name: 'Tab', component: TabBase })
       },
     },
     pills: {
-      borderWidthBottom: 0,
+      borderBottomWidth: 0,
       borderRadius: t.borderRadius.base,
       active: {
         backgroundColor: t.color.system.primary.base,
