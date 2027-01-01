@@ -203,6 +203,19 @@ describe('a library that needs a native addon', () => {
     expect(await whenBuilt('.')).toEqual({ seen: { 'demo-ui': { one: true, kind: 'addon' } }, outside: ['addon'] })
   })
 
+  it('builds when a package behind one of Pyreon has it, for code that a server does not run', async () => {
+    // As `@pyreon/zero` brings Vite, and Vite its bundler. With pnpm the app sees neither.
+    const tool = 'node_modules/@pyreon/core/node_modules/tool'
+    put({
+      ...app('.', []),
+      ...pack('node_modules/@pyreon/core', '@pyreon/core', { dependencies: on('tool') }, "export const state = {}\nexport const build = () => import('tool')\n"),
+      ...pack(tool, 'tool', { dependencies: on('addon') }, "export { load } from 'addon'\n"),
+      ...addon(`${tool}/node_modules/addon`, '1.0.0', { napi: {} }, LOADS),
+      'src/page.js': "import { build, state } from '@pyreon/core'\nexport const seen = { state, build: typeof build }\n",
+    })
+    expect(await whenBuilt('.')).toEqual({ seen: { state: {}, build: 'function' }, outside: [] })
+  })
+
   it('builds when the app does not use that part of the library', async () => {
     put({
       ...library("export { state } from '@pyreon/core'\nexport { draw } from './draw.js'\n"),

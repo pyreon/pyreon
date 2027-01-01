@@ -9,7 +9,9 @@
  * that the app does not have at all, as often with pnpm, is bundled by Vite.
  *
  * A package with a native addon cannot be bundled: its code looks for the addon
- * beside its own file. The build stops and says what to install.
+ * beside its own file. The build stops and says what to install, when a library
+ * on Pyreon needs it. Behind Pyreon's own packages there can be one too, such as
+ * the bundler of Vite, in code that a server never runs.
  */
 import { isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -50,8 +52,8 @@ function hasAddon(dir: string): boolean {
   return Boolean(binary || gypfile || napi) || ADDON_LOADERS.some((name) => name in ((dependencies as object | undefined) ?? {}))
 }
 
-/** One for each build: it remembers what it has looked up. */
-export function ownVersions(): OwnVersions {
+/** One for each build: it remembers what it has looked up. `isLibrary`: the packages that are in the bundle because they are built on Pyreon. */
+export function ownVersions(isLibrary: (name: string) => boolean): OwnVersions {
   const known = new Map<string, { dir: string | undefined; isInApp: boolean; isOther: boolean }>()
   /** The folder of each package that is bundled for a library, and the name of the library. */
   const bundledFor = new Map<string, string>()
@@ -93,7 +95,8 @@ export function ownVersions(): OwnVersions {
       if (external === true || external.includes(id) || external.includes(name) || noExternal === true) return undefined
       const { dir, isInApp, isOther } = compare(name, dirname(file), config.root)
       if (!dir || (isInApp && !isOther)) return undefined
-      bundledFor.set(dir, bundledFor.get(library.dir) ?? library.name)
+      const user = bundledFor.get(library.dir) ?? (isLibrary(library.name) ? library.name : undefined)
+      if (user) bundledFor.set(dir, user)
 
       return isOther && !noExternalMatches(noExternal, name) ? (resolver ??= createIdResolver(config, HOLDS_ALL))(environment, id, importer) : undefined
     },

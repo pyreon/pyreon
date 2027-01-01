@@ -690,8 +690,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let projectRoot = ''
   let installedIn: ReadonlyMap<string, string> = new Map()
   let compatServer: CompatPackages | undefined
+  /** The installed packages that are built on Pyreon. */
+  let libraries: ReadonlySet<string> = new Set()
   // One build: it remembers the folders of the packages it has looked up.
-  const versions = ownVersions()
+  const versions = ownVersions((name) => libraries.has(name))
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -833,6 +835,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // The server must not hand the framework, or a library that imports it, to Node: see `compat-libraries.ts`.
       const packages = appPackages(projectRoot)
       compatServer = compat ? compatPackages(compat, projectRoot, packages) : undefined
+      libraries = new Set(librariesOn(isPyreon, packages).map(nameOf))
       // Every `@pyreon/*` package that is installed for the app goes to
       // optimizeDeps.exclude, listed in its package.json or not. Vite's deps
       // optimizer pre-bundles node_modules deps, but a linked `@pyreon/*`
@@ -927,7 +930,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           noExternal: [
             /@pyreon\//,
             /^@atlaskit\/pragmatic-drag-and-drop/,
-            ...new Set([...librariesOn(isPyreon, packages).map(nameOf), ...(compatServer?.noExternal ?? [])]),
+            ...new Set([...libraries, ...(compatServer?.noExternal ?? [])]),
           ],
         },
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
