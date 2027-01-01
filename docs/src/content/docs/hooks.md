@@ -1554,7 +1554,7 @@ function useLinking(): {
 
 It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. In a browser the link opens in a new tab. On a web page, prefer a normal `<a href>`.
 
-Since 0.63, one call can open another app through its own scheme. Name the scheme without the colon; upper and lower case do not matter:
+Since 0.64, one call can open another app through its own scheme. Name the scheme without the colon; upper and lower case do not matter:
 
 ```ts
 openUrl('myapp://orders/42', { schemes: ['myapp'] })
