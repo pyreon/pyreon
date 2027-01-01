@@ -189,6 +189,15 @@ describe('a condition whose branch does not read the value', () => {
 })
 
 describe('shapes that cannot be narrowed are NAMED', () => {
+  it('and the same text about another variable is another read', () => {
+    const src = (inner: string) => `export function App(props: { title: string }) {
+  const items = signal<Book[]>([])
+  const title = props.title
+  return <Text>{items().find((b) => b.title === title) ? ['a', 'b'].map((${inner}) => items().find((b) => b.title === ${inner})?.title ?? '').join(',') : 'none'}</Text>
+}`
+    for (const compile of [swift, kotlin]) for (const inner of ['title', 'other']) expect(compile(src(inner)).warnings).toEqual([])
+  })
+
   it('an optional that is not a re-readable path (a `.find(…)` call)', () => {
     const src = `export function App() {
   const items = signal<Book[]>([])

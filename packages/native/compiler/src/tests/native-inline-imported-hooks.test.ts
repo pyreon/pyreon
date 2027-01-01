@@ -193,7 +193,8 @@ export function App() {
 export function useValue() { const v = signal(1); return v }
 `,
     })
-    expect(transform(p.source, { target: 'swift', filename: p.path }).warnings.join('\n')).toMatch(/it needs `signal` from '@pyreon\/reactivity', but this file already uses that name/)
+    // The file's own `signal` is read, and its module is not there.
+    expect(() => transform(p.source, { target: 'swift', filename: p.path })).toThrow(/`signal` is read here, and nothing declares it natively:[^]*it needs `signal` from '@pyreon\/reactivity', but this file already uses that name/)
   })
 
   it('the hook is not exported', () => {
@@ -247,14 +248,18 @@ export type Order = { id: string; customer: Customer }
     expect(r.ok, r.ok ? '' : String(r.error)).toBe(true)
   }, 180_000)
 
-  it('a different same-named declaration here is refused by name', () => {
+  it('beside another type of that name, which has a name of its own', () => {
     const q = project({
       'App.tsx': p.source.replace("import type { Order } from './types'", "import type { Order } from './types'\ninterface Customer { id: number }"),
       'types.ts': `export interface Customer { name: string }
 export type Order = { id: string; customer: Customer }
 `,
     })
-    expect(transform(q.source, { target: 'swift', filename: q.path }).warnings.join('\n')).toMatch(/The type `Order` imported from '\.\/types' cannot be copied in for native: `Customer` is already declared differently/)
+    const swift = transform(q.source, { target: 'swift', filename: q.path })
+    expect(swift.warnings).toEqual([])
+    expect(swift.code).toMatch(/struct Order: Codable \{[^}]*var customer: Customer\n/)
+    expect(swift.code).toMatch(/struct Customer: Codable \{\s*var name: String/)
+    expect(swift.code).toMatch(/struct Customer_App: Codable \{\s*var id: Int/)
   })
 })
 

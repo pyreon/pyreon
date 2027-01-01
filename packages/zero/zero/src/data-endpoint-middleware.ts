@@ -47,6 +47,7 @@
  * page) `{ document: true }`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
+import { _logFailure } from '@pyreon/core/internal'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { _redirectForRouter } from '@pyreon/router/internal'
@@ -437,8 +438,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext, 
      * data on screen) from a refusal (#5143).
      */
     const failed = (err: unknown, step: string, kind: 'loader' | 'preparation' | 'guard'): Response => {
-      // oxlint-disable-next-line no-console
-      console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
+      _logFailure('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
       ctx.reportError?.(err, 'render')
       return json(JSON.stringify({ error: `${step} failed`, failed: kind }), 500)
     }

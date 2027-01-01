@@ -5,7 +5,8 @@
  * symbol, so a function around a server hands on everything with it, also what
  * a later version adds. Server only.
  */
-import type { CacheFront } from './cache-front'
+import { type CacheFront, _callOnError } from './cache-front'
+import type { ServerErrorHandler } from './middleware'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -13,6 +14,8 @@ type RequestHandler = (req: Request) => Promise<Response>
 export interface ServerParts {
   /** The middleware phase, for a cache around the server. */
   front?: CacheFront
+  /** Tells the server's `onError` of an error in a promise that nothing waited for. Never throws. */
+  unhandled?: (error: unknown) => void
 }
 
 const SERVER_PARTS: unique symbol = Symbol.for('pyreon.server.parts') as never
@@ -20,6 +23,11 @@ const SERVER_PARTS: unique symbol = Symbol.for('pyreon.server.parts') as never
 /** @internal Make `handler` a server that carries `parts`; returns `handler`. */
 export function _withServerParts<H extends RequestHandler>(handler: H, parts: ServerParts): H {
   return Object.assign(handler, { [SERVER_PARTS]: parts })
+}
+
+/** @internal The part that tells `onError`, for a server that has one. */
+export function _unhandledPart(onError: ServerErrorHandler | undefined): Pick<ServerParts, 'unhandled'> {
+  return onError ? { unhandled: (error) => _callOnError(onError, error, { phase: 'unhandled' }) } : {}
 }
 
 /** @internal What `server` carries; `undefined` for a function that is not a server. */

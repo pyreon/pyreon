@@ -194,7 +194,7 @@ The [rocketstyle page](/docs/rocketstyle#type-the-theme) shows the same kind of 
 
 With `mode="system"`, `PyreonUI` reads the `prefers-color-scheme` setting of the device. When the person changes it, everything that reads the mode changes too. The whole page shares one listener.
 
-A server cannot know this setting, so it renders `'light'`. To show the right colours from the first moment, use [CSS variables](#css-variables-theming-mode) together with the [script for the first paint](#fouc-prevention-cssvariablesprepaintscript).
+A server cannot know this setting, so it renders `'light'`. The components hydrate in that mode and have the one of the device before the next paint. To show the right colours from the first moment, use [CSS variables](#css-variables-theming-mode) together with the [script for the first paint](#fouc-prevention-cssvariablesprepaintscript).
 
 ## `useColorMode()`: read the mode
 
@@ -228,7 +228,7 @@ Charts, flow and the code editor read the same mode. Without a `PyreonUI` around
 :::note{title="Upgrading from `useMode()`"}
 `useMode()` is gone. `pyreon upgrade` rewrites `useMode()` to `useColorMode()()` with the import from `@pyreon/core` where the call is directly in a component's body, its JSX or its `effect` and `onMount`. It lists every other use, and each `export *` of the two packages, with file and line and leaves it: in an event handler, a timer or after an `await`, `useMode()` always returned `'light'`, so there the function has to come from the component. A `computed` is listed too, because its first read may be in a handler.
 
-Without a provider, `useMode()` was always `'light'`; `useColorMode()` follows the page and the system, so on a dark system the first render in the browser can differ from the server's HTML ([#5474](https://github.com/pyreon/pyreon/issues/5474)).
+Without a provider, `useMode()` was always `'light'`; `useColorMode()` follows the page and the system. `useColorMode()()` in the body of a component reads the mode once: on a dark system it can differ from the server's HTML. Read `mode()` in JSX instead, see [Color Mode](/docs/core#color-mode).
 :::
 
 ## Read theme values
@@ -342,21 +342,29 @@ The script looks for the mode in this order:
 | `storageKey` | `'zero-theme'` | The `localStorage` key of the saved choice |
 | `fallback` | `'light'` | The mode when nothing is saved and the browser cannot tell the setting of the device |
 
-`PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and start your `mode` from it. Otherwise `PyreonUI` replaces the attribute when the app starts:
+`PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and set your `mode` from it in `onMount`. Otherwise `PyreonUI` replaces the attribute when the app starts:
 
 ```ts title="src/mode.ts"
-import type { ColorModeInput } from '@pyreon/core'
-import { isClient, signal } from '@pyreon/reactivity'
+import { type ColorModeInput, onMount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-const saved = isClient ? localStorage.getItem('zero-theme') : null
+export const mode = signal<ColorModeInput>('system')
 
-export const mode = signal<ColorModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
+/** Call it once, in the component that renders `<PyreonUI mode={mode}>`. */
+export function useSavedMode() {
+  onMount(() => {
+    const saved = localStorage.getItem('zero-theme')
+    if (saved === 'light' || saved === 'dark') mode.set(saved)
+  })
+}
 
 export function chooseMode(next: 'light' | 'dark') {
   mode.set(next)
   localStorage.setItem('zero-theme', next)
 }
 ```
+
+The server does not know the saved choice, so the signal starts with `'system'`: the components hydrate in the mode of the server, and the saved one is there before the next paint.
 
 A site that is always dark does not need the script. Write `<html data-theme="dark">` in the HTML and use `mode="dark"`.
 

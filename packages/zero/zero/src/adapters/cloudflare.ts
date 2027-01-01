@@ -4,7 +4,8 @@ import { CLOUDFLARE_ADAPTER_OUTPUT, EDGE_SERVER_SUBDIR, ADAPTER_RESERVED_OUTPUTS
 import { platformCompressionLine } from './edge-wrapper'
 import { writeSecurityHeadersFile } from './host-headers'
 import { securityRuntime } from './security-runtime'
-import { PRERENDERED_PATHS, stageClientThenServer } from './stage'
+import { prerenderedPages } from './page-files'
+import { stageClientThenServer } from './stage'
 import { listStaticFiles, requestedPath } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
@@ -50,19 +51,6 @@ const CLOUDFLARE_ROUTES_RULE_LIMIT = 100
 
 /** The files that a browser or a crawler asks for by itself: first in line for a rule, which saves a call of the worker. */
 const ASKED_OFTEN = /^\/(?:favicon\.[^/]+|site\.webmanifest|robots\.txt|sitemap\.xml)$/
-
-/** The pages that the SSG pass wrote for `renderMode: 'ssg'`. No list: there was no such pass, and the worker renders every page. */
-async function prerenderedPages(outDir: string): Promise<string[]> {
-  const { readFile } = await import('node:fs/promises')
-  const { join } = await import('node:path')
-  try {
-    const { paths } = JSON.parse(await readFile(join(outDir, PRERENDERED_PATHS), 'utf-8')) as { paths?: unknown }
-
-    return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string' && path.startsWith('/')) : []
-  } catch {
-    return []
-  }
-}
 
 export function cloudflareAdapter(): Adapter {
   return {

@@ -17,6 +17,7 @@
 // camelCase is the only mapping Swift + Kotlin BOTH accept without
 // further escaping, AND round-trips back to a recognisable form if a
 // future SwiftUI / Compose binding wants the original.
+import { nativeNames } from './own-names'
 
 /**
  * Convert a kebab-case identifier to camelCase. Idempotent for
@@ -106,6 +107,9 @@ const KOTLIN_KEYWORDS = new Set([
   'var', 'when', 'while',
 ])
 
+/** Whether native code has a keyword where the compiled file has `name`: an own name of the app is written without its end (`own-names.ts`). */
+const isKeyword = (keywords: ReadonlySet<string>, name: string): boolean => keywords.has(nativeNames(name))
+
 /**
  * A LOCAL-variable base for a name that is derived from a user name
  * (`<field>Val`, `<field>Raw`): identifier-safe and never keyword-escaped,
@@ -178,7 +182,7 @@ function swiftIdentIn(name: string, observable: ReadonlySet<string> | null): str
   // of the same name (declaration, memberwise init label, member access)
   // goes through this one function, so they agree.
   if (!PLAIN_IDENT.test(name)) name = rewrittenIdent(name)
-  if (!SWIFT_KEYWORDS.has(name)) return name
+  if (!isKeyword(SWIFT_KEYWORDS, name)) return name
   return observable?.has(name) === true ? name + '_' : '`' + name + '`'
 }
 
@@ -219,7 +223,7 @@ export function withObservableMembers<T>(names: Iterable<string>, fn: () => T): 
 
 /** The spelling of a store/model MEMBER from OUTSIDE its singleton. */
 export function swiftObservableIdent(name: string): string {
-  return SWIFT_KEYWORDS.has(name) ? name + '_' : swiftIdentIn(name, null)
+  return isKeyword(SWIFT_KEYWORDS, name) ? name + '_' : swiftIdentIn(name, null)
 }
 
 /**
@@ -230,7 +234,7 @@ export function kotlinIdent(name: string): string {
   // A non-identifier name is backtick-quoted (see `kotlinMember`) — Kotlin
   // allows it, and the serialized name stays the original string.
   if (!PLAIN_IDENT.test(name)) return kotlinMember(name)
-  return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
+  return isKeyword(KOTLIN_KEYWORDS, name) ? '`' + name + '`' : name
 }
 
 /**
@@ -245,12 +249,12 @@ export function kotlinIdent(name: string): string {
  * struct then keeps the JSON key with `@SerialName` (`kotlinSerialName`).
  */
 export function kotlinMember(name: string): string {
-  if (PLAIN_IDENT.test(name)) return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
+  if (PLAIN_IDENT.test(name)) return isKeyword(KOTLIN_KEYWORDS, name) ? '`' + name + '`' : name
   // An empty name is no name, even backticked (`` var ``: String `` is "Parameter name expected"): it rewrites.
   if (name !== '' && !KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
   const fallback = rewrittenIdent(name)
 
-  return KOTLIN_KEYWORDS.has(fallback) ? '`' + fallback + '`' : fallback
+  return isKeyword(KOTLIN_KEYWORDS, fallback) ? '`' + fallback + '`' : fallback
 }
 
 /**
