@@ -8797,7 +8797,18 @@ function emitKotlinLayoutModifier(
   // generic tail never double-lowers a prop the host already lowered.
   omit: ReadonlySet<string> = EMPTY_OMIT,
 ): string {
-  const parts: string[] = []
+  const { outside, inside, onBox } = kotlinLayoutParts(e, omit)
+  const chain = `${outside}${inside}${onBox}`
+
+  return chain === '' ? '' : `Modifier${chain}`
+}
+
+/**
+ * The modifiers of `e` in three parts: the ones `outside` its padding (transforms, margin, size, corners, fill), the ones
+ * from its first padding to the `inside`, and the ones that say something about the whole box (test tag, semantics, `ref`).
+ */
+function kotlinLayoutParts(e: Extract<ExprIR, { kind: 'jsx-element' }>, omit: ReadonlySet<string>): { outside: string; inside: string; onBox: string } {
+  const around: string[] = []
   // One guard for every styling prop the HOST lowers itself (only
   // `background` is consumed by a host today), rather than a per-prop
   // `omit.has(…)` arm that no host ever reaches.
@@ -8805,7 +8816,7 @@ function emitKotlinLayoutModifier(
     omit.has(name) ? undefined : kotlinStylingValue(e, name, resolve)
   // Transform props — a render transform of the WHOLE box, so outermost of
   // all (see kotlinTransformModifiers for why translation leads).
-  parts.push(...kotlinTransformModifiers(e))
+  around.push(...kotlinTransformModifiers(e))
   // `margin` — the OUTERMOST inset, so it goes FIRST.
   //
   // Compose's `Modifier` chain applies outside-IN: the leading entries wrap
@@ -8819,16 +8830,17 @@ function emitKotlinLayoutModifier(
   // silently dropped on Stack, Inline, Layer and Scroll, on both targets.
   const margin = stylingValue('margin', resolveSpace)
   if (margin !== undefined) {
-    parts.push(`.padding(${margin}.dp)`)
+    around.push(`.padding(${margin}.dp)`)
   }
   const marginX = stylingValue('marginX', resolveSpace)
   if (marginX !== undefined) {
-    parts.push(`.padding(horizontal = ${marginX}.dp)`)
+    around.push(`.padding(horizontal = ${marginX}.dp)`)
   }
   const marginY = stylingValue('marginY', resolveSpace)
   if (marginY !== undefined) {
-    parts.push(`.padding(vertical = ${marginY}.dp)`)
+    around.push(`.padding(vertical = ${marginY}.dp)`)
   }
+  const box: string[] = []
   // Inline `style={{ … }}` → Compose Modifier calls (the CSS-in-JS connector).
   // Read the raw object literal off the attr (an object value isn't reachable
   // via `readStaticAttrKotlin`, which returns only string/number/boolean).
@@ -8848,7 +8860,7 @@ function emitKotlinLayoutModifier(
       e.tag,
       (cond) => kotlinCondition(cond, (x) => emitKotlinExpr(x, 0)),
     )
-    parts.push(...modifiers)
+    box.push(...modifiers)
     for (const w of warnings) _emitWarnings.push(w)
   }
   // The token surface (`radius`, `background`, `padding` / `paddingX` / `paddingY`) is the INNERMOST layer, in
@@ -8862,31 +8874,32 @@ function emitKotlinLayoutModifier(
     // Bare `RoundedCornerShape` — consumer imports from
     // androidx.compose.foundation.shape. Same convention as Color +
     // @Serializable.
-    parts.push(`.clip(RoundedCornerShape(${radius}.dp))`)
+    box.push(`.clip(RoundedCornerShape(${radius}.dp))`)
   }
   const background = stylingValue('background', (v) => resolveColor(String(v), 'kotlin'))
   if (background !== undefined) {
-    parts.push(`.background(${background})`)
+    box.push(`.background(${background})`)
   }
   const padding = stylingValue('padding', resolveSpace)
   if (padding !== undefined) {
-    parts.push(`.padding(${padding}.dp)`)
+    box.push(`.padding(${padding}.dp)`)
   }
   const paddingX = stylingValue('paddingX', resolveSpace)
   if (paddingX !== undefined) {
-    parts.push(`.padding(horizontal = ${paddingX}.dp)`)
+    box.push(`.padding(horizontal = ${paddingX}.dp)`)
   }
   const paddingY = stylingValue('paddingY', resolveSpace)
   if (paddingY !== undefined) {
-    parts.push(`.padding(vertical = ${paddingY}.dp)`)
+    box.push(`.padding(vertical = ${paddingY}.dp)`)
   }
+  const onBox: string[] = []
   // E3.1 — `data-testid` becomes Compose's `Modifier.testTag()` (from
   // androidx.compose.ui.platform). Same string the web e2e selects
   // on (`getByTestId`) reaches Android UIAutomator / Espresso via
   // testTag. Other `data-*` attrs are silently dropped.
   const testid = readStringAttrExprKotlin(e, 'data-testid', 0)
   if (testid !== undefined) {
-    parts.push(`.testTag(${testid})`)
+    onBox.push(`.testTag(${testid})`)
   }
   // Cross-platform a11y vocabulary (`@pyreon/primitives` AccessibilityProps)
   // → Compose semantics — the Android lowering of the same neutral props the
@@ -8895,7 +8908,7 @@ function emitKotlinLayoutModifier(
   //
   // `accessibilityLabel` → `.semantics { contentDescription = … }` (TalkBack
   // content description — icon-only buttons, images).
-  parts.push(...kotlinAccessibilityLabelModifier(e))
+  onBox.push(...kotlinAccessibilityLabelModifier(e))
   // `accessibilityRole` → Compose semantics. button/image map to the `Role`
   // enum; header to `heading()` (Compose has no `Role.Header`). Constrained to
   // the roles that map 1:1 across targets. Emitted BEFORE clearAndSetSemantics
@@ -8910,7 +8923,7 @@ function emitKotlinLayoutModifier(
           ? 'heading()'
           : null
   if (kotlinSemanticsBody !== null) {
-    parts.push(`.semantics { ${kotlinSemanticsBody} }`)
+    onBox.push(`.semantics { ${kotlinSemanticsBody} }`)
   }
   // `accessibilityHidden` → `.clearAndSetSemantics { }` — clears this node + its
   // descendants from the semantics (accessibility) tree, so TalkBack skips the
@@ -8920,13 +8933,14 @@ function emitKotlinLayoutModifier(
   // (`@ExperimentalComposeUiApi` in 1.7, would need a file `@OptIn`) and
   // `hideFromAccessibility()` (only lands in 1.8). Emitted LAST so a
   // contradictory label+hidden combo resolves to hidden (parity with web/iOS).
-  parts.push(...kotlinAccessibilityHiddenModifier(e))
+  onBox.push(...kotlinAccessibilityHiddenModifier(e))
   // A modifier a plugin derives from the element's `ref` (`@pyreon/dnd`'s `ref={s.containerRef}`), LAST so it wraps the
   // element's own padding / background.
-  parts.push(...lowerPluginRefModifiers(e, 'kotlin', () => kotlinEmitContext(0)))
-  if (parts.length === 0) return ''
+  onBox.push(...lowerPluginRefModifiers(e, 'kotlin', () => kotlinEmitContext(0)))
+  const firstPadding = box.findIndex((m) => m.startsWith('.padding('))
+  const split = firstPadding === -1 ? box.length : firstPadding
 
-  return `Modifier${parts.join('')}`
+  return { outside: [...around, ...box.slice(0, split)].join(''), inside: box.slice(split).join(''), onBox: onBox.join('') }
 }
 
 /**
@@ -10780,7 +10794,10 @@ function emitKotlinPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   // idiomatic Compose long-press surface (stable since Compose 1.6); the
   // conditional import for it is added in build.ts's
   // `conditionalKotlinImports` keyed on `combinedClickable(`.
-  const layoutModifier = emitKotlinLayoutModifier(e)
+  //
+  // The clickable stands before the padding of the box: a chain applies from the outside in, and what stands before a
+  // clickable is not part of it. Its padding was dead, and the ripple ended at the content (#5920).
+  const { outside, inside, onBox } = kotlinLayoutParts(e, EMPTY_OMIT)
   // `disabled` — the SAME prop `<Button>` has honoured all along, and `<Press>`
   // never did. Not a cosmetic drop: a disabled Press stayed CLICKABLE and fired
   // its handler on both targets, while the sibling primitive in this same file
@@ -10838,8 +10855,7 @@ function emitKotlinPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   const swipeInput =
     swipeAxis('detectHorizontalDragGestures', 'onHorizontalDrag', 'swipeleft', 'swiperight') +
     swipeAxis('detectVerticalDragGestures', 'onVerticalDrag', 'swipeup', 'swipedown')
-  const gestures = `${clickable}${swipeInput}`
-  const modifier = layoutModifier !== '' ? `${layoutModifier}${gestures}` : `Modifier${gestures}`
+  const modifier = `Modifier${outside}${onBox}${clickable}${swipeInput}${inside}`
 
   const pad = ' '.repeat(indent + (pressed ? 4 : 2))
   let body: string

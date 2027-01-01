@@ -21,11 +21,13 @@ export interface ButtonProps extends ChildrenProp, HtmlPassthroughProps {
 /**
  * `<Press>` — un-styled press wrapper. Use for custom-chromed
  * interactive elements (a clickable card, an icon-only button).
- * Children render as-is; press behavior is overlaid.
+ * Children render as-is; press behavior is overlaid. The whole box
+ * takes the press: its padding, its background and the empty space
+ * between the children, but not its margin.
  *
  * Per-platform mapping:
  * - Web: `<div role="button" onClick=...>` (with focusable + keyboard support)
- * - iOS: `Button { ... }` no chrome
+ * - iOS: `Button { ... }` no chrome, its box inside the button
  * - Android: `Box(modifier=Modifier.clickable(onClick=...))`
  */
 export interface PressProps extends ChildrenProp, HtmlPassthroughProps {
