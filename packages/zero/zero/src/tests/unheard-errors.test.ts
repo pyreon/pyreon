@@ -160,6 +160,8 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
   it.skipIf(missing || kind === 'deno').each(['SIGTERM', 'SIGINT'] as const)('writes what still waits when %s ends the process', async (signal) => {
     const { ask, end, times } = await app()
     await ask('/lost')
+    // The answer leaves before node tells the error. A second one cannot: now the runner listens to the signal.
+    await ask('/')
     expect(await end(signal)).toBe(signal)
     expect(times('app told: lost')).toBe(1)
   })
