@@ -5,6 +5,6 @@
 '@pyreon/charts': patch
 ---
 
-On iOS and Android, the values of an options object run in the order you write them, each once, as on the web. In `flow.addEdge({ label: name(), target: next(), source: next() })` the native call ran `source` before `target`, and an edge without an `id` ran its two ends twice.
+On iOS and Android, the values of an options object run in the order you write them, each once, as on the web: `flow.addEdge({ label: name(), target: next(), source: next() })` runs `name()`, then the `next()` of the target, then that of the source. The id of an edge without one is made from the values of its two ends.
 
 This holds for the calls of `createFlow()` and the path helpers, `useMap()`, `db.insert()` and `chart.dispatch()`. A plugin of your own gets the same with `inSourceOrder` from `@pyreon/native-compiler/plugin-api`.
