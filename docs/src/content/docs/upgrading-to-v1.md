@@ -5232,7 +5232,7 @@ headers.set('X-Page', new URL(to.path, 'http://localhost').pathname)
   ```
 
 - **An app with `mode: 'spa'`:** the build refuses `hydrate = 'islands'` on the not-found page, as on every other page.
-- **A server of your own with `lazy.always` in `clientStyles`:** the option is gone. Say it for the not-found page, with `notFoundMeta: { hydrate: 'islands' }` beside the `notFoundComponent` of the route. In TypeScript, add `hydrate` to the [`RouteMeta`](/docs/router#route-metadata) type first.
+- **A server of your own with `lazy.always` in `clientStyles`:** the option is gone. Write `notFoundMeta: { hydrate: 'islands' }` beside the `notFoundComponent` of the route instead. In TypeScript, add `hydrate` to the [`RouteMeta`](/docs/router#route-metadata) type first.
 
 ### Zero builds in 0.63
 
