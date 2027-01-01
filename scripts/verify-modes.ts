@@ -68,6 +68,7 @@ interface Cell {
   /**
    * SSG-only: the example has pages that no static build can write, and `not-static.ts` beside its config supplies
    * them through `ssg.onPathError`. Any other page that fails still stops the build.
+   * It also lists the pages with middleware, for `ssg.withoutMiddleware`.
    */
   ssgSuppliesNotStatic?: boolean
   /**
@@ -2107,7 +2108,7 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const ssgInner = [
     cell.ssgPaths ? `paths: ${JSON.stringify(cell.ssgPaths)}` : '',
     cell.ssgFormat ? `format: ${JSON.stringify(cell.ssgFormat)}` : '',
-    cell.ssgSuppliesNotStatic ? 'onPathError: supplyNotStatic' : '',
+    cell.ssgSuppliesNotStatic ? 'onPathError: supplyNotStatic, withoutMiddleware: WITHOUT_MIDDLEWARE' : '',
   ]
     .filter(Boolean)
     .join(', ')
@@ -2131,7 +2132,7 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const hasContent = existsSync(join(exampleDir, 'content.config.ts'))
   const contentImport = hasContent ? `import content from '@pyreon/zero-content/plugin'\n` : ''
   const contentCall = hasContent ? 'content(), ' : ''
-  const notStaticImport = cell.ssgSuppliesNotStatic ? `import { supplyNotStatic } from './not-static'\n` : ''
+  const notStaticImport = cell.ssgSuppliesNotStatic ? `import { supplyNotStatic, WITHOUT_MIDDLEWARE } from './not-static'\n` : ''
   return `import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
 ${contentImport}${seoImport}${notStaticImport}import { defineConfig } from 'vite'
