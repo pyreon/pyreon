@@ -5,7 +5,7 @@ description: "SSR/SSG VNode→HTML renderer — renderToString, renderToStream (
 
 > **Generated** from `runtime-server`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [runtime-server](/docs/runtime-server).
 
-Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
+Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
 
 ## Multiplatform
 
@@ -21,7 +21,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - renderToStream(vnode, &#123; signal?, suspenseTimeoutMs?, nonce?, shellPrefix?, interleave?, beforePart?, onFlowControl? &#125;) → ReadableStream&lt;Uint8Array&gt; — UTF-8 bytes for a `Response` on every runtime, progressive, out-of-order Suspense (default 30s per-boundary timeout, configurable; signal threads AbortSignal end-to-end; nonce goes on every inline script/style it emits; shellPrefix writes what the render collected up to its first flush point ahead of it; interleave writes extra top-level markup after the shell, each swap and at the end; beforePart writes in front of each part that the stream waited for; onFlowControl hears of each `redirect()` / `notFound()` a component threw that the stream contained)
 - Per-request ALS context isolation — concurrent requests never share provide() frames
 - runWithRequestContext(fn) — isolated context+store for Pyreon APIs called outside renderToString
-- configureStoreIsolation(setStoreRegistryProvider) — kept for existing callers; per-request @pyreon/store isolation is automatic
+- Each request has its own stores without a call
 - Compiler-emitted reactive props resolved via makeReactiveProps (parity with CSR mount.ts)
 - For-list key markers URL-encoded so user keys can never break out of the HTML comment
 - decodeKeyFromMarker — symmetric inverse of the For-key marker encoder (devtools/future hydration)
@@ -33,7 +33,6 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 | [`renderToString`](#rendertostring-function) | function | Render a VNode tree to a single HTML string. |
 | [`renderToStream`](#rendertostream-function) | function | Render to a Web-standard `ReadableStream<Uint8Array>` (UTF-8 since 0.60, strings before) that a `Response` takes as its… |
 | [`runWithRequestContext`](#runwithrequestcontext-function) | function | Run an async function inside a fresh, isolated ALS context stack (and its own store registry). |
-| [`configureStoreIsolation`](#configurestoreisolation-function) | function | Kept for code that calls it; you do not need it. |
 | [`decodeKeyFromMarker`](#decodekeyfrommarker-function) | function | Inverse of the internal For-list key encoder. |
 
 ## API
@@ -127,34 +126,7 @@ const html = await runWithRequestContext(async () => {
 - A custom server rendering without `{ request }` and expecting `useCookie` to read the visitor's cookies — there is no current request, so it renders the default
 - Wrapping a synchronous function — the signature is `() => Promise<T>`; return the promise (or make the fn `async`) so the ALS scope spans the awaited work
 
-**See also:** `renderToString` · `configureStoreIsolation`
-
----
-
-### `configureStoreIsolation` `function`
-
-```ts
-configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void): void
-```
-
-Kept for code that calls it; you do not need it. `@pyreon/store` asks this renderer's per-request registry resolver on every access, so every `renderToString` / `renderToStream` / `runWithRequestContext` call already gets its own store registry, disposed when the request ends (`@pyreon/storage` and `@pyreon/state-tree` likewise). Calling it installs a provider that returns that same per-request registry, so it changes nothing. To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and `undefined` falls back to this renderer's request registry, then the process default.
-
-**Example**
-
-```tsx
-import { configureStoreIsolation } from "@pyreon/runtime-server"
-import { setStoreRegistryProvider } from "@pyreon/store"
-
-// Not needed: isolation is automatic. Existing calls keep working.
-configureStoreIsolation(setStoreRegistryProvider)
-```
-
-**Common mistakes**
-
-- Believing you must call it — isolation per request is automatic; existing calls are harmless
-- Calling it to supply your own registry — it installs the renderer's own per-request registry; use `setStoreRegistryProvider(() => als.getStore())` from `@pyreon/store` for a registry of your own
-
-**See also:** `runWithRequestContext` · `renderToString`
+**See also:** `renderToString`
 
 ---
 

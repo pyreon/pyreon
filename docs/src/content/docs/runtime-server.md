@@ -5,12 +5,11 @@ description: SSR and SSG renderer that walks VNode trees and produces HTML strin
 
 `@pyreon/runtime-server` is Pyreon's server-side rendering (SSR) and static site generation (SSG) renderer. It walks VNode trees and produces HTML strings or streams. Signals are read once, while the page renders. Async components are fully supported.
 
-The four functions you call directly:
+The three functions you call directly:
 
 - **`renderToString`** -- render a VNode tree to a complete HTML string
 - **`renderToStream`** -- render a VNode tree to a `ReadableStream<Uint8Array>` with progressive streaming and out-of-order Suspense
 - **`runWithRequestContext`** -- run an async function with a fresh, isolated context and store registry
-- **`configureStoreIsolation`** -- kept for existing callers; store isolation per request is automatic
 
 The package also exports a family of `_ssr*`/`_esc*` helpers the compiler emits for eligible components (the `ssrTemplate` compile-to-string SSR fast path — default-on under `@pyreon/vite-plugin`). You never call these by hand; see [Compile-to-String SSR Fast Path](#compile-to-string-ssr-fast-path-ssrtemplate) below.
 
@@ -632,11 +631,11 @@ const html = await runWithRequestContext(async () => {
 
 ---
 
-## configureStoreIsolation
+## Store isolation
 
-You do not need it. Every `renderToString` / `renderToStream` / `runWithRequestContext` call gets its own `@pyreon/store` registry automatically: the renderer publishes a per-request registry resolver on `globalThis`, and the store asks it on every access, so the order in which the two packages load does not matter. When the request ends, its stores are disposed. `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way.
+Every `renderToString` / `renderToStream` / `runWithRequestContext` call gets its own `@pyreon/store` registry automatically: the renderer publishes a per-request registry resolver on `globalThis`, and the store asks it on every access, so the order in which the two packages load does not matter. When the request ends, its stores are disposed. `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way.
 
-`configureStoreIsolation(setStoreRegistryProvider)` is kept for code that still calls it: it installs a provider that returns the same per-request registry, so it changes nothing. To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and where it returns `undefined` the store falls back to the renderer's request registry, then to the process default. See [Store → A custom provider](/docs/store#a-custom-provider-setstoreregistryprovider).
+To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and where it returns `undefined` the store falls back to the renderer's request registry, then to the process default. See [Store → A custom provider](/docs/store#a-custom-provider-setstoreregistryprovider).
 
 ---
 
@@ -1230,7 +1229,6 @@ A `.map()` gets no markers, and its rows are built again in the browser, when on
 | `renderToString(root)`            | `(VNode \| null) => Promise<string>`                           | Render VNode tree to complete HTML string             |
 | `renderToStream(root, options?)`  | `(VNode \| null, RenderToStreamOptions?) => ReadableStream<Uint8Array>` | Render VNode tree to progressive HTML stream          |
 | `runWithRequestContext(fn)`       | `<T>(fn: () => Promise<T>) => Promise<T>`                      | Run function with isolated context and store registry |
-| `configureStoreIsolation(setter)` | `(setter: (provider: () => Map<string, unknown> \| undefined) => void) => void` | Kept for existing callers; per-request store isolation is automatic |
 
 **Compiler-facing API** (the `ssrTemplate` compile-to-string fast path — see [above](#compile-to-string-ssr-fast-path-ssrtemplate)), not meant for hand-written calls:
 

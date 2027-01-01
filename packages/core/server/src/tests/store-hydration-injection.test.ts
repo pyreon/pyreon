@@ -42,19 +42,17 @@ function storeRegistry(): Map<string, unknown> {
 
 /**
  * Put one entry per store into the request's registry, as `@pyreon/store`
- * does, with the producer it registers when it loads (`'legacy'`: an older
- * store, which has no `ssr` key and registers none).
+ * does, with the producer it registers when it loads.
  */
-function putStores(stores: Record<string, Record<string, unknown>>, ssr: boolean | 'legacy' = true): void {
-  if (ssr === 'legacy') _transferProducers().delete('store')
-  else _provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
+function putStores(stores: Record<string, Record<string, unknown>>, ssr = true): void {
+  _provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
   for (const [id, state] of Object.entries(stores)) {
-    storeRegistry().set(id, ssr === 'legacy' ? { state } : { state, [SSR]: ssr })
+    storeRegistry().set(id, { state, [SSR]: ssr })
   }
 }
 
 /** A page whose render fills the request's stores with `stores`. */
-function pageProviding(stores: Record<string, Record<string, unknown>>, ssr: boolean | 'legacy' = true): ComponentFn {
+function pageProviding(stores: Record<string, Record<string, unknown>>, ssr = true): ComponentFn {
   return () => {
     putStores(stores, ssr)
     return h('main', { id: 'page' }, 'hi')
@@ -297,79 +295,21 @@ describe('renderPage — the transfer script (server → browser state)', () => 
   })
 })
 
-describe('mixed versions: an @pyreon/store from before the transfer channel', () => {
+test('the page has no script for stores that register no producer', async () => {
   const g = globalThis as { __PYREON_DEHYDRATE_STORES__?: unknown }
+  const previous = g.__PYREON_DEHYDRATE_STORES__
+  g.__PYREON_DEHYDRATE_STORES__ = () => ({ cart: { count: 4 } })
+  const Page: ComponentFn = () => {
+    _transferProducers().delete('store')
+    storeRegistry().set('cart', { state: { count: 4 } })
 
-  /** Act as an old store: the bridge it registers; its registry entries carry no `ssr` key. */
-  function withOldStore<T>(state: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
-    const previous = g.__PYREON_DEHYDRATE_STORES__
-    g.__PYREON_DEHYDRATE_STORES__ = () => state
-    return run().finally(() => {
-      g.__PYREON_DEHYDRATE_STORES__ = previous
-    })
+    return h('main', null, 'hi')
   }
-
-  test('its state is written the old way, which its client reads', async () => {
-    await withOldStore({ cart: { count: 4 } }, async () => {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
-      const result = await renderPage(() => h(RouterView, null), router as never, '/')
-      if (result.kind !== 'html') throw new Error('expected html')
-      expect(result.loaderScript).toContain('window.__PYREON_STORE_STATE__={"cart":{"count":4}}')
-      expect(result.loaderScript).not.toContain('__PYREON_TRANSFER__')
-    })
-  })
-
-  test('nothing is written the old way when the stores follow the contract (the current store)', async () => {
-    await withOldStore({ cart: { count: 4 } }, async () => {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }) }], '/')
-      const result = await renderPage(() => h(RouterView, null), router as never, '/')
-      if (result.kind !== 'html') throw new Error('expected html')
-      expect(result.loaderScript).not.toContain('__PYREON_STORE_STATE__')
-      expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
-    })
-  })
-
-  test('an old snapshot that is not JSON-serializable is left out, with one error saying so', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      await withOldStore({ cart: { count: 4n } }, async () => {
-        const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
-        const result = await renderPage(() => h(RouterView, null), router as never, '/')
-        if (result.kind !== 'html') throw new Error('expected html')
-        expect(result.loaderScript).toBe('')
-      })
-      expect(error).toHaveBeenCalledTimes(1)
-      expect(String(error.mock.calls[0]?.[0])).toContain('The "store" state was left out of the page: it is not JSON-serializable.')
-    } finally {
-      error.mockRestore()
-    }
-  })
-
-  test('old-style entries without the old bridge write nothing', async () => {
-    const previous = g.__PYREON_DEHYDRATE_STORES__
-    g.__PYREON_DEHYDRATE_STORES__ = undefined
-    try {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
-      const result = await renderPage(() => h(RouterView, null), router as never, '/')
-      if (result.kind !== 'html') throw new Error('expected html')
-      expect(result.loaderScript).toBe('')
-    } finally {
-      g.__PYREON_DEHYDRATE_STORES__ = previous
-    }
-  })
-
-  test('an empty old snapshot, or a request without stores, writes nothing', async () => {
-    await withOldStore({}, async () => {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
-      const result = await renderPage(() => h(RouterView, null), router as never, '/')
-      if (result.kind !== 'html') throw new Error('expected html')
-      expect(result.loaderScript).toBe('')
-    })
-    await withOldStore({ cart: { count: 4 } }, async () => {
-      const router = makeRouter([{ path: '/', component: () => h('main', null, 'hi') }], '/')
-      const result = await renderPage(() => h(RouterView, null), router as never, '/')
-      if (result.kind !== 'html') throw new Error('expected html')
-      expect(result.loaderScript).toBe('')
-    })
-  })
+  try {
+    const result = await renderPage(() => h(RouterView, null), makeRouter([{ path: '/', component: Page }], '/') as never, '/')
+    if (result.kind !== 'html') throw new Error('expected html')
+    expect(result.loaderScript).toBe('')
+  } finally {
+    g.__PYREON_DEHYDRATE_STORES__ = previous
+  }
 })

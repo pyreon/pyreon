@@ -1227,27 +1227,6 @@ function attachLoaderRequest(ctx: object, request: Request): void {
   attachLoaderRequest
 
 /**
- * Wire up per-request store isolation through an explicit setter.
- *
- * No longer needed: `@pyreon/store` resolves its registry through the
- * request on every access by itself. Kept for code that calls it (it installs
- * the same per-request provider).
- *
- * @example
- * import { configureStoreIsolation } from "@pyreon/runtime-server"
- * configureStoreIsolation(setStoreRegistryProvider)
- */
-export function configureStoreIsolation(
-  setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void,
-): void {
-  // Return the request's map, or `undefined` — NOT a fresh Map. Outside a
-  // request, fabricating a throwaway map means a store written there is
-  // silently dropped on the next read. `undefined` tells the registry to use
-  // its process default.
-  setStoreRegistryProvider(() => requestRegistry('store'))
-}
-
-/**
  * Open a request — a fresh context stack and owner scope; its registries are
  * created on first use — and run `fn` inside it. The opener holds the request
  * and must `releaseRequest` it exactly once.

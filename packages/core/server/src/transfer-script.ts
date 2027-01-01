@@ -50,12 +50,6 @@ export function routeChainApproved(router: object): boolean {
   return (router as { _initialGate?: () => boolean })._initialGate?.() !== true
 }
 
-interface StoreBridgeHost {
-  __PYREON_REQUEST_REGISTRY__?: unknown
-  /** The bridge an `@pyreon/store` from before `_provideTransfer` reads its state through. */
-  __PYREON_DEHYDRATE_STORES__?: unknown
-}
-
 /** What the page carries per entry and field: the value last written and its JSON. */
 type Written = Map<string, Map<string, { value: unknown; json: string }>>
 
@@ -210,13 +204,10 @@ function record(written: Written, rows: Row[]): void {
  */
 export function createTransferWriter(nonceAttr: string): (page: TransferPage) => string {
   const written = new Map<string, Written>()
-  let legacy = ''
 
   return (page) => {
     const values: string[] = []
-    const statements: string[] = []
-    const producers = _transferProducers()
-    for (const [key, produce] of producers) {
+    for (const [key, produce] of _transferProducers()) {
       for (const [channel, parts] of collect(key, produce, page)) {
         let seen = written.get(channel)
         if (seen === undefined) {
@@ -234,39 +225,8 @@ export function createTransferWriter(nonceAttr: string): (page: TransferPage) =>
         }
       }
     }
-    if (values.length > 0) statements.push(`${QUEUE}.push(${values.join(',')})`)
-    if (!producers.has('store')) {
-      const json = legacyStoreState()
-      if (json !== '' && json !== legacy) {
-        legacy = json
-        statements.push(`window.__PYREON_STORE_STATE__=${json}`)
-      }
-    }
-    if (statements.length === 0) return ''
+    if (values.length === 0) return ''
 
-    return `<script${nonceAttr}>${statements.join(';')}${SELF_REMOVE}</script>`
-  }
-}
-
-/**
- * Mixed versions: an `@pyreon/store` from before `_provideTransfer` registers
- * no producer. When the active request holds stores of such a version, its
- * whole snapshot goes out the old way (`window.__PYREON_STORE_STATE__`, again
- * whenever it changed), which that version's client reads. As script JSON, or
- * `''`.
- */
-function legacyStoreState(): string {
-  const { __PYREON_REQUEST_REGISTRY__: resolve, __PYREON_DEHYDRATE_STORES__: bridge } = globalThis as StoreBridgeHost
-  if (typeof bridge !== 'function' || typeof resolve !== 'function') return ''
-  const stores = (resolve as (name: string) => Map<string, unknown> | undefined)('store')
-  if (stores === undefined || stores.size === 0) return ''
-  try {
-    const state: unknown = bridge()
-
-    return state && typeof state === 'object' && Object.keys(state).length > 0 ? stringifyLoaderDataForScript(state) : ''
-  } catch (err) {
-    console.error('[Pyreon] The "store" state was left out of the page: it is not JSON-serializable.', err)
-
-    return ''
+    return `<script${nonceAttr}>${QUEUE}.push(${values.join(',')})${SELF_REMOVE}</script>`
   }
 }

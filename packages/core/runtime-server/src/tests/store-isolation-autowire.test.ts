@@ -1,6 +1,8 @@
 import { h } from '@pyreon/core'
 import { describe, expect, test, vi } from 'vitest'
-import { renderToString, runWithRequestContext } from '../index'
+import * as server from '../index'
+
+const { renderToString, runWithRequestContext } = server
 
 /**
  * Per-request registries for packages keyed by a user-chosen id
@@ -41,6 +43,20 @@ describe('per-request registry resolver', () => {
     const b = await runWithRequestContext(async () => resolve('store'))
     expect(a).toBeInstanceOf(Map)
     expect(a).not.toBe(b)
+  })
+
+  test('two renders never share a map, and no call is needed for it', async () => {
+    const maps: unknown[] = []
+    const Page = () => {
+      maps.push(resolve('store'))
+
+      return h('div', null, 'page')
+    }
+    await renderToString(h(Page, null))
+    await renderToString(h(Page, null))
+    expect(maps).toEqual([expect.any(Map), expect.any(Map)])
+    expect(maps[0]).not.toBe(maps[1])
+    expect(Object.keys(server)).not.toContain('configureStoreIsolation')
   })
 
   test('a value written in one request is invisible to the next', async () => {
