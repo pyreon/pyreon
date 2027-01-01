@@ -1,5 +1,44 @@
 # @pyreon/http
 
+## 0.63.0
+
+### Patch Changes
+
+- Updated dependencies [[`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/validation@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5798](https://github.com/pyreon/pyreon/pull/5798) [`8f0401b`](https://github.com/pyreon/pyreon/commit/8f0401b2ce3aa2c86f3d97376f95bb36e37cb4bb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - Two queries that send different bodies to one endpoint each keep their own answer. Before, `search.query({ json: { text: 'dogs' } })` could show the answer of `{ text: 'cats' }`. This holds for `json`, `form`, a `multipart` form of texts and a `body` that is a string, in clients that Lathe generates too. On iOS and Android the key is still the method and the URL.
+  - On the web, a search whose body reads a signal is sent again when the signal changes. Before, it kept the first answer.
+  - The body is in the key as it is, beside `params` and `query`. `endpoint.key.prefix`, and the key of a query without a body, are the same as before.
+  - A file, a stream or bytes cannot be compared, so they are not in the key. In development, `.query()` warns and asks for `{ key: (base) => [...base, { file: id }] }`.
+
+  **To change in your app**, only if you use `.query()` or `.key()` with a body:
+
+  - A key goes where the answer goes: into the devtools, a persisted cache and the HTML of a page from the server. Send secrets with a mutation, or give the key yourself: `search.query(args, { key: () => [...search.key.prefix, { text }] })`. Do the same for a very large body.
+  - The body has a value that is new each time, such as `Date.now()` or a random id: every request has its own key now, so no stored answer is found, and the data of a page from the server is loaded once more in the browser. Send the value as a header, or give the key yourself as above.
+  - You write such a key by hand, or compare it: use `search.key({ json })`. `search.key.prefix` still matches every search.
+  - Answers that the browser keeps between visits: those of queries with a body are loaded once more.
+  - You use a client that Lathe generated: generate it again.
+
+### Patch Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- Updated dependencies [[`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe)]:
+  - @pyreon/validation@0.62.0
+  - @pyreon/native-compiler@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

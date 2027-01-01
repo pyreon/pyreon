@@ -202,6 +202,17 @@ A phone that opens your development server at `http://192.168.x.x` does not have
 
 A Zero app lets its own pages use the camera, the microphone and the location, so `useGeolocation` and `useAudioRecorder` need no setting. A page of another origin that you embed does: see [Security Headers](/docs/zero#security-headers).
 
+## Options in an app for iOS or Android
+
+Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
+
+- Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
+- The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook of this package that takes options in a native app. A spread of anything else stops the build.
+- A name in such a constant means what it means at the top of the file. If the component has the same name for something else, the build stops and names it.
+- A signal cannot be an option. Pass a prop, or change the value later: `map.setCamera({ ...map.camera(), zoom: 3 })`.
+- The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
+- If the build cannot keep an option, it stops and names the option. That is also the rule for `useFetch`: a `method` or `headers` from a prop stops the build. A header value and the `body` can be any string.
+
 ## Pass an element to a hook
 
 Some hooks work on an element of your component. Create it with [`elementRef`](/docs/core#elementref) and give it to `ref` and to the hook:
@@ -1536,10 +1547,22 @@ function Contact() {
 ```
 
 ```ts
-function useLinking(): { openUrl: (url: string) => void }
+function useLinking(): {
+  openUrl: (url: string, options?: { schemes?: readonly string[] }) => void
+}
 ```
 
 It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. In a browser the link opens in a new tab. On a web page, prefer a normal `<a href>`.
+
+Since 0.64, one call can open another app through its own scheme. Name the scheme without the colon; upper and lower case do not matter:
+
+```ts
+openUrl('myapp://orders/42', { schemes: ['myapp'] })
+```
+
+`schemes` adds to the list above for this call only, and works the same on the web, iOS and Android. `javascript:`, `data:`, `file:`, `content:` and `intent:` URLs are never opened, even when a call names them. Write the names in your code; do not take them from the same place as the URL.
+
+On iOS, `openUrl` needs no entry in `Info.plist`. Only if your own Swift code asks `canOpenURL` first, add the scheme to `LSApplicationQueriesSchemes`.
 
 ### useNotifications
 
@@ -1611,6 +1634,9 @@ function useGeolocation(options?: {
 ```
 
 - The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error()`.
+- After `timeout` without a position, `geo.error()` is set. The hook keeps looking.
+- On iOS, `start()` asks for the permission too. On Android the app asks for it before; without it `geo.error()` is set.
+- The defaults are for browsers. In an app for iOS or Android, an option that you leave out keeps the behaviour of the platform: there is no timeout, and the hook does not check how old a position is. See [Options in an app for iOS or Android](#options-in-an-app-for-ios-or-android).
 - In a browser the hook [needs https](#hooks-that-need-https).
 
 ### useDeviceMotion
@@ -2199,7 +2225,9 @@ function Notes() {
 ```ts
 type PyreonRecord = { readonly id: string; readonly fields: Readonly<Record<string, string>> }
 
-function useDatabase(): {
+function useDatabase(options?: {
+  perUser?: boolean // false: resetScope('user') keeps the records, default: true
+}): {
   insert(collection: string, record: PyreonRecord): void // replaces a record with the same id
   get(collection: string, id: string): PyreonRecord | null
   all(collection: string): PyreonRecord[]
@@ -2213,6 +2241,7 @@ function useDatabase(): {
 - All fields are strings. On the server the store is empty. If a browser blocks `localStorage`, the records stay in memory until the page is reloaded.
 - If the storage of the browser is full, `insert` does not store the record and does not report it ([#5512](https://github.com/pyreon/pyreon/issues/5512)). For data that must not be lost, read it back with `get`, or send it to your server.
 - For values that are signals, use [`@pyreon/storage`](/docs/storage).
+- In an app for iOS or Android, `resetScope('user')` does not delete the records, so `perUser` can only be `false` there. Delete them in your own sign-out.
 
 ### useSecureStorage
 

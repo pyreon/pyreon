@@ -35,7 +35,7 @@ import { FUNCTIONS } from './name-table'
 import { unwrapTypeLayers } from './plugin-ast'
 import { namesBoundBy } from './request-scope'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
-import { parseModule } from './module-language'
+import { parseModule, type SyntaxTree } from './module-language'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -92,7 +92,7 @@ export interface SourceView {
 export const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name, isRuntime: false }
 
 export interface ModuleIndex {
-  /** Read a module by absolute path; `undefined` when it does not exist. */
+  /** Read a module by absolute path, once per build; `undefined` when it does not exist. */
   readonly readModule: ReadModule
   /**
    * The files this build compiles (absolute), or `undefined` when the caller did not say (a lone `transform`): then
@@ -118,6 +118,8 @@ export interface ModuleIndex {
    * re-exports; or why it cannot be found.
    */
   resolveExport(path: string, exportName: string, view: SourceView): ResolvedExport | UnresolvedExport
+  /** `source` parsed as the file at `path`, once per text: for the steps that only read the tree, which they share. */
+  parsed(path: string, source: string): SyntaxTree
   /** `path` as `view` reads it, parsed by `parse` — once per view. */
   program(path: string, view: SourceView, parse: (source: string) => ParseResult): ParseResult | undefined
   /**
@@ -163,16 +165,38 @@ export function compareBuildPaths(a: string, b: string): number {
   return ka < kb ? -1 : ka > kb ? 1 : 0
 }
 
+/** `read`, asked once for each path: every step of a build looks its imports up, and sees the same text of a file. */
+function readOnce(read: ReadModule): ReadModule {
+  const texts = new Map<string, string | undefined>()
+
+  return (path) => {
+    if (!texts.has(path)) texts.set(path, read(path))
+
+    return texts.get(path)
+  }
+}
+
 /** A new, empty index. Its caches live as long as the returned object. */
 export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex {
   // A reader of its own (not a shared module-level one): the alias table `module-resolve.ts` caches per reader then
   // lives exactly as long as this index.
-  const readModule: ReadModule = options.readModule ?? freshDiskReader()
+  const readModule = readOnce(options.readModule ?? freshDiskReader())
   const compiledModules = options.compiledModules === undefined ? undefined : Object.freeze([...options.compiledModules].map((p) => resolve(p)).sort(compareBuildPaths))
   const compiledKeys = compiledModules === undefined ? undefined : new Set(compiledModules.map(pathKey))
   const memos = new Map<string, unknown>()
   const sources = new Map<string, string | null>()
   const asts = new Map<string, Node[] | null>()
+  const trees = new Map<string, Map<string, SyntaxTree>>()
+  const parsed = (path: string, source: string): SyntaxTree => {
+    const ofFile = trees.get(path) ?? new Map<string, SyntaxTree>()
+    trees.set(path, ofFile)
+    const known = ofFile.get(source)
+    if (known !== undefined) return known
+    const tree = parseModule(path, source)
+    ofFile.set(source, tree)
+
+    return tree
+  }
   const programs = new Map<string, ParseResult | null>()
   const read = (path: string, view: SourceView): string | undefined => {
     const cacheKey = `${view.key}\0${path}`
@@ -190,8 +214,8 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
     const cached = asts.get(cacheKey)
     if (cached !== undefined) return cached ?? undefined
     const source = read(path, view)
-    const parsed = source === undefined ? undefined : parseModule(path, source)
-    const out = parsed === undefined || parsed.errors.length > 0 ? null : ((parsed.program as Node).body as Node[])
+    const tree = source === undefined ? undefined : parsed(path, source)
+    const out = tree === undefined || tree.errors.length > 0 ? null : ((tree.program as Node).body as Node[])
     asts.set(cacheKey, out)
 
     return out ?? undefined
@@ -204,6 +228,7 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
     resolve: (fromFile, spec) => resolveModule(fromFile, spec, readModule),
     isAppImport: (fromFile, spec) => isAppImport(fromFile, spec, readModule),
     source: read,
+    parsed,
     resolveExport: (path, exportName, view) => findExport(path, exportName, readModule, bodyIn(view)),
     program(path, view, parse) {
       const cacheKey = `${view.key}\0${path}`
@@ -229,9 +254,9 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
       const body = (file: string): Node[] | undefined => {
         const text = inlined?.(file)
         if (text === undefined) return bodyIn(view)(file)
-        const parsed = parseModule(file, text)
+        const tree = parseModule(file, text)
 
-        return parsed.errors.length > 0 ? bodyIn(view)(file) : ((parsed.program as Node).body as Node[])
+        return tree.errors.length > 0 ? bodyIn(view)(file) : ((tree.program as Node).body as Node[])
       }
       // Keyed by the reader too: a graph read without hook inlining must never answer a caller that reads through it.
       const graph = index.memo(`imports\0${inlined === undefined ? 'raw' : 'inlined'}\0${view.key}`, () => importGraph(index, view, body))

@@ -47,6 +47,7 @@ import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { mentions } from './expr-walk'
+import { type TypeNames, typeNamesNote, typeNamesOfApp, type TypeRename, withAuthorsTypeNames, withNativeTypeNames } from './type-names'
 import { cloneIr, errorLocation } from './source-location'
 import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
@@ -124,37 +125,42 @@ function invoke<T>(owner: string, phase: string, callback: () => T, whereOf?: (c
   }
 }
 
-/** What the Swift reserved-name passes need across one compile (swift-reserved-rename.ts). */
-interface SwiftNames {
+/** The names of a file in native code: its types (type-names.ts), then the ones that Swift's runtime reserves (swift-reserved-rename.ts). */
+interface FileNames {
   /** Swift, and not Pyreon's own runtime code (the chart engine declares the reserved names, so it opts out). */
   readonly enabled: boolean
-  /** The source every pass reads: the user's reserved bindings already renamed. */
+  /** The source every pass reads: the user's types and reserved bindings already renamed. */
   readonly source: string
+  /** The types that have another name in `source`. */
+  readonly types: TypeRename | undefined
   readonly reserved: SwiftReservedRename | undefined
 }
 
 /** Whether the output is Swift that is compiled beside the runtime's own sources, whose names an app must not take. */
 const renamesReserved = (target: string, runtimeSource: boolean | undefined): boolean => target === 'swift' && runtimeSource !== true
 
-/**
- * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
- * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
- * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves. A name that an
- * app module only passes on from a package is imported from that package first, on every target.
- */
-function swiftNames(
-  source: string,
-  target: string,
-  filename: string | undefined,
-  runtimeSource: boolean | undefined,
-  index: ModuleIndex | undefined,
-): SwiftNames {
-  const enabled = renamesReserved(target, runtimeSource)
-  const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
-  const direct = importPassedOnNamesDirectly(source, filename, index)
-  const reserved = enabled ? renameSwiftReservedNames(direct, filename, isAppImport) : undefined
+/** How one compile reads files: `types` are the names of the app's types, which a runtime's own source (the chart engine) keeps. */
+interface Reading {
+  readonly target: string
+  readonly runtimeSource: boolean | undefined
+  readonly index: ModuleIndex
+  readonly types: TypeNames | undefined
+}
 
-  return { enabled, source: reserved?.code ?? direct, reserved }
+/**
+ * Every later pass, and every plugin, sees the source with its names for native code. A name that an app module only
+ * passes on from a package is imported from that package first. Then each type gets its one name in the app. Swift: a user
+ * type named like a name the runtime sources spell bare shadows it inside the app target, so it is renamed as well. An
+ * import of an app module is renamed with what it names, including one through a `tsconfig` path alias the index resolves.
+ */
+function namesOfFile(source: string, filename: string | undefined, { target, runtimeSource, index, types }: Reading): FileNames {
+  const enabled = renamesReserved(target, runtimeSource)
+  const isAppImport = filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
+  const direct = importPassedOnNamesDirectly(source, filename, index)
+  const typed = types === undefined ? undefined : withNativeTypeNames(direct, filename, types, index)
+  const reserved = enabled ? renameSwiftReservedNames(typed?.code ?? direct, filename, isAppImport) : undefined
+
+  return { enabled, source: reserved?.code ?? typed?.code ?? direct, types: typed, reserved }
 }
 
 /**
@@ -162,16 +168,15 @@ function swiftNames(
  * this target spells them. A sibling is parsed exactly as this file is (the same resolution), with no imported items
  * of this file's leaking into it.
  */
-function siblingResolution(
-  read: { target: string; runtimeSource: boolean | undefined; index: ModuleIndex },
-  registries: CompilerRegistries,
-): ImportResolution {
-  const { target, runtimeSource, index } = read
+function siblingResolution(reading: Reading, registries: CompilerRegistries, filename: string | undefined): ImportResolution {
+  const { target, runtimeSource, index, types } = reading
+  // Without the files of a build, the names of the types are those that this file reaches, and another file can reach others.
+  const only = index.compiledModules === undefined && types !== undefined && types.others.size > 0 ? `:${filename ?? ''}` : ''
   const resolution: ImportResolution = {
     index,
     view: {
-      key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
-      rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
+      key: `${target}${runtimeSource === true ? ':runtime' : ''}${only}`,
+      rewrite: (source, path) => namesOfFile(source, path, reading).source,
       written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
       spelled: (name) => (renamesReserved(target, runtimeSource) && isSwiftReservedName(name) ? swiftRenamed(name) : name),
       isRuntime: runtimeSource === true,
@@ -561,15 +566,20 @@ function mergedTypeNames(module: () => CompilerModule, prepare: () => void): Set
 }
 
 /** Run `fn`; a `[Pyreon]` error it throws names the user's types and bindings as they spelled them. */
-function inSourceSpelling<T>(swift: SwiftNames, fn: () => T): T {
+function inSourceSpelling<T>(names: FileNames, fn: () => T): T {
   try {
     return fn()
   } catch (error) {
-    const user = swift.enabled ? (swift.reserved?.renamed ?? []) : []
-    if (user.length === 0 || !(error instanceof Error) || !error.message.startsWith('[Pyreon] ')) throw error
-    error.message = sourceSpelling(error.message, user)
+    if (error instanceof Error && error.message.startsWith('[Pyreon] ')) error.message = asTheAuthorSpells(error.message, names)
     throw error
   }
+}
+
+/** `message` with the user's types and bindings as they are in the file. */
+function asTheAuthorSpells(message: string, { reserved, types }: FileNames): string {
+  const typed = sourceSpelling(message, reserved?.renamed ?? [])
+
+  return types === undefined ? typed : withAuthorsTypeNames(typed, types.authors)
 }
 
 /** The errors that have the names of the file they are about. */
@@ -600,18 +610,16 @@ function inNamesOfAuthor(compile: () => TransformResult): TransformResult {
  * each rename, and every warning naming the user's types as they spelled them. `merged` are the types plugins merged
  * in (the chart engine's), which keep their names.
  */
-function withSwiftRenames(swift: SwiftNames, result: TransformResult, merged: ReadonlySet<string>, suffix: string): TransformResult {
-  if (!swift.enabled) return result
-  const user = swift.reserved?.renamed ?? []
+function withRenames(names: FileNames, result: TransformResult, merged: ReadonlySet<string>, suffix: string): TransformResult {
+  const warnings = result.warnings.map((w) => asTheAuthorSpells(w, names))
+  const code = names.types === undefined ? result.code : typeNamesNote(names.types) + result.code
+  if (!names.enabled) return { code, warnings }
+  const user = names.reserved?.renamed ?? []
   const keep = new Set([...user.map(swiftRenamed), ...merged])
-  const synthesized = synthesizedReservedRenames(result.code, keep, suffix)
+  const synthesized = synthesizedReservedRenames(code, keep, suffix)
   const renames: [string, string][] = [...user.map((n): [string, string] => [n, swiftRenamed(n)]), ...synthesized]
-  if (renames.length === 0) return result
 
-  return {
-    code: swiftRenameNote(renames) + renameSwiftIdentifiers(result.code, synthesized),
-    warnings: result.warnings.map((w) => sourceSpelling(w, user)),
-  }
+  return { code: renames.length === 0 ? code : swiftRenameNote(renames) + renameSwiftIdentifiers(code, synthesized), warnings }
 }
 
 
@@ -814,6 +822,17 @@ export function createCompiler<Target extends string = never>(
     return withSourceTrace(original, () => inNamesOfAuthor(() => compile(original, options, guard)))
   }
 
+  function backendOf(target: string) {
+    const backend = backends.get(target)
+    if (backend === undefined) {
+      throw new Error(
+        `[Pyreon] Unknown native compiler target "${target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
+      )
+    }
+
+    return backend
+  }
+
   function compile(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck): TransformResult {
     // Capture declared values once, including class/prototype getters.
     const { runtimeSource, moduleIndex } = options
@@ -822,26 +841,23 @@ export function createCompiler<Target extends string = never>(
     const index =
       moduleIndex ??
       createModuleIndex(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules })
-    const backend = backends.get(resolvedOptions.target)
-    if (!backend) {
-      throw new Error(
-        `[Pyreon] Unknown native compiler target "${resolvedOptions.target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
-      )
-    }
-    const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
+    const backend = backendOf(resolvedOptions.target)
     const { filename, target } = resolvedOptions
-    const resolution = siblingResolution({ target, runtimeSource, index }, registries)
-    const parsed = inSourceSpelling(swift, () => parseWithSiblings(swift.source, filename, resolution, target, guard.roots))
+    const types = runtimeSource === true ? undefined : typeNamesOfApp(original, filename, target, index)
+    const reading: Reading = { target, runtimeSource, index, types }
+    const fileNames = namesOfFile(original, filename, reading)
+    const resolution = siblingResolution(reading, registries, filename)
+    const parsed = inSourceSpelling(fileNames, () => parseWithSiblings(fileNames.source, filename, resolution, target, guard.roots))
     let module = parsed.module
     const { guardReads } = module
-    inSourceSpelling(swift, () =>
+    inSourceSpelling(fileNames, () =>
       checkGuardImports(guardReads?.imports ?? [], parsed.imported, filename, guard.seen, (path, roots) => {
         const home = index.readModule(path)
         if (home !== undefined) run(home, { ...resolvedOptions, runtimeSource, moduleIndex: index, filename: path }, { roots, seen: guard.seen })
       }),
     )
     const own: string[] = []
-    const context = (owner: string, source = swift.source, compiling = resolvedOptions, warnings: string[] = own): CompilerContext =>
+    const context = (owner: string, source = fileNames.source, compiling = resolvedOptions, warnings: string[] = own): CompilerContext =>
       Object.freeze({
         source,
         options: compiling,
@@ -884,7 +900,7 @@ export function createCompiler<Target extends string = never>(
         const text = index.readModule(path) ?? ''
 
         return withSourceTrace(text, () => {
-          const read = swiftNames(text, target, path, runtimeSource, index)
+          const read = namesOfFile(text, path, reading)
           const sibling = inSourceSpelling(read, () => parseWithSiblings(read.source, path, resolution, target, [])).module
 
           return moduleTag(runPasses('transformIR', sibling, (owner) => context(owner, read.source, { ...resolvedOptions, filename: path }, [])))
@@ -895,8 +911,8 @@ export function createCompiler<Target extends string = never>(
     const merged = mergedTypeNames(() => module, () => {
       module = runPasses('prepareIR', module)
     })
-    inSourceSpelling(swift, () => raiseReachedRefusals(module, target))
-    const emitted = inSourceSpelling(swift, () =>
+    inSourceSpelling(fileNames, () => raiseReachedRefusals(module, target))
+    const emitted = inSourceSpelling(fileNames, () =>
       withSynthStructSuffix(suffix, () =>
         invoke(backend.owner, 'emit', () => {
           const result = backend.emit(backend.custom ? cloneIr(module) : module, context(backend.owner))
@@ -909,18 +925,18 @@ export function createCompiler<Target extends string = never>(
     )
     if (guardReads !== undefined) {
       const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
-      inSourceSpelling(swift, () => refuseGuardLeftovers(guardReads, { source: swift.source, code: emitted.code, target }, filename, isAppImport))
+      inSourceSpelling(fileNames, () => refuseGuardLeftovers(guardReads, { source: fileNames.source, code: emitted.code, target }, filename, isAppImport))
     }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
     const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
-    return withSwiftRenames(swift, {
+    return withRenames(fileNames, {
       code: nativeNames(emitted.code),
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(importsLeft(module, registries), swift.source, emitted.code, known, writtenAs),
+        ...verbatimPyreonCallWarnings(importsLeft(module, registries), fileNames.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
-        ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
+        ...platformLeftovers(fileNames.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),
     }, merged, suffix)
   }

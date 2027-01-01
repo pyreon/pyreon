@@ -1,6 +1,7 @@
 /**
- * The target project's `resolve.alias`, so an aliased import does not make the
- * workbench unusable.
+ * What the scan needs of the target project's Vite config: its `resolve.alias`,
+ * so an aliased import does not make the workbench unusable, and the compat
+ * layer of `pyreon({ compat })`, so a React component runs as it does in the app.
  *
  * ── The failure ───────────────────────────────────────────────────────────
  *
@@ -17,8 +18,8 @@
  *
  * ── Resolve-only, never plugins ───────────────────────────────────────────
  *
- * So this loads the project's config and takes `resolve.alias` and nothing
- * else. Not a config merge — an EXTRACTION. Plugins, server options, build
+ * So this loads the project's config and takes `resolve.alias` and the `compat`
+ * option of `pyreon()`. Not a config merge — an EXTRACTION. Plugins, server options, build
  * options and `optimizeDeps` are all left behind, because each of them is
  * something Atlas has already decided for itself and a merge would silently
  * override.
@@ -44,13 +45,14 @@ export type AliasEntry = { find: string | RegExp; replacement: string }
 /** What `loadConfigFromFile` gives back, narrowed to what is read here. */
 interface LoadedConfig {
   config?: {
+    plugins?: unknown
     resolve?: {
       alias?: Record<string, string> | readonly AliasEntry[]
     }
   }
 }
 
-type ConfigLoader = (
+export type ConfigLoader = (
   env: { command: 'serve' | 'build'; mode: string },
   configFile?: string,
   configRoot?: string,
@@ -79,6 +81,7 @@ export function normalizeAlias(
       .filter((e): e is AliasEntry => Boolean(e) && typeof e.replacement === 'string')
       .map((e) => ({ find: e.find, replacement: abs(e.replacement) }))
   }
+
   return Object.entries(alias as Record<string, string>)
     .filter(([, v]) => typeof v === 'string')
     .map(([find, replacement]) => ({ find, replacement: abs(replacement) }))
@@ -86,12 +89,52 @@ export function normalizeAlias(
 
 export interface ProjectAliasResult {
   alias: AliasEntry[]
+  /** The `compat` option of the project's own `pyreon()`: `react`, `vue`, … Absent for a plain Pyreon project. */
+  compat?: string
   /** Set when a config existed but could not be read — surfaced, not swallowed. */
   warning?: string
 }
 
+/** Vite accepts nested arrays, promises and falsy entries in `plugins`. */
+export async function flattenPlugins(value: unknown): Promise<unknown[]> {
+  const settled = await value
+  if (Array.isArray(settled)) return (await Promise.all(settled.map(flattenPlugins))).flat()
+
+  return settled ? [settled] : []
+}
+
+/** The project's own `pyreon()`. */
+export function pyreonPlugin(plugins: readonly unknown[]): { api?: { pyreonOptions?: { compat?: string } } } | undefined {
+  return plugins.find((plugin) => (plugin as { name?: unknown }).name === 'pyreon') as object | undefined
+}
+
 /**
- * Read `resolve.alias` out of the project's own Vite config.
+ * The compat layer that the project's own `pyreon()` hands its JSX to. The
+ * plugin publishes its options (`PyreonPluginApi`), so an option that the config
+ * computes is read as well.
+ */
+export function compatOf(plugins: readonly unknown[]): string | undefined {
+  return pyreonPlugin(plugins)?.api?.pyreonOptions?.compat
+}
+
+/** Vite's own loader. Vite is an optional peer for the scan path: without it there is no config to read. */
+export async function viteConfigLoader(): Promise<ConfigLoader | undefined> {
+  try {
+    const { loadConfigFromFile } = (await import('vite')) as unknown as { loadConfigFromFile?: ConfigLoader }
+
+    return typeof loadConfigFromFile === 'function' ? loadConfigFromFile : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// `serve` because the workbench is a dev server; a config that branches on
+// command should describe the same aliases either way, and asking for the
+// mode Atlas actually runs is the honest question.
+export const CONFIG_ENV = { command: 'serve', mode: 'development' } as const
+
+/**
+ * Read `resolve.alias` and the compat layer out of the project's own Vite config.
  *
  * `loader` is injectable so this is testable without a real config file on
  * disk; the default is Vite's own `loadConfigFromFile`, which is the same
@@ -101,33 +144,23 @@ export async function projectAlias(
   root: string,
   loader?: ConfigLoader,
 ): Promise<ProjectAliasResult> {
-  let load = loader
-  if (!load) {
-    try {
-      const vite = (await import('vite')) as unknown as { loadConfigFromFile?: ConfigLoader }
-      if (typeof vite.loadConfigFromFile !== 'function') return { alias: [] }
-      load = vite.loadConfigFromFile
-    } catch {
-      // Vite is an optional peer for the scan path; no Vite, no aliases, and
-      // nothing to warn about — the caller could not have used them anyway.
-      return { alias: [] }
-    }
-  }
+  const load = loader ?? (await viteConfigLoader())
+  if (!load) return { alias: [] }
 
   try {
-    // `serve` because the workbench is a dev server; a config that branches on
-    // command should describe the same aliases either way, and asking for the
-    // mode Atlas actually runs is the honest question.
-    const loaded = await load({ command: 'serve', mode: 'development' }, undefined, root)
+    const loaded = await load(CONFIG_ENV, undefined, root)
     if (!loaded?.config) return { alias: [] }
-    return { alias: normalizeAlias(loaded.config.resolve?.alias, root) }
+    const compat = compatOf(await flattenPlugins(loaded.config.plugins))
+
+    return { alias: normalizeAlias(loaded.config.resolve?.alias, root), ...(compat ? { compat } : {}) }
   } catch (error) {
     return {
       alias: [],
       warning:
-        `could not read this project's vite config for resolve.alias ` +
+        `could not read this project's vite config for resolve.alias and pyreon({ compat }) ` +
         `(${error instanceof Error ? error.message : String(error)}). ` +
-        `Aliased imports will fail to resolve — set \`alias\` in atlas.config.ts to fix it explicitly.`,
+        `Aliased imports will fail to resolve — set \`alias\` in atlas.config.ts to fix it explicitly. ` +
+        `Components for a compat layer run without it until the config loads.`,
     }
   }
 }

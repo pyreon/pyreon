@@ -178,9 +178,11 @@ jobs:
     # pool of `Coverage (Full)` they cost nothing, and after it they cost its
     # deadline.
     runs-on: ubuntu-latest
-    # 4:00 in run 51403265928. Budget up to 6m restore + 12m coverage + 3m
-    # diagnostic upload + cleanup.
-    timeout-minutes: 25
+    # The three suites take 8 minutes on one of GitHub's machines and just over
+    # 12 on a slower one (runs 52923737042 and 52930017232; `@pyreon/zero` alone 6:41
+    # and 9:57): a limit of 12 stopped it there with every test passed.
+    # Budget up to 6m restore + 20m coverage + 3m diagnostic upload + cleanup.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The compiler these suites build with, as in `Coverage (Full)`: that job
@@ -206,7 +208,7 @@ jobs:
         if: steps.native-bin.outputs.cache-hit != 'true'
         run: bun run --filter='@pyreon/compiler' build:native
       - name: Run nested-build coverage
-        timeout-minutes: 12
+        timeout-minutes: 20
         shell: bash
         run: |
           set -o pipefail

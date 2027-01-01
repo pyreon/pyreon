@@ -21,7 +21,12 @@ const OWN = '__pyOwn'
 const APART = `__apart${OWN}`
 
 /** Whether native code cannot have `name` for something of the app. `compact_` is what it has for an own `compact`, so that one steps aside too. */
-export const isRuntimeName = (name: string): boolean => RUNTIME_NAMES.has(name.replace(/_+$/, ''))
+export function isRuntimeName(name: string): boolean {
+  let end = name.length
+  while (name[end - 1] === '_') end--
+
+  return RUNTIME_NAMES.has(name.slice(0, end))
+}
 
 /** What the compiled file calls the app's own `name`. A type and a key of a store have the author's name in native code (`isPlain`). */
 export const ownName = (name: string, isPlain = false): string => `${name}${isRuntimeName(name) && !isPlain ? APART : OWN}`

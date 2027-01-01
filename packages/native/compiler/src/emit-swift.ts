@@ -794,21 +794,6 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
  * already the enum), a String value is looked up by its raw value (`enumFromRawValue`); otherwise the value is emitted
  * against `expected` as every typed position is, so a case literal is the case.
  */
-/** Two declared types whose Swift spellings agree (`Book$` and `Book_` are both `Book_`) cannot both be declared. */
-function warnSwiftTypeNameCollisions(names: readonly string[]): void {
-  const bySpelling = new Map<string, string[]>()
-  for (const n of new Set(names)) {
-    const spelled = swiftIdent(n)
-    bySpelling.set(spelled, [...(bySpelling.get(spelled) ?? []), n])
-  }
-  for (const [spelled, group] of bySpelling) {
-    if (group.length < 2) continue
-    pushEmitWarning(
-      `The types ${group.map((n) => `\`${n}\``).join(' and ')} are all spelled \`${spelled}\` in Swift (a type name keeps only letters, digits and \`_\`), so the Swift file declares \`${spelled}\` twice and does not build. Rename one of them.`,
-    )
-  }
-}
-
 function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
   const text = swiftIntoEnum(expected, value, indent) ?? swiftAtStringPosition(expected, value, withExpectedType(expected, () => emitSwiftExpr(value, indent)))
   // An always-absent value (`Never?`) where a typed optional is expected takes that type (nil-only.ts).
@@ -1953,7 +1938,6 @@ export function emitSwift(
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
   indexStructShapes(structs)
-  warnSwiftTypeNameCollisions([...structs.map((x) => x.name), ...enums.map((x) => x.name)])
   _componentNames = new Set(components.map((c) => c.name))
   _jsxFnNames = collectJsxFnNames(components, [], moduleDecls)
   // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
@@ -2158,7 +2142,7 @@ function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type:
     // Only the file that declares a struct can make it Equatable, so another file's is compared by its description.
     const known = r.file === _effectFile ? inferStateType(r.decl) : type.kind === 'number' || type.kind === 'string' || type.kind === 'boolean' ? type : undefined
 
-    return { code: `${r.file.stateOwner}.shared.${swiftIdent(r.decl.name)}`, type: known ?? { kind: 'unknown' } }
+    return { code: `${r.file.stateOwner}.shared.${swiftObservableIdent(r.decl.name)}`, type: known ?? { kind: 'unknown' } }
   }
   const code = r.kind === 'item' ? lowerItemRead(r.item, r.expr, 'swift', () => swiftEmitContext(0)) : emitSwiftExpr(r.expr, 0)
 
@@ -2279,7 +2263,7 @@ function emitSwiftModuleState(state: DeclIR[]): string {
     if (d.kind === 'signal') {
       const init = emitSwiftAgainst(d.type, d.initial, 0)
       const t = d.type.kind === 'unknown' ? inferType(d.initial, _activeInferCtx) : d.type
-      lines.push(`    var ${swiftIdent(d.name)}: ${swiftType(t)} = ${init}`)
+      lines.push(`    var ${swiftObservableIdent(d.name)}: ${swiftType(t)} = ${init}`)
     } else if (d.kind === 'computed' && d.expr !== undefined) {
       const t = computedType(d, inferType(d.expr, _activeInferCtx), _activeInferCtx)
       const value = emitSwiftExpr(d.expr, 0)
@@ -2287,7 +2271,7 @@ function emitSwiftModuleState(state: DeclIR[]): string {
       // struct its value emit used, as a component computed does. `Any` (or a tuple) failed the first field read.
       const annotated =
         t.kind === 'unknown' || isInlineObjectAnnotation(t) ? annotateComputedLiteral(d.name, d.expr, _activeInferCtx) : null
-      lines.push(`    var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx, t)} { ${value} }`)
+      lines.push(`    var ${swiftObservableIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx, t)} { ${value} }`)
     }
   }
   lines.push('    private init() {}', '}')
@@ -3503,13 +3487,19 @@ function inlineValueConstsInStmts(stmts: StatementIR[]): StatementIR[] {
  * an absent element is "", a Double prints as JavaScript prints it, a nested array is its own elements joined by ",".
  */
 function swiftElementText(t: TypeIR, v: string): string {
-  if (absentSpelling(t) !== null) return `pyreonOptionalText(${v}, "")`
+  const optional = absentSpelling(t) !== null
+  const present = unwrapOptionalType(t)
+  // A string union is an enum here, and its text is its raw value: an interpolation would print the name of the case.
+  const text = present.kind === 'typeRef' && _enumNames.has(present.name) ? enumRawValue(v, optional) : v
+  if (optional) return `pyreonOptionalText(${text}, "")`
+  if (text !== v) return text
   const n = normalizeNumericAlias(t)
   if (n.kind === 'string') return v
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return swiftArrayText(n, v)
   if (namedEnum(n, _enumTyping) !== undefined) return enumRawValue(v, false)
 
+  // `String(…)` has no form for a struct. This one takes every value, also one whose kind is known only at run time.
   return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `pyreonOptionalText(${v}, "")`
 }
 
@@ -5923,7 +5913,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       if (asCase !== undefined) return `.${swiftCaseName(_activeEnumType, asCase)}`
       const numberGlobal = _activeInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'swift')
       if (numberGlobal !== undefined) return numberGlobal
-      if (isModuleStateRead(e)) return `${moduleStateClassName()}.shared.${swiftIdent(e.name)}`
+      if (isModuleStateRead(e)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.name)}`
 
       return swiftModuleCallableRef(e)
     }
@@ -6150,8 +6140,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const argT = inferType(arg, _activeInferCtx)
         if (isFloatTypeIR(argT)) return `pyreonNumberString(${text})`
         if (argT.kind === 'array') return swiftArrayText(argT, asReceiver(arg, text))
+        // A struct has no `String(…)` of its own.
+        const isStruct = ['typeRef', 'object'].includes(normalizeNumericAlias(argT).kind)
 
-        return `String(${text})`
+        return `String(${isStruct ? 'describing: ' : ''}${text})`
       }
       if (
         e.callee.kind === 'member' &&
@@ -6657,7 +6649,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           return `${swiftIdent(e.callee.name)}.${callRead}`
         }
         // A read of module state (module-state.ts) goes through the file's singleton.
-        if (isModuleStateRead(e.callee)) return `${moduleStateClassName()}.shared.${swiftIdent(e.callee.name)}`
+        if (isModuleStateRead(e.callee)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.callee.name)}`
 
         return swiftIdent(e.callee.name)
       }

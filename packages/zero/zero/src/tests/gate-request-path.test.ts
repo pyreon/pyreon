@@ -949,24 +949,53 @@ describe("zero's own middleware agrees", () => {
     expect(await (await data(request('/_pyreon/data?path=/admin/area'))).json()).toEqual({ document: true })
   })
 
-  it('a request a proxy sends without the base is exempt by a rule in either form', async () => {
-    const twice = async (exclude: string, req: () => Request) => {
-      const handler = createServer({
-        routes,
-        middleware: [rateLimitMiddleware({ max: 1, exclude: [exclude], key: () => 'one' })],
-        config: { mode: 'ssr', ssr: { mode: 'string' }, base: '/app' },
-      })
+  /** The status of the same request sent two times, with a limit of one. */
+  const twice = async (exclude: string, req: () => Request) => {
+    const handler = createServer({
+      routes,
+      middleware: [rateLimitMiddleware({ max: 1, exclude: [exclude], key: () => 'one' })],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, base: '/app' },
+    })
 
-      return [(await handler(req())).status, (await handler(req())).status]
-    }
+    return [(await handler(req())).status, (await handler(req())).status]
+  }
+
+  it('a request a proxy sends without the base is exempt by a rule in either form', async () => {
     const call = '/_zero/actions/path_area_action'
     for (const rule of ['/public', '/app/public', '/app/*']) expect(await twice(rule, () => request('/public')), rule).toEqual([200, 200])
     for (const rule of ['/_zero/*', '/app/_zero/*']) expect(await twice(rule, () => request(call, json)), rule).toEqual([200, 200])
-    // Another page's action still counts, and so does a param's other spelling.
+    // Another page's action still counts.
     for (const rule of ['/public', '/admin/*']) expect(await twice(rule, () => request(call, json)), rule).toEqual([200, 429])
-    expect(await twice('/docs/%40me', () => request('/docs/%40me'))).toEqual([200, 429])
     // Sent with the base, its path has one form.
     expect(await twice('/public', () => request('/app/public'))).toEqual([200, 429])
+  })
+
+  it.each([
+    { rule: '/docs/%40me', same: ['/docs/%40me', '/docs/@me'], other: ['/docs/me', '/docs/%2540me', '/docs/%252540me', '/docs/@me/plan'] },
+    { rule: '/docs/@me', same: ['/docs/%40me', '/docs/@me'], other: ['/docs/me', '/docs/%2540me', '/docs/%252540me', '/docs/@me/plan'] },
+    { rule: '/docs/%2540me', same: ['/docs/%2540me'], other: ['/docs/%40me', '/docs/@me', '/docs/%252540me'] },
+    // The middleware runs for both readings of a `%2F`, text in a name and a `/`: a rule for one of them is not enough.
+    { rule: '/docs/a%2Fb', same: [], other: ['/docs/a%2Fb', '/docs/a/b', '/docs/a%252Fb', '/docs/a'] },
+    { rule: '/docs/a/b', same: ['/docs/a/b'], other: ['/docs/a%2Fb', '/docs/a%252Fb'] },
+    { rule: '/docs/a%2F*', same: [], other: ['/docs/a/b', '/docs/a%2Fb', '/docs/a'] },
+    { rule: '/docs/a%2Fb/*', same: [], other: ['/docs/a%2Fb/c', '/docs/a/b/c', '/docs/a/b'] },
+    { rule: '/docs/a/*', same: ['/docs/a/b', '/docs/a/b%2Fc'], other: ['/docs/a%2Fb', '/docs/a%252Fb', '/docs/a'] },
+  ])('an exclude rule names a page in either form: $rule', async ({ rule, same, other }) => {
+    for (const path of same) expect([path, ...(await twice(rule, () => request(path)))]).toEqual([path, 200, 200])
+    for (const path of other) expect([path, ...(await twice(rule, () => request(path)))]).toEqual([path, 200, 429])
+  })
+
+  it('an exclude rule that does not decode names no page', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const name of ['50%', '%zz', '%E0%A4%A', '%zz/*']) {
+      const rule = `/docs/${name}`
+      for (const path of [rule, `/docs/${name.replace('%', '%25')}`, '/docs/50', '/docs/%zz/a']) {
+        expect([rule, path, (await twice(rule, () => request(path)))[1]]).toEqual([rule, path, 429])
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`\`exclude\` has "${rule}", which is no address`))
+    }
+    expect(await twice('/docs/50%25', () => request('/docs/50%'))).toEqual([200, 200])
+    warn.mockRestore()
   })
 
   it('a rule on the page and a rule on the endpoint both limit an action; one request counts once', async () => {
