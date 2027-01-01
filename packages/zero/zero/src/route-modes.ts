@@ -52,9 +52,9 @@ function recordRenderMode(record: RouteRecord): RenderMode | undefined {
  *
  *   route-file `export const renderMode` > routeRules > app mode.
  *
- * Matching is most-specific-first and deterministic: exact keys beat
- * wildcard keys; among wildcards, more segments beat fewer; `*` beats `**`
- * at equal segment count.
+ * Matching is most-specific-first and deterministic (`ruleSpecificity`): an
+ * exact key wins over a pattern. Between patterns, the one with more segments
+ * that are named or `*` wins; `**` does not count.
  */
 export type RouteRules = Record<string, RouteRule>
 

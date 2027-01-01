@@ -161,15 +161,15 @@ describe('hybrid prerender follows the resolved per-route mode', () => {
     expect(ssgManifest()).toEqual(['/ruled'])
   }, 180_000)
 
-  it("a declared 'ssg' page under a layout with middleware prerenders, and the build says so", async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await buildFixture({ mode: 'ssr', routeRules: { '/members': { renderMode: 'ssg' } } })
+  it("a declared 'ssg' page under a layout with middleware prerenders once the app says that it needs none", async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const config = { mode: 'ssr', routeRules: { '/members': { renderMode: 'ssg' } } } satisfies Parameters<typeof buildFixture>[0]
 
+    await expect(buildFixture(config)).rejects.toThrow('/members (members/index.ts): middleware in members/_layout.ts')
+
+    await buildFixture({ ...config, ssg: { withoutMiddleware: ['/members'] } })
     // The declaration wins over what the layout implies.
     expect(prerendered('/members')).toContain('MEMBERS_PAGE')
-    const warnings = warn.mock.calls.map(String).filter((text) => text.includes('Middleware does not run'))
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain('/members (members/index.ts): middleware in members/_layout.ts')
   }, 180_000)
 
   it('a page an <ErrorBoundary> showed its fallback in is not prerendered; the build records why (#5185)', async () => {

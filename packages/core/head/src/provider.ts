@@ -1,7 +1,7 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { nativeCompat, onMount, provide, useContext } from '@pyreon/core'
-import { _islandAlone, _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
-import { effect, isClient } from '@pyreon/reactivity'
+import { _countServerPart, _islandAlone, _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
+import { effect, isClient, onScopeDispose } from '@pyreon/reactivity'
 import type { HeadContextValue } from './context'
 import { createHeadContext, HEAD_ATTR, HeadContext } from './context'
 
@@ -31,6 +31,8 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup -- in the browser only, and the tags are there before the app starts
   if (!given && isClient && document.querySelector(`[${HEAD_ATTR}]`)) {
     ctx.waits = true
+    // Another head of the page may write first: it leaves the tags of this one.
+    _countServerPart(1)
     onMount(() => {
       const write = ctx.waits
       ctx.waits = undefined
@@ -38,6 +40,13 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
       // Without a write nobody called `useHead`, and the tags of the server stay.
       // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- it writes the head of the page, which only exists in the browser
       if (typeof write === 'function') effect(write)
+      _countServerPart(-1)
+    })
+    // A child that throws: then the provider never mounts.
+    onScopeDispose(() => {
+      if (!ctx.waits) return
+      ctx.waits = undefined
+      _countServerPart(-1)
     })
   }
 
