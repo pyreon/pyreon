@@ -107,8 +107,8 @@ The same goes for an early return, `if (user.loading) return …`, and for props
 
 `/*@once*/` in front of an expression reads it once, as in Solid.
 
-:::tip[Changed in 0.63]
-Until 0.62 the whole body ran again after a change, so ``const label = `${count()} items` `` followed the signal. Now it keeps its first value, as in Solid: make a function of it, ``const label = () => `${count()} items` ``.
+:::tip[Changed in 0.64]
+Until 0.63 the whole body ran again after a change, so ``const label = `${count()} items` `` followed the signal. Now it keeps its first value, as in Solid: make a function of it, ``const label = () => `${count()} items` ``.
 :::
 
 **JSX that the build did not see.** The functions around the expressions are made by `pyreon({ compat: 'solid' })`. A test that runs without the plugin, or a library that brings JSX compiled for another runtime, shows the first values only. In development the console names the component, and the file if it is known. Let the plugin compile the file, or write the function yourself: `{() => count()}` works everywhere.
@@ -1640,8 +1640,8 @@ bob.name // 'Bobby'
 state.users.indexOf(bob) // 1
 ```
 
-:::tip[Changed in 0.63]
-Until 0.62 a changed object was a new one, the store kept a copy of what you gave it, and `unwrap()` returned a copy. Now all three are as in Solid:
+:::tip[Changed in 0.64]
+Until 0.63 a changed object was a new one, the store kept a copy of what you gave it, and `unwrap()` returned a copy. Now all three are as in Solid:
 
 - The store writes into the object you give it. Give it a copy when you need the old one: `createStore(structuredClone(defaults))`.
 - `unwrap(state)` is the data itself. What you write into it changes the store, and nothing follows.

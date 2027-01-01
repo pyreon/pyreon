@@ -13,7 +13,8 @@
     "`createResource` with `loading`, `error`, `latest` and Solid's five `state` values.",
     "Stores: `createStore`, `reconcile`, `unwrap`, `produce`; `createSelector`.",
     "Control flow: `<For>`, `<Index>`, `<Show>`, `<Switch>`, `<Match>`, `<Dynamic>`, `<Portal>`, `<ErrorBoundary>`, `<Suspense>`; `mapArray`, `indexArray`.",
-    "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`."
+    "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`.",
+    "Since 0.64, a component runs once, and each place on the page follows the signals it reads: the elements around it, the focus and the typed text stay."
   ],
   "doesNotCover": [
     "JSX as an element: `const box = <div />` is a description here, and the element is made where you show it. Take the element from a `ref`.",

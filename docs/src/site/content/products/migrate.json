@@ -188,7 +188,7 @@
   },
   {
    "title": "Svelte compat updates per component",
-   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. React, Preact, Vue and Solid compat keep them."
+   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. React and Preact compat keep them, and Vue and Solid compat do since 0.64."
   },
   {
    "title": "Some React libraries do not run",
@@ -264,7 +264,7 @@
   },
   {
    "q": "Is a compat app as fast as native Pyreon?",
-   "a": "We publish no compat benchmark. In the React, Preact and Svelte layers a component re-runs its body on every state change. In the Vue layer its render function runs again, as in Vue, and in the Solid layer it runs once, as in Solid. A native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
+   "a": "We publish no compat benchmark. In the React, Preact and Svelte layers a component re-runs its body on every state change. Since 0.64, its render function runs again in the Vue layer, as in Vue, and in the Solid layer it runs once, as in Solid. A native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
   },
   {
    "q": "What does migrate_react change today?",
