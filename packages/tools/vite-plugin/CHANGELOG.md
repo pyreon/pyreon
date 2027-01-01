@@ -1,5 +1,14 @@
 # @pyreon/vite-plugin
 
+## 0.64.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/runtime-dom@0.64.0
+  - @pyreon/reactivity@0.64.0
+  - @pyreon/compiler@0.64.0
+
 ## 0.63.0
 
 ### Patch Changes

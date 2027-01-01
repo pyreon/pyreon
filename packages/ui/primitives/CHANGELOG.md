@@ -1,5 +1,15 @@
 # @pyreon/ui-primitives
 
+## 0.51.13
+
+### Patch Changes
+
+- Updated dependencies [[`a14f918`](https://github.com/pyreon/pyreon/commit/a14f91818febd7974a692a267b5abef4b9ebeb15), [`5ef8d65`](https://github.com/pyreon/pyreon/commit/5ef8d65a2395fca96812f4fa9e6ab738ef32bdc4)]:
+  - @pyreon/core@0.64.0
+  - @pyreon/hooks@0.64.0
+  - @pyreon/runtime-dom@0.64.0
+  - @pyreon/reactivity@0.64.0
+
 ## 0.51.12
 
 ### Patch Changes

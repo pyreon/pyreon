@@ -1,5 +1,34 @@
 # @pyreon/mcp
 
+## 0.64.0
+
+### Patch Changes
+
+- [#5910](https://github.com/pyreon/pyreon/pull/5910) [`5ef8d65`](https://github.com/pyreon/pyreon/commit/5ef8d65a2395fca96812f4fa9e6ab738ef32bdc4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `openUrl` can open another app through its own scheme
+
+  `useLinking().openUrl` opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs. One call can now name more schemes:
+
+  ```ts
+  const { openUrl } = useLinking()
+
+  openUrl('myapp://orders/42', { schemes: ['myapp'] })
+  ```
+
+  - The names count for that call only. Write them without the colon; upper and lower case do not matter.
+  - The web, iOS and Android give the same result.
+  - `javascript:`, `data:`, `file:`, `content:` and `intent:` URLs are never opened, even when a call names them.
+  - The type of the options is exported as `PyreonOpenUrlOptions`.
+
+  **Native compiler**
+
+  - A plugin can declare a method parameter that a call may leave out: `optional: true` in `methodParams`.
+  - `useLinking().openUrl(url)` in one expression is now a compile error that says what to write. Before, it gave code that did not build. Keep `const linking = useLinking()` in the component and call `linking.openUrl(url)`. The hint for `<Link external>` now says so too.
+
+- Updated dependencies [[`5ef8d65`](https://github.com/pyreon/pyreon/commit/5ef8d65a2395fca96812f4fa9e6ab738ef32bdc4)]:
+  - @pyreon/native-compiler@0.64.0
+  - @pyreon/lathe@0.64.0
+  - @pyreon/compiler@0.64.0
+
 ## 0.63.0
 
 ### Patch Changes

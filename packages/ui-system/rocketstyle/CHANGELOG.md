@@ -1,5 +1,17 @@
 # @pyreon/rocketstyle
 
+## 0.64.0
+
+### Patch Changes
+
+- Updated dependencies [[`a14f918`](https://github.com/pyreon/pyreon/commit/a14f91818febd7974a692a267b5abef4b9ebeb15), [`5ef8d65`](https://github.com/pyreon/pyreon/commit/5ef8d65a2395fca96812f4fa9e6ab738ef32bdc4)]:
+  - @pyreon/core@0.64.0
+  - @pyreon/native-compiler@0.64.0
+  - @pyreon/styler@0.64.0
+  - @pyreon/ui-core@0.64.0
+  - @pyreon/reactivity@0.64.0
+  - @pyreon/sized-map@0.64.0
+
 ## 0.63.0
 
 ### Minor Changes

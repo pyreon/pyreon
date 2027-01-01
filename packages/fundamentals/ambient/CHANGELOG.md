@@ -1,5 +1,13 @@
 # @pyreon/ambient
 
+## 0.64.0
+
+### Patch Changes
+
+- Updated dependencies [[`a14f918`](https://github.com/pyreon/pyreon/commit/a14f91818febd7974a692a267b5abef4b9ebeb15)]:
+  - @pyreon/core@0.64.0
+  - @pyreon/reactivity@0.64.0
+
 ## 0.63.0
 
 ### Patch Changes
