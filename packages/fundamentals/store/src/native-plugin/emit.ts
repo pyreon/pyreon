@@ -1,6 +1,34 @@
 import { madeIdentifier } from '@pyreon/native-compiler/plugin-api'
-import type { EmitContext, ExtModuleItem, TypeIR } from '@pyreon/native-compiler/plugin-api'
-import { type StoreComputed, storeOf, storeScope } from './types'
+import type { EmitContext, ExprIR, ExtModuleItem, TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { type StoreComputed, type StoreIR, storeOf, storeScope } from './types'
+
+type StoreField = StoreIR['fields'][number]
+
+/** A whole number as a fractional one (`0` → `0.0`), for a field declared `Double`: Kotlin does not convert it. */
+function asFractional(e: ExprIR): ExprIR {
+  if (e.kind === 'literal') return typeof e.value === 'number' ? { ...e, float: true } : e
+
+  return e.kind === 'unary' && e.op === '-' ? { ...e, argument: asFractional(e.argument) } : e
+}
+
+/** What a field starts with, written as a value of its declared type (`'a'` of `signal<Mode>('a')` is a `Mode`). */
+function initialText(field: StoreField, ctx: EmitContext): string {
+  const isDouble = ctx.typeText(field.type).replace(/\?$/, '') === 'Double'
+
+  return ctx.argument(isDouble ? asFractional(field.initial) : field.initial, field.type, 4)
+}
+
+/** The state of a Kotlin field. Its type is written where the first value alone would give another one (`null`, a `String` of a `String?`). */
+function kotlinState(field: StoreField, ctx: EmitContext): string {
+  const { type, initial } = field
+  const declared = ctx.typeText(type)
+  if (type.kind === 'array' && initial.kind === 'array' && initial.elements.length === 0) return `mutableStateOf<${declared}>(listOf())`
+  const isNil = initial.kind === 'literal' && initial.value === null
+  if (isNil) return `mutableStateOf<${declared.endsWith('?') ? declared : `${declared}?`}>(null)`
+  const isItsOwnType = type.kind === 'unknown' || ctx.typeText(ctx.inferType(initial)) === declared
+
+  return isItsOwnType ? `mutableStateOf(${ctx.expr(initial, 4)})` : `mutableStateOf<${declared}>(${initialText(field, ctx)})`
+}
 
 /**
  * The getter's native type: the explicit `computed<T>(…)` annotation, else what the emitter infers for the body —
@@ -27,7 +55,7 @@ export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly 
       `final class PyreonStore_${store.storeId}: PyreonStoreProtocol {`,
       `    static let shared = PyreonStore_${store.storeId}()`,
     ]
-    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${ctx.typeText(field.type)} = ${ctx.expr(field.initial, 4)}`)
+    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${ctx.typeText(field.type)} = ${initialText(field, ctx)}`)
     for (const computed of store.computeds ?? []) {
       const type = computedType(computed, ctx)
       const typeText = type.kind === 'unknown' ? 'Any' : ctx.typeText(type)
@@ -54,13 +82,7 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
   const store = storeOf(item)
   return ctx.memberScope(storeScope(item), () => {
     const lines = [`object PyreonStore_${store.storeId} : PyreonStore {`]
-    for (const field of store.fields) {
-      if (field.type.kind === 'array' && field.initial.kind === 'array' && field.initial.elements.length === 0) {
-        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf<${ctx.typeText(field.type)}>(listOf())`)
-      } else {
-        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf(${ctx.expr(field.initial, 4)})`)
-      }
-    }
+    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)} by ${kotlinState(field, ctx)}`)
     for (const computed of store.computeds ?? []) {
       if (computed.body !== undefined) {
         // A block-body getter needs its type spelled (kotlinc infers a
