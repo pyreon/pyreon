@@ -199,7 +199,7 @@ if (post) console.log(post.data.title)`,
       kind: 'component',
       signature: '<Callout type="tip"|"warning"|"note"|"danger"|"info" title? children?>',
       summary:
-        'Built-in callout box. Emitted automatically by the `:::tip` / `:::warning` / `:::note` / `:::danger` / `:::info` container syntax in markdown. Each type carries a default icon + title; pass `title` to override. Body content renders through the full markdown pipeline (bold, links, code, lists all work inside).',
+        'Built-in callout box. Emitted automatically by the `:::tip` / `:::warning` / `:::note` / `:::danger` / `:::info` container syntax in markdown. Each type carries a default icon + title; write another one in brackets or as `title`. Since 0.63 `:::caution` is a `warning` and `:::important` an `info` callout. A block with any other name shows its content, and the build names it. Body content renders through the full markdown pipeline (bold, links, code, lists all work inside).',
       example: `// In markdown:
 :::tip{title="Pro tip"}
 Use **signals** for fine-grained reactivity. See [reactivity rules](/docs/reactivity).
