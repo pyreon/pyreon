@@ -7971,10 +7971,10 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
       _emitWarnings.push(forMissingByWarning(verdict.what, 'kotlin'))
   }
   const idPath = kotlinKey
-  // In the one LazyColumn of a <Scroll> the keys of all lists are together, and Compose throws at a key it has twice.
-  const among = _listsOfScroll.get(e)
-  const rowKey = among === undefined || among.of === 1 ? idPath : `"${among.at}:\${${idPath}}"`
-  const inLazyColumn = (rows: string): string => (among === undefined ? `LazyColumn {\n${' '.repeat(indent + 2)}${rows}\n${' '.repeat(indent)}}` : rows)
+  // In the one LazyColumn of a <Scroll> the keys of all its parts are together (`emitKotlinLazyScroll`).
+  const place = _placeInLazyScroll.get(e)
+  const rowKey = place === undefined ? idPath : `"${place}:\${${idPath}}"`
+  const inLazyColumn = (rows: string): string => (place === undefined ? `LazyColumn {\n${' '.repeat(indent + 2)}${rows}\n${' '.repeat(indent)}}` : rows)
 
   if (!renderArrow || renderArrow.expr.kind !== 'arrow') return inLazyColumn(`items(${items}, key = { ${rowKey} }) {}`)
   const arrow = renderArrow.expr as Extract<ExprIR, { kind: 'arrow' }>
@@ -9741,8 +9741,8 @@ function partsOfLazyScroll(e: JsxElementIR): readonly ChildIR[] | undefined {
   return parts.some((c) => lazyListOf(c) !== undefined) ? parts : undefined
 }
 
-/** A `<For>` that is emitted as an entry of the `LazyColumn` of its `<Scroll>`: which of its lists it is, and of how many. */
-const _listsOfScroll = new WeakMap<JsxElementIR, { at: number; of: number }>()
+/** The place of a `<For>` among the parts of its `<Scroll>` (`partsOfLazyScroll`), when it is an entry of their one `LazyColumn`. */
+const _placeInLazyScroll = new WeakMap<JsxElementIR, number>()
 
 /**
  * Compose's scrollable-container rule, the one rule both the emit and the per-component summary apply: a scrollable
@@ -10263,26 +10263,36 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   return `${composable}(modifier = ${modifier}) {\n${contentLines}\n${' '.repeat(indent)}}`
 }
 
-/** The `LazyColumn` of a `<Scroll>` with a `<For>` in it (`partsOfLazyScroll`). A lone `<For>` is the `LazyColumn` itself. */
+/**
+ * The `LazyColumn` of a `<Scroll>` with a `<For>` in it (`partsOfLazyScroll`). A lone `<For>` is the `LazyColumn` itself.
+ *
+ * Each part has its place in its keys, a number for an item and `"<place>:<key>"` for a row. Compose throws at a key that
+ * one `LazyColumn` has twice, and an item without a key has its index as key: what stands below a list would lose its
+ * state each time the list gets a row.
+ */
 function emitKotlinLazyScroll(parts: readonly ChildIR[], indent: number): string {
   if (parts.length === 1) return emitKotlinChild(parts[0]!, indent)
-  const lists = parts.flatMap((c) => lazyListOf(c) ?? [])
-  lists.forEach((list, i) => _listsOfScroll.set(list, { at: i + 1, of: lists.length }))
-  const pad = ' '.repeat(indent + 2)
-  const entries = parts.map((c) => pad + (lazyListOf(c) === undefined ? emitKotlinLazyItem(c, indent + 2) : emitKotlinChild(c, indent)))
+  const entries = parts.map((c, i) => {
+    const list = lazyListOf(c)
+    if (list === undefined) return emitKotlinLazyItem(c, i + 1, indent + 2)
+    _placeInLazyScroll.set(list, i + 1)
 
-  return `LazyColumn {\n${entries.join('\n')}\n${' '.repeat(indent)}}`
+    return emitKotlinChild(c, indent)
+  })
+  const pad = ' '.repeat(indent + 2)
+
+  return `LazyColumn {\n${pad}${entries.join(`\n${pad}`)}\n${' '.repeat(indent)}}`
 }
 
 /** What stands beside a `<For>` in its `<Scroll>`, as an item of the one `LazyColumn`. */
-function emitKotlinLazyItem(c: ChildIR, indent: number): string {
+function emitKotlinLazyItem(c: ChildIR, place: number, indent: number): string {
   return withScrollFrame('vertical', 'item', () => {
     unseenContentScrollHazard([c])
     const view = emitKotlinChild(c, indent + 2)
     // `Modifier.weight` (a `<Spacer>`) is there in a Column or Row only, and an item is neither.
-    const [open, close] = view.includes('.weight(') ? ['item { Column {', '} }'] : ['item {', '}']
+    const [open, close] = view.includes('.weight(') ? ['{ Column {', '} }'] : ['{', '}']
 
-    return `${open}\n${' '.repeat(indent + 2)}${view}\n${' '.repeat(indent)}${close}`
+    return `item(key = ${place}) ${open}\n${' '.repeat(indent + 2)}${view}\n${' '.repeat(indent)}${close}`
   })
 }
 

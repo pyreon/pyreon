@@ -85,7 +85,7 @@ export function App() {
   )
 }`
     const out = transform(mixed, { target: 'kotlin' })
-    expect(out.code).toMatch(/LazyColumn \{\n\s+item \{\n\s+Text\(text = "Header"\)\n\s+\}\n\s+items\(rows, /)
+    expect(out.code).toMatch(/LazyColumn \{\n\s+item\(key = 1\) \{\n\s+Text\(text = "Header"\)\n\s+\}\n\s+items\(rows, /)
     expect(out.code).not.toContain('verticalScroll')
     expect(out.warnings).toEqual([])
   })

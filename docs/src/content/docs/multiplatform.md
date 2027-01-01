@@ -435,7 +435,7 @@ footer or a second `<For>`. They scroll together as one list on every target:
 ```
 
 On Android this is one `LazyColumn`: each `<For>` becomes `items(…)` and each
-other child an `item { … }`, in their order. An item that scrolls far enough out
+other child an `item(…) { … }`, in their order. An item that scrolls far enough out
 of the screen is taken down, as a row is, and a component in it starts again when
 it comes back. Keep state that has to last outside of it.
 
@@ -477,7 +477,7 @@ scroll modifier, so a `<For>` anywhere in the content of a `<Scroll style={{ hei
 is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
 is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
 
-Since 0.64 a `<For>` in the content of a `<Scroll>` stops the build for Android
+Since 0.64 a `<For>` deeper in the content of a `<Scroll>` stops the build for Android
 with an error, because that screen would end the app. Write the `<For>` directly
 in the `<Scroll>`, and put a condition around it into the list:
 `each={show() ? rows() : []}`. The other shapes are warnings.

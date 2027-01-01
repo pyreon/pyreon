@@ -221,7 +221,7 @@ export function App() {
     <><For each={rows()} by={(r: { id: number }) => r.id}>{(r: { id: number }) => <Text>{r.id}</Text>}</For></>
   </Scroll></Stack>)
 }`)
-    expect(r.code).toMatch(/LazyColumn \{\n\s+item \{\n\s+Text\(text = "header"\)\n\s+\}\n\s+items\(/)
+    expect(r.code).toMatch(/LazyColumn \{\n\s+item\(key = 1\) \{\n\s+Text\(text = "header"\)\n\s+\}\n\s+items\(/)
     expect(r.code).not.toContain('verticalScroll')
   })
 })
@@ -308,7 +308,7 @@ export function App() {
     <For each={ROWS} by={(r: Row) => r.m}>{(r: Row) => <Text>{r.m}</Text>}</For>
   </Scroll></Stack>)
 }`)
-    expect(r.code).toMatch(/item \{\n\s+Text\(text = "a"\)\n\s+\}\n\s+item \{\n\s+Text\(text = [^\n]*n[^\n]*\)\n\s+\}\n\s+items\(ROWS, /)
+    expect(r.code).toMatch(/item\(key = 1\) \{\n\s+Text\(text = "a"\)\n\s+\}\n\s+item\(key = 2\) \{\n\s+Text\(text = [^\n]*n[^\n]*\)\n\s+\}\n\s+items\(ROWS, /)
     expect(r.code).not.toContain('verticalScroll')
   })
 })

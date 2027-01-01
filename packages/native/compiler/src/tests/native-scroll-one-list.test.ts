@@ -3,13 +3,13 @@
 // The compiler only warned, so the build ended well.
 //
 // Such a `<Scroll>` is now ONE LazyColumn, which scrolls its header, its rows and its footer together, as the web and
-// iOS do: each `<For>` is `items(…)` and each other child `item { … }`, in their order.
+// iOS do: each `<For>` is `items(…)` and each other child `item(…) { … }`, in their order.
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin } from './first-party-plugins'
 
 const HEADER = `import { signal } from '@pyreon/reactivity'
 import { For } from '@pyreon/core'
-import { Inline, Scroll, Spacer, Stack, Text } from '@pyreon/primitives'
+import { Field, Scroll, Spacer, Stack, Text } from '@pyreon/primitives'
 import type { VNodeChild } from '@pyreon/core'
 type Row = { id: string }
 const rows: Row[] = [{ id: 'a' }]
@@ -38,18 +38,19 @@ const kotlin = (view: string, extra = ''): string => {
   return code.slice(code.indexOf('\n', code.indexOf('var show')) + 1, code.lastIndexOf('}')).trimEnd()
 }
 
-const ROWS = `items(rows, key = { it.id }) { r ->
+/** The rows of `FOR`: alone in its <Scroll>, or as the part of it at `place`. */
+const rowsAt = (place?: number): string => `items(rows, key = { ${place === undefined ? 'it.id' : `"${place}:\${it.id}"`} }) { r ->
       Text(text = "\${r.id}")
     }`
 
 describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', () => {
   it('a header, the list, a footer: in their order, and no scrolling Column', () => {
     expect(kotlin(`<Scroll><Text>Header</Text>${FOR}<Text>Footer</Text></Scroll>`)).toBe(`  LazyColumn {
-    item {
+    item(key = 1) {
       Text(text = "Header")
     }
-    ${ROWS}
-    item {
+    ${rowsAt(2)}
+    item(key = 3) {
       Text(text = "Footer")
     }
   }`)
@@ -57,7 +58,7 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
 
   it('a lone <For> is written as before: no item, its own key', () => {
     const alone = `  LazyColumn {
-    ${ROWS}
+    ${rowsAt()}
   }`
     expect(kotlin(`<Scroll>${FOR}</Scroll>`)).toBe(alone)
     expect(kotlin(`<Scroll>{/* rows */}${FOR}</Scroll>`)).toBe(alone)
@@ -68,9 +69,17 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
     expect(code.match(/LazyColumn/g)).toHaveLength(1)
     expect(code.match(/items\(.*->/g)).toEqual([
       'items(rows, key = { "1:${it.id}" }) { r ->',
-      'items(rows, key = { "2:${it.id}" }) { r ->',
-      'items(names, key = { "3:${it}" }) { n ->',
+      'items(rows, key = { "3:${it.id}" }) { r ->',
+      'items(names, key = { "4:${it}" }) { n ->',
     ])
+  })
+
+  it('what stands below a list has a key of its own: by default that is its index, and a new row would start it again', () => {
+    const code = kotlin(`<Scroll><Text>Header</Text>${FOR}{show() && <Text>None</Text>}<Draft /></Scroll>`, `function Draft() {
+  const text = signal('')
+  return <Field value={text()} onChangeText={(v) => text.set(v)} />
+}`)
+    expect(code.match(/items?\(.*?(?= \{$| \{ r ->$)/gm)).toEqual(['item(key = 1)', 'items(rows, key = { "2:${it.id}" })', 'item(key = 3)', 'item(key = 4)'])
   })
 
   it('a fragment is its children, as on the web', () => {
@@ -78,7 +87,7 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
   })
 
   it('a condition beside the list is in an item', () => {
-    expect(kotlin(`<Scroll>{show() && <Text>Header</Text>}${FOR}</Scroll>`)).toContain(`    item {
+    expect(kotlin(`<Scroll>{show() && <Text>Header</Text>}${FOR}</Scroll>`)).toContain(`    item(key = 1) {
       if (show) {
         Text(text = "Header")
       }
@@ -89,10 +98,10 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
   it('the layout of the <Scroll> stays on a Column that does not scroll', () => {
     expect(kotlin(`<Scroll data-testid="list" style={{ padding: 8 }}><Text>Header</Text>${FOR}</Scroll>`)).toBe(`  Column(modifier = Modifier.padding(8.dp).testTag("list")) {
     LazyColumn {
-      item {
+      item(key = 1) {
         Text(text = "Header")
       }
-      items(rows, key = { it.id }) { r ->
+      items(rows, key = { "2:\${it.id}" }) { r ->
         Text(text = "\${r.id}")
       }
     }
@@ -100,7 +109,7 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
   })
 
   it('a <Spacer> beside the list has a Column for its weight', () => {
-    expect(kotlin(`<Scroll><Spacer />${FOR}</Scroll>`)).toContain(`    item { Column {
+    expect(kotlin(`<Scroll><Spacer />${FOR}</Scroll>`)).toContain(`    item(key = 1) { Column {
       Spacer(modifier = Modifier.weight(1f))
     } }`)
   })
@@ -116,7 +125,7 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
 
   it('what the message advises for a condition around the list works on both targets', () => {
     const view = `<Scroll><Text>Header</Text>${FOR.replace('each={rows}', 'each={show() ? rows : []}')}</Scroll>`
-    expect(kotlin(view)).toContain('items(if (show) rows else listOf(), key = { it.id }) { r ->')
+    expect(kotlin(view)).toContain('items(if (show) rows else listOf(), key = { "2:${it.id}" }) { r ->')
     const swift = transform(source(view), { target: 'swift', filename: 'S.tsx' })
     expect(swift.warnings).toEqual([])
     expect(swift.code).toContain('ForEach(show ? rows : [], id: \\.id) { r in')
