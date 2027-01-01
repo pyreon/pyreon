@@ -1,10 +1,11 @@
 ---
 title: Upgrading to 1.0
-description: What to change in your app for each Pyreon release from 0.55 to 0.62, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
+description: What to change in your app for each Pyreon release from 0.55 to 0.63, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
 This page says what to change in your app when you raise Pyreon, one section per release. Start at the version you have, then work through the sections after it, in order:
 
+- on 0.62: [Upgrading from 0.62 to 0.63](#upgrading-from-062-to-063)
 - on 0.61: [Upgrading from 0.61 to 0.62](#upgrading-from-061-to-062)
 - on 0.60: [Upgrading from 0.60 to 0.61](#upgrading-from-060-to-061)
 - on 0.59.1: [Upgrading from 0.59.1 to 0.60](#upgrading-from-0591-to-060)
@@ -15,7 +16,7 @@ This page says what to change in your app when you raise Pyreon, one section per
 - on 0.55: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056)
 - on 0.54: the changes of 0.55, from the [summary](#summary) to [Smaller behaviour changes](#smaller-behaviour-changes)
 
-You can install 0.62 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
+You can install 0.63 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
 
 1. **Update all `@pyreon/*` packages together**, to [one version](#one-version-for-every-package).
 2. **Check what your guards return.** Only `true`, `false`, nothing or a path [is an answer](#a-guard-answers-with-true-false-or-a-path).
@@ -44,7 +45,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
    With npm, take `npm update` and not `npm install`. The packages of your lockfile still ask for each other in the old version, so `npm install` can stop with `ERESOLVE`. `npm update` also raises your other packages, within the ranges in your `package.json`. To raise only ours, run `npm uninstall` with the names of all your `@pyreon/*` packages, then `npm install` with the same names in the new version, and `npm install -D` for those of your `devDependencies`.
 
    The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary), [0.61](#061-summary) and [0.62](#062-summary).
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary), [0.61](#061-summary), [0.62](#062-summary) and [0.63](#063-summary).
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 5. **Rebuild your iOS and Android apps.** Their code is generated from your source at build time, so every Pyreon update reaches them with a new build (`pyreon-native build`) and a new release of the app.
 
@@ -5098,3 +5099,462 @@ Your app works with these lines, and also without them:
 - Styles in the layout that are only there for the time in which the code of a `lazy()` part loads. The part of a page from the server keeps its own.
 - A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
 - A cast that you needed because a type is an `interface`, as in `useForm<User>()`, or for `mergeProps(defaults, props)`, `ref={box.set}` and the result of `keyframes` in `css`.
+
+## Upgrading from 0.62 to 0.63
+
+`pyreon upgrade` does one step of 0.63: it renames the style keys for the sides of a border. The others are by hand, and most apps have few. Read what the table says about layouts, guards and the colour mode in any case, because many apps have them. The build of a Zero app stops at a key of `routeRules` that it cannot read and at a prerendered page with middleware, and says what to write. The rest concerns only apps that use what the row names.
+
+Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
+
+### 0.63 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [A folder with a layout needs a page of its own](#a-folder-with-a-layout-needs-a-page-of-its-own) | router, zero | Zero apps with a folder that has a `_layout.tsx` and no `index.tsx` |
+| [A guard that throws `redirect()` redirects in the browser](#a-guard-that-throws-redirect-redirects-in-the-browser) | router | apps where a guard or route middleware throws `redirect()` |
+| [The path of a route is as you read it](#the-path-of-a-route-is-as-you-read-it) | router | code that compares the path of a route with an escaped name, such as `/caf%C3%A9`, or writes it into a header |
+| [Which not-found page is shown](#which-not-found-page-is-shown) | router, zero | apps with a `_404.tsx` in a route group, or in a folder with a parameter such as `[lang]` |
+| [The exports of `_404.tsx` count](#the-exports-of-_404tsx-count) | router, server, zero | a `_404.tsx` that exports `hydrate` or `meta`, or that stands below a layout with `hydrate`; servers of your own that set `lazy.always` in `clientStyles` |
+| [A key of `routeRules` is an address](#a-key-of-routerules-is-an-address) | zero | keys with a parameter (`'/shop/:id'`), with a `*` inside a name, or with a folder in parentheses. The build names them |
+| [An exact key of `routeRules` wins](#an-exact-key-of-routerules-wins) | zero | apps where two keys of `routeRules` are for the same page |
+| [A prerendered page with middleware stops the build](#a-prerendered-page-with-middleware-stops-the-build) | zero | prerendered pages with a `middleware` of their own or in a layout. The build names them |
+| [A page hydrates in the colour mode of the server](#a-page-hydrates-in-the-colour-mode-of-the-server) | core, ui-core, server, zero | components that read the colour mode once, in their body; Zero apps without dark styles |
+| [The sides of a border have the names of CSS](#the-sides-of-a-border-have-the-names-of-css) | unistyle, rocketstyle | themes with keys such as `borderWidthTop`: codemod `unistyle-css-names`. By hand: what it lists |
+| [More CSS properties have a theme key](#more-css-properties-have-a-theme-key) | unistyle, rocketstyle | components with a value of their own in the theme that has one of the new names, such as `strokeColor` |
+| [The options of hooks count on iOS and Android](#the-options-of-hooks-count-on-ios-and-android) | hooks | iOS and Android apps whose `useFetch` takes its `method`, `headers` or `body` from a constant, or whose build stops at an option |
+| [Names in Swift and Kotlin](#names-in-swift-and-kotlin) | native-compiler | apps with Swift or Kotlin files of their own; elements that reach the web build through `jsxAutoImport.mappings` |
+| [Plugins of the native compiler](#plugins-of-the-native-compiler) | native-compiler | authors of such plugins |
+| [Clients from Lathe are generated again](#clients-from-lathe-are-generated-again) | lathe | every project with a generated client |
+| [Smaller changes](#smaller-changes-in-063) | each line names its own | apps that use what a line names |
+
+### Routing in 0.63
+
+#### A folder with a layout needs a page of its own
+
+**What changed.** The address of a folder that has a `_layout.tsx` and no `index.tsx` is not found: status 404 and the not-found page, on the server, in the browser, in a static build and in development. In 0.62 it showed the empty layout with status 200, and with a layout at `[lang]/_layout.tsx` so did every unknown address of one part. Where another route matches the address, such as `[page].tsx`, that route is shown now.
+
+**By hand:** add an `index.tsx` to each such folder whose address is a page. It can stand in a route group of the folder as well. In development the console names the missing file once.
+
+```tsx
+// src/routes/docs/index.tsx, new beside src/routes/docs/_layout.tsx: shows the layout alone, as before
+export default function DocsIndex() {
+  return null
+}
+```
+
+Or send the visitor on to one of the pages:
+
+```tsx
+// src/routes/docs/index.tsx
+import { redirect } from '@pyreon/router'
+
+export function loader(): never {
+  redirect('/docs/start')
+}
+
+export default function DocsIndex() {
+  return null
+}
+```
+
+A project from the dashboard template of `create-zero` has such a folder, `src/routes/app`. Its address leads to `/app/dashboard` in the new template.
+
+In a route table that you write by hand nothing changes.
+
+#### A guard that throws `redirect()` redirects in the browser
+
+**What changed.** In a guard and in route middleware, `redirect('/login')` does the same as `return '/login'`, on every navigation in the browser as well. `push()` then resolves to `'committed'`.
+
+**By hand:** read each guard that throws `redirect()`. The browser goes to that page now. To stay on the page, return `false`:
+
+```ts
+// before
+beforeEnter: () => {
+  if (!hasPlan()) redirect('/plans')
+
+  return true
+}
+
+// after, when a click should leave the visitor where they are
+beforeEnter: () => hasPlan()
+```
+
+On the first page there is [no page to stay on](/docs/router#a-first-page-that-is-refused), so a path is the better answer there.
+
+#### The path of a route is as you read it
+
+**What changed.** `to.path`, `from.path`, `useRoute().path` and the `path` in a loader have one form for every way to write an address: `/café` for `/caf%C3%A9`, and `/about` for `/%61bout`. A space and signs such as `/`, `?`, `%`, `<` and `"` in a name stay escapes, as in `/a%20b`. Params are as before.
+
+**By hand,** where you compare the path with an escaped name, or write it into an HTTP header:
+
+```ts
+// before
+if (to.path === '/caf%C3%A9') openMenu()
+headers.set('X-Page', to.path)
+
+// after
+if (to.path === '/café') openMenu()
+headers.set('X-Page', new URL(to.path, 'http://localhost').pathname)
+```
+
+#### Which not-found page is shown
+
+**What changed.** A `notFound()` from a loader shows the nearest `_404.tsx` of the layouts that the page itself stands in. An address without a page shows the nearest one on its way down the folders, and that way goes through parameters too: with `routes/[lang]/_404.tsx`, `/de/unknown` shows the page of the language. In a route table this is the `notFoundComponent`.
+
+**By hand:**
+
+- **A loader that calls `notFound()` in a route group.** `(open)/admin/export.tsx` stands in the root layout and not in `(app)/admin/_layout.tsx`, so it shows the `_404.tsx` of the root and no longer that of `(app)/admin`. When the page has no `_404.tsx` in its own folders, put one beside its `_layout.tsx` or beside the root layout.
+- **A `_404.tsx` in a folder with a parameter.** An address that begins with an unknown part, such as `/unknown/page`, shows it too, with `lang: 'unknown'`. To show the page of the site for the values you do not know, call `notFound()` in the guard of the layout:
+
+  ```tsx
+  // src/routes/[lang]/_layout.tsx
+  import { notFound, type NavigationGuard } from '@pyreon/router'
+
+  const LANGUAGES = ['en', 'de']
+
+  // shows the _404.tsx above this folder
+  export const guard: NavigationGuard = (to) => LANGUAGES.includes(to.params.lang ?? '') || notFound()
+  ```
+
+  The layouts of the not-found page count as for any page: their guards, their loaders and their `meta`.
+
+#### The exports of `_404.tsx` count
+
+**What changed.** The `hydrate` and `meta` exports of a `_404.tsx` count as those of a page, and so does the `hydrate` of a layout above it. With `hydrate = 'islands'` the not-found page is static HTML with its islands, and a link in the app to such a page loads its document.
+
+**By hand:**
+
+- **A `_404.tsx` that needs the app:** one with a handler outside an island, or one that shows pages of a dynamic route that were not prerendered. Remove `export const hydrate = 'islands'` from it. When a layout above it says `'islands'`, write `'app'` in the `_404.tsx`:
+
+  ```tsx
+  // src/routes/_404.tsx
+  export const hydrate = 'app'
+  ```
+
+- **An app with `mode: 'spa'`:** the build refuses `hydrate = 'islands'` on the not-found page, as on every other page.
+- **A server of your own with `lazy.always` in `clientStyles`:** the option is gone. Say it for the not-found page, with `notFoundMeta: { hydrate: 'islands' }` beside the `notFoundComponent` of the route. In TypeScript, add `hydrate` to the [`RouteMeta`](/docs/router#route-metadata) type first.
+
+### Zero builds in 0.63
+
+#### A key of `routeRules` is an address
+
+**What changed.** A key has names, `*` for any one segment and `**` for any number, and it has the same meaning in the build and on the server. A key with a route parameter, or with a `*` inside a name, stops the build, `zero dev` and the server. The message has the key to write.
+
+**By hand:**
+
+```ts
+// before
+zero({
+  routeRules: {
+    '/shop/:id': { renderMode: 'isr' },
+    '/files/[...path]': { renderMode: 'spa' },
+    '/(admin)/users': { frame: 'deny' },
+  },
+})
+
+// after
+zero({
+  routeRules: {
+    '/shop/*': { renderMode: 'isr' },
+    '/files/**': { renderMode: 'spa' },
+    '/users': { frame: 'deny' },
+  },
+})
+```
+
+- **A folder in parentheses** is no part of an address. With such a key the build and `zero dev` stop when it sets `frame`, and otherwise they print a warning.
+- **Two keys for the same pages,** such as `'/docs'` and `'/docs/'`: keep one.
+- **When a build stops with lines for `_headers` or `netlify.toml`,** add each line it prints to that file.
+- **In `exclude` of `rateLimitMiddleware`,** write a `%` of a name as `%25`. `'/50%'` excludes nothing, `'/50%25'` is that name.
+
+Write a name as you read it: `'/café'` and `'/a b'`.
+
+#### An exact key of `routeRules` wins
+
+**What changed.** For `renderMode`, `hydrate` and `frame`, an exact key wins over a pattern. Between patterns, the one with more segments that are a name or `*` wins, so `'/*'` wins over `'/*/**'`.
+
+```ts
+routeRules: {
+  '/docs': { renderMode: 'ssr' }, // decides about /docs now
+  '/docs/**': { renderMode: 'ssg' }, // decided about /docs, too
+}
+```
+
+**By hand:** look for pages that two keys are for. Where the other key should decide, write the exact address of the page, or remove the key.
+
+Two patterns can share some of their pages. When they have a different `frame`, the build and `zero dev` stop and name the key to add:
+
+```ts
+// before: both patterns are for /embed/admin
+routeRules: {
+  '/embed/*': { frame: ['https://partner.example'] },
+  '/**/admin/**': { frame: 'deny' },
+}
+
+// after
+routeRules: {
+  '/embed/*': { frame: ['https://partner.example'] },
+  '/**/admin/**': { frame: 'deny' },
+  '/embed/admin': { frame: 'deny' },
+}
+```
+
+For `renderMode` and `hydrate` they print a warning that names the key that decides.
+
+#### A prerendered page with middleware stops the build
+
+**What changed.** In an app with a server, a prerendered page comes from its file on every host. `vercelAdapter()`, `netlifyAdapter({ edge: true })` and `denoAdapter()` send the file now too. So the loader of the page runs in the build and not at each request, and no middleware runs for it. The build stops at a prerendered page with a `middleware` in its own file or in a `_layout` above it, with every adapter, and names both.
+
+**By hand:** say for each page which one it is.
+
+- **The middleware has to run.** Render the page for each request:
+
+  ```tsx
+  // in the file of the page
+  export const renderMode = 'ssr'
+  ```
+
+  An app with `mode: 'ssg'` has no server. It needs `mode: 'ssr'` and an adapter that deploys one.
+- **The page is for everybody and needs no middleware.** Name it, by its address or by its folder:
+
+  ```ts
+  // vite.config.ts
+  zero({ mode: 'ssr', ssg: { withoutMiddleware: ['/help', '/docs/**'] } })
+  ```
+
+The build also stops at an address in `ssg.paths` that has such a `_layout` and no page. Add the page, or take the address out of the list.
+
+### Colour mode in 0.63
+
+#### A page hydrates in the colour mode of the server
+
+**What changed.** While a page hydrates, `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the mode that the server used, and the mode of the browser before the next paint. So on a dark system the first render agrees with the HTML, and the elements of the page stay. On a server `useColorMode()` and `<PyreonUI mode="system">` follow zero's theme of the request.
+
+**By hand:**
+
+- **A component that reads the mode in its body.** Such a read runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // before
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // after
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+- **A Zero app without dark styles.** `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too, where it was `'light'` before. Set the mode when the app starts:
+
+  ```ts
+  // src/entry-client.ts
+  import { colorMode } from '@pyreon/zero'
+  import { startClient } from '@pyreon/zero/client'
+  import { routes } from 'virtual:zero/routes'
+
+  colorMode.set('light')
+  startClient({ routes })
+  ```
+
+### Styles in 0.63
+
+#### The sides of a border have the names of CSS
+
+**What changed.** The sides of a border and the corners of a radius have one name each, the one of CSS. The old names draw nothing. In development the console names the right key. So does the type check, if you [connected the list of names](/docs/rocketstyle#check-the-property-names).
+
+| Before | Now |
+| --- | --- |
+| `borderWidthTop`, `borderStyleTop`, `borderColorTop`, and the other sides | `borderTopWidth`, `borderTopStyle`, `borderTopColor` |
+| `borderWidthX`, `borderWidthY`, and the same for style and colour | `borderXWidth`, `borderYWidth` |
+| `borderRadiusTopLeft`, and the other corners | `borderTopLeftRadius` |
+| `borderRadiusTop`, and the other sides | `borderTopRadius` |
+
+The codemod `unistyle-css-names` renames the keys in the styles of your components:
+
+```ts
+// before
+base.theme({ borderWidthTop: 1, borderColorTop: 'red', borderRadiusTopLeft: 8 })
+
+// after
+base.theme({ borderTopWidth: 1, borderTopColor: 'red', borderTopLeftRadius: 8 })
+```
+
+**By hand:** it lists three kinds of places for you to read.
+
+- **An old name that may be something else,** for example a key in another object.
+- **A style with both names of one side.** Keep the new name, with the value that the list names.
+- **A side that is written before the whole.** A side wins over the whole in any order now, as `paddingTop` does with `padding`:
+
+  ```ts
+  // before: a line on all four sides, because `borderWidth` comes later
+  base.theme({ borderTopWidth: 0, borderWidth: 1 })
+
+  // after, for the same look
+  base.theme({ borderWidth: 1 })
+  ```
+
+It does not list these two:
+
+- **A physical side beside a logical one.** The later key wins: `{ paddingTop: 1, paddingInlineStart: 5, paddingLeft: 8 }` has 8 on the left, and had 5.
+- **`WebkitLineClamp`, `MozAppearance`, `lineClamp`, `boxOrient` and `fontSmooth`** never drew anything, and the same type check finds them now. In development the console names such a key and says what to write, here `'-webkit-line-clamp'`.
+
+#### More CSS properties have a theme key
+
+**What changed.** About 55 more CSS properties have a key. A value that a component keeps in its theme for its own styles is written as CSS too if it has one of these names.
+
+**By hand:** search your themes for them, and give a value of your own another name.
+
+```ts
+// before
+base.theme({ strokeColor: 'red' }).styles((css) => css`li::marker { color: ${({ $rocketstyle }) => $rocketstyle.strokeColor}; }`)
+
+// after
+base.theme({ markerStrokeColor: 'red' }).styles((css) => css`li::marker { color: ${({ $rocketstyle }) => $rocketstyle.markerStrokeColor}; }`)
+```
+
+The new names are:
+
+- **Borders:** `borderShape`, `borderBlockStartRadius`, `borderBlockEndRadius`, `borderInlineStartRadius`, `borderInlineEndRadius`, and for more than one side `borderXWidth`, `borderYWidth`, `borderXStyle`, `borderYStyle`, `borderXColor`, `borderYColor`, `borderTopRadius`, `borderBottomRadius`, `borderLeftRadius`, `borderRightRadius`.
+- **Text and lists:** `fontSynthesisPosition`, `hangingPunctuation`, `speakAs`, `textFit`, `textSpacingTrim`.
+- **Masks and drawings:** `colorRendering`, `strokeColor`, and `maskBorder` with `Outset`, `Repeat`, `Slice`, `Source` and `Width`.
+- **Layout and pages:** `columnHeight`, `columnWrap`, `flexLineCount`, `frameSizing`, `pageBreakBefore`, `pageBreakAfter`, `pageBreakInside`, `readingFlow`, `readingOrder`.
+- **Scrolling:** `scrollAxisLock`, `scrollInitialTarget`, `scrollMarkerGroup`, `scrollTargetGroup`.
+- **Animation:** `animationTrigger`, `triggerScope`, `viewTransitionScope`, and `timelineTrigger` with `Name`, `Source`, `ActivationRange` and `ActiveRange`, the last two also with `Start` and `End`.
+- **Interaction:** `caretAnimation`, `caretShape`, `interactivity`, `linkParameters`, `windowDrag`, and `interestDelay` with `Start` and `End`.
+
+### iOS and Android in 0.63
+
+#### The options of hooks count on iOS and Android
+
+**What changed.** A `method`, `headers` or `body` that `useFetch` takes from a constant of the file is sent as you wrote it. In 0.62 iOS and Android sent such a request as a `GET`, and without headers that came from a constant. When a native build cannot keep an option of a hook, it stops and names the hook and the option.
+
+**By hand:**
+
+- **Look at each `useFetch` that takes an option from a constant.** iOS and Android send this as a `POST` with its header now:
+
+  ```ts
+  const POST = { method: 'POST', headers: { 'X-App': 'notes' } } as const
+
+  const saved = useFetch<Saved>('https://api.example.com/notes', POST)
+  ```
+
+- **If the native build stops at an option,** write it in the call, as a constant of the file, or as a prop:
+
+  ```tsx
+  // before: a signal is no option
+  const socket = useWebSocket(FEED, { maxMessages: limit() })
+
+  // after
+  const socket = useWebSocket(FEED, { maxMessages: props.limit })
+  ```
+
+- **The `method` and the `headers` of `useFetch`** have to be in the call or in a constant. One value in the `headers` can be a prop: `headers: { authorization: props.token }`. For a method that changes, call `useFetch` once for each.
+- **The `accessibility` of `useSecureStorage`** has to be known to the build, too. `perUser` of `useDatabase` stops the build, unless it is `false`.
+
+[Options in an app for iOS or Android](/docs/hooks#options-in-an-app-for-ios-or-android) has the whole rule.
+
+#### Names in Swift and Kotlin
+
+**What changed.** Your app can have a function, a constant or a type with the name of something in Pyreon, in the platform or in another file. Each type of the app has one name in Swift and Kotlin. [The supported TypeScript surface](/docs/multiplatform#the-supported-typescript-surface) has every case.
+
+**By hand,** if you have Swift or Kotlin files of your own that use something from the generated code:
+
+- **A function with the name of one that a native runtime or the platform has,** such as `compact`, `step`, `max`, `print` or `run`, has a `_` at its end: `compact_`.
+- **A type that shares its name** with a component, a function or another type gets the name of its file at the end, such as `Props_Card` or `Row_models`. A sign that no native name can have becomes a `_`: `Mode$` is `Mode_`. The code generated for a `.tsx` file says it in a comment at its top.
+
+**By hand,** if the native build stops at one of these names:
+
+- **An element that is neither imported nor declared.** A native build does not read `jsxAutoImport.mappings` of your Vite config, so import the component:
+
+  ```tsx
+  // before: Badge comes from `jsxAutoImport.mappings`
+  export const Title = () => <Badge>New</Badge>
+
+  // after
+  import { Badge } from './ui'
+
+  export const Title = () => <Badge>New</Badge>
+  ```
+
+- **An element of another package with the name of a built-in one,** such as `import { Text } from '@acme/kit'`, or a component of another file that a constant gives another name. On Android also a built-in element under another name, `import { Text as Label }`, beside a component of yours that is called `Label`. The message says what to write.
+- **A prop, or a key of a store or a model, with the name of a function that the same component, store or model calls,** such as a prop `compact` beside `format={compact}`. Rename the prop or the key. Only iOS stops here.
+
+#### Plugins of the native compiler
+
+This is only for authors of such plugins. **By hand:**
+
+- An element is claimed by the package and the export it stands for. Remove `ElementLowering.aliasable` and `ElementClaimGuard`.
+- `ElementRegistry.find` takes the element and not its tag, and `hasTag` is gone. `rewriteElement` sees the name of the export in `el.tag`, and `namedTag` reads `P.Stack` too.
+- `calls`, `identifiers` and `tier2Calls` mean the exports of the plugin's own `modules`.
+- `items[type].bindings`, `exprs[type].rename` and `decls[type].rename` are gone. A plugin reads each constant under its native name. To compare a declaration of the app with a key that the app wrote, use `authorsNames(name)` from `@pyreon/native-compiler/plugin-api`.
+- `retag` has to return a built-in element, such as `<Stack>`. To hand over to an element that a plugin claims, use `emit` and give that element to `ctx.emit`.
+
+### Generated clients in 0.63
+
+#### Clients from Lathe are generated again
+
+**What changed.** A value has to satisfy every part of an `allOf`, a limit beside an `allOf` or a `$ref` applies, and an `allOf` that adds nothing to one `$ref` keeps the name of that model. Objects inside models that lead back to each other can have a name of their own, with the same fields. With `target: 'multiplatform'`, a web app accepts free-form JSON in an answer.
+
+**By hand:** run `lathe generate` again, and read its notes. Then look at these:
+
+- **An answer that breaks a limit of your spec** is refused by the client. A new `unsupported-schema` note names a place where the spec contradicts itself.
+- **A field that only a child model declares as `nullable`** refuses `null`, because the base model does. Write it in both:
+
+  ```yaml
+  # before
+  Person:
+    type: object
+    properties:
+      name: { type: string }
+  Guest:
+    allOf:
+      - $ref: '#/components/schemas/Person'
+      - type: object
+        properties:
+          name: { type: string, nullable: true }
+
+  # after
+  Person:
+    type: object
+    properties:
+      name: { type: string, nullable: true }
+  ```
+
+- **A bare `type: object` in an `allOf`, beside a `$ref` to an object,** no longer types the model as open to other keys. If it is open, write `additionalProperties: true` there.
+- **Swift and Kotlin code that names an enum of a field.** For a field `status` of `Order` with `allOf: [{ $ref: Status }]` the enum is `Status`, and `OrderStatus` is gone.
+- **With `validator: 'zod'`,** a note `native-large-schema` lists the native schemas that name their models because they would be too large written out. `lathe generate` stops at a union, list or map model of a native module that would still be written out with more than 100,000 types, and names it.
+
+### Smaller changes in 0.63
+
+- **The `key` in a `.map()` is in the HTML of the server,** as it is for a `<For>`, and everybody who gets the page can read it. Use an id and nothing private. The expression in `key` runs on the server now, too. A test that compares the exact HTML of such a list sees two more comments around its rows.
+- **A guard or middleware that says `false` on the first page** shows the `errorComponent` of the route, or a short message, in a client-only app. A page from the server stays as the server sent it. Return a path instead, such as `'/login'`. Development names the page in the console.
+- **An app that takes its last `<RouterProvider>` off the page and shows the same router again later:** when a `push()` beside it fails because its guard throws, the page that the router was on loads, and no longer the error page of the target. `onError` hears of it as before.
+- **Names with an accent, a space or a sign:** an API route has one address, the one that a URL writes. `routes/api/café.ts` is `/api/caf%C3%A9`. In the path of a route, write a slash or a percent sign that belongs to a name as `%2F` or `%25`.
+- **Two apps on one page that both set a title:** the tab shows the title of the app that started later, and no longer the one that was written last.
+- **Tests with `useHead()`:** unmount each app at the end. A test that only removes the `[data-pyreon-head]` elements finds them again at the next change.
+- **Tests that compare images of charts** need new images of charts with long names.
+- **`reportWebVitals()`** gives the first page the path of its route, without the `base`.
+- **Addresses in `ssg.paths` with a slash at the end:** `/about/` is the page `/about`, also in a `sitemap.xml` with `useSsgPaths`. To have the slash there, set `trailingSlash: 'always'` of the sitemap.
+- **A layout that reads the path in `404.html`:** `useRoute()` has the path `/404.html` there, and `/de/404.html` for a language. Where the guard of a layout refuses or redirects, the file has the page without layouts.
+- **A policy with `style-src 'self'` and no nonce:** the styler works there now. On a page where it has no linked CSS file to write into, a rule without a layer comes after your own CSS files, a `:root { --px-… }` in your own CSS file wins over the theme variables, and `@import` in `createGlobalStyle` does not work, so use a `<link>`. See [without a nonce](/docs/styler#without-a-nonce-style-src-self).
+- **`pyreon/no-window-in-ssr`** can report a line that it missed before: `location` after a loop that declares its own, `window` in a file with `declare const window`, and a browser global in the callback of `watch(source, callback, { immediate: true })`. Guard the read, or move it into `onMount`.
+- **Props taken apart in `nativeCompat(({ label }) => …)`** are reported by the linter and by `pyreon check`. Read `props.label` where you use it.
+- **`consistent-signal-read`** reports `<For each={rows}>` and `<Show when={open}>` and leaves the change to you, also with `--fix`.
+- **`optimizeDeps.rolldownOptions.transform.jsx`** in your Vite config is replaced by the plugin, so the setting can go.
+- **An `effect()` on iOS and Android that reads a prop taken apart in the parameter,** as in `({ label: title })`, runs once, as on the web. To follow the prop, read `props.label` in the effect.
+- **`updateEasing` of a chart** shapes a movement that starts from rest. One that goes on from a running movement takes the default.
+
+### New in 0.63
+
+- **Lists that stay.** The rows of a keyed `.map()` from the server stay in the page when it hydrates, with what a visitor typed into them. In a `<For>`, when one row differs, the other rows stay.
+- **React, Preact, Vue, Solid and Svelte code.** The linter, `pyreon check` and `pyreon doctor` go by `pyreon({ compat })`, so ordinary code of these libraries is no finding, and `--fix` does not rewrite it. Atlas shows such components [on the layer of your app](/docs/atlas).
+- **`layout: true`** on a record of a route table: the component is only the frame of its children. See [Route Records](/docs/router#route-records).
+- **Not-found pages.** When the guard of a route group throws `notFound()`, the `_404.tsx` above the group is shown. The `404.html` of a static build is the not-found page in every app.
+- **Head tags.** When a dialog with a head of its own closes, the title and the description of the page are there again. See [several heads in one document](/docs/head#several-heads-in-one-document).
+- **Options on iOS and Android.** Those of `useGeolocation`, `useMap`, `useWebSocket` and `useClipboard` work there, and you can spread a constant: `useFetch(url, { ...POST, body })`.
+- **Code that builds for iOS and Android:** two files with an `interface Props` each, `import { Container as Grid }`, `<P.Stack>`, a component on one line that calls a hook, and a component that starts its state with a prop and takes a function. On iOS a list of words reads in a text as on the web.
+- **Style keys.** A side stands beside a value with several parts: `{ padding: '4px 8px', paddingTop: 2 }`.
+- **Charts** move while their data changes in every frame, and follow a finger, the mouse or the wheel at once. Long names no longer lie over each other.
+- **Flow** updates only the node that is dragged, selected or measured, and its edges.
+- **Zero Content.** The body of an RSS item has the same text as the page. Links and images by name work, `[text][id]` with `[id]: /url` below, and `:::caution` and `:::important` are callouts.
+- **Plain Mode.** A variable of your own can have the name `signal`, `computed`, `effect` or `createStore`.
