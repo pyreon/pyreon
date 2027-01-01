@@ -29,8 +29,8 @@ function charactersRead(name: PropertyKey, text: string, args: unknown[], result
 
 /**
  * The characters `read` takes from `text`: by string methods and `for…of` (also
- * from parts of it), and by index from `text` itself. Nothing can see an index
- * read on a part (`text.slice(3)[i]`), so a reader of parts has to use `charAt`.
+ * from parts of it), and by index from `text` itself. An index read on a part of
+ * the text cannot be counted, so the loop in `annotationEnd` reads with `charAt`.
  */
 function textSteps(read: (text: string) => unknown, text: string): number {
   let steps = 0
