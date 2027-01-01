@@ -7,6 +7,7 @@ import { compileJsx } from './pipeline/compile-jsx'
 import { compileMarkdown } from './pipeline/parse'
 import { slugFromPath } from './_shared/derive-slug'
 import { type HighlighterOptions, unknownLangWarning } from './pipeline/highlighter'
+import { unknownBlockWarning } from './pipeline/remark-plugins/callout'
 import {
   renderPerComponentVirtual,
   renderVirtualModule,
@@ -339,6 +340,7 @@ function fnv1aHash(s: string): string {
     h ^= s.charCodeAt(i)
     h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0
   }
+
   return h.toString(36)
 }
 
@@ -358,6 +360,7 @@ function computeCompileCacheKey(
     j: compileJsxEnabled,
     c: collection,
   })
+
   return `${id}|${code.length}|${fnv1aHash(code)}|${fnv1aHash(optsKey)}`
 }
 
@@ -421,6 +424,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   // number of DISTINCT fence-language names in the site's markdown;
   // lives as long as the plugin instance (one build or dev server).
   const warnedUnknownLangs = new Set<string>()
+  const warnedUnknownBlocks = new Set<string>()
   const stashEntryMeta = (collection: string, slug: string, meta: EntryMeta): void => {
     let m = entryMeta.get(collection)
     if (!m) {
@@ -482,6 +486,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
         scanInFlight = null
       })
     }
+
     return scanInFlight
   }
 
@@ -638,6 +643,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
         `[@pyreon/zero-content] ${reportPath(file)}: the "${collectionName}" schema must output an object (the frontmatter), got ${Array.isArray(value) ? 'an array' : typeof value}.`,
       )
     }
+
     return value as Record<string, unknown>
   }
 
@@ -666,6 +672,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       )
       files = files.filter((f) => !excluded.has(f))
     }
+
     return files.sort()
   }
 
@@ -720,6 +727,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
 Until this file exists, getCollection() / getEntry() will throw "No content collection registry available" at runtime.`,
           )
         }
+
         return
       }
       contentConfigFile = configFile
@@ -839,6 +847,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
             collections.push({ name, url: `/search-index-${encodeURIComponent(name)}.json` })
           }
         }
+
         return JSON.stringify({ collections })
       }
       const buildDevCollectionJson = (name: string): string | null => {
@@ -848,6 +857,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
           a.slug.localeCompare(b.slug),
         )
         const docs = entries.map((e) => makeSearchDoc(name, e))
+
         return buildIndexJson(docs)
       }
 
@@ -887,11 +897,13 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
             res.statusCode = 404
             res.setHeader('Content-Type', 'application/json')
             res.end(JSON.stringify({ error: `unknown collection: ${collectionName}` }))
+
             return
           }
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           res.setHeader('Cache-Control', 'no-cache')
           res.end(json)
+
           return
         }
         await warmDevSearchIndex()
@@ -933,6 +945,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       }
       if (source === VIRTUAL_COLLECTIONS_ID) return RESOLVED_VIRTUAL_COLLECTIONS_ID
       if (source.startsWith(VIRTUAL_META_PREFIX)) return '\0' + source
+
       return null
     },
 
@@ -962,6 +975,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
             `[Pyreon] zero-content: ${reportPath(filePath)} has an anonymous default export and its file name "${name}" is not a component identifier, so markdown cannot use it. Rename the file (letters, digits, _ and $, starting with a capital) or name the function (\`export default function ${name.replace(/[^A-Za-z0-9_$]/g, '')}() {…}\`).`,
           )
         }
+
         return renderVirtualModule(scan)
       }
       // PR-G audit C3 — per-component virtual sub-modules. Emits a
@@ -1000,6 +1014,7 @@ export {}
             publishCutoff: publishNow,
           })
         }
+
         return renderVirtualCollections({ config: loadedConfig.config, root })
       }
       const collectionName = collectionFromMetaId(id)
@@ -1036,8 +1051,10 @@ export {}
             this.error((err as Error).message)
           }
         }
+
         return renderMetaModule(entries)
       }
+
       return null
     },
 
@@ -1117,6 +1134,11 @@ export {}
           warnedUnknownLangs.add(lang)
           this.warn(`${unknownLangWarning(lang)} (first seen in ${reportPath(id)})`)
         }
+        for (const name of result.unknownBlocks) {
+          if (warnedUnknownBlocks.has(name)) continue
+          warnedUnknownBlocks.add(name)
+          this.warn(`${unknownBlockWarning(name)} (first seen in ${reportPath(id)})`)
+        }
 
         // Validate component references against built-ins + scan +
         // hoisted imports. Unknown names → build error with a
@@ -1180,6 +1202,7 @@ export {}
             slug: indexedSlug ?? result.slug,
             source: code,
           })
+
           return { code: result.code, map: null }
         }
         const compiled = await compileJsx(result.code, id)
@@ -1192,6 +1215,7 @@ export {}
           slug: indexedSlug ?? result.slug,
           source: code,
         })
+
         return { code: compiled, map: null }
       } catch (err) {
         // A schema failure already names the file and every issue.
@@ -1330,6 +1354,7 @@ export {}
           ctx.server.moduleGraph.invalidateModule(mod)
           return [mod, ...ctx.modules]
         }
+
         return undefined
       }
       // 2. content.config — re-load the config, re-emit types, and
@@ -1366,8 +1391,10 @@ export {}
           ctx.server.moduleGraph.invalidateModule(mod)
           return [mod, ...ctx.modules]
         }
+
         return undefined
       }
+
       return undefined
     },
   }

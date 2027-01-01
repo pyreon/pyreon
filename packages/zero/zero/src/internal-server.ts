@@ -24,7 +24,7 @@
 //     internals
 
 export { h } from '@pyreon/core'
-export { _appComponent } from '@pyreon/core/internal'
+export { _appComponent, _serverModeTag } from '@pyreon/core/internal'
 export { renderWithHead } from '@pyreon/head/ssr'
 export { _searchProblem } from '@pyreon/router/internal'
 export { runWithRequestContext } from '@pyreon/runtime-server'

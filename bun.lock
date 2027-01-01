@@ -2828,7 +2828,7 @@
       },
       "dependencies": {
         "@pyreon/compiler": "workspace:^",
-        "@pyreon/lint": "workspace:^",
+        "@pyreon/lint": "workspace:*",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
@@ -7039,7 +7039,7 @@
 
     "wretch": ["wretch@3.1.0", "", {}, "sha512-McaIX8R+PP0ADmSbBm2H8N2TP4+WEij/q2v9pRFUKPJjT5kBUsNVFOxZJs+18jTB/B+MEOFj2+tb3Cp+Ab5sdA=="],
 
-    "ws": ["ws@8.23.2", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g=="],
+    "ws": ["ws@8.23.4", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="],
 
     "wsl-utils": ["wsl-utils@0.1.0", "", { "dependencies": { "is-wsl": "^3.1.0" } }, "sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw=="],
 

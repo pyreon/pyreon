@@ -155,7 +155,7 @@ type Cleanup = () => void
  * After this call every moved node has isConnected=false, so cleanup functions
  * that guard removeChild with `isConnected !== false` become no-ops.
  */
-function clearBetween(start: Node, end: Node): void {
+export function clearBetween(start: Node, end: Node): void {
   const frag = document.createDocumentFragment()
   let cur: Node | null = start.nextSibling
   while (cur && cur !== end) {
@@ -474,6 +474,7 @@ export function mountKeyedList(
     parent,
     listAnchor,
     mountVNode,
+    _takePendingForAdoption(),
   )
 }
 
@@ -732,24 +733,23 @@ function forLisReorder(
  * SSR-block adoption context for a hydrating `<For>` — parsed from the
  * `<!--pyreon-for--> bare-row… <!--k:KEY-->row… <!--/pyreon-for:KEYS-->`
  * block by
- * hydrate.ts and handed to `mountFor` via the one-shot slot below. When the
- * client's first items align 1:1 (same keys, same order) with the SSR rows,
- * each row's vnode is HYDRATED against its existing DOM range instead of
- * being rebuilt — the SSR DOM is adopted, not thrown away. Any mismatch
- * (different/missing/extra/reordered keys, empty rows) bails to the previous
- * correctness-first swap semantics: clear the block, mount fresh.
+ * hydrate.ts and handed to `mountFor` via the one-shot slot below. Each server
+ * row whose key is in the client's first items is HYDRATED against its existing
+ * DOM range instead of being rebuilt. Rows in another order, new ones and ones
+ * that are gone are an update of that list. Only when no row can be
+ * found by its key is the block cleared and mounted fresh.
  */
 export interface ForAdoption {
   startMarker: Comment
   tailMarker: Comment
   /**
-   * Adopt the SSR rows (1:1 key match) — the WHOLE adoption routine (row
+   * Adopt the SSR rows by their keys — the WHOLE adoption routine (row
    * verify, compiled-template arming, plan replay, interpretive fallback,
    * anchor bookkeeping) lives on the HYDRATION side and is handed in here, so
    * mountFor carries only this dispatch and CSR bundles tree-shake all of it.
-   * Puts one entry per row into `cache` and returns the adopted key order, or
-   * null on ANY mismatch (caller clears the SSR block and falls through to a
-   * fresh render — the swap semantics).
+   * Puts one entry per row it keeps into `cache` and returns their keys in the
+   * order of the page. When it keeps none, the caller clears the SSR block and
+   * falls through to a fresh render.
    */
   adoptRows: (
     items: readonly unknown[],
@@ -760,8 +760,8 @@ export interface ForAdoption {
   ) => ListKey[] | null
 }
 
-// One-shot synchronous handoff: hydrate.ts sets it immediately before its
-// mountChild(For vnode) call; mount.ts's For branch consumes + clears it in the
+// One-shot synchronous handoff: hydrate.ts sets it immediately before it mounts
+// the list; mount.ts's For branch or `mountKeyedList` consumes + clears it in the
 // same synchronous dispatch. Never survives past a single mountFor call — not
 // a registry, no cleanup contract (always cleared on read).
 let _pendingForAdoption: ForAdoption | null = null
@@ -1400,28 +1400,29 @@ export function mountFor<T>(
     // What a row callback builds goes into the list's parent: said once for all rows.
     runMount(liveParent, _inParent, into && liveParent, runUntracked, () => {
       try {
-        // Hydration adoption — first run only (one-shot). On a 1:1 key match the
-        // SSR rows are adopted in place; any mismatch clears the SSR block and
-        // falls through to the normal dispatch (fresh render / fast clear) — the
-        // previous correctness-first swap semantics, now internal to mountFor.
+        // Hydration adoption — first run only (one-shot). The SSR rows are adopted
+        // in place by their keys, and the normal dispatch goes on from them: with
+        // the same rows there is nothing left to do, else it is an update. When none
+        // was adopted the SSR block is cleared (fresh render / fast clear).
         if (pendingAdoption) {
           const { adoptRows } = pendingAdoption
+          let keys: ListKey[] | null = null
           pendingAdoption = null
           if (n > 0) {
             startOver = true
             // Already now: when a row throws, those before it are in the cache, and the next run ends them.
             cleanupCount = n
-            const keys = adoptRows(items, getKey, renderItem, liveParent, cache)
+            keys = adoptRows(items, getKey, renderItem, liveParent, cache)
             startOver = false
-            if (keys) {
-              currentKeys = keys
-              if (process.env.NODE_ENV !== 'production')
-                _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
-              return
-            }
-            cleanupCount = 0
           }
-          clearBetween(startMarker, tailMarker)
+          if (keys?.length) {
+            currentKeys = keys
+            if (process.env.NODE_ENV !== 'production')
+              _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
+          } else {
+            cleanupCount = 0
+            clearBetween(startMarker, tailMarker)
+          }
         }
 
         const again = startOver
@@ -1597,7 +1598,7 @@ function smallKPlace(
  * same document; anything else (a detached parent, a fragment, a DOM without
  * the method) takes `insertBefore`, as does any move the browser rejects.
  */
-function moveNode(parent: Node, node: Node, before: Node | null): void {
+export function moveNode(parent: Node, node: Node, before: Node | null): void {
   const move = (parent as { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore
   if (move !== undefined && parent.isConnected && node.isConnected && node.ownerDocument === parent.ownerDocument) {
     try {

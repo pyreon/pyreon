@@ -6,6 +6,7 @@ export const noMountInEffect: Rule = {
     id: 'pyreon/no-mount-in-effect',
     category: 'lifecycle',
     description: 'Warn when onMount is called inside effect().',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
   },
@@ -30,6 +31,7 @@ export const noMountInEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

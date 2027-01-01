@@ -8,6 +8,7 @@ export const preferRequestContext: Rule = {
     category: 'ssr',
     description:
       'Warn about module-level signal()/createStore() in server files — use request context instead.',
+    about: ['signal', 'createStore'],
     severity: 'warn',
     fixable: false,
   },
@@ -52,6 +53,7 @@ export const preferRequestContext: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

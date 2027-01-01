@@ -48,6 +48,7 @@ export function linkableArgs(args: Record<string, unknown>): Record<string, unkn
   for (const [key, value] of Object.entries(args)) {
     if (JSON.stringify(value, catalogReplacer) === JSON.stringify(value)) out[key] = value
   }
+
   return out
 }
 
@@ -67,6 +68,7 @@ export function uniqueIds(names: readonly string[]): string[] {
     const base = slugify(name)
     const n = seen.get(base) ?? 0
     seen.set(base, n + 1)
+
     return n === 0 ? base : `${base}-${n + 1}`
   })
 }
@@ -100,6 +102,7 @@ export function toWorkbenchControl(
     ...(control.source ? { source: control.source } : {}),
     ...(addedAt ? { addedAt } : {}),
   }
+
   return { ...toControlShape(control, seeded), ...meta }
 }
 
@@ -143,6 +146,7 @@ function toControlShape(control: PropControl, seeded: unknown): WorkbenchControl
   // preview took `data: ''` as "render this" and showed a record of dashes
   // instead of requesting its data.
   const fallback = typeof seeded === 'string' ? seeded : control.kind === 'unknown' ? undefined : ''
+
   return { key: control.name, label, type: 'text', default: control.defaultValue ?? fallback, ...(control.required ? { required: true } : {}) }
 }
 
@@ -293,6 +297,7 @@ export function sortEntries(
     const order = pageFor(entry.component, options.pages)?.order
     return typeof order === 'number' && Number.isFinite(order) ? order : Number.POSITIVE_INFINITY
   }
+
   return entries
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => {
@@ -302,6 +307,7 @@ export function sortEntries(
       const oa = orderOf(a.entry)
       const ob = orderOf(b.entry)
       if (oa !== ob) return oa - ob
+
       return a.index - b.index
     })
     .map((e) => e.entry)
@@ -338,6 +344,13 @@ export function generateCatalogModule(
   const ids = catalogIds(entries, options)
   const lines: string[] = [
     "import { h } from '@pyreon/core'",
+    // A component of a compat project runs in the wrapper of its layer, which the layer's own JSX runtime hands to core
+    // when it loads. In a plain project the second line is core's runtime, and `__app` gives the component back.
+    // `atlas dev` loads it here, before the workbench is on the page. A build leaves the line out: there it comes with
+    // the components, which is early enough.
+    "import { _appComponent as __app } from '@pyreon/core/internal'",
+    "import { jsx as __jsx } from '@pyreon/core/jsx-runtime'",
+    'void __jsx',
     // The SAME materializer the verify harness uses — one implementation, so a
     // seed that verified renders identically on the canvas.
     // `__merge` / `__set` / `__arg` keep the workbench's LIVE args live: an
@@ -451,7 +464,7 @@ export function generateCatalogModule(
     // layer — `h` owns the props it is handed.
     lines.push('const __wrapAll = (__el, __ctx) =>')
     lines.push(
-      '  __layers.reduceRight((__acc, __ext) => h(__ext.wrap, { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
+      '  __layers.reduceRight((__acc, __ext) => h(__app(__ext.wrap), { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
     )
     lines.push('')
     // An AUTHORED scenario's args are read from the config module itself —
@@ -535,6 +548,7 @@ export function generateCatalogModule(
           s.source === 'authored' && options.configPath
             ? `__authored(${lit(key)}, ${lit(component.name)}, ${lit(s.name)}, ${JSON.stringify(s.args, catalogReplacer)})`
             : JSON.stringify(linkableArgs(s.args))
+
         return `{ id: ${lit(s.id)}, name: ${lit(s.name)}, source: ${lit(s.source)}, args: ${args}, verdict: ${lit(verdict)} }`
       })
       lines.push(`      scenarios: [${items.join(', ')}],`)
@@ -603,10 +617,10 @@ export function generateCatalogModule(
     lines.push(`        if (Comp.IS_ROCKETSTYLE) for (const [k, v] of Object.entries(ctx.pseudo)) __set(merged, k, v)`)
     lines.push(`        const { props: __p, children: __c } = __content(merged, h)`)
     if (options.configPath) {
-      lines.push(`        const __el = h(__Perms, { value: ctx.can }, h(Comp, __p, ...__c))`)
+      lines.push(`        const __el = h(__Perms, { value: ctx.can }, h(__app(Comp), __p, ...__c))`)
       lines.push(`        return __wrapAll(__el, ctx)`)
     } else {
-      lines.push(`        return h(Comp, __p, ...__c)`)
+      lines.push(`        return h(__app(Comp), __p, ...__c)`)
     }
     lines.push(`      },`)
     lines.push('    },')
@@ -632,6 +646,7 @@ export function generateCatalogModule(
     lines.push('}')
   }
   lines.push('')
+
   return lines.join('\n')
 }
 

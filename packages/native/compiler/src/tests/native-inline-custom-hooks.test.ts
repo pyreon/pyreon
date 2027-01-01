@@ -130,6 +130,14 @@ describe('stateful hooks returning an object, composed', () => {
   }, 180_000)
 })
 
+it('the call may share its line with the rest of the component', () => {
+  const app = (between: string): string => `import { Text } from '@pyreon/primitives'
+function useNext(k: number) { return k + 1 }
+export function App() {${between}const n = useNext(1);${between}return <Text>{n}</Text> }
+`
+  for (const target of both) expect(transform(app(' '), { target }), target).toEqual(transform(app('\n  '), { target }))
+})
+
 describe('what is not inlined is NAMED, never mis-rewritten', () => {
   const app = (hook: string, call: string) => `import { signal } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'

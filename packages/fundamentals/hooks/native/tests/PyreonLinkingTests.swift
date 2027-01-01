@@ -31,6 +31,37 @@ struct PyreonLinkingTests {
         for url in refused {
             expect(PyreonLinking.openable(url) == nil, "\(url) is not opened")
         }
+        // The `schemes` option: "url|the schemes the call names|what happens". The same rows as the web hook's test and
+        // PyreonLinkingTest.kt (`linking-schemes-parity.test.ts` compares them).
+        let schemeRows = [
+            "myapp://orders/42|myapp|opened",
+            "MyApp://orders/42|myapp|opened",
+            "myapp://orders/42|MYAPP|opened",
+            "myapp://orders/42|other,myapp|opened",
+            "https://pyreon.dev|myapp|opened",
+            "myapp://orders/42||refused",
+            "myapp://orders/42|other|refused",
+            "myapp://orders/42|myapp:|refused",
+            "javascript:void(0)|javascript|refused",
+            " JavaScript:void(0)|JavaScript|refused",
+            "data:text/html,x|data|refused",
+            "file:///x|file|refused",
+            "content://x/y|content|refused",
+            "intent:#Intent;end|intent|refused",
+        ]
+        for row in schemeRows {
+            let parts = row.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            let schemes = parts[1].split(separator: ",").map(String.init)
+            expect((PyreonLinking.openable(parts[0], schemes) != nil) == (parts[2] == "opened"), row)
+        }
+        // The option left out, and given as nothing: the default schemes.
+        expect(PyreonOpenUrlOptions().schemes == nil, "no schemes by default")
+        expect(PyreonLinking.openable("https://pyreon.dev", nil) != nil, "nothing given opens the default schemes")
+        // The system gets the address as it was given.
+        expect(PyreonLinking.openable("MyApp://orders/42", ["myapp"])?.absoluteString == "MyApp://orders/42", "the address is kept")
+        // Both forms the compiler emits.
+        PyreonLinking().openUrl("javascript:void(0)")
+        PyreonLinking().openUrl("javascript:void(0)", PyreonOpenUrlOptions(schemes: ["javascript"]))
         print("[PyreonLinkingTests] all assertions passed")
     }
 }

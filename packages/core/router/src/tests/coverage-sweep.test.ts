@@ -1,7 +1,7 @@
 /**
  * Excellence-sweep behavioral coverage for router edge contracts (the tractable
  * small-file gaps — the match.ts residual is internal fast-lane sparse-array
- * guards + 404-trie specificity not reachable via the public resolveRoute API,
+ * guards + 404 specificity not reachable via the public resolveRoute API,
  * left as a follow-up):
  *   - loader.ts    stringifyLoaderData circular-reference throw
  *   - redirect.ts  getRedirectInfo on a real redirect error vs a plain error

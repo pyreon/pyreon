@@ -50,6 +50,13 @@ test.describe('edge runtime deploy artifact', () => {
     expect(html).toContain('window.__PYREON_LOADER_DATA__={"/posts/:id":{"id":1,"title":"EDGE_POST_ONE"}}')
   })
 
+  test('a prerendered page comes from its file: its loader ran in the build', async ({ request }) => {
+    const idOf = async (path: string) => /data-testid="built-id">([\w-]{36})</.exec(await (await request.get(path)).text())?.[1]
+    const id = await idOf('/built')
+    expect(id).toBeDefined()
+    expect([await idOf('/built'), await idOf('/built/')]).toEqual([id, id])
+  })
+
   test('a loader redirect() is a real 3xx', async ({ request }) => {
     const res = await request.get('/old-home', { maxRedirects: 0 })
     expect(res.status()).toBe(308)
@@ -81,6 +88,16 @@ test.describe('edge runtime deploy artifact', () => {
   test('a throwing loader answers 500 and the runtime keeps serving', async ({ request }) => {
     expect((await request.get('/boom')).status()).toBe(500)
     expect((await request.get('/')).status()).toBe(200)
+  })
+
+  // The other three run on a platform that decides this itself.
+  test('an error that nothing waits for is reported, and the server goes on', async ({ request }, info) => {
+    test.skip(info.project.name !== 'deno', 'only the server that zero writes')
+    const lost = await request.delete('/api/runtime')
+    expect(await lost.json()).toEqual({ answered: true })
+    // It is reported a second later.
+    await new Promise((done) => setTimeout(done, 1500))
+    expect((await request.get('/api/runtime')).status()).toBe(200)
   })
 
   test('a streamed route flushes the fallback before the resolved boundary', async ({ request }) => {

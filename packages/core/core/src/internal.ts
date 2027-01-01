@@ -4,7 +4,7 @@
  * Helpers other `@pyreon/*` packages share with core (runtime-dom's mount,
  * hydration and error-boundary dispatch, the context-stack provider the SSR
  * renderer installs, the server's island ids, the open layers that share one Tab, the way a dynamic import leaves
- * the server request, the ui-system prop forwarders, the door for the components of a compat app, the reactive-prop brand) and the
+ * the server request, the errors of a request that are in the log, the ui-system prop forwarders, the door for the components of a compat app, the reactive-prop brand) and the
  * test-reset helpers core's own tests use. Nothing here carries a semver
  * promise: it can change in any release, in lockstep with the packages that
  * import it. Application code should not import from this entry. See
@@ -52,7 +52,7 @@ export {
 } from './context'
 export { _loadOutsideRequest } from './load-outside-request'
 export { _fromOtherCopy } from './other-copy'
-export { _serverParts } from './server-parts'
+export { _countServerPart, _serverParts } from './server-parts'
 export {
   type PortalHost,
   type PortalListener,
@@ -64,6 +64,14 @@ export {
 } from './portal'
 export { _copyProp, _liveAttr, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
 export { _createVNode } from './h'
+export {
+  _hydratesAsServed,
+  _hydratesNow,
+  _osColorMode,
+  _servedOr,
+  _serverModeTag,
+  _setServerMode,
+} from './color-mode'
 export { _entered, _notCounted, _placeCount } from './place-count'
 export { _isShowingChildren, _showsChildren } from './shows-children'
 export { _setSuspenseHydrating, _suspenseHydrating } from './suspense'
@@ -87,3 +95,4 @@ export {
   _runsInBrowser,
 } from './unique-id'
 export { _missingLocale } from './missing-locale'
+export { _logFailure, _noteReported } from './reported-errors'

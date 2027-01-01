@@ -73,7 +73,7 @@ export function App() {
   const mapShadow = () => [1, 2].map((n, i) => n + i)
   return (<Stack><Press onPress={() => n.set(1)}><Text>{() => \`\${run(1)}\${idxShadow().length}\${mapShadow().length}\`}</Text></Press></Stack>)
 }`)
-    expect(out).toContain('private func run(_ n: Int) -> Int { pyreonAdd(n, 1) }')
+    expect(out).toContain('private func run_(_ n: Int) -> Int { pyreonAdd(n, 1) }')
     expect(out).toContain('(0..<2).map({ n in pyreonMul(n, 2) })')
     expect(out).toContain('[1, 2].enumerated().map({ (i, n) in pyreonAdd(n, i) })')
     // the outer signal is untouched by any of the three

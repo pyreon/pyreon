@@ -16,7 +16,7 @@ export interface UseClipboardResult {
 /**
  * Reactive clipboard access — copy text and track copied state.
  *
- * @param options.timeout - ms before `copied` resets to false (default: 2000)
+ * @param options.timeoutMs - ms before `copied` resets to false (default: 2000)
  *
  * @example
  * ```tsx
@@ -60,6 +60,7 @@ function makeClipboard(timeout: () => number): UseClipboardResult {
       })
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => copied.set(false), timeout())
+
       return true
     } catch {
       copied.set(false)

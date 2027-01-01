@@ -12,8 +12,8 @@
  * `<div class="blog-bench">` around the untouched markdown list and a
  * markdown link to the benchmarks page, so the list keeps its inline markdown
  * (links, code) and the post's prose styles draw it (`views/prose.ts`,
- * `.blog-bench`). A feed reader gets the plain list and the link: the RSS
- * body drops raw HTML. (The link is markdown, not raw HTML: a raw `<p>` there
+ * `.blog-bench`). A feed reader gets the plain list and the link in a `<div>`
+ * without the class. (The link is markdown, not raw HTML: a raw `<p>` there
  * compiles to a `<p>` nested in a `<p>`.)
  *
  * Numbers in a bench block come from `BENCHMARKS.md`, as everywhere else on
@@ -68,5 +68,6 @@ export function rewriteBenchBlocks(source: string, moreLabel: string, file = 'ma
     )
     i = end
   }
+
   return out.join('\n')
 }

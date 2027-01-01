@@ -116,25 +116,20 @@ export function Other() {
     expect(kotlin.map((w) => w.warning.slice(0, 5))).toEqual(['`X` i'])
   })
 
-  it('a duplicate type names which file declares its own and which imports a different type of that name', () => {
-    const sources: Record<string, string> = {
-      'A.tsx': 'export interface Item { a: string }\n',
-      'B.tsx': "import type { Item } from './models'\n",
-      'C.tsx': 'type Row = { c: string }\n',
-      'D.tsx': 'interface Row { d: string }\n',
-    }
-    const read = (f: string): string | undefined => sources[f]
-    const [mixed] = duplicateTypeWarnings('swift', [
-      { file: 'A.tsx', code: 'struct Item {\n}' },
-      { file: 'B.tsx', code: 'struct Item {\n}' },
-    ], read)
-    expect(mixed!.warning).toContain('A.tsx declares a type `Item` of its own, and B.tsx imports a DIFFERENT type `Item` from another module')
-    expect(mixed!.warning).not.toContain('declare it once in one')
-    const [own] = duplicateTypeWarnings('kotlin', [
-      { file: 'C.tsx', code: 'data class Row(val c: String)' },
-      { file: 'D.tsx', code: 'data class Row(val d: String)' },
-    ], read)
-    expect(own!.warning).toContain('Each of these files declares its own type of that name')
+  it('a type made twice names what it is made for', () => {
+    const [store] = duplicateTypeWarnings('swift', [
+      { file: 'A.tsx', code: 'final class PyreonStore_cart: PyreonStoreProtocol {\n}\nstruct Card: View {\n}' },
+      { file: 'B.tsx', code: 'final class PyreonStore_cart: PyreonStoreProtocol {\n}\nstruct Card: View {\n}' },
+    ])
+    expect(store).toMatchObject({ file: 'B.tsx' })
+    expect(store!.warning).toContain('`PyreonStore_cart` is declared by 2 files (A.tsx, B.tsx)')
+    expect(store!.warning).toContain('It is made for `cart`')
+    const props = duplicateTypeWarnings('kotlin', [
+      { file: 'C.tsx', code: 'data class CardRow(val c: String)' },
+      { file: 'D.tsx', code: 'data class CardRow(val d: String)' },
+      { file: 'E.tsx', code: 'data class Other(val d: String)' },
+    ])
+    expect(props.map(({ warning }) => warning)).toEqual([expect.stringContaining('Give the type of that prop a name of its own, or rename the component or the type of that name')])
   })
 
   // Review of #4994: `check` used the files it REPORTS on as the build's input set, so `--source=App.tsx` or a

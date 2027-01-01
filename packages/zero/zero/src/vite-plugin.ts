@@ -10,6 +10,7 @@ import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
+import { _noteReported } from "@pyreon/core/internal";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals, _withTemplateSlots } from "@pyreon/server/internal";
@@ -34,7 +35,6 @@ import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // `redirect()` errors into real HTTP redirects (302/307/308).
 import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
-import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 import { hasServer } from './has-server'
 import { type PipelineParts, zeroServerParts } from './server-parts'
@@ -45,8 +45,11 @@ import { setZeroPluginConfig } from './zero-plugin-config'
 import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
+import { ruleWarnings } from './rule-conflicts'
+import { keysWithFolders } from './rule-folders'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
+import { unheardErrorsPlugin } from './unheard-errors-plugin'
 
 /**
  * `@pyreon/runtime-server` and `@pyreon/server`, with their subpaths. The server
@@ -257,6 +260,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	// True for `vite build`, false for the dev server. Captured in
 	// configResolved; decides whether the client route module carries hmrIds.
 	let isBuild = false;
+	let warnOnce: (text: string) => void = () => {};
 	// PZ-11 — `server.proxy` context keys, captured in configResolved. The
 	// dev middlewares below register during `configureServer` (which runs
 	// BEFORE Vite installs its internal middlewares, proxy included), so
@@ -392,7 +396,10 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 				__ZERO_BASE__: config.base,
 				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
 			});
-			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
+			if (innerBuildFlagSet()) return;
+			warnOnce = (text) => resolvedConfig.logger.warnOnce(text);
+			for (const text of ruleWarnings(config.routeRules)) warnOnce(`[Pyreon] ${text}`);
+			if (isBuild) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived
@@ -414,6 +421,9 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 			// nested SSR/SSG sub-builds share the outer build's memoized scan.
 			if (!innerBuildFlagSet() && !innerBuildActiveInProcess()) {
 				invalidateRouteScanCache(routesDir);
+				const { problems, warnings } = keysWithFolders(config.routeRules, await scanRouteFiles(routesDir).catch(() => []));
+				if (problems.length > 0) throw new Error(`[Pyreon] ${problems.join("\n")}`);
+				for (const text of warnings) warnOnce(`[Pyreon] ${text}`);
 			}
 			// Typed routes (opt-in): generate src/pyreon-routes.d.ts once at
 			// build/dev start so `<Link to>` autocomplete is available.
@@ -679,70 +689,20 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 						).catch((err: unknown) => failDevAnswer(res, next, err));
 					};
 					const runSsr = () => {
-						// Build a Web Request from the Node IncomingMessage so loaders
-						// can read cookies / auth headers via `ctx.request` and call
-						// `redirect()` from a server-side context.
-						// Origin from Host, the request-target only as a PATH (see
-						// adapters/request-runtime.ts). A malformed Host falls back
-						// to localhost rather than failing the dev render.
-						const reqUrl =
-							requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`) ??
-							(requestUrlFromTarget(req.url, "http://localhost") as URL);
-						const reqHeaders = new Headers();
-						for (const [key, value] of Object.entries(req.headers)) {
-							if (value !== undefined) {
-								reqHeaders.set(
-									key,
-									Array.isArray(value) ? value.join(", ") : String(value),
-								);
-							}
-						}
-						const webReq = new Request(reqUrl.href, {
-							method: req.method ?? "GET",
-							headers: reqHeaders,
-						});
-
-						// Middleware `locals` (auth user, CSP nonce, …) reach
-						// the page render exactly as in the production handler,
-						// and a page that receives visitor data through them is
-						// per-visitor here too (#5012).
-						const pageLocals = devPipelineCtx(req)?.locals;
-						if (pageLocals !== undefined) markDevPagePerVisitor(res, pageLocals);
-						const sendCookies = devPageVisitor(req, res, webReq);
+						const page = devPageRequest(req, res);
 						// Inside the pipeline's handler scope, as production renders (#5135).
 						const url = req.originalUrl ?? pathname;
-						inDevHandlerScope(req, () => renderSsr(server, root, url, pathname, webReq, pageLocals)).then(
+						inDevHandlerScope(req, () => renderSsr(server, root, url, pathname, page)).then(
 							(result) => {
 								if (result === null) return next();
-								finishDevPage(req, res, result.kind === "html" && result.noStore);
-								if (result.kind === "guardNotFound") return endGuardNotFound(res);
-								if (result.kind === "redirect") {
-									// Loader-thrown `redirect()` — real HTTP redirect, same
-									// contract as the production handler (302/307/308 +
-									// Location). renderSsr surfaces it as data now that the
-									// shared renderPage catches the throw internally.
-									res.statusCode = result.status;
-									res.setHeader("Location", safeRedirectLocation(result.to, devRouteBase(server)));
-									sendCookies();
-									res.end();
-
-									return;
-								}
-								sendDevPage(res, result, sendCookies);
+								answerDevPage(server, req, res, result, page);
 							},
 							(err: unknown) => {
 								// Loader-thrown `redirect()` — convert to a real HTTP redirect
 								// (302/307/308) BEFORE the layout renders. This is the dev-mode
 								// equivalent of the production handler's redirect catch.
 								const info = getRedirectInfo(err);
-								if (info) {
-									res.statusCode = info.status;
-									res.setHeader("Location", safeRedirectLocation(info.url, devRouteBase(server)));
-									sendCookies();
-									res.end();
-
-									return;
-								}
+								if (info) return sendDevRedirect(server, res, { to: info.url, status: info.status }, page);
 								const error = err instanceof Error ? err : new Error(String(err));
 								server.ssrFixStacktrace(error);
 								logDevSsrError(server, req.url, error);
@@ -832,12 +792,10 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 
 				handle404(
 					server,
-					routesDir,
-					pathname,
-					res,
 					root,
-					req.originalUrl ?? pathname,
+					pathname,
 					req,
+					res,
 				).then(
 					(handled) => {
 						if (!handled) next();
@@ -1115,6 +1073,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 		appSettingsPlugin(),
 		clientFlagsPlugin(userConfig, config.mode ?? "ssr"),
 		routeServerExportsPlugin(),
+		unheardErrorsPlugin(),
 	];
 	// Opt-in build perf advisor. Pushed BEFORE ssgPlugin so its closeBundle
 	// reads `dist/.vite/manifest.json` before the SSG plugin deletes it; in
@@ -1398,6 +1357,7 @@ export function logDevSsrError(
 	url: string | undefined,
 	error: Error,
 ): void {
+	_noteReported(error);
 	server.config.logger.error(
 		`[Pyreon] SSR error while rendering ${url ?? "/"}:\n${error.stack ?? error.message}`,
 		{ error },
@@ -1797,6 +1757,62 @@ function sendDevPage(res: ServerResponse, result: { html: string; status: number
 	res.end(result.html);
 }
 
+/** What a dev page render gets of the request it answers, as in the production handler. */
+interface DevPageRequest {
+	request: Request;
+	/** Middleware `locals` (auth user, CSP nonce, …). */
+	locals: Record<string, unknown> | undefined;
+	/** Sends the cookies that the render set. */
+	sendCookies: () => void;
+}
+
+/**
+ * The Web Request of a dev page render, so that loaders can read cookies and
+ * auth headers through `ctx.request`, with the pipeline's `locals`. A page that
+ * receives visitor data through them is per-visitor here too (#5012).
+ *
+ * The origin comes from Host, and the request-target counts only as a PATH (see
+ * adapters/request-runtime.ts). A malformed Host falls back to localhost rather
+ * than failing the dev render.
+ */
+function devPageRequest(req: IncomingMessage, res: ServerResponse): DevPageRequest {
+	const url =
+		requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`) ??
+		(requestUrlFromTarget(req.url, "http://localhost") as URL);
+	const headers = new Headers();
+	for (const [key, value] of Object.entries(req.headers)) {
+		if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(", ") : String(value));
+	}
+
+	const request = new Request(url.href, { method: req.method ?? "GET", headers });
+	const locals = devPipelineCtx(req)?.locals;
+	if (locals !== undefined) markDevPagePerVisitor(res, locals);
+
+	return { request, locals, sendCookies: devPageVisitor(req, res, request) };
+}
+
+/** What `renderSsr` gives: a page, or an answer without one. */
+type DevPageResult =
+	| { kind: "html"; html: string; status: number; noStore: boolean }
+	| { kind: "redirect"; to: string; status: number }
+	| { kind: "guardNotFound" };
+
+/** Every rendered answer of dev leaves here: a page of the app and its not-found page alike. */
+function answerDevPage(server: ViteDevServer, req: IncomingMessage, res: ServerResponse, result: DevPageResult, page: DevPageRequest): void {
+	finishDevPage(req, res, result.kind === "html" && result.noStore);
+	if (result.kind === "guardNotFound") return endGuardNotFound(res);
+	if (result.kind === "redirect") return sendDevRedirect(server, res, result, page);
+	sendDevPage(res, result, page.sendCookies);
+}
+
+/** A loader's `redirect()` as a real HTTP redirect, as the production handler answers it (302/307/308 + Location). */
+function sendDevRedirect(server: ViteDevServer, res: ServerResponse, { to, status }: { to: string; status: number }, page: DevPageRequest): void {
+	res.statusCode = status;
+	res.setHeader("Location", safeRedirectLocation(to, devRouteBase(server)));
+	page.sendCookies();
+	res.end();
+}
+
 /** `_privateHeaders` on the headers already set on dev's Node response. */
 function privateDevHeaders(res: ServerResponse, reason: "locals" | null, noStore: boolean): void {
 	const headers = new Headers();
@@ -1830,8 +1846,7 @@ async function renderDevActionPage(
 		root,
 		url.pathname + url.search,
 		url.pathname,
-		getReq,
-		state?.locals,
+		{ request: getReq, locals: state?.locals },
 	);
 	const headers = new Headers(state?.headers);
 	const perVisitor = state !== undefined && localsMarkPage(state.locals);
@@ -1853,6 +1868,24 @@ async function renderDevActionPage(
 	return new Response(result.html, { status: result.status, headers });
 }
 
+/** The route the app's router has for `pathname` (with or without the base), or `undefined` for the not-found page and for none. */
+async function pageRouteOf(
+	server: ViteDevServer,
+	pathname: string,
+): Promise<import("@pyreon/router").ResolvedRoute | undefined> {
+	const { routes } = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
+	const { resolveRoute } = (await ssrLoadModuleQuiet(
+		server,
+		"@pyreon/router",
+	)) as unknown as typeof import("@pyreon/router");
+	const route = resolveRoute(
+		stripBase(pathname, { base: devRouteBase(server) }),
+		routes as import("@pyreon/router").RouteRecord[],
+	);
+
+	return route.matched.length > 0 && !route.isNotFound ? route : undefined;
+}
+
 /**
  * Is `pathname` an islands-only page (`meta.hydrate: 'islands'` on its
  * resolved chain, the value `renderPage` keys on)? Read through the dev SSR
@@ -1862,37 +1895,22 @@ async function islandsOnlyPageRoute(
 	server: ViteDevServer,
 	pathname: string,
 ): Promise<boolean> {
-	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
-	const router = (await ssrLoadModuleQuiet(
-		server,
-		"@pyreon/router",
-	)) as unknown as typeof import("@pyreon/router");
-	const resolved = router.resolveRoute(
-		stripBase(pathname, { base: devRouteBase(server) }),
-		mod.routes as import("@pyreon/router").RouteRecord[],
-	);
+	const route = await pageRouteOf(server, pathname);
 
-	return resolved.matched.length > 0 && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
+	return (route?.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
 }
 
 /**
- * Does `pathname` (with or without the base) match any PAGE route pattern in
- * the routes tree?
- * Shared by the dev SSR middleware's `/api/*` carve-out (PZ-11 — a page
- * route under `/api/` must keep dev SSR) and `handle404`'s "is this
- * actually a 404?" pre-check, so the two can never drift.
+ * Has `pathname` a PAGE? The router says it, so no second list of addresses can
+ * drift from it. Shared by the dev SSR middleware's `/api/*` carve-out (PZ-11:
+ * a page route under `/api/` must keep dev SSR) and `handle404`'s "is this
+ * actually a 404?" pre-check.
  */
 async function pageRouteMatches(
 	server: ViteDevServer,
 	pathname: string,
 ): Promise<boolean> {
-	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
-	const routes = mod.routes as Array<{ path?: string; children?: unknown[] }>;
-	const path = stripBase(pathname, { base: devRouteBase(server) });
-
-	return flattenRoutePatterns(routes).some((pattern) =>
-		matchPattern(pattern, path),
-	);
+	return (await pageRouteOf(server, pathname)) !== undefined;
 }
 
 /**
@@ -1931,13 +1949,11 @@ async function pageRouteMatches(
  * actually matches a route (caller continues to next middleware).
  */
 async function handle404(
-	server: import("vite").ViteDevServer,
-	_routesDir: string,
-	pathname: string,
-	res: import("http").ServerResponse,
+	server: ViteDevServer,
 	root: string,
-	originalUrl: string,
-	req: IncomingMessage,
+	pathname: string,
+	req: Connect.IncomingMessage,
+	res: ServerResponse,
 ): Promise<boolean> {
 	if (await pageRouteMatches(server, pathname)) {
 		return false; // Route matches — not a 404
@@ -1953,17 +1969,11 @@ async function handle404(
 	// fallback than crash the 404 handler. The caller's error path catches
 	// `next(err)` if renderSsr rejects in a way we can't recover from.
 	try {
+		const page = devPageRequest(req, res);
 		// Inside the pipeline's handler scope when it left one open (#5135).
-		const result = await inDevHandlerScope(req, () => renderSsr(server, root, originalUrl, pathname));
-		// A loader-thrown redirect on the 404 path is nonsensical (skipLoaders
-		// isn't set here, but the not-found probe rarely has loaders) — treat
-		// anything that isn't rendered HTML as "fall through to the bare page".
-		if (result !== null && result.kind === "html") {
-			finishDevPage(req, res, result.noStore);
-			res.statusCode = result.status;
-			res.setHeader("Content-Type", "text/html; charset=utf-8");
-			res.setHeader("Content-Length", Buffer.byteLength(result.html));
-			res.end(result.html);
+		const result = await inDevHandlerScope(req, () => renderSsr(server, root, req.originalUrl ?? pathname, pathname, page));
+		if (result !== null) {
+			answerDevPage(server, req, res, result, page);
 
 			return true;
 		}
@@ -2046,14 +2056,8 @@ async function renderSsr(
 	root: string,
 	originalUrl: string,
 	pathname: string,
-	req?: Request,
-	locals?: Record<string, unknown>,
-): Promise<
-	| { kind: "html"; html: string; status: number; noStore: boolean }
-	| { kind: "redirect"; to: string; status: number }
-	| { kind: "guardNotFound" }
-	| null
-> {
+	{ request, locals }: Pick<DevPageRequest, "request" | "locals">,
+): Promise<DevPageResult | null> {
 	const routesMod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
 	const routes = routesMod.routes as Array<{
 		path?: string;
@@ -2107,7 +2111,7 @@ async function renderSsr(
 	// `--base /blog/`), every page rendered the loading fallback, and the
 	// hydrated client, which does have it, disagreed with the server HTML.
 	const routeBase = devRouteBase(server);
-	const appPath = stripBase(pathname, { base: routeBase }) + (req ? new URL(req.url).search : "");
+	const appPath = stripBase(pathname, { base: routeBase }) + new URL(request.url).search;
 	const { App, router: routerInst } = appMod.createApp({
 		routes: routes as import("@pyreon/router").RouteRecord[],
 		routerMode: "history",
@@ -2143,7 +2147,7 @@ async function renderSsr(
 			// fallback for every page under a base).
 			appPath,
 			{
-				...(req ? { request: req } : {}),
+				request,
 				...(locals ? { locals } : {}),
 				bailOnUnmatched: true,
 				onPreloaded: () => {
@@ -2226,38 +2230,6 @@ function endGuardNotFound(res: import("node:http").ServerResponse): void {
 	res.setHeader("Content-Type", "text/plain");
 	res.setHeader("Cache-Control", "private, no-store");
 	res.end("Not Found");
-}
-
-/**
- * Extract all URL patterns from a nested route tree.
- *
- * The fs-router emits ABSOLUTE paths for every route, including grandchildren —
- * `{ path: "/app/dashboard" }` not `{ path: "dashboard" }`. The matcher reads
- * each route's `path` as-is; no prefix accumulation. Pre-fix, this function
- * concatenated `${prefix}${route.path}` which produced patterns like
- * `///app/app/dashboard` (prefix `'/app'` + path `'/app/dashboard'`). After
- * `path.split('/').filter(Boolean)` those became `['app', 'app', 'dashboard']`
- * — which can't match a real `/app/dashboard` request — so dev-server returned
- * 404 for every nested-layout route. Re-enables the nested-layout specs
- * that rely on `/app/*` routing.
- */
-function flattenRoutePatterns(
-	routes: Array<{ path?: string; children?: unknown[] }>,
-): string[] {
-	const patterns: string[] = [];
-	for (const route of routes) {
-		if (!route.path) continue;
-		patterns.push(route.path);
-		if (route.children) {
-			patterns.push(
-				...flattenRoutePatterns(
-					route.children as Array<{ path?: string; children?: unknown[] }>,
-				),
-			);
-		}
-	}
-
-	return patterns;
 }
 
 /** What the dev error overlay reads of the request's router. */

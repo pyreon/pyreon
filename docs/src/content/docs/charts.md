@@ -443,6 +443,12 @@ iOS and Android as a literal.
   Since 0.62 the plot moves to the right where the first slanted names would begin
   outside the chart, and the names of a heatmap do what `auto` does. The horizontal
   frame thins its category rows the same way.
+  Since 0.63, `auto` and `thin` look at each two neighbours: a short label no longer
+  counts as room for a long one. Names take 40 percent of the chart at most, of its
+  height when they are slanted and of its width beside the plot, and a longer name
+  ends in `...`. Names that begin the same are cut before the word that differs too:
+  `Production...7`, `https:...104/reviews...`. Where two names would still look the same,
+  they take up to 60 percent, and past that the bars win. The tooltip and the accessible table keep the whole name.
 - **Locale** — `locale="de-DE"` formats numbers (and, under a time axis, the
   dates) through `Intl` on every surface: `1.234,5`, `12. Mär.`. An explicit
   `format` / `xFormat` wins; `registerLocale` refines what Intl produces.
@@ -572,6 +578,16 @@ means anything. `<PlotChart>` tweens its VALUES; every family host tweens its
 DRAW LIST (two frames of the same shape interpolate command by command), so a
 treemap cell glides to its new rect and a slice sweeps to its new angle
 without the host knowing what a value is.
+
+Since 0.63 what a finger, the mouse or the wheel moves (a pan, a zoom, a handle)
+is shown at once: each of its drawings is one frame of a movement already. Data
+that changes during a drag is shown at its end with the next move. When data
+changes again before an update tween ends, the next tween goes on from the frame
+on screen, so a chart with live data keeps moving, about a third of
+`updateDuration` behind its data. Before, it stood still until the changes
+stopped. A curve in `updateEasing` shapes a tween that starts from rest; one that
+goes on from a running tween takes the default. Set `updateAnimation={false}` to
+show each value at once.
 
 Animation lives in the engine as a parameter, not in the hosts as an effect:
 `renderChart` at `progress: 0.4` is a pure function returning the 40%-grown
@@ -1001,7 +1017,7 @@ On native the events/actions props warn by name and the chart renders without th
 
 ## Gantt
 
-`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
+`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. Since 0.63, a task name longer than its column (35 percent of the width, `gantt={{ labelFraction }}`) is shortened in the same way; the tooltip and the accessible table keep it whole. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
 
 ```tsx
 <GanttChart
