@@ -9,13 +9,13 @@ import * as coolgrid from '@pyreon/coolgrid'
 import * as elements from '@pyreon/elements'
 import { fade, kinetic } from '@pyreon/kinetic'
 import * as rocket from '@pyreon/rocketstyle'
+import { createSignal, render } from '@pyreon/solid-compat'
+import { _live } from '@pyreon/solid-compat/internal'
+import { jsx as solidJsx } from '@pyreon/solid-compat/jsx-runtime'
 import { styled } from '@pyreon/styler'
 import { PyreonUI } from '@pyreon/ui-core'
 import { theme } from '@pyreon/ui-theme'
 import { afterEach, expect, it } from 'vitest'
-import { createSignal, render } from '../../../../tools/solid-compat/src/index'
-import { _live } from '../../../../tools/solid-compat/src/internal'
-import { jsx as solidJsx } from '../../../../tools/solid-compat/src/jsx-runtime'
 
 type Props = Record<string, unknown>
 

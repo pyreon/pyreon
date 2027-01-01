@@ -3548,6 +3548,7 @@
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/runtime-server": "workspace:*",
         "@pyreon/server": "workspace:^",
+        "@pyreon/solid-compat": "workspace:^",
         "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
