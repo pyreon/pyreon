@@ -2,8 +2,9 @@
 // for the shape a user is told to write — and the web-only warning for `@pyreon/virtual` / `@pyreon/document` has to
 // name that remedy rather than only the refusal.
 //
-// The lazy shape is a `<For>` directly in a `<Scroll>`, alone or beside other children. Anything around the `<For>` nests
-// a lazy list inside a scrolling container: Compose rejects that at MEASURE time, so the compiler refuses it for Kotlin.
+// The lazy shape is a `<For>` directly in a `<Scroll>`, alone or beside other children. Anything around the `<For>` would
+// nest a lazy list inside a scrolling container, which Compose rejects at MEASURE time: its rows are all built then, and
+// the compiler says so for Kotlin.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -47,9 +48,9 @@ describe('a <Scroll> whose only child is a <For> is lazy on both targets', () =>
   })
 })
 
-describe('the nested shape is the one that is NOT safe, and Kotlin says so', () => {
-  it('a <For> deeper inside a <Scroll> is refused with the remedy', () => {
-    expect(() => transform(NESTED, { target: 'kotlin' })).toThrow(/measured with an infinity maximum height.*directly in the <Scroll>/)
+describe('the nested shape is the one that is NOT lazy, and Kotlin says so', () => {
+  it('a <For> deeper inside a <Scroll> is named with the remedy', () => {
+    expect(warnings(NESTED, 'kotlin')).toEqual([expect.stringMatching(/builds all its rows at once on Android\. Written directly in the <Scroll>/)])
   })
 })
 

@@ -19,7 +19,7 @@
 // of its own, the LazyColumn replaces the wrapper — it already scrolls, so the
 // author's intent is preserved. Other children beside the `<For>` become items
 // of that LazyColumn (#5919, `native-scroll-one-list.test.ts`), and a `<For>`
-// deeper in the content stops the build.
+// deeper in the content lays its rows out where it is.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -77,51 +77,41 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
   // `verticalScroll` and throws the identical measure-time exception — depth
   // is not something Compose consults. native-tasks' stats page (#3294) put a
   // `<For>` inside a `<Stack>` inside a `<Scroll>` and crashed the Android
-  // emulator with no compile-time diagnostic. It was a warning until #5919,
-  // and a build that ends well with a screen that crashes is no help.
-  describe('a nested lazy list stops the build, however deep', () => {
-    const CRASH = 'measured with an infinity maximum height'
+  // emulator with no compile-time diagnostic. Since #5919 such a `<For>` is no
+  // LazyColumn: its rows are laid out where it is, as on the web and iOS.
+  describe('a nested list is no lazy list, however deep', () => {
+    const ROWS = /for \(r in rows\) \{\n\s+key\(r\.id\) \{\n\s+Text\(text = .*r\.label/
+    const deeper = (open: string, close: string): string => {
+      const src = LIST.replace('<Scroll>\n        <For', `<Scroll>${open}\n        <For`).replace('</For>\n      </Scroll>', `</For>${close}\n      </Scroll>`)
+      expect(src).toContain(`<Scroll>${open}`) // the replace actually fired
 
-    it('a <For> inside a <Stack> inside the <Scroll> — the #3294 shape — is REFUSED', () => {
-      const NESTED = LIST.replace(
-        '<Scroll>\n        <For',
-        '<Scroll><Stack><Text>Header</Text>\n        <For',
-      ).replace('</For>\n      </Scroll>', '</For></Stack>\n      </Scroll>')
-      expect(NESTED).toContain('<Scroll><Stack>') // the replace actually fired
-      expect(() => kotlin(NESTED)).toThrow('A <For> (a LazyColumn) is rendered inside a <Scroll> that keeps its Column(Modifier.verticalScroll())')
-      expect(() => kotlin(NESTED)).toThrow(CRASH)
-      expect(swift(NESTED).warnings).toEqual([])
+      return src
+    }
+
+    it.each([
+      ['a <For> inside a <Stack> inside the <Scroll> — the #3294 shape', '<Stack><Text>Header</Text>', '</Stack>'],
+      ['two containers deep', '<Stack><Stack>', '</Stack></Stack>'],
+    ])('%s', (_label, open, close) => {
+      const { code, warnings } = kotlin(deeper(open, close))
+      expect(code).toMatch(ROWS)
+      expect(code).not.toContain('LazyColumn')
+      expect(warnings).toEqual([expect.stringContaining('builds all its rows at once on Android')])
+      expect(swift(deeper(open, close)).warnings).toEqual([])
     })
 
-    it('two containers deep is refused too — depth is not a boundary', () => {
-      const DEEP = LIST.replace(
-        '<Scroll>\n        <For',
-        '<Scroll><Stack><Stack>\n        <For',
-      ).replace('</For>\n      </Scroll>', '</For></Stack></Stack>\n      </Scroll>')
-      expect(DEEP).toContain('<Stack><Stack>')
-      expect(() => kotlin(DEEP)).toThrow(CRASH)
-    })
-
-    it('a nested lazy-only <Scroll> is TRANSPARENT — it unwraps, so its LazyColumn lands under the OUTER scroller', () => {
-      // <Scroll><Stack><Scroll><For/></Scroll></Stack></Scroll>. My first cut
-      // called the inner Scroll a boundary and asserted NO warning here. That
-      // was the bug: the inner pair is a bare LazyColumn with no wrapper, so it
-      // sits directly under the outer verticalScroll and crashes.
-      const INNER_LAZY = LIST.replace(
-        '<Scroll>\n        <For',
-        '<Scroll><Stack><Scroll>\n        <For',
-      ).replace('</For>\n      </Scroll>', '</For></Scroll></Stack>\n      </Scroll>')
-      expect(INNER_LAZY).toContain('<Stack><Scroll>')
-      expect(() => kotlin(INNER_LAZY)).toThrow(CRASH)
-    })
-
-    it('a nested <Scroll> with a header and a list is that list, under the OUTER scroller', () => {
-      const INNER_MIXED = LIST.replace(
-        '<Scroll>\n        <For',
-        '<Scroll><Stack><Scroll><Text>H</Text>\n        <For',
-      ).replace('</For>\n      </Scroll>', '</For></Scroll></Stack>\n      </Scroll>')
-      expect(INNER_MIXED).toContain('<Scroll><Text>H</Text>')
-      expect(() => kotlin(INNER_MIXED)).toThrow(CRASH)
+    it.each([
+      ['alone in it', '<Stack><Scroll>', '</Scroll></Stack>'],
+      ['beside a header', '<Stack><Scroll><Text>H</Text>', '</Scroll></Stack>'],
+      ['in a <Stack> in it', '<Stack><Scroll><Stack>', '</Stack></Scroll></Stack>'],
+    ])('a <Scroll> in a <Scroll> has the warning of every other one, with a <For> %s', (_label, open, close) => {
+      // The screen still ends the app, and the list is not why: one warning, about the <Scroll>.
+      const { code, warnings } = kotlin(deeper(open, close))
+      expect(code).toMatch(ROWS)
+      expect(code).not.toContain('LazyColumn')
+      const plain = deeper(open, close).replace(/<For[^]*<\/For>/, '<Text>one</Text><Text>two</Text>')
+      expect(plain).not.toContain('<For')
+      expect(warnings).toEqual(kotlin(plain).warnings)
+      expect(warnings).toEqual([expect.stringMatching(/^A vertical <Scroll> is rendered inside a <Scroll> that keeps .* throws an IllegalStateException/)])
     })
 
     it('CONTROL: a nested <Stack> with NO <For> anywhere stays silent', () => {

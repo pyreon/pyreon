@@ -25,7 +25,7 @@ Use **`@pyreon/primitives`** (the multiplatform layer), NOT `@pyreon/elements` /
 | `<Stack>` | flex column | `VStack` | `Column` | `direction?="column"\|"row"`, `gap`, `align` |
 | `<Inline>` | flex row | `HStack` | `Row` | sugar for `<Stack direction="row">`. **⚠ does NOT wrap** — see gotchas |
 | `<Layer>` | relative grid | `ZStack` | `Box` | stacked children (on web, overlap needs `position:absolute`) |
-| `<Scroll>` | scroll container | `ScrollView` | `verticalScroll` Column, or one `LazyColumn` with a `<For>` in it | write a `<For>` directly in it, not deeper |
+| `<Scroll>` | scroll container | `ScrollView` | `verticalScroll` Column, or one `LazyColumn` with a `<For>` in it | write a `<For>` directly in it: deeper, all its rows are built at once |
 | `<Spacer>` | flex spacer | `Spacer` | `Spacer(Modifier.weight)` | |
 | `<Text>` / `<Heading>` | `<span>`/`<h*>` | `Text` | `Text` | |
 | `<Button onPress>` | `<button>` | `Button` | `Button` | styled CTA |

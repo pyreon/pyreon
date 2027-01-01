@@ -460,9 +460,8 @@ scrollable to be measured with a bounded maximum along its own axis; otherwise
 it throws an `IllegalStateException` at measure time ("measured with an
 infinity maximum height"). Two things leave that maximum unbounded: the content
 of a `<Scroll>`, along its axis, and each row of a `<For>` (a `LazyColumn` item),
-vertically. So a `<For>` that is not a child of the `<Scroll>` itself, or a
-vertical `<Scroll>`, crashes inside either, and so does a
-horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+vertically. So a vertical `<Scroll>` crashes inside either, as a lazy list does,
+and so does a horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
 fine: a horizontal carousel inside a list row or a vertical page is the
 ordinary layout, and is not named.
 
@@ -477,10 +476,27 @@ scroll modifier, so a `<For>` anywhere in the content of a `<Scroll style={{ hei
 is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
 is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
 
-Since 0.64 a `<For>` deeper in the content of a `<Scroll>` stops the build for Android
-with an error, because that screen would end the app. Write the `<For>` directly
-in the `<Scroll>`, and put a condition around it into the list:
-`each={show() ? rows() : []}`. The other shapes are warnings.
+Since 0.64 a `<For>` in such a place is no lazy list on Android. Its rows are laid
+out where the `<For>` is, all at once:
+
+- In a row of another `<For>`, such as groups with rows, only the outer list is lazy.
+- Deeper in a `<Scroll>`, such as in a `<Stack>` or a condition, the compiler
+  gives a warning, because a long list is better lazy. Write the `<For>` directly
+  in the `<Scroll>`, and put a condition around it into the list:
+  `each={show() ? rows() : []}`.
+
+A component that renders a `<For>` is compiled once for every place it is used in, so
+it does not know what is around it, and neither does a view helper. In a `<Scroll>` or
+in a row of a `<For>` it stops the build for Android with an error, because that screen
+would end the app. So does a `<For>` in the content you give a component of a package
+inside a `<Scroll>`. What to write:
+
+- In a `<Scroll>`, put the `<Scroll>` into the component, with the `<For>` directly in
+  it, instead of around the component. Or write the `<For>` directly in the `<Scroll>`.
+- In a row of a `<For>`, write the inner `<For>` in the row itself, not in a component.
+- In both, a fixed height works: `<Stack style={{ height: 240 }}>` around the list.
+
+A `<Scroll>` inside an unbounded scroller is a warning.
 
 `check` names the shape wherever the inner scroller sits: a nested element, a
 render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
@@ -489,12 +505,9 @@ wherever it is called, or passed by reference as a render prop), judged by the
 same rule as the inline shape (#4970). Content you pass into a same-file
 component (`children`, a view slot, a render prop) is judged inside the frames
 that component puts around it: a list passed to a wrapper that caps its
-children's height is fine, and a list passed to a wrapper that renders its
-children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
-a list in a `<Scroll>` goes directly into it (or gets a fixed height); a list
-in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
-lazy list. A component from another file of the app is judged like one in the same
-file. What a component from a package puts around its content is not known here: a
+children's height is lazy, and a list passed to a wrapper that renders its
+children inside its own `<Scroll>` has its rows laid out there. A component from
+another file of the app is judged like one in the same file. What a component from a package puts around its content is not known here: a
 `<For>` in the JSX children you give it inside a `<Scroll>` is named, unless a
 fixed height is written around the list or the component, and anywhere else (a
 `<For>` row, a render-prop callback, a conditional) it is not. Not yet seen: a

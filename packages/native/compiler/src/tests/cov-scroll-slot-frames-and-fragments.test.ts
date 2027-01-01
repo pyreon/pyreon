@@ -8,8 +8,8 @@
 //    missing skips, except under PYREON_REQUIRE_NATIVE_VALIDATE=1 (the CI job), where it fails.
 // 2. The nested-scroller frames of a slot a component renders in TWO places (#4985, `mergeSlotFrames`): a scroller
 //    frame in either place wins, whichever comes first; it is bounded only when both places bound it. A local view
-//    function rendering the slot is followed (`walkScrollCall`), and a list passed into a component this file cannot
-//    see (a package's) inside a <Scroll> is named too. Both stop the build (#5919).
+//    function rendering the slot is followed (`walkScrollCall`). A list in such a slot lays its rows out where it is.
+//    A list passed into a component this file cannot see (a package's) inside a <Scroll> stops the build (#5919).
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
@@ -68,15 +68,25 @@ const rows: Row[] = [{ id: 'a' }]
 
 const FOR = `<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`
 
+const kotlin = (src: string): { code: string; warnings: string[] } => transform(HEADER + src, { target: 'kotlin', filename: 'S.tsx' })
+
 /** Why the build stops, or nothing. */
 const refusal = (src: string): string => {
   try {
-    expect(transform(HEADER + src, { target: 'kotlin', filename: 'S.tsx' }).warnings).toEqual([])
+    expect(kotlin(src).warnings).toEqual([])
     return ''
   } catch (cause) {
     expect((cause as Error).message).toContain('infinity maximum height')
     return (cause as Error).message
   }
+}
+
+/** `FOR` in `src` lays its rows out where it is and says so, or is a list of its own. */
+const expectRows = (src: string, inPlace: boolean): void => {
+  const { code, warnings } = kotlin(src)
+  expect(warnings).toEqual(inPlace ? [expect.stringContaining('builds all its rows at once on Android')] : [])
+  expect(code.includes('LazyColumn {')).toBe(!inPlace)
+  expect(code.includes('for (r in rows) {')).toBe(inPlace)
 }
 
 describe('a slot rendered in two places: the frames merge', () => {
@@ -85,20 +95,17 @@ describe('a slot rendered in two places: the frames merge', () => {
     ['plain, then in a <Scroll>', '<Stack><Stack>{props.children}</Stack><Scroll><Text>h</Text>{props.children}</Scroll></Stack>', true],
     ['bounded in both places', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack style={{ maxHeight: 50 }}>{props.children}</Stack></Scroll>', false],
     ['bounded in only one place', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack>{props.children}</Stack></Scroll>', true],
-  ])('%s', (_label, view, refused) => {
-    const w = refusal(`function Twice(props: { children: VNodeChild }) { return ${view} }
-export function S() { return <Twice>${FOR}</Twice> }`)
-    if (refused) expect(w).toContain('the one <Twice> puts around its child')
-    else expect(w).toBe('')
+  ])('%s', (_label, view, unbounded) => {
+    expectRows(`function Twice(props: { children: VNodeChild }) { return ${view} }
+export function S() { return <Twice>${FOR}</Twice> }`, unbounded)
   })
 
   it('a local view function that renders the slot in a <Scroll> is followed, called twice or not', () => {
-    const w = refusal(`function Wrap(props: { children: VNodeChild }) {
+    expectRows(`function Wrap(props: { children: VNodeChild }) {
   function body() { return <Scroll><Text>h</Text>{props.children}</Scroll> }
   return <Stack>{body()}{body()}</Stack>
 }
-export function S() { return <Wrap>${FOR}</Wrap> }`)
-    expect(w).toContain('the one <Wrap> puts around its child')
+export function S() { return <Wrap>${FOR}</Wrap> }`, true)
   })
 })
 

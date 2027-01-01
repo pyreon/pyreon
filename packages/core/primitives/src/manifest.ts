@@ -124,7 +124,8 @@ export function App() {
       example: `<Scroll><Stack gap="md">{/* long content */}</Stack></Scroll>`,
       mistakes: [
         'Nesting a `<Spacer>` (weight) inside `<Scroll>` — invalid on Android Compose',
-        'Putting a `<For>` deeper in a `<Scroll>`, such as in a `<Stack>` or a condition — it stops the build for Android. Write it directly in the `<Scroll>`, beside the other children',
+        'Putting a long `<For>` deeper in a `<Scroll>`, such as in a `<Stack>` or a condition — all its rows are built at once. Write it directly in the `<Scroll>`, beside the other children',
+        'Putting a component that renders a `<For>` into a `<Scroll>` — it stops the build for Android. Put the `<Scroll>` into that component, with the `<For>` directly in it',
       ],
       seeAlso: ['Stack'],
     },

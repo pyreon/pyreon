@@ -4,15 +4,23 @@
 //
 // Such a `<Scroll>` is now ONE LazyColumn, which scrolls its header, its rows and its footer together, as the web and
 // iOS do: each `<For>` is `items(…)` and each other child `item(…) { … }`, in their order.
+//
+// A `<For>` where a LazyColumn cannot stand (deeper in a `<Scroll>`, in a `<For>` row) is no LazyColumn: its rows are laid
+// out where it is, in a loop. A list that a component renders is written once for all its places, so it can not be known
+// there what is around it: in such a place it stops the build.
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin } from './first-party-plugins'
 
+const ALL_AT_ONCE = expect.stringMatching(/^A <For> that is not directly in its <Scroll> builds all its rows at once on Android\./)
+
 const HEADER = `import { signal } from '@pyreon/reactivity'
 import { For } from '@pyreon/core'
-import { Field, Scroll, Spacer, Stack, Text } from '@pyreon/primitives'
+import { Field, Inline, Scroll, Spacer, Stack, Text } from '@pyreon/primitives'
 import type { VNodeChild } from '@pyreon/core'
 type Row = { id: string }
+type Group = { id: string; rows: Row[] }
 const rows: Row[] = [{ id: 'a' }]
+const groups: Group[] = [{ id: 'g', rows }]
 const names: string[] = ['x']
 `
 
@@ -28,10 +36,10 @@ export function S() {
 }
 `
 
-/** The body of `S` in Kotlin, which has to compile where kotlinc is installed, and no warning. */
-const kotlin = (view: string, extra = ''): string => {
+/** The body of `S` in Kotlin, which has to compile where kotlinc is installed, with these warnings and no others. */
+const kotlin = (view: string, extra = '', expected: readonly unknown[] = []): string => {
   const { code, warnings } = transform(source(view, extra), { target: 'kotlin', filename: 'S.tsx' })
-  expect(warnings).toEqual([])
+  expect(warnings).toEqual(expected)
   const r = validateKotlin(code)
   expect(r.ok, r.error).toBe(true)
 
@@ -132,7 +140,71 @@ describe('#5919: a <Scroll> with a <For> among its children is one LazyColumn', 
   })
 })
 
-describe('#5919: a list that is not a child of the <Scroll> itself stops the build', () => {
+describe('#5919: a <For> where nothing limits its height lays its rows out where it is', () => {
+  it('a loading condition in a <Scroll>, with a warning: all rows are built at once', () => {
+    expect(kotlin(`<Scroll>{show() ? <Text>Loading</Text> : ${FOR}}</Scroll>`, '', [ALL_AT_ONCE])).toBe(`  Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+    if (show) Text(text = "Loading") else for (r in rows) {
+      key(r.id) {
+        Text(text = "\${r.id}")
+      }
+    }
+  }`)
+  })
+
+  it('a <For> in an <Inline> in a <Scroll> is a row of its rows, with the warning', () => {
+    expect(kotlin(`<Scroll><Inline>${FOR}</Inline></Scroll>`, '', [ALL_AT_ONCE])).toBe(`  Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+    Row {
+      for (r in rows) {
+        key(r.id) {
+          Text(text = "\${r.id}")
+        }
+      }
+    }
+  }`)
+  })
+
+  it.each([
+    ['alone', '', ''],
+    ['in a <Scroll>, under a header', '<Scroll><Text>Header</Text>', '</Scroll>'],
+  ])('groups with rows, %s: the groups are the lazy list, and no warning', (_label, open, close) => {
+    const group = '<Stack><Text>{g.id}</Text><For each={g.rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For></Stack>'
+    const code = kotlin(`${open}<For each={groups} by={(g) => g.id}>{(g) => ${group}}</For>${close}`)
+    expect(code.match(/LazyColumn/g)).toHaveLength(1)
+    expect(code).toContain(`{ g ->
+      Column {
+        Text(text = "\${g.id}")
+        for (r in g.rows) {
+          key(r.id) {
+            Text(text = "\${r.id}")
+          }
+        }
+      }
+    }`)
+  })
+
+  it('a list of three levels: what is in a row of a laid out list is in the frame around that list', () => {
+    const code = kotlin(`<Scroll><Stack><For each={groups} by={(g) => g.id}>{(g) => <For each={g.rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>}</For></Stack></Scroll>`, '', [ALL_AT_ONCE])
+    expect(code).not.toContain('LazyColumn')
+    expect(code).toMatch(/for \(g in groups\) \{\n\s+key\(g\.id\) \{\n\s+for \(r in g\.rows\) \{/)
+  })
+
+  it.each([
+    ['in a <Stack> beside the list', `<Scroll><Stack>${FOR}</Stack>${FOR}</Scroll>`, ''],
+    ['in a condition beside the list', `<Scroll>{show() && ${FOR}}${FOR}</Scroll>`, ''],
+    ['in the children of a component that puts them beside its list', `<Page>${FOR}</Page>`, `function Page(props: { children?: VNodeChild }) { return <Scroll>{props.children}${FOR}</Scroll> }`],
+  ])('%s, which stays lazy', (_label, view, extra) => {
+    kotlin(view, extra, [ALL_AT_ONCE])
+    const { code } = transform(source(view, extra), { target: 'kotlin', filename: 'S.tsx' })
+    expect(code.match(/LazyColumn/g)).toHaveLength(1)
+    expect(code.match(/for \(r in rows\)/g)).toHaveLength(1)
+  })
+
+  it('a <For> with a fixed height around it is a lazy list of its own', () => {
+    expect(kotlin(`<Scroll><Text>Header</Text><Stack style={{ height: 200 }}>${FOR}</Stack></Scroll>`)).toContain('LazyColumn')
+  })
+})
+
+describe('#5919: a list that a component renders stops the build where nothing limits its height', () => {
   const refusal = (view: string, extra?: string): string => {
     expect(transform(source(view, extra), { target: 'swift', filename: 'S.tsx' }).warnings).toEqual([])
     try {
@@ -145,24 +217,20 @@ describe('#5919: a list that is not a child of the <Scroll> itself stops the bui
   }
   const ITEM = 'is rendered inside what stands beside the <For> of a <Scroll> (a LazyColumn item)'
   const ROWS_OF = `function Rows() { return <Scroll><Text>Header</Text>${FOR}</Scroll> }`
-  const PAGE = `function Page(props: { children?: VNodeChild }) { return <Scroll>{props.children}${FOR}</Scroll> }`
 
   it.each([
-    ['in a <Stack> beside the list', `<Scroll><Stack>${FOR}</Stack>${FOR}</Scroll>`, '', `A <For> (a LazyColumn) ${ITEM}`],
-    ['in a condition beside the list', `<Scroll>{show() && ${FOR}}${FOR}</Scroll>`, '', `A <For> (a LazyColumn) ${ITEM}`],
-    ['in a component beside the list', `<Scroll><Rows />${FOR}</Scroll>`, ROWS_OF, `<Rows>, a component that renders a <For>, ${ITEM}`],
-    ['in a component that has its own <Scroll>', '<Scroll><Rows /></Scroll>', ROWS_OF, '<Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps'],
-    ['in the children of a component that puts them beside its list', `<Page>${FOR}</Page>`, PAGE, `A <For> (a LazyColumn) ${ITEM}, the one <Page> puts around its children`],
-  ])('%s', (_label, view, extra, expected) => {
+    ['beside the list', `<Scroll><Rows />${FOR}</Scroll>`, ROWS_OF, `<Rows>, a component that renders a <For>, ${ITEM}`, 'Write the <For> directly in the <Scroll>, beside its other children'],
+    ['with a <Scroll> of its own, in a <Scroll>', '<Scroll><Rows /></Scroll>', ROWS_OF, '<Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps', 'instead of around it'],
+    ['in a <For> row', '<For each={groups} by={(g) => g.id}>{(g) => <Group group={g} />}</For>', 'function Group(props: { group: Group }) { return <Stack><For each={props.group.rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For></Stack> }', '<Group>, a component that renders a <For>, is rendered inside a <For> row', 'Write the <For> in the row itself'],
+  ])('%s', (_label, view, extra, expected, advice) => {
     const message = refusal(view, extra)
     expect(message).toContain(expected)
-    expect(message).toContain('Write the <For> directly in the <Scroll>, beside its other children')
+    expect(message).toContain(advice)
   })
 
   it.each([
-    ['a list with a height beside the list', `<Scroll><Stack style={{ height: 200 }}>${FOR}</Stack>${FOR}</Scroll>`, ''],
     ['a component with a list, in no <Scroll>', '<Stack><Rows /></Stack>', ROWS_OF],
-    ['plain children for a component that puts them beside its list', '<Page><Text>Header</Text></Page>', PAGE],
+    ['a component that lays its list out in a <Scroll> with a height', `<Scroll><Text>Header</Text><Stack style={{ height: 200 }}><Rows /></Stack></Scroll>`, ROWS_OF],
   ])('%s is fine', (_label, view, extra) => {
     expect(refusal(view, extra)).toBe('')
     kotlin(view, extra)

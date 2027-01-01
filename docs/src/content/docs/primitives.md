@@ -244,7 +244,9 @@ export function LongList() {
 - For long, data-driven lists use `<For each by>`, which lowers to a lazy list
   on native. Since 0.64 it may stand beside other children of the `<Scroll>`,
   such as a header: on Android they become one `LazyColumn`. Write the `<For>`
-  directly in the `<Scroll>`; deeper in it, it stops the build for Android.
+  directly in the `<Scroll>`: deeper in it, all its rows are built at once. A
+  component that renders a `<For>` stops the build for Android inside a
+  `<Scroll>`; put the `<Scroll>` into that component.
 
 ### Spacer
 
