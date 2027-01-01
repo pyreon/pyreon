@@ -203,6 +203,7 @@ The `props.X` member access is rewritten per target. **The annotation type is th
 | Shape | Status | Notes |
 |---|---|---|
 | `props.fieldName` for an annotated field | ✅ Full | Rewritten to platform-native field |
+| A function prop, written as a property (`send: (text: string) => void`) or as a method (`send(text: string): void`) | ✅ Full | Both are one function field. ⚠️ Warning when one name has several signatures: the first one is used |
 | `props.fieldName` for an UN-annotated field | ❌ Silent drop | Field not in annotation = parser doesn't know about it. No warning at this granularity (only for the parent — see "untyped props parameter" above) |
 | Destructure (`const { title, count: n, size = 'm' } = props`) | ✅ Full | Each name reads its field; a default becomes `props.size ?? 'm'`. `const` only |
 | Destructure with a rest element, a nested pattern or a computed key | ⚠️ Warns | Read the props off the parameter instead |

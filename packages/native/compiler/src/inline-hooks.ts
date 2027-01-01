@@ -1201,8 +1201,9 @@ function propsMembers(t: Node, body: readonly Node[]): Node[] | undefined {
   return (alias.type === 'TSInterfaceDeclaration' ? alias.body.body : (alias.typeAnnotation?.members ?? [])) as Node[]
 }
 
-/** The parameters of a callback prop (`render: (row: Row) => VNodeChild`, optional or `| undefined` too). */
+/** The parameters of a callback prop (`render: (row: Row) => VNodeChild`, optional or `| undefined` too, or the method `render(row: Row): VNodeChild`). */
 function callbackParams(m: Node): Node[] | undefined {
+  if (m.type === 'TSMethodSignature' && m.kind === 'method' && m.key?.type === 'Identifier') return m.params as Node[]
   if (m.type !== 'TSPropertySignature' || m.key?.type !== 'Identifier') return undefined
   // A function type inside a union is parenthesised (`((row: Row) => VNodeChild) | undefined`), and the parser keeps
   // the parens as a node: without seeing through them, an optional callback prop was never typed.
