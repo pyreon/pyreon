@@ -359,7 +359,7 @@ export const fetchDecl: DeclEmitter = {
         case 'pending':
           return { kind: 'boolean' }
         case 'error':
-          return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] }
+          return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] }
         default:
           return undefined
       }

@@ -103,7 +103,7 @@ export function List() {
   const answering = useMutation<Reply, Error, { params: { id: string; action: string }; json: Record<string, string> }>({
     ...answer.mutation({ invalidates: [itemsRead] }),
   })
-  const failed = computed(() => answering.error() !== null)
+  const failed = computed(() => answering.error() !== undefined)
   return (
     <Stack>
       <Show when={failed()}><Text>failed</Text></Show>

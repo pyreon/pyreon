@@ -594,9 +594,9 @@ function queryFieldType(decl: ExtDecl, property: string): TypeIR | undefined {
   switch (property) {
     case 'data':
       return { kind: 'union', branches: [type, { kind: 'undefined' }] }
-    // `null` while there is none, as on the web.
+    // `undefined` while there is none, as on the web.
     case 'error':
-      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] }
+      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'undefined' }] }
     case 'isPending':
     case 'isFetching':
       return { kind: 'boolean' }
