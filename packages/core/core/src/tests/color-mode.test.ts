@@ -1,5 +1,6 @@
 import { effectScope, setContextOwner, signal } from '@pyreon/reactivity'
 import { ColorModeProvider, provideColorMode, systemColorMode, useColorMode, useProvidedColorMode } from '../color-mode'
+import { _osColorMode, _setServerMode } from '../internal'
 
 // The shared light/dark mode. Context resolution is driven through
 // `setContextOwner` as in the other context specs; the DOM half (page
@@ -20,6 +21,13 @@ describe('color mode', () => {
   test('with no provider it is the system mode — light where there is no DOM', () => {
     expect(useColorMode()()).toBe('light')
     expect(systemColorMode()()).toBe('light')
+  })
+
+  test('on a server the setting of the system is the mode of the request', () => {
+    _setServerMode(() => 'dark')
+    expect([_osColorMode(), systemColorMode()()]).toEqual(['dark', 'dark'])
+    _setServerMode(() => 'light')
+    expect(_osColorMode()).toBe('light')
   })
 
   test('a provider pins it for everything below', () => {

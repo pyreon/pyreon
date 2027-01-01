@@ -51,7 +51,7 @@ export {
   setContextStackProvider,
 } from './context'
 export { _loadOutsideRequest } from './load-outside-request'
-export { _serverParts } from './server-parts'
+export { _countServerPart, _serverParts } from './server-parts'
 export {
   type PortalHost,
   type PortalListener,
@@ -63,6 +63,14 @@ export {
 } from './portal'
 export { _copyProp, _liveAttr, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
 export { _createVNode } from './h'
+export {
+  _hydratesAsServed,
+  _hydratesNow,
+  _osColorMode,
+  _servedOr,
+  _serverModeTag,
+  _setServerMode,
+} from './color-mode'
 export { _entered, _notCounted, _placeCount } from './place-count'
 export { _isShowingChildren, _showsChildren } from './shows-children'
 export { _setSuspenseHydrating, _suspenseHydrating } from './suspense'

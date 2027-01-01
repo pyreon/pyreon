@@ -41,6 +41,7 @@ function localNames(program: AnyNode): Set<string> {
       if (spec.type === 'ImportSpecifier' && imported === 'fileFromUri' && spec.local?.name) out.add(spec.local.name)
     }
   }
+
   return out
 }
 
@@ -94,6 +95,7 @@ export const recognizeFileFromUri: CallExprRecognizer = (site, ctx) => {
   const type = readObjectProp(opts, 'type') as AnyNode | undefined
   if (name !== undefined) args.push(ctx.expr(name))
   if (type !== undefined) args.push(ctx.expr(type))
+
   return {
     type: UPLOAD_FILE_TYPE,
     payload: { hasName: name !== undefined, hasType: type !== undefined } as never,
@@ -112,6 +114,7 @@ export const uploadFileExpr: ExprEmitter = {
     let i = 1
     if (p.hasName) parts.push(`name: ${ctx.expr(e.args[i++]!, 0)}`)
     if (p.hasType) parts.push(`type: ${ctx.expr(e.args[i++]!, 0)}`)
+
     return `PyreonUploadFile.from(${parts.join(', ')})`
   },
   kotlin(e, ctx) {
@@ -120,6 +123,7 @@ export const uploadFileExpr: ExprEmitter = {
     let i = 1
     if (p.hasName) parts.push(`name = ${ctx.expr(e.args[i++]!, 0)}`)
     if (p.hasType) parts.push(`type = ${ctx.expr(e.args[i++]!, 0)}`)
+
     return `PyreonUploadFiles.from(${parts.join(', ')})`
   },
   typing: { type: () => UPLOAD_FILE },

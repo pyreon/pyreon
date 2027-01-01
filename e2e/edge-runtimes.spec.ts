@@ -50,6 +50,13 @@ test.describe('edge runtime deploy artifact', () => {
     expect(html).toContain('window.__PYREON_LOADER_DATA__={"/posts/:id":{"id":1,"title":"EDGE_POST_ONE"}}')
   })
 
+  test('a prerendered page comes from its file: its loader ran in the build', async ({ request }) => {
+    const idOf = async (path: string) => /data-testid="built-id">([\w-]{36})</.exec(await (await request.get(path)).text())?.[1]
+    const id = await idOf('/built')
+    expect(id).toBeDefined()
+    expect([await idOf('/built'), await idOf('/built/')]).toEqual([id, id])
+  })
+
   test('a loader redirect() is a real 3xx', async ({ request }) => {
     const res = await request.get('/old-home', { maxRedirects: 0 })
     expect(res.status()).toBe(308)

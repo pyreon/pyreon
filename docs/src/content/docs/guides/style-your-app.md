@@ -331,6 +331,8 @@ Now remove the first rule of `global.css`, the one that sets `margin: 0` and `pa
 
 The `@custom-variant` line makes `dark:` follow the theme switch of your app.
 
+If your app also has components from `@pyreon/elements` or `@pyreon/rocketstyle`, [name the order of the layers](/docs/styler#with-tailwind-or-another-sheet-with-layers) first. Otherwise Tailwind's reset can remove their padding.
+
 ## When you need more
 
 - **Many components with sizes, states and two themes.** [Build a design system](/docs/guides/styling-theming) defines a component by its variants and derives the CSS from your theme.

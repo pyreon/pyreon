@@ -266,6 +266,11 @@ describe('validate — the absent-tool policy', () => {
         skipReason: 'PYREON_SKIP_NATIVE_VALIDATE=1',
       })
     }
+    // A test that runs `swiftc` against the SDK itself asks this first.
+    expect(isSwiftUIAvailable()).toBe(false)
+    delete process.env.PYREON_SKIP_NATIVE_VALIDATE
+    route = () => ({ out: 'swiftc 6' })
+    expect(isSwiftUIAvailable()).toBe(true)
   })
 
   it('SKIPS the typecheck gate when swiftc exists but the SwiftUI SDK does not', () => {

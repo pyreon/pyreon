@@ -5,6 +5,7 @@ import { writeSecurityHeadersFile } from './host-headers'
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
 import { stageClientThenServer } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
+import { pageFileRuntime, prerenderedPages } from './page-files'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
@@ -16,8 +17,9 @@ import { validateBuildInputs } from './validate'
  * for Deno Deploy or any `deno run` host.
  *
  * Produces, under `outDir`:
- * - `main.js` — the runner: static files from `client/` first (immutable
- *   cache for `<assetsDir>/*`), everything else through the SSR handler.
+ * - `main.js` — the runner: prerendered pages and static files from `client/`
+ *   first (immutable cache for `<assetsDir>/*`), everything else through the SSR
+ *   handler.
  * - `client/` — the client assets.
  * - `server-edge/` — the edge server bundle (+ `_pyreon-edge-init.js`).
  *
@@ -89,7 +91,8 @@ import { fileURLToPath } from "node:url"
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 ${cacheControlRuntime(assetPrefix)}
 ${REQUEST_RUNTIME}
-${securityRuntime(options.config)}${SECURED_ANSWERS_RUNTIME}${STATIC_PATH_RUNTIME}
+${securityRuntime(options.config)}${SECURED_ANSWERS_RUNTIME}${pageFileRuntime(options.config.ssg?.format)}
+${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(
   fileURLToPath(new URL("./${DENO_ADAPTER_OUTPUT.clientDir}", import.meta.url)),
   Deno.realPath,
@@ -99,26 +102,29 @@ const clientFiles = await __pyreonClientFiles(
 // full URL — the SSR handler strips base itself.
 const BASE = ${JSON.stringify(basePrefix)}
 
+// Pages that the build prerendered (\`renderMode = 'ssg'\`), served from their
+// files. Written here because this folder is not one the runner may read.
+const PRERENDERED = new Set(${JSON.stringify(await prerenderedPages(outDir))})
+
 // The static answer for a request path, or \`undefined\` when the SSR handler
 // owns it.
 async function serveStatic(pathname) {
   const path = __pyreonStaticPath(pathname, BASE)
   if (path === null) return undefined
-  const file = await clientFiles.file(path)
-  if (file === null) return undefined
-  let body
-  try {
-    body = await Deno.readFile(file)
-  } catch {
+  const answer = async (name) => {
+    const file = await clientFiles.file(name)
     // A directory, or a file that vanished since: not a static answer.
-    return undefined
+    const body = file === null ? null : await Deno.readFile(file).catch(() => null)
+    if (body === null) return undefined
+    return new Response(body, {
+      headers: {
+        "content-type": MIME_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream",
+        "cache-control": __pyreonCacheControl(name),
+      },
+    })
   }
-  return new Response(body, {
-    headers: {
-      "content-type": MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
-      "cache-control": __pyreonCacheControl(path),
-    },
-  })
+  const pageFile = __pyreonPageFile(PRERENDERED, path, pathname)
+  return (pageFile === null ? undefined : await answer(pageFile)) ?? answer(path)
 }
 
 const PORT = Number(Deno.env.get("PORT") || ${port})

@@ -1,6 +1,7 @@
 /**
  * `mode: 'auto'` reads a page together with every `_layout` above it, and the
- * build names written pages that middleware or a guard covers.
+ * build stops at a written page with middleware, and names those that a guard
+ * covers.
  */
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
@@ -8,6 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { validateZeroConfig } from '../config-validation'
 import {
   applyModeInference,
   collectFileRouteModes,
@@ -17,7 +19,7 @@ import {
 } from '../fs-router'
 import { expandRoutesForLocales } from '../i18n-routing'
 import type { RouteRules } from '../route-modes'
-import { warnStaticGates } from '../static-gate-check'
+import { checkStaticGates } from '../static-gate-check'
 import type { RenderMode, ZeroConfig } from '../types'
 
 const PAGE = 'export default () => null\n'
@@ -37,6 +39,8 @@ function routes(files: Record<string, string>): void {
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, source)
   }
+  // A build reads the folder once, and a test may change it.
+  invalidateRouteScanCache(dir)
 }
 
 async function modes(appMode: RenderMode | 'auto' = 'auto', rules?: RouteRules): Promise<Record<string, string>> {
@@ -176,19 +180,27 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
   })
 })
 
-describe('build warning: written pages that middleware or a guard covers', () => {
+describe('written pages that middleware or a guard covers', () => {
   /** The info lines of the last build. */
   let infos: string[] = []
   /** What a build prints that wrote these paths. */
   const warningsFor = async (rendered: string[], config: ZeroConfig = { mode: 'ssr' }, shells: string[] = []): Promise<string[]> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     infos = []
-    await warnStaticGates(join(dir, '../..'), config, { rendered, shells }, (text) => infos.push(text))
-    const calls = warn.mock.calls.map(String)
-    warn.mockRestore()
+    try {
+      await checkStaticGates(join(dir, '../..'), config, { rendered, shells }, (text) => infos.push(text))
 
-    return calls
+      return warn.mock.calls.map(String)
+    } finally {
+      warn.mockRestore()
+    }
   }
+  /** Why such a build stops, or '' when it does not. */
+  const stopFor = (...args: Parameters<typeof warningsFor>): Promise<string> =>
+    warningsFor(...args).then(
+      () => '',
+      (error: Error) => error.message,
+    )
   /** The one warning of such a build, or ''. */
   const warningFor = async (...args: Parameters<typeof warningsFor>): Promise<string> => {
     const calls = await warningsFor(...args)
@@ -198,7 +210,7 @@ describe('build warning: written pages that middleware or a guard covers', () =>
   }
   const lines = (text: string) => text.split('\n').filter((line) => /^ {4}• (?:\/|every)/.test(line)).map((line) => line.slice(6))
 
-  it('names each written page with the files, whatever made it static, and no page that was not written', async () => {
+  it('stops at each written page with middleware and names the files, whatever made it static, and no page that was not written', async () => {
     routes({
       'index.tsx': PAGE,
       'team/_layout.tsx': LAYOUT + MIDDLEWARE,
@@ -209,16 +221,100 @@ describe('build warning: written pages that middleware or a guard covers', () =>
       'staff/_layout.tsx': LAYOUT + GUARD,
       'staff/index.tsx': PAGE,
     })
-    const text = await warningFor(['/', '/team/handbook', '/own/a', '/own/b', '/staff'])
+    const written = ['/', '/team/handbook', '/own/a', '/own/b', '/staff']
+    const stop = await stopFor(written)
 
-    expect(lines(text)).toEqual([
+    expect(lines(stop)).toEqual([
       '/team/handbook (team/handbook.tsx): middleware in team/_layout.tsx',
-      '/own/a, /own/b (own/[id].tsx): middleware in own/[id].tsx, own/_layout.tsx; guard in own/_layout.tsx',
-      '/staff (staff/index.tsx): guard in staff/_layout.tsx',
+      '/own/a, /own/b (own/[id].tsx): middleware in own/[id].tsx, own/_layout.tsx',
     ])
-    expect(text).toContain('Middleware does not run when a prerendered page is served as a file.')
+    expect(stop).toContain("export const renderMode = 'ssr'")
+    expect(stop).toContain('zero({ ssg: { withoutMiddleware: ["/team/handbook", "/own/*"] } })')
+
+    // The answer it proposes: the guards are left.
+    const text = await warningFor(written, { mode: 'ssr', ssg: { withoutMiddleware: ['/team/handbook', '/own/*'] } })
+    expect(lines(text)).toEqual(['/own/a, /own/b (own/[id].tsx): guard in own/_layout.tsx', '/staff (staff/index.tsx): guard in staff/_layout.tsx'])
     expect(text).toContain('A guard ran once, during the build')
     expect(text).toContain("export const renderMode = 'ssr'")
+    expect(text).not.toContain('Middleware does not run')
+  })
+
+  it('a page that comes later under such a layout stops the build again', async () => {
+    const config: ZeroConfig = { mode: 'ssr', ssg: { withoutMiddleware: ['/', '/team/handbook', '/team/faq/**'] } }
+    const files = { 'index.tsx': PAGE + MIDDLEWARE, 'team/_layout.tsx': LAYOUT + MIDDLEWARE, 'team/handbook.tsx': PAGE, 'team/faq/[...slug].tsx': PAGE }
+    const written = ['/', '/team/handbook', '/team/faq', '/team/faq/a/b']
+    routes(files)
+    expect(await stopFor(written, config)).toBe('')
+
+    routes({ ...files, 'team/salaries.tsx': PAGE })
+    expect(lines(await stopFor([...written, '/team/salaries'], config))).toEqual(['/team/salaries (team/salaries.tsx): middleware in team/_layout.tsx'])
+  })
+
+  it('the pattern it proposes for each kind of page', async () => {
+    routes({ '_layout.tsx': LAYOUT + MIDDLEWARE, 'index.tsx': PAGE, '(open)/faq/[...slug].tsx': PAGE, 'team/[id]/notes.tsx': PAGE, '[...rest].tsx': PAGE })
+    const stop = await stopFor(['/', '/faq/a', '/faq/a/b', '/team/1/notes', '/any/x', '/any/y'])
+
+    // A page for every other URL is named by its paths: `/**` is no pattern of the option.
+    expect(stop).toContain('withoutMiddleware: ["/", "/faq/**", "/team/*/notes", "/any/x", "/any/y"]')
+    expect(stop).toMatch(/\n {6}\[\.\.\.rest\]\.tsx answers every address, so name its pages, or their folders/)
+  })
+
+  it('the answer it prints is code that zero() takes, and it answers for every page that it names', async () => {
+    routes({
+      '_layout.tsx': LAYOUT + MIDDLEWARE,
+      'index.tsx': PAGE,
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`p${i}.tsx`, PAGE])),
+      "it's.tsx": PAGE,
+      '[top]/[...rest].tsx': PAGE,
+      '[...slug].tsx': PAGE,
+    })
+    const many = Array.from({ length: 12 }, (_, i) => `/docs/part-${i}/a`)
+    const flat = Array.from({ length: 12 }, (_, i) => `/flat-${i}`)
+    const written = [...Array.from({ length: 12 }, (_, i) => `/p${i}`), "/it's", ...many, '/', ...flat, '/de/docs/part-1/a']
+    const config: ZeroConfig = { mode: 'ssr', i18n: { locales: ['en', 'de'], defaultLocale: 'en' } }
+    const stop = await stopFor(written, config)
+    const printed = /zero\(\{ ssg: \{ withoutMiddleware: (\[.*\]) \} \}\)/.exec(stop)![1]!
+    const withoutMiddleware = JSON.parse(printed) as string[]
+
+    expect(withoutMiddleware.filter((pattern) => !/^\/(?:p|flat-)\d+$/.test(pattern)).sort()).toEqual(['/', '/docs/**', "/it's"])
+    const answered: ZeroConfig = { ...config, ssg: { withoutMiddleware } }
+    expect(() => validateZeroConfig(answered)).not.toThrow()
+    expect(await stopFor(written, answered)).toBe('')
+    expect(lines(await stopFor([...written, '/later'], answered))).toEqual(['/later ([...slug].tsx): middleware in _layout.tsx'])
+  })
+
+  it('a pattern has the same meaning however the name of the page is written', async () => {
+    routes({ 'any/_layout.tsx': LAYOUT + MIDDLEWARE, 'any/[name].tsx': PAGE })
+    for (const names of [['caf\u00e9', 'cafe\u0301', 'caf%C3%A9'], ['a b', 'a%20b'], ['@me', '%40me'], ['100%25', '100%']]) {
+      for (const pattern of names) {
+        for (const name of names) expect([pattern, name, await stopFor([`/any/${name}`], { mode: 'ssr', ssg: { withoutMiddleware: [`/any/${pattern}`] } })]).toEqual([pattern, name, ''])
+        expect(await stopFor(['/any/other'], { mode: 'ssr', ssg: { withoutMiddleware: [`/any/${pattern}`] } })).not.toBe('')
+      }
+    }
+    expect(await stopFor(['/any/a%2Fb'], { mode: 'ssr', ssg: { withoutMiddleware: ['/any/a/b'] } })).not.toBe('')
+  })
+
+  it('an address with a _layout and no page of its own stops the build too, and asks for the page', async () => {
+    routes({
+      'index.tsx': PAGE,
+      'dash/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'dash/[id].tsx': PAGE,
+      'dash/inner/_layout.tsx': LAYOUT,
+      'dash/inner/[...rest].tsx': PAGE,
+      'open/_layout.tsx': LAYOUT,
+      'open/[id].tsx': PAGE,
+      '_404.tsx': PAGE,
+    })
+    const stop = await stopFor(['/', '/dash', '/dash/inner', '/open', '/typo'])
+    expect(stop).toMatch(/^\[Pyreon\] SSG: these prerendered addresses have no page of their own/)
+    expect(lines(stop)).toEqual(['/dash: middleware in dash/_layout.tsx', '/dash/inner: middleware in dash/_layout.tsx'])
+    expect(stop).toContain('Add the page (dash/index.tsx, dash/inner/index.tsx), or take the address out of ssg.paths or getStaticPaths.')
+    // The answers for a page do not fit.
+    expect(stop).not.toMatch(/withoutMiddleware|renderMode/)
+    expect(lines(await stopFor(['/dash', '/dash/1']))).toEqual(['/dash/1 (dash/[id].tsx): middleware in dash/_layout.tsx', '/dash: middleware in dash/_layout.tsx'])
+
+    routes({ 'dash/index.tsx': PAGE })
+    expect(lines(await stopFor(['/dash']))).toEqual(['/dash (dash/index.tsx): middleware in dash/_layout.tsx'])
   })
 
   it('a guard alone: the ISR cache is no way out', async () => {
@@ -230,40 +326,50 @@ describe('build warning: written pages that middleware or a guard covers', () =>
     expect(text).not.toContain('Middleware does not run')
   })
 
-  it('every locale of a page', async () => {
+  it('every locale of a page, and one pattern for all of them', async () => {
     routes({ '_layout.tsx': LAYOUT, 'open.tsx': PAGE, 'team/_layout.tsx': LAYOUT + MIDDLEWARE, 'team/index.tsx': PAGE })
+    const written = ['/open', '/de/open', '/en/team', '/team', '/de/team/']
     for (const strategy of ['prefix', 'prefix-except-default'] as const) {
-      const text = await warningFor(['/open', '/de/open', '/en/team', '/team', '/de/team/'], {
-        mode: 'ssr',
-        i18n: { locales: ['en', 'de'], defaultLocale: 'en', strategy },
-      })
+      const config: ZeroConfig = { mode: 'ssr', i18n: { locales: ['en', 'de'], defaultLocale: 'en', strategy } }
+      const text = await stopFor(written, config)
       const english = strategy === 'prefix' ? '/en/team' : '/team'
       expect(lines(text)).toEqual([`${english}, /de/team/ (team/index.tsx): middleware in team/_layout.tsx`])
+      expect(text).toContain('withoutMiddleware: ["/team"]')
+
+      expect(await stopFor(written, { ...config, ssg: { withoutMiddleware: ['/team'] } })).toBe('')
+      expect(lines(await stopFor(written, { ...config, ssg: { withoutMiddleware: [english] } }))).toEqual(
+        // Without a language it is the page in every language.
+        strategy === 'prefix' ? ['/de/team/ (team/index.tsx): middleware in team/_layout.tsx'] : [],
+      )
     }
   })
 
   it('an adapter that deploys files only: the fix names a server too, in every mode', async () => {
-    routes({ 'index.tsx': PAGE + MIDDLEWARE })
-    for (const config of [{ mode: 'ssr' }, { mode: 'ssg' }, { mode: 'ssr', _autoMode: true }] satisfies ZeroConfig[]) {
-      const text = await warningFor(['/'], { ...config, adapter: 'static' })
-      expect(text).toContain("zero({ mode: 'ssr' }) with an adapter that deploys a server")
-      // Declaring it on the page is a build error with this adapter.
-      expect(text).not.toContain('renderMode')
+    for (const [covered, textFor] of [[MIDDLEWARE, stopFor], [GUARD, warningFor]] as const) {
+      routes({ 'index.tsx': PAGE + covered })
+      for (const config of [{ mode: 'ssr' }, { mode: 'ssg' }, { mode: 'ssr', _autoMode: true }] satisfies ZeroConfig[]) {
+        const text = await textFor(['/'], { ...config, adapter: 'static' })
+        expect(text).toMatch(/zero\(\{ mode: 'ssr' \}\) with an adapter that deploys/)
+        // Declaring it on the page is a build error with this adapter.
+        expect(text).not.toContain('renderMode')
+      }
+      expect(await textFor(['/'], { mode: 'ssg', _autoMode: true })).toContain("export const renderMode = 'ssr'")
     }
-    expect(await warningFor(['/'], { mode: 'ssg', _autoMode: true })).toContain("export const renderMode = 'ssr'")
   })
 
   it("mode 'ssg': a static app has no server, so the fix is the app mode; a shell's guard runs in the browser", async () => {
     routes({ '_layout.tsx': LAYOUT + MIDDLEWARE + GUARD, 'index.tsx': PAGE, 'app.tsx': PAGE })
-    const text = await warningFor(['/'], { mode: 'ssg' }, ['/app'])
+    const stop = await stopFor(['/'], { mode: 'ssg' }, ['/app'])
+    // The file of a shell holds nothing of the page.
+    const text = await warningFor(['/'], { mode: 'ssg', ssg: { withoutMiddleware: ['/'] } }, ['/app'])
 
-    expect(lines(text)).toEqual([
-      '/ (index.tsx): middleware in _layout.tsx; guard in _layout.tsx',
-      '/app (app.tsx): middleware in _layout.tsx',
-    ])
-    expect(text).toContain("zero({ mode: 'ssr' })")
-    // Declaring 'ssr' on a route of a static app is a build error.
-    expect(text).not.toContain('export const renderMode')
+    expect(lines(stop)).toEqual(['/ (index.tsx): middleware in _layout.tsx'])
+    expect(lines(text)).toEqual(['/ (index.tsx): guard in _layout.tsx', '/app (app.tsx): middleware in _layout.tsx'])
+    for (const said of [stop, text]) {
+      expect(said).toContain("zero({ mode: 'ssr' })")
+      // Declaring 'ssr' on a route of a static app is a build error.
+      expect(said).not.toContain('export const renderMode')
+    }
   })
 
   const FROM_ZERO = `import { cacheMiddleware, securityHeaders, varyEncoding } from '@pyreon/zero/cache'
@@ -287,6 +393,11 @@ import { oncePerRequest as once } from '@pyreon/server'
     expect(lines(await warningFor(paths))).toEqual([
       'every prerendered page (/, /p0, /p1, /p2, /p3, /p4, /p5, /p6, /p7, /p8 and 2 more): middleware in src/entry-server.ts',
     ])
+    // Pages that the app says need no middleware are not in it.
+    expect(lines(await warningFor(['/', '/p0', '/p1'], { mode: 'ssr', ssg: { withoutMiddleware: ['/', '/p1'] } }))).toEqual([
+      'every prerendered page (/p0): middleware in src/entry-server.ts',
+    ])
+    expect(await warningFor(['/p1'], { mode: 'ssr', ssg: { withoutMiddleware: ['/p1'] } })).toBe('')
 
     // zero's own middleware lets every request through, whatever its options and its local name.
     for (const options of [

@@ -57,7 +57,7 @@ export interface HeldRouter {
   _committedMiddlewareData: Record<string, unknown>
   readonly _currentPath: { peek(): string }
   readonly _initialGate: Signal<boolean>
-  readonly _initialError: Signal<{ error: unknown } | null>
+  readonly _initialError: Signal<{ error: unknown } | null | undefined>
   readonly _loaderNotFound: Signal<string | null>
   /** The not-found page of a guard. A write is seen at once, as that of a signal. */
   _guardNotFound?: object | undefined
@@ -195,7 +195,7 @@ function loadPage(router: HeldRouter, empty: Empty): void {
 
       return
     }
-    // Refused, with nowhere to go: an empty page, as on a first load.
+    // Refused, with nowhere to go: the error state, as on a first load.
     void router._visit().then((result) => {
       if (result !== 'superseded') stop()
     })

@@ -25,12 +25,8 @@
 // and the compiler drops the call where it reads the `@Observable` /
 // `MutableState` field of the native container.
 //
-// HONEST SCOPE: the reactive READS are shared on all three targets, but
-// `start()` is web + iOS only. Kotlin's `PyreonGeolocation.start` takes a host
-// closure (no default location transport) while Swift's is 0-arg, so
-// `geo.start()` does not compile on Android. That asymmetry predates this hook
-// and is tracked for `usePush` / `usePayments` too; this file does not paper
-// over it.
+// `start()` and the options are shared too. An option that is not passed keeps each platform's own behaviour: the defaults
+// below are the browser's; iOS and Android then have no timeout and do not check how old a position is.
 //
 // `latitude()` is `number | null`, matching the native `Double?`. Rendering a
 // null reads as empty on all three targets (the native emit wraps the optional
@@ -71,19 +67,8 @@ export interface UseGeolocationResult {
   /** True between `start()` and `stop()`. */
   isTracking: () => boolean
   /**
-   * Begin watching position. Idempotent.
-   *
-   * PLATFORM ASYMMETRY — web + iOS only today. The Kotlin runtime's
-   * `PyreonGeolocation.start` takes a host closure
-   * (`start(register: (GeolocationHandlers) -> (() -> Unit))`) because it has
-   * no default location transport, while Swift's is 0-arg. So `geo.start()`
-   * compiles on web and iOS and does NOT compile on Android — the same
-   * OkHttp-for-WebSocket asymmetry noted for `usePush` / `usePayments`.
-   *
-   * The reactive READS below (`latitude` / `longitude` / `accuracy`) are
-   * genuinely shared on all three targets; only starting the watch is not.
-   * Until the Kotlin side grows a default transport, drive Android from host
-   * code or keep the call in a `<NativeIOS>` / `<Web>` branch.
+   * Begin watching position. Idempotent. A browser and iOS ask the user for the permission here; on Android the app asks for
+   * it before, and `error` is set without it.
    */
   start(): void
   /** Stop watching. Idempotent; also runs automatically on unmount. */

@@ -38,6 +38,24 @@ export function childTypes(type: IrType): readonly IrType[] {
   }
 }
 
+/** A model PMTC declares as a struct: an object with at least one field. */
+export function isStructType(type: IrType | undefined): boolean {
+  return type?.kind === 'object' && type.fields.length > 0
+}
+
+/** A model whose native declaration is its non-null object, named by every reference as `Name | null`. */
+export function isNullableStruct(type: IrType | undefined): type is { kind: 'nullable'; inner: IrType } {
+  return type?.kind === 'nullable' && isStructType(type.inner)
+}
+
+/**
+ * Is a model of this type written out at every place that names it? PMTC has a type only for a struct, so a native
+ * module writes a union, a list, a map or a scalar model in place.
+ */
+export function isWrittenInPlace(type: IrType | undefined): type is IrType {
+  return type !== undefined && !isStructType(type) && !isNullableStruct(type)
+}
+
 /** Every model name `type` references, at any depth (refs are not followed). */
 export function collectRefNames(type: IrType | undefined, into: Set<string>): void {
   if (!type) return

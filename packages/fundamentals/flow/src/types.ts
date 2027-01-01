@@ -1,5 +1,5 @@
 import type { VNodeChild } from '@pyreon/core'
-import type { Computed, Signal } from '@pyreon/reactivity'
+import type { Computed, ReadonlySignal, Signal } from '@pyreon/reactivity'
 
 // ─── Position & Geometry ─────────────────────────────────────────────────────
 
@@ -995,32 +995,30 @@ export interface FlowInstance<TData = Record<string, unknown>> {
   /** Animate viewport to a new position/zoom */
   animateViewport: (target: Partial<Viewport>, duration?: number) => void
 
-  // ── Internal per-id computeds (used by Flow component) ──────────────────
+  // ── Internal, per id (used by Flow component) ───────────────────────────
 
   /**
-   * Per-id node computed (`{ equals: Object.is }`) — notifies a subscriber
-   * ONLY when THIS node's object identity changes. Every write path (the drag
-   * frame's `nds.map`, `updateNode`, `filter` removals) preserves the identity
-   * of untouched nodes, so a single-node drag re-runs only the moved node's
-   * thunks instead of all N (a default computed like `nodeMap` notifies
-   * UNCONDITIONALLY). Cached per id on the instance; evicted when the id
-   * leaves `nodeMap`. Reading it tracks reactively.
+   * The nodes, followed for the list alone: a reader runs when a node came, went,
+   * changed its place, its parent or `hidden`, and not when one only moved.
    * @internal
    */
-  _nodeById: (id: string) => Computed<FlowNode<TData> | undefined>
+  _nodeRows: () => FlowNode<TData>[]
   /**
-   * Per-id edge computed — `_nodeById`'s edge twin (equality-gated on the
-   * edge object's identity, evicted when the id leaves `edgeMap`).
+   * Follows ONE node: a reader runs only when this node was replaced, went or
+   * came back. Every write keeps the untouched nodes as they are, so a step of a
+   * drag reaches the moved node and its edges, however large the graph is
+   * (`nodeMap` is another map after every write).
    * @internal
    */
-  _edgeById: (id: string) => Computed<FlowEdge | undefined>
+  _nodeById: (id: string) => ReadonlySignal<FlowNode<TData> | undefined>
+  /** Follows one edge, as `_nodeById` does a node. @internal */
+  _edgeById: (id: string) => ReadonlySignal<FlowEdge | undefined>
   /**
    * Per-edge geometry computed — memoizes `computeEdgeGeometry` so the N
    * consuming thunks (path `d`, markers, label, custom-edge accessors) share
-   * ONE computation per change instead of re-deriving it each. Depends on the
-   * two per-ENDPOINT `_nodeById` computeds (not `nodeMap`), so another node's
-   * drag frame does not recompute this edge. `null` while either endpoint (or
-   * the edge itself) is missing — e.g. mid-removal.
+   * ONE computation per change instead of re-deriving it each. It follows the
+   * edge and its two endpoints, so another node's drag does not recompute it.
+   * `null` while either endpoint (or the edge itself) is missing.
    * @internal
    */
   _edgeGeometry: (id: string) => Computed<EdgeGeometry | null>

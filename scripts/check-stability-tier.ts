@@ -463,7 +463,9 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_ssrDeferred',
     '_ssrForKeyed',
     '_ssrItem',
+    '_ssrMapKeyed',
     '_ssrNode',
+    '_ssrRows',
   ],
 }
 

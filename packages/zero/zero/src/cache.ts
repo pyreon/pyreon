@@ -1,7 +1,9 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _readPath } from '@pyreon/router/internal'
 import { _onEveryAnswer } from './answer-headers'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _doesNotProtect, _headerOnly } from './shared-cache-gate'
+import { readablePath, withoutWildcards } from './route-globs'
 import { matchGlob } from './wildcards'
 
 export type { HeaderOnlyMiddleware } from './shared-cache-gate'
@@ -60,7 +62,7 @@ export interface CacheRule {
  * })
  */
 export function cacheMiddleware(config: CacheConfig = {}): Middleware {
-  const rules = config.rules ?? []
+  const rules = (config.rules ?? []).map(({ match, control }) => ({ match: match.replace(/[^*?]+/g, (text) => withoutWildcards(_readPath(text, true))), control }))
   const removed = REMOVED_OPTIONS.filter((key) => key in config)
   if (removed.length > 0) {
     // oxlint-disable-next-line no-console
@@ -73,7 +75,7 @@ export function cacheMiddleware(config: CacheConfig = {}): Middleware {
   }
 
   return (ctx: MiddlewareContext) => {
-    const path = ctx.url.pathname
+    const path = withoutWildcards(readablePath(ctx.url.pathname))
     for (const rule of rules) {
       if (matchGlob(rule.match, path)) {
         ctx.headers.set('Cache-Control', rule.control)

@@ -3,7 +3,7 @@
  *
  * Proves the general engine: WITH an `extractVars` sink, every flat
  * `prop: value` declaration becomes a value-agnostic `prop: var(--u-<hash>)`
- * and the value lands in the sink — across `convert` (gap), `edge` (padding),
+ * and the value lands in the sink — across `convert` (gap), `side` (padding),
  * `simple` (color), `convert_fallback` (width) kinds, reusing all of
  * processDescriptor's resolution. WITHOUT the sink the output is unchanged
  * (the off-path is byte-identical by construction — the existing
@@ -19,6 +19,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: unknown[]): string => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -37,7 +38,7 @@ describe('styles() CPSE extractVars mode', () => {
     expect(vars[v]).toBe('2.25rem') // …it's in the sink
   })
 
-  it('ON → covers edge (padding), simple (color), convert_fallback (width)', () => {
+  it('ON → covers side (padding), simple (color), convert_fallback (width)', () => {
     const vars: Record<string, string> = {}
     const out = String(
       styles({
@@ -105,5 +106,16 @@ describe('cpseRewrite — bail arms', () => {
     expect(out).toContain('bogus-token;')
     expect(out).toMatch(/color:var\(--u-[0-9a-z]+\);/) // rewriter emits compact form
     expect(Object.values(vars)).toContain('red')
+  })
+
+  it('a side before a wider one keeps its own value', () => {
+    const vars: Record<string, string> = {}
+    const out = String(
+      styles({ theme: { marginTop: 0, marginY: 8 }, css: mockCss, rootSize: 16, extractVars: vars }),
+    )
+    const top = cpseVarName('margin-top')
+    expect(out).toContain(`margin-top:var(${top});`)
+    expect(vars[top]).toBe('0')
+    expect(vars[cpseVarName('margin-bottom')]).toBe('0.5rem')
   })
 })

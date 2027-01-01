@@ -36,8 +36,8 @@ export interface GuardNotFoundModule {
 export function lazyGuardNotFoundPages(load: () => Promise<GuardNotFoundModule>): GuardNotFoundPages {
   let pages: Promise<GuardNotFoundPages> | undefined
 
-  return async (host, to, from, threw) => {
-    if (!isNotFoundError(threw.error) || threw.pos === undefined) return threw
+  return async (host, to, from, refusal) => {
+    if (refusal.pos === undefined || (refusal.action === 'threw' && !isNotFoundError(refusal.error))) return refusal
     pages ??= loadWithRetry(load).then((m) => m.guardNotFoundPages())
     let run: GuardNotFoundPages
     try {
@@ -47,6 +47,6 @@ export function lazyGuardNotFoundPages(load: () => Promise<GuardNotFoundModule>)
       return { action: 'threw', error: err }
     }
 
-    return run(host, to, from, threw)
+    return run(host, to, from, refusal)
   }
 }

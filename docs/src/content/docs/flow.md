@@ -916,7 +916,7 @@ Each `<Background>` paints its own pattern. Two in one flow draw a fine and a co
 <Background variant="lines" gap={100} color="#ccc" />
 ```
 
-In 0.62.0 and older all backgrounds of one `variant` on a page looked like the first one.
+Since 0.62. In 0.61 all backgrounds of one `variant` on a page look like the first one.
 
 ### `<MiniMap>`
 
@@ -941,7 +941,7 @@ Zoom in / zoom out / fit-view button cluster (plus a live zoom-% readout). All b
 
 Props (all optional): `showZoomIn` (default `true`), `showZoomOut` (default `true`), `showFitView` (default `true`), `showLock` (default `false`), `position` (default `'bottom-left'`), and `children` after the buttons.
 
-They follow a signal, for example `showLock={canEdit()}`. In 0.62.0 and older they are read once, when the controls are made.
+Since 0.62 they follow a signal, for example `showLock={canEdit()}`. In 0.61 they are read once, when the controls are made.
 
 ### Overlay child order
 
