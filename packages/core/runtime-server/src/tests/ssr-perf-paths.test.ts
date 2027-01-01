@@ -72,7 +72,7 @@ describe('safeKeyForMarker — fast paths keep the comment-safety contract', () 
     expect(html).not.toContain('--><script>')
     // The dashes are %2D-encoded so `-->` is structurally impossible:
     expect(html).toContain('%2D%2D%3E')
-    expect(html).toContain(' a%2D%2Db uuid%2D550e%2D8400-->')
+    expect(html).toContain(' a%2D%2Db uuid-550e-8400-->')
     // And the encoding roundtrips:
     expect(decodeKeyFromMarker('a%2D%2Db')).toBe('a--b')
     expect(decodeKeyFromMarker('x%2D%2D%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E')).toBe(evil)

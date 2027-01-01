@@ -582,6 +582,7 @@ const items = signal([
 - `<For each={items()} key={...}>` — use `by` not `key` (JSX reserves `key` for VNode reconciliation)
 - `{items().map(...)}` without a `key` on each row — an unkeyed `.map()` re-creates every row on each change; use `<For by>` (or give each row a `key`)
 - `<For each={items()} by={index}>` — using array index as key defeats the reconciler; use a stable identity like `item.id`
+- Private data in a key — the keys of a `<For>` and of a keyed `.map()` are in the HTML of a server; use an id
 
 **See also:** `Show` · `mapArray`
 

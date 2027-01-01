@@ -138,6 +138,8 @@ This means `renderWithHead(<HeadProvider><App /></HeadProvider>)` composes corre
 </HeadProvider>
 ```
 
+The document shows all heads together. If two of them set the same tag, title or attribute, the value of the later one is written, and the value of the older `useHead()` is back when that head goes. What something else changes on the page, such as a class name on `<html>`, stays until `useHead()` has another value for it. Class names on `<html>` and `<body>` add up. The later head is the one whose first `useHead()` ran later.
+
 ## SSR
 
 ```ts

@@ -75,7 +75,7 @@ describe.each(backends)('built-in method calls (%s)', (_, transform) => {
   it.each(LIVE)('a live expression: %s', (_label, before, expression) => {
     expect(compiled(before, `<p>{${expression}}</p>`)).toMatch(/_bindText|bindPolymorphicText/)
     // The element is built where it stands, with its calls (`built-here.ts`), and nothing is handed to it.
-    expect(compiled(before, `<p>{${expression}}</p>`, true)).toContain(`_ssr(["<p>", "</p>"], _escSole(${expression}))`)
+    expect(compiled(before, `<p>{${expression}}</p>`, true)).toContain(`_ssr(["<p>", "</p>"], _escSole(_ssrRows(${expression})))`)
     expect(compiled(before, `<p>{${expression}}</p>`)).not.toContain('__v0')
   })
 
