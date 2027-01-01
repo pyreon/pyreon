@@ -12,7 +12,7 @@ const Loader = txt
     borderWidth: 2,
     borderStyle: 'solid',
     borderColor: 'currentColor',
-    borderColorTop: 'transparent',
+    borderTopColor: 'transparent',
     borderRadius: '50%',
     animation: 'spin 0.6s linear infinite',
   }))

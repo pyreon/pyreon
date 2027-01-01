@@ -47,8 +47,8 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
   // and returned the whole `<div><svg>…` subtree — so EVERY pan/zoom frame
   // tore down and re-created the full svg (measured: ~306 element creations
   // PER viewport write at 300 nodes). Now:
-  //   • node `<rect>`s are keyed `<For>` rows whose attr thunks read the
-  //     per-id `_nodeById` computed — a node drag patches ITS rect only;
+  //   • node `<rect>`s are keyed `<For>` rows whose attr thunks follow their
+  //     own node (`_nodeById`) — a node drag patches ITS rect only;
   //   • the viewport indicator `<rect>` patches on pan/zoom;
   //   • a pan/zoom frame touches NOTHING else (bounds don't depend on the
   //     viewport).
@@ -233,11 +233,11 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
         />
 
         {/* Nodes — keyed rows mounted once per id; each rect's attr thunks
-            read the per-id `_nodeById` computed + the equality-gated bounds,
+            follow their own node (`_nodeById`) + the equality-gated bounds,
             so a single-node drag patches one rect in place. The static <g>
             wrapper predates the compiler ref-hoist fix and stays (harmless). */}
         <g>
-          <For each={() => instance.nodes()} by={(n: FlowNode<any>) => n.id}>
+          <For each={() => instance._nodeRows()} by={(n: FlowNode<any>) => n.id}>
             {(initialNode: FlowNode<any>) => {
               const id = initialNode.id
               // `let` for the same inlining reason as `bounds` above.

@@ -369,6 +369,38 @@ Per-rule config in your config file **always wins** over the preset — enable o
 
 Library-scoped opt-in rules — every rule in `query`, `rx`, `i18n`, `storage`, and `http`; `form`'s `no-signal-in-form-initial-values`; `router`'s `prefer-typed-search-params`; `ssr`'s `no-private-env-in-client`; and `frontend`'s `prefer-zero-image` / `no-discarded-optimize-fields` — only activate when the linted project actually declares the relevant `@pyreon/*` package in its `package.json` (`dependencies` / `devDependencies` / `peerDependencies` / `optionalDependencies`). A project that doesn't use `@pyreon/query` never sees `query-options-as-function` — zero config, zero noise. The check (`isProjectDependency`) walks up to the nearest `package.json` and is cached per manifest. Per-rule config still overrides if you want to force a rule on or off regardless of deps.
 
+#### Projects on a compat layer
+
+With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and React's own way is right in it. The linter reads that option in the nearest Vite config, up to the folder of the package, and these rules follow it:
+
+| Rule | In a project on a layer |
+| --- | --- |
+| `no-classname`, `no-htmlfor`, `no-context-destructure` | Silent with `react` and `preact`. |
+| `no-onchange` | Silent with every layer. React and Preact call `onChange` on each keystroke, and in Vue, Solid and Svelte it is the browser's own change event. |
+| `no-map-in-jsx`, `no-ternary-conditional`, `no-and-conditional`, `prefer-show-over-display` | Silent with every layer except `solid`, which has a `<For>` and a `<Show>` too. |
+| `no-props-destructure` | Silent with every layer except `solid`. A component that [`nativeCompat()`](/docs/native-compat) gets is still checked: it runs once and cannot use the hooks of the layer. |
+| `no-window-in-ssr`, `no-dom-in-setup` | `useEffect` and its relatives, Vue's `onMounted`, Solid's `createEffect` and Svelte's `afterUpdate` are safe, like `onMount`. So is the callback of `watch`, but not with `{ immediate: true }`, which runs it in the setup, or with options that the linter cannot read. |
+| `no-missing-cleanup`, `require-abort-on-unmount` | Solid's `onCleanup` and Svelte's `onDestroy` count as the cleanup, in `onMount` or beside it. In Solid the advice is `onCleanup`, because `onMount` takes no cleanup there. |
+| `no-raw-addeventlistener`, `no-raw-localstorage` | Silent with every layer. `useEventListener` and `useStorage` work there too, [once for each run of the body](/docs/native-compat#without-nativecompat), but what the framework has for this is right. |
+| `no-raw-setinterval` | Silent with every layer except `svelte`. |
+| `prefer-isserver`, `prefer-cx`, `prefer-style-modifier`, `prefer-use-is-active`, `no-inline-style-object`, `no-raw-css-string` | Silent with every layer: they suggest functions of Pyreon. |
+| `no-iterate-children-without-resolve` | Silent with every layer: only Pyreon's compiler hands children on as a function. |
+| Rules about an export of Pyreon: `no-missing-for-by` about `For`, `no-peek-in-tracked` about `effect`, `query-options-as-function` about `useQuery`, `no-submit-without-validation` about `useForm`, and so on | On in a file that imports the export from a package of Pyreon. Solid and Chakra UI have a `<For>` too, and TanStack Query a `useQuery`. |
+| `no-mutate-store-state`, `no-store-outside-provider` | On when the project depends on `@pyreon/store`. |
+
+A name that comes from a file of your own does not say whose it is. With `import { effect } from './state'`, rules such as `no-async-effect`, `no-imperative-effect-on-create` and `no-unbatched-updates` are silent in a project on a layer. Import it from the package of Pyreon, or set the rule by its id.
+
+The linter reads the Vite config and does not run it. Where that does not say which layer it is, the types of the JSX do, and then `package.json`. This is the case for a package of components beside the app, which has no Vite config, and for an option that the config computes, as in `compat: process.env.LAYER`:
+
+1. `jsxImportSource` in `tsconfig.json`, also in one that it extends: `@pyreon/core` is Pyreon, `@pyreon/react-compat` is React. Vue code works with the types of `@pyreon/core` too, so with `@pyreon/vue-compat` in `package.json` they do not count and the next step decides.
+2. The compat package in `package.json`, also in `devDependencies`: with `@pyreon/react-compat` there the code counts as React. When there are several, a file goes by the framework that it imports.
+
+If the linter takes a package for React that you wrote for Pyreon, set `"jsxImportSource": "@pyreon/core"` in its `tsconfig.json`. If it takes one for Vue, begin its files with the comment below. [Atlas](/docs/atlas#a-project-with-a-compat-layer) runs the Vite config, so it always has the real option. The two can differ only where the option is computed.
+
+What you set by its id wins: `"pyreon/no-onchange": "error"` under `rules` turns the rule on in a project on a layer too. A preset or a group does not.
+
+A file that begins with `/** @jsxImportSource @pyreon/core */` is [written for Pyreon](/docs/native-compat), so every rule checks it as in any Pyreon app. A file that names a layer there, as in `/** @jsxImportSource @pyreon/react-compat */`, counts as React code for the linter in any project. The comment does not put the file on the layer: only the option of the plugin does.
+
 ## Rules
 
 ### Performance
@@ -392,6 +424,7 @@ Fixes that overlap or touch are **deferred**, not applied blind: the first in so
 
 - `no-signal-call-write`, `consistent-signal-read`, `no-storage-write-as-call`, `use-by-not-key` and `query-options-as-function` go by the import, never by the name alone. They change the code when the file imports its `signal`, `useStorage`, `For` or `useQuery` from a `@pyreon/*` package and has the name for nothing else. One from another package, from `./ui` or from an auto-import stays as it is.
 - `no-signal-call-write` fixes `count(5)` → `count.set(5)`, but leaves `count(prev => prev + 1)` alone — that reads as *update* intent, and `.set(fn)` would store the function as the value. It also leaves a call whose result is used, like `const next = count(5)`, because `.set()` returns nothing. A `signal` from another package is not reported: in `alien-signals`, `count(5)` writes.
+- `consistent-signal-read` leaves `each={rows}` and any other component prop alone in a package that ships its JSX without the Pyreon compiler. There `each={rows()}` is read once, and the bare signal is right.
 - `prefer-isserver` refuses to fix through a namespace or type-only import, where adding a specifier would produce code that doesn't compile. The same goes for a file that binds `isServer` itself, for example as a variable, a parameter or an enum, and for one without imports that starts with a comment or a directive.
 - `no-process-dev-gate` leaves an expression with a comment in it, and one after which a statement would start with `(`. Without a semicolon before it, that calls the end of the line above.
 - `query-options-as-function` leaves options that call a hook, `await`, or make a new value each time, like `crypto.randomUUID()`. Move that above the query first, then wrap the options.
@@ -491,7 +524,7 @@ A `settings` key that no rule declares is reported as a config error — a typo 
 
 ### Why isn't a rule firing?
 
-A rule can be silently inert for four independent reasons, and three of them are invisible in your config: its severity is `off`; it is an **opt-in** best-practice rule; it is **monorepo-scoped**; or it is **dependency-gated** and your project doesn't declare the library it covers. They compose, so a rule is often off for more than one reason and fixing one changes nothing.
+A rule can be silently inert for five independent reasons, and four of them are invisible in your config: its severity is `off`; it is an **opt-in** best-practice rule; it is **monorepo-scoped**; it is **dependency-gated** and your project doesn't declare the library it covers; or your project runs on a [compat layer](#projects-on-a-compat-layer) where the code it reports is right. They compose, so a rule is often off for more than one reason and fixing one changes nothing.
 
 `--why-off` reports every reason that applies, each with the edit that lifts it:
 
@@ -517,7 +550,7 @@ pyreon-lint --why-off pyreon/rx-prefer-pipe
     fix: Nothing to fix — the rule is correctly silent. Add `@pyreon/rx` if you meant to use it.
 ```
 
-The dependency gate is checked relative to a file, so pass a path (`pyreon-lint --why-off <id> src/`) when you want that reason evaluated. An unknown id exits non-zero and suggests the near miss. Programmatic equivalent: `explainRuleState(id, { config, filePath })`.
+The dependency and the compat layer are looked up from a path, so pass one (`pyreon-lint --why-off <id> src/Nav.tsx`) when you want that reason evaluated. For a file the answer is the one of a run: it reads the first comment and the imports of the file. A folder stands for the files of its project. An unknown id exits non-zero and suggests the near miss. Programmatic equivalent: `explainRuleState(id, { config, filePath })`.
 
 There are **146 rules across 26 categories**. Six of them are **monorepo-scoped** (`meta.scope: 'monorepo'`) — `no-circular-import`, `no-cross-layer-import`, `no-error-without-prefix`, `no-query-selector-cast-in-test`, `require-browser-smoke-test`, `vitest-config-uses-shared`. They encode the Pyreon repository's own conventions (its layer order, its private internal packages, its `[Pyreon]` error prefix) rather than anything about Pyreon-the-framework, so **every preset a consumer selects forces them off**, `best-practices` included. The Pyreon repo re-enables them by id in its own `.pyreonlintrc.json`, which keeps that dependency visible in config instead of hidden inside a shared preset. `query`, `rx`, `i18n`, `storage`, `http`, and `portable` are wholesale opt-in best-practice categories — off in the standard presets. `frontend` is mixed (6 of 12 on by default); the rest of the opt-in surface is individual rules scattered across otherwise-mandatory categories, marked `ᵒ` below. Run `pyreon-lint --list` for the authoritative list with live severities.
 
@@ -598,7 +631,7 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 
 | Rule                                    | Severity | Description                                                                       |
 | --------------------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| `pyreon/no-missing-cleanup`             | warn     | `onMount` with timer/listener but no cleanup return                               |
+| `pyreon/no-missing-cleanup`             | warn     | `onMount` with timer/listener, and neither a cleanup that it returns nor an `onUnmount` |
 | `pyreon/no-mount-in-effect`             | warn     | `onMount()` inside `effect()` runs every re-execution                             |
 | `pyreon/no-effect-in-mount`             | info     | A pure reactive `effect()` inside `onMount()` belongs at setup                    |
 | `pyreon/no-dom-in-setup`                | warn     | DOM access in component setup — use `onMount`                                     |

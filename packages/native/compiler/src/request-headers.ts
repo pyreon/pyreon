@@ -25,6 +25,9 @@ export function classifyHeaderValue(node: AstNode, ctx: { expr(node: AstNode): E
 
 const isNullish = (t: TypeIR): boolean => t.kind === 'null' || t.kind === 'undefined'
 
+/** `string | undefined`, as an optional prop has it. */
+const isOptionalString = (t: TypeIR): boolean => t.kind === 'union' && t.branches.some((b) => b.kind === 'string') && t.branches.every((b) => b.kind === 'string' || isNullish(b))
+
 /**
  * Why a runtime header value of inferred type `type` cannot be sent, phrased to follow `header "<name>" `; `undefined`
  * when it can.
@@ -36,7 +39,7 @@ const isNullish = (t: TypeIR): boolean => t.kind === 'null' || t.kind === 'undef
  */
 export function headerValueProblem(type: TypeIR): string | undefined {
   if (type.kind === 'string' || type.kind === 'unknown') return undefined
-  if (type.kind === 'union' && type.branches.some((b) => b.kind === 'string') && type.branches.every((b) => b.kind === 'string' || isNullish(b))) {
+  if (isOptionalString(type)) {
     return "may be null or undefined, and a native request header cannot be (the web would send the text \"null\") — give it a fallback (`… ?? ''`) or build the whole value as a string (`` `Bearer ${token ?? ''}` ``)"
   }
   return `must be a string — a literal, or an expression typed \`string\` (got ${describe(type)}); wrap it in \`String(…)\` if a number or boolean is meant`
@@ -48,20 +51,37 @@ function describe(t: TypeIR): string {
   return t.kind
 }
 
+/** Why `props.token || 'none'` cannot be sent: `||` picks a value on the web, and gives a boolean on iOS and Android. */
+const picksWithOr = (value: ExprIR): string | undefined => {
+  if (value.kind === 'paren') return picksWithOr(value.inner)
+
+  return value.kind === 'logical' && value.op === '||' ? 'takes its value with `||`, which gives a boolean on iOS and Android — write `??`, or a condition (`token ? token : …`)' : undefined
+}
+
+/** Who hears of a part of a request that cannot be sent. */
+interface Reports {
+  warn(message: string): void
+  /** Stops the build instead: a request without that part is not the one its author wrote. */
+  refuse?: ((message: string) => never) | undefined
+}
+
+/** Names `problem`. The request goes out all the same, with `instead`, unless the caller stops the build. */
+const report = (ctx: Reports, problem: string, instead: string): void => (ctx.refuse === undefined ? ctx.warn(`${problem} ${instead}`) : ctx.refuse(problem))
+
 /**
  * The runtime header values that can be sent, each judged by its INFERRED type ({@link headerValueProblem}); one that
  * cannot is named with its fix (`where` prefixes the message) and left out of the request.
  */
 export function sendableHeaderExprs(
   exprs: Readonly<Record<string, ExprIR>> | undefined,
-  ctx: { inferType(e: ExprIR): TypeIR; warn(message: string): void },
+  ctx: { inferType(e: ExprIR): TypeIR } & Reports,
   where: string,
 ): (readonly [string, ExprIR])[] {
   const out: (readonly [string, ExprIR])[] = []
   for (const [name, expr] of Object.entries(exprs ?? {})) {
-    const problem = headerValueProblem(ctx.inferType(expr))
+    const problem = picksWithOr(expr) ?? headerValueProblem(ctx.inferType(expr))
     if (problem === undefined) out.push([name, expr])
-    else ctx.warn(`${where} header "${name}" ${problem}. It is OMITTED on iOS and Android.`)
+    else report(ctx, `${where} header "${name}" ${problem}.`, 'It is OMITTED on iOS and Android.')
   }
   return out
 }
@@ -89,13 +109,12 @@ export interface HttpRequestParts {
 }
 
 /** What the request writers read of an emit context. */
-interface RequestEmitCtx {
+interface RequestEmitCtx extends Reports {
   expr(e: ExprIR, at?: number): string
   /** The fields of a named type (none for an enum) — `EmitContext.rowFields`. */
   rowFields?(element: TypeIR): readonly { name: string; type: TypeIR }[]
   stringLiteral(value: string): string
   inferType(e: ExprIR): TypeIR
-  warn(message: string): void
 }
 
 /**
@@ -108,13 +127,13 @@ export const NATIVE_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as 
 export type NativeHttpMethod = (typeof NATIVE_HTTP_METHODS)[number]
 
 /** `method` upper-cased when it is one of {@link NATIVE_HTTP_METHODS}; anything else warns (naming `where`) and is GET. */
-export function nativeHttpMethod(method: string | undefined, ctx: Pick<RequestEmitCtx, 'warn'>, where: string): NativeHttpMethod {
+export function nativeHttpMethod(method: string | undefined, ctx: Reports, where: string): NativeHttpMethod {
   if (method === undefined) return 'GET'
   const upper = method.toUpperCase()
   if ((NATIVE_HTTP_METHODS as readonly string[]).includes(upper)) return upper as NativeHttpMethod
-  ctx.warn(
-    `[Pyreon] ${where} method ${JSON.stringify(method)} is not one the native HTTP runtime supports (${NATIVE_HTTP_METHODS.join(', ')}) — the request is sent as a GET on iOS and Android. Use one of those methods, or keep this request web-only.`,
-  )
+  const problem = `${where} method ${JSON.stringify(method)} is not one the native HTTP runtime supports (${NATIVE_HTTP_METHODS.join(', ')})`
+  if (ctx.refuse !== undefined) return ctx.refuse(`${problem}. Use one of those methods, or keep this request web-only.`)
+  ctx.warn(`[Pyreon] ${problem} — the request is sent as a GET on iOS and Android. Use one of those methods, or keep this request web-only.`)
   return 'GET'
 }
 
@@ -165,9 +184,10 @@ function resolveUpload(
     const value = u.args[i + 1] as ExprIR
     const t = value.kind === 'literal' ? undefined : ctx.inferType(value)
     if (t !== undefined && t.kind === 'array' && (isObjectValue(t.element, ctx) || t.element.kind === 'array')) {
-      ctx.warn(
-        `${where} multipart field ${ctx.expr(name, 0)} is an array of ${t.element.kind === 'array' ? 'arrays' : 'objects'} — each element would be a JSON text part on the web, which is not lowered. It is OMITTED on iOS and Android; send one field per object, or the array as one \`JSON.stringify\` value.`,
-      )
+      const problem = `${where} multipart field ${ctx.expr(name, 0)} is an array of ${t.element.kind === 'array' ? 'arrays' : 'objects'} — each element would be a JSON text part on the web, which is not lowered.`
+      const fix = 'send one field per object, or the array as one `JSON.stringify` value.'
+      if (ctx.refuse !== undefined) ctx.refuse(`${problem} Instead, ${fix}`)
+      ctx.warn(`${problem} It is OMITTED on iOS and Android; ${fix}`)
       continue
     }
     out.push(ctx.expr(name, 0))
@@ -200,10 +220,10 @@ function withDefaultContentType(p: HttpRequestParts): HttpRequestParts {
 function sendableBodyExpr(expr: ExprIR | undefined, ctx: RequestEmitCtx, where: string): ExprIR | undefined {
   if (expr === undefined) return undefined
   const t = ctx.inferType(expr)
-  if (t.kind === 'string' || t.kind === 'unknown') return expr
-  ctx.warn(
-    `${where} body must be a string — serialize it first (\`JSON.stringify(value)\`), as the web requires. The request is sent with NO body on iOS and Android.`,
-  )
+  const picked = picksWithOr(expr)
+  if (picked === undefined && (t.kind === 'string' || t.kind === 'unknown')) return expr
+  const problem = picked ?? (isOptionalString(t) ? 'may be null or undefined — give it a fallback (`… ?? \'\'`)' : 'must be a string — serialize it first (`JSON.stringify(value)`), as the web requires')
+  report(ctx, `${where} body ${problem}.`, 'The request is sent with NO body on iOS and Android.')
   return undefined
 }
 

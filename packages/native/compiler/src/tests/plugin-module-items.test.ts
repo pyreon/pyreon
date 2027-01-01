@@ -11,10 +11,10 @@ import type { ParseResult } from '../types'
 
 // The module-level seams the `@pyreon/validate` / `@pyreon/validation` plugins needed: `topLevel` +
 // `items` (a plugin's own file-scope declaration, emitted in a plugin-declared slot), `methodCalls` +
-// `exprs` (the open `ext-expr` node, rendered and typed by its owner), `items[type].bindings` (the
-// value/type rename), `items[type].fieldValidators` (a form naming an item), `refineStructs` (decode
-// types settled from items), `finishModule`, and the `legacyList` hash lane. Each is exercised here
-// through a toy "units" plugin that is not a schema, so a seam keeps a user that is not validate.
+// `exprs` (the open `ext-expr` node, rendered and typed by its owner), `items[type].fieldValidators` (a
+// form naming an item), `refineStructs` (decode types settled from items), `finishModule`, and the
+// `legacyList` hash lane. Each is exercised here through a toy "units" plugin that is not a schema, so a
+// seam keeps a user that is not validate.
 
 const HEAD = `import { Stack, Text } from '@pyreon/primitives'
 `
@@ -73,21 +73,6 @@ const unitsPlugin = (over: Partial<CompilerPlugin> = {}): CompilerPlugin => ({
   },
   items: {
     unit: {
-      bindings: {
-        names: (item) => [item.name],
-        reserved: (item) => [`${item.name}_Sub`],
-        rename(item, renames, taken) {
-          const to = renames.get(item.name)
-          if (to === undefined) return
-          const sub = `${to}_Sub`
-          if (!taken.has(sub)) {
-            taken.add(sub)
-            renames.set(`${item.name}_Sub`, sub)
-          }
-          item.name = to
-          item.payload.bindingName = to
-        },
-      },
       fieldValidators: {
         declaredBy: 'defineUnit',
         fields: (item) => item.payload.fields as string[],
@@ -135,10 +120,6 @@ const unitsPlugin = (over: Partial<CompilerPlugin> = {}): CompilerPlugin => ({
         type: () => ({ kind: 'number', float: true }),
         member: (_e, property) =>
           property === 'value' ? { kind: 'number', float: true } : { kind: 'unknown' },
-      },
-      rename(e, renames) {
-        const to = renames.get(String(e.payload.unit))
-        if (to !== undefined) (e.payload as { unit: string }).unit = to
       },
     },
   },
@@ -334,7 +315,7 @@ export function App() {
     expect(code).toContain('other.keep(1')
   })
 
-  it('bindings: a value that shares a type name is renamed, and the item, its follow-on name and the expression follow', () => {
+  it('a constant that shares its name with a type has its native name before a plugin reads it: item and expression agree', () => {
     const { code } = testNativePlugin(
       unitsPlugin(),
       `import { defineUnit } from '@acme/units'
@@ -346,7 +327,6 @@ export function App() {
 }`,
       { target },
     )
-    // The item's own declaration (its struct, its value binding) AND the expression read follow the rename.
     expect(code).toContain('AcmeUnit_MetersValue {')
     expect(code).toContain(
       target === 'swift'
@@ -356,29 +336,6 @@ export function App() {
     expect(code).toContain('AcmeUnit_MetersValue.convert(')
     expect(code).not.toContain('AcmeUnit_Meters {')
     expect(code).not.toMatch(/AcmeUnit_Meters\.convert/)
-  })
-
-  it('bindings.reserved: a rename never lands on a name the item already takes', () => {
-    const base = unitsPlugin().items!.unit!
-    const plugin = unitsPlugin({
-      items: {
-        ...unitsPlugin().items,
-        unit: {
-          ...base,
-          bindings: { ...base.bindings!, reserved: (item) => [`${item.name}Value`] },
-        },
-      },
-    })
-    const { code } = testNativePlugin(
-      plugin,
-      `import { defineUnit } from '@acme/units'
-${HEAD}export const Meters = defineUnit('m')
-export type Meters = { amount: number }
-export function App() { return <Stack><Text>x</Text></Stack> }`,
-      { target },
-    )
-    expect(code).toContain('AcmeUnit_MetersValue2 {')
-    expect(code).not.toContain('AcmeUnit_MetersValue {')
   })
 
   it('fieldValidators: a form naming the item wires one validator per field, delegating to the plugin', () => {
@@ -396,7 +353,7 @@ export function App() {
     expect(code).toContain('Meters.check("unit", v)')
   })
 
-  it("bindings: a form's `schema:` link follows the rename, so its validators resolve against the renamed item", () => {
+  it("a form's `schema:` link names that constant too, so its validators are the item's", () => {
     const { code } = createCompiler({ plugins: [unitsPlugin(), formPlugin] }).transform(
       `import { defineUnit } from '@acme/units'
 import { useForm } from '@pyreon/form'

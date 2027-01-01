@@ -553,6 +553,8 @@ function UserPicker(props: { users: User[] }) {
 - **Two fields together**, if one is not unique: ``by={(item) => `${item.category}-${item.id}`}``.
 - **The item itself**, for texts or numbers without duplicates: `by={(tag) => tag}`.
 
+If a server renders the page, the keys are in its HTML, those of a `.map()` too, so use an id and nothing private.
+
 If the items have no id, give each one an id when you create or load it. Do not use the position in the list as the key. After a sort, position 0 belongs to another item, but its row stays, so the page keeps the old order.
 
 #### When an item changes
@@ -731,21 +733,23 @@ function Widget(props: { children: VNodeChild }) {
 }
 ```
 
-`fallback` receives the error and `reset`, a function that builds the children again.
+`fallback` receives the error and `reset`, a function that builds the children again. A `computed` that was made outside of the children is not run again by that: it gives its last value until something it reads changes. One that is made in a component among the children is made again, and fails again when the reason is still there.
 
 **What it catches.**
 
 - An error while a component below it is created, also when that happens later, for example when a `<Show>` opens.
 - An error in a later update: in an expression such as `{user().name}`, in an attribute, in the condition of a `<Show>`, in a list, in an `effect`.
-- An error in a `computed`. Every boundary around something that reads it shows its `fallback`.
+- An error in a `computed`. Every boundary around something that reads it at that time shows its `fallback`.
 - An error in `onMount`.
 - A `lazy` or `Defer` component that cannot be loaded.
 
+Since 0.62. In 0.61 a boundary catches only the first and the last of these.
+
 **What it does not catch.** An error in an event handler, in a `subscribe()` listener, in `onUnmount` or another cleanup, and in an `effect` that no component made, such as one in a store. Use `try`/`catch` there. [`registerErrorHandler`](#registererrorhandler) reports all of these but the event handlers.
 
-**Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, and that one is reported.
+**Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, that one is reported, and the page around the boundary stays. A further error of a `computed` goes to the error handler; only when nothing reads that `computed` any more, it can stay silent.
 
-**Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside.
+**Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside. A `computed` that has already failed in the children can give the `fallback` its last value instead. When it runs again for the `fallback`, and fails, that is an error of the `fallback`.
 
 **Content that is out of view.** Content that a `<KeepAlive>` hides still follows its signals. An error in there is reported and does not replace the page. A boundary inside that content takes it as usual, so its `fallback` is there when the content is shown again. Content that a `<Transition>` animates out [rests](/docs/runtime-dom#content-that-leaves-rests): nothing in it runs, so nothing in it fails.
 
@@ -1170,9 +1174,15 @@ The mode comes from the first of these that is there:
 
 1. A `<ColorModeProvider mode>` or a call of `provideColorMode(mode)` above the component. `<PyreonUI mode>` does this for you.
 2. The page: the CSS `color-scheme` of `<html>`, if it names exactly one. A site with its own theme switch sets it there.
-3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light.
+3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light. In a zero app the server uses the theme of the request.
 
 Call `useColorMode()` once in the component, and the function it returns where you need the mode. In an event handler, in a timer or after an `await` no component is active. `useColorMode()` finds no provider there and gives the mode of the page and the system. Development warns about that, once.
+
+While a page from a server hydrates, the mode is the one the server used, so the first render in the browser agrees with the HTML. The mode of the browser follows before the next paint, as an ordinary change. The same holds for a part that hydrates later, for example an island.
+
+A component reads the mode where it can follow it: in JSX, an effect or a `computed`. A plain read in the body of the component runs once, so it gets the mode of the browser at once and can differ from the server's HTML: write `const icon = () => (mode() === 'dark' ? 'moon' : 'sun')`, not `const icon = mode() === 'dark' ? 'moon' : 'sun'`. This holds for `mode()` itself and not for a `computed` over it: such a value has the mode of the server until the page has hydrated. The change to the mode of the browser is one that `watch(mode, …)` reports too, on every load where the two differ.
+
+Since 0.63. In 0.62 the first render in the browser has the mode of the browser.
 
 `mode` takes `'light'`, `'dark'` or `'system'`, or a function that returns one of them. `systemColorMode()` returns a function with the mode of points 2 and 3.
 

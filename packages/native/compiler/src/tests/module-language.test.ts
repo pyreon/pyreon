@@ -2,7 +2,7 @@
 // file is the same as from one without them.
 
 import { describe, expect, it } from 'vitest'
-import { createModuleIndex } from '../module-index'
+import { AS_WRITTEN, createModuleIndex } from '../module-index'
 import { detectNativePatterns } from '../native-audit'
 import { parseModule } from '../module-language'
 import { renameSwiftReservedNames } from '../swift-reserved-rename'
@@ -55,8 +55,7 @@ describe('what an app imports from a `.ts` file does not depend on a generic fun
   })
 
   it('the module index finds the export', () => {
-    const view = { key: 'as written', rewrite: (source: string) => source, written: (name: string) => name }
-    const found = createModuleIndex({ readModule: (path) => (path === '/app/lib.ts' ? `${GENERIC}export const load = () => 1` : undefined) }).resolveExport('/app/lib.ts', 'load', view)
+    const found = createModuleIndex({ readModule: (path) => (path === '/app/lib.ts' ? `${GENERIC}export const load = () => 1` : undefined) }).resolveExport('/app/lib.ts', 'load', AS_WRITTEN)
     expect(found).toMatchObject({ path: '/app/lib.ts', name: 'load' })
   })
 

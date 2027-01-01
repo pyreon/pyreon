@@ -7,7 +7,7 @@
 // request is that request's only, and a default set outside any request (at
 // startup) is every request's default and is never overwritten by one.
 // Driven through real handlers with overlapping requests, string and stream.
-import { type ComponentFn, h, reportError } from '@pyreon/core'
+import { type ComponentFn, h, reportError, useColorMode } from '@pyreon/core'
 import { lazy, RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -129,6 +129,25 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
     ])
     expect([colorMode(), resolvedColorMode(), localeSignal()]).toEqual(['system', 'dark', 'de'])
   })
+})
+
+/** Shows the mode of the whole framework beside the theme of zero. */
+const Modes: ComponentFn = (() => {
+  const own = currentRequest()?.headers.get('x-theme')
+  if (own === 'light' || own === 'dark') setColorMode(own)
+  const fallback = currentRequest()?.headers.get('x-ssr-default')
+  if (fallback === 'light' || fallback === 'dark') setSSRColorModeDefault(fallback)
+
+  return h('p', null, `${resolvedColorMode()} ${useColorMode()()}`)
+}) as unknown as ComponentFn
+
+it.each(['string', 'stream'] as const)('%s: a page that is not light says so in its head, and useColorMode agrees', async (mode) => {
+  const handler = createHandler({ App, routes: [{ path: '/', component: Modes }], mode })
+  const requests = [{ 'x-theme': 'dark' }, {}, { 'x-ssr-default': 'dark' }, { 'x-theme': 'light', 'x-ssr-default': 'dark' }]
+  const pages = await Promise.all(requests.map(async (headers) => (await handler(visit(headers as never))).text()))
+  expect(pages.map(bodyOf)).toEqual(['<p>dark dark</p>', '<p>light light</p>', '<p>dark dark</p>', '<p>light light</p>'])
+  const tag = '<meta name="pyreon-color-mode" content="dark">'
+  expect(pages.map((html) => html.slice(0, html.indexOf('</head>')).split(tag).length - 1)).toEqual([1, 0, 1, 0])
 })
 
 describe('page markup in the registry slot', () => {

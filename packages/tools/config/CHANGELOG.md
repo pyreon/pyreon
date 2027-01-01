@@ -1,5 +1,18 @@
 # @pyreon/config
 
+## 0.63.0
+
+No changes in this release.
+
+## 0.62.0
+
+### Patch Changes
+
+- [#5782](https://github.com/pyreon/pyreon/pull/5782) [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - TypeScript accepts what already worked at run time:
+
+  - `component` of `<Container>`, `<Row>` and `<Col>`, and `rowComponent` and `colComponent`, take a tag name: `<Container component="main">`.
+  - The `atlas` section of `defineConfig()` has every setting that Atlas reads. `alias`, `allowRequests`, `browserOnly`, `extensions`, `ignore`, `matrix` and `parts` were missing.
+
 ## 0.61.1
 
 No changes in this release.

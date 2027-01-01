@@ -17,9 +17,9 @@
  * its `//`-fold made this fuzz fail in bulk — the suite detects behavioral
  * drift, which is its job; it is trivially green when impl === oracle.
  */
-import { _scanCleanPathForTest, _scanFirstSlashForTest } from '../match'
+import { _readAddress, _scanCleanPathForTest, _scanFirstSlashForTest } from '../match'
 
-/** Verbatim copy of the pre-rewrite char-loop implementation (the oracle). */
+/** The pre-rewrite char-loop implementation (the oracle). Whether a sign has to be read it asks the reader; an accent always goes there. */
 function oracleScan(path: string): { count: number; firstSlash: number } {
   const len = path.length
   let count = 0
@@ -32,7 +32,7 @@ function oracleScan(path: string): { count: number; firstSlash: number } {
       if (firstSlash < 0) firstSlash = i
       prevSlash = true
     } else {
-      if (c === 37) return { count: -1, firstSlash: -2 }
+      if (c > 127 || c === 37 || _readAddress(path[i]!) !== path[i]) return { count: -1, firstSlash: -2 }
       if (prevSlash) {
         count++
         prevSlash = false
@@ -69,7 +69,7 @@ describe('scanCleanPath — explicit edge shapes', () => {
     '/%61bout', // encoded
     '/a%2Fb/c',
     '/a/b%',
-    '/héllo/☃', // unicode (plain — no %, //, trailing)
+    '/héllo/☃', // unicode: read by the general matcher, which gives `/café` and `/caf%C3%A9` one path
     '/a/b/c/d/e/f/g/h',
   ]
   for (const p of CASES) {
@@ -86,7 +86,7 @@ describe('scanCleanPath — seeded differential fuzz vs the char-loop oracle', (
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       return seed / 0x100000000
     }
-    const atoms = ['a', 'about', 'files', '42', 'x-y_z.ext', '%2F', '%', 'héllo', '☃', '', 'b']
+    const atoms = ['a', 'about', 'files', '42', 'x-y_z.ext', '%2F', '%', 'héllo', '☃', '', 'b', 'a b', '<', '@~!$&()*+,;=:[]', '"', '{', '|', '^', '`', '\\', '\u007f']
     for (let n = 0; n < 5000; n++) {
       let path = rnd() < 0.9 ? '/' : ''
       const segs = (rnd() * 5) | 0
@@ -96,6 +96,8 @@ describe('scanCleanPath — seeded differential fuzz vs the char-loop oracle', (
         if (rnd() < 0.08) path += '/' // occasional `//`
       }
       expect(scan(path), `path=${JSON.stringify(path)}`).toEqual(oracleScan(path))
+      // What the scan lets through is the path of the route as it is.
+      if (scan(path).count >= 0) expect(_readAddress(path)).toBe(path)
     }
   })
 })

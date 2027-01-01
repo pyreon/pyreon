@@ -6,7 +6,9 @@
  * that was broken before (one `wrapper`, replaced), and the part a string
  * assertion on the config side would happily pass over.
  */
-import { describe, expect, it } from 'vitest'
+import { _setAppComponent } from '@pyreon/core/compat'
+import { _appComponent } from '@pyreon/core/internal'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ComponentIntelligence } from '../../core'
 import { generateCatalogModule } from '../catalog-module'
 
@@ -36,7 +38,7 @@ describe('the emitted module', () => {
 
   it('composes with reduceRight so the FIRST listed is outermost', () => {
     expect(emit()).toContain(
-      '__layers.reduceRight((__acc, __ext) => h(__ext.wrap, { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
+      '__layers.reduceRight((__acc, __ext) => h(__app(__ext.wrap), { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
     )
   })
 
@@ -78,6 +80,7 @@ describe('the composition semantics, executed', () => {
       order.unshift(ext.name)
       return acc
     }, 'scenario')
+
     return order
   }
 
@@ -103,29 +106,47 @@ describe('the APPEARANCE reaches every wrapper layer', () => {
   // Each layer was mounted with `{}` — no mode, no brand — so a project's
   // `<PyreonUI>` never learned the workbench was dark, and the Theme Lab tiled
   // identical cards. Evaluated, not string-matched: the emitted `__wrapAll` is
-  // run against fake layers and a fake `h`.
+  // run against fake layers and a fake `h`, and with core's own `__app`.
+  const Outer = () => null
+  const Inner = () => null
+  interface Layer {
+    type: unknown
+    props: Record<string, unknown>
+    child: Layer
+  }
+
+  afterEach(() => _setAppComponent('', null))
+
   const wrapAll = (): ((el: unknown, ctx?: unknown) => unknown) => {
     const code = emit()
     const start = code.indexOf('const __wrapAll')
     const end = code.indexOf('\n\n', start)
     const h = (type: unknown, props: Record<string, unknown>, child: unknown) => ({ type, props, child })
-    const layers = [{ wrap: 'Outer' }, { wrap: 'Inner' }]
+    const layers = [{ wrap: Outer }, { wrap: Inner }]
     // oxlint-disable-next-line no-new-func -- evaluating the module's own emitted helper
-    return new Function('h', '__layers', `${code.slice(start, end)}\nreturn __wrapAll`)(h, layers)
+    return new Function('h', '__layers', '__app', `${code.slice(start, end)}\nreturn __wrapAll`)(h, layers, _appComponent)
   }
 
   it('hands each layer its OWN copy of the render context appearance', () => {
     const mode = () => 'dark'
-    const out = wrapAll()('scenario', { wrapperProps: { mode } }) as {
-      type: string
-      props: Record<string, unknown>
-      child: { type: string; props: Record<string, unknown>; child: unknown }
-    }
-    expect(out.type).toBe('Outer')
+    const out = wrapAll()('scenario', { wrapperProps: { mode } }) as Layer
+    expect(out.type).toBe(Outer)
     expect(out.props.mode).toBe(mode)
-    expect(out.child.type).toBe('Inner')
+    expect(out.child.type).toBe(Inner)
     expect(out.child.props.mode).toBe(mode)
     // Separate objects — `h` owns the props it is handed.
+    expect(out.props).not.toBe(out.child.props)
+    expect(out.child.child).toBe('scenario')
+  })
+
+  it('in a compat project each layer is in the wrapper of the compat layer, in the same order with the same appearance', () => {
+    const wrappers = new Map<unknown, () => null>([[Outer, () => null], [Inner, () => null]])
+    _setAppComponent('react', (component) => wrappers.get(component))
+    const mode = () => 'dark'
+    const out = wrapAll()('scenario', { wrapperProps: { mode } }) as Layer
+
+    expect([out.type, out.child.type]).toEqual([wrappers.get(Outer), wrappers.get(Inner)])
+    expect([out.props.mode, out.child.props.mode]).toEqual([mode, mode])
     expect(out.props).not.toBe(out.child.props)
     expect(out.child.child).toBe('scenario')
   })

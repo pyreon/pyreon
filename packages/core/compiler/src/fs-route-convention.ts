@@ -19,6 +19,9 @@
  * assert the re-exports ARE these functions, so a local copy can never be
  * silently reintroduced on either side.
  *
+ * A name with an accent as a character of its own, as a Mac can store it, gets
+ * the form that addresses have (NFC).
+ *
  * This module is deliberately free of packages (no `node:*`, no `typescript`)
  * and lives on its own subpath (`@pyreon/compiler/fs-route-convention`) so
  * zero's server/plugin code can import it without cold-loading the whole
@@ -109,7 +112,7 @@ export function apiFilePathToPattern(filePath: string): string {
       continue
     }
 
-    urlSegments.push(seg)
+    urlSegments.push(seg.normalize('NFC'))
   }
 
   return `/${urlSegments.join('/')}`
@@ -156,7 +159,7 @@ export function filePathToUrlPath(filePath: string): string {
       continue
     }
 
-    urlSegments.push(seg)
+    urlSegments.push(seg.normalize('NFC'))
   }
 
   // Empty segment list (root `index`, bare specials) already yields "/" —

@@ -25,6 +25,7 @@ export const noSignalInProps: Rule = {
     category: 'reactivity',
     description:
       'Signal call in a component prop in a file the Pyreon compiler does not lower (tests, compat projects) — the value is captured once. Compiled files are exempt: there the compiler makes the prop reactive.',
+    about: ['signal', 'computed'],
     severity: 'warn',
     fixable: false,
   },
