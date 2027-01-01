@@ -365,8 +365,6 @@ export interface DeclEmitter {
   readonly usesSizeClass?: boolean | undefined
   /** Omit the synthetic binding from a previously nameless declaration's legacy hash. */
   readonly legacyName?: boolean | undefined
-  /** Rename module-value links in this declaration's payload when the file's value/type namespace is separated. */
-  rename?(decl: ExtDecl, renames: ReadonlyMap<string, string>): void
   /** A field value rooted at this declaration. Return undefined to keep the normal controlled-field path. */
   readonly valueBinding?: DeclValueBinding | undefined
   /** Describe a For row over this container's source expression. The core supplies the plugin and row name. */

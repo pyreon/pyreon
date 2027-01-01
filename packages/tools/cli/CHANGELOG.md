@@ -1,5 +1,106 @@
 # @pyreon/cli
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5886](https://github.com/pyreon/pyreon/pull/5886) [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The sides of a border and the corners of a radius have one name each, the one of CSS. 0.62 takes both names for most of them:
+
+  | Before                                                                     | Now                                                  |
+  | -------------------------------------------------------------------------- | ---------------------------------------------------- |
+  | `borderWidthTop`, `borderStyleTop`, `borderColorTop` (and the other sides) | `borderTopWidth`, `borderTopStyle`, `borderTopColor` |
+  | `borderWidthX`, `borderWidthY` (and style, colour)                         | `borderXWidth`, `borderYWidth`                       |
+  | `borderRadiusTopLeft` (and the other corners)                              | `borderTopLeftRadius`                                |
+  | `borderRadiusTop` (and the other sides)                                    | `borderTopRadius`                                    |
+
+  The old names draw nothing. They are a type error that names the right key, also in the base look of a component, where a key of your own is still fine, and in development the console says the same.
+
+  **A side wins over the whole in any order,** as `paddingTop` does with `padding`:
+
+  ```ts
+  .theme({ borderTopWidth: 0, borderWidth: 1 })
+  // 0.62: a line on all four sides, because `borderWidth` comes later
+  // now:  no line on top, in both orders
+  ```
+
+  **Every key writes its own declaration** where it stands. Of a whole and its sides one value was made, for `padding`, `margin`, `inset`, `borderWidth`, `borderRadius` and the others. So these work now, and the browser no longer drops the whole declaration:
+
+  ```ts
+  .theme({ padding: '4px 8px', paddingTop: 2 })
+  .theme({ borderColor: 'red', borderBottomColor: 'inherit' })
+  .theme({ borderRadius: 32, borderTopLeftRadius: '30% 35%' })
+  ```
+
+  **Changed:** between a physical side and a logical one the later key wins, as for all other keys. `{ paddingTop: 1, paddingInlineStart: 5, paddingLeft: 8 }` has 8 on the left. It had 5, because `paddingLeft` was written with `paddingTop`.
+
+  `cpseStyled` gives a component another class when its rules change, for a side that comes and goes or another CSS variable: `styles={() => ({ padding: 8, paddingTop: open() ? 16 : undefined })}`.
+
+  In `cpseStyled` a side stays on top of a whole that changes at the next breakpoint: `{ padding: [8, 16], paddingTop: 2 }` has 2 on top at every width.
+
+  About 55 more CSS properties have a key, among them `pageBreakBefore`, `strokeColor`, `hangingPunctuation`, `maskBorder`, `columnWrap` and `caretShape`.
+
+  **Changed:** a value that a component keeps in its theme for its own styles is written as CSS too if its name is one of the new keys. These are: `animationTrigger`, `borderShape`, `borderBlockStartRadius`, `borderBlockEndRadius`, `borderInlineStartRadius`, `borderInlineEndRadius`, `caretAnimation`, `caretShape`, `colorRendering`, `columnHeight`, `columnWrap`, `flexLineCount`, `fontSynthesisPosition`, `frameSizing`, `hangingPunctuation`, `interactivity`, `interestDelay` with `Start` and `End`, `linkParameters`, `maskBorder` with `Outset`, `Repeat`, `Slice`, `Source` and `Width`, `pageBreakBefore`, `pageBreakAfter`, `pageBreakInside`, `readingFlow`, `readingOrder`, `scrollAxisLock`, `scrollInitialTarget`, `scrollMarkerGroup`, `scrollTargetGroup`, `speakAs`, `strokeColor`, `textFit`, `textSpacingTrim`, `timelineTrigger` with `Name`, `Source` and the ranges, `triggerScope`, `viewTransitionScope`, `windowDrag`, and the names for more than one side: `borderXWidth` and `borderYWidth`, the same for style and colour, `borderTopRadius`, `borderBottomRadius`, `borderLeftRadius` and `borderRightRadius`. Use a name of your own, such as `markerStrokeColor`.
+
+  `WebkitLineClamp`, `MozAppearance`, `lineClamp`, `boxOrient` and `fontSmooth` never drew anything. They are a type error now. In development the console names a key that draws nothing and says what to write, here `'-webkit-line-clamp'`.
+
+  Upgrade: codemod unistyle-css-names — it renames the keys in the styles of your components and lists what may be something else, a style with both names, and a side written before the whole. Rename a value of your own that has one of the new names by hand.
+
+### Patch Changes
+
+- [#5848](https://github.com/pyreon/pyreon/pull/5848) [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon check --fix` and `pyreon doctor --fix` no longer rewrite React code to signals in an app with `pyreon({ compat })`. React is what such an app is written in, so its hooks, `className` and `onChange` are no findings there either. The commands read the option in the Vite config. A package without one goes by the compat package in its `package.json`.
+
+  A file that begins with `/** @jsxImportSource @pyreon/core */` is still checked and migrated. One that begins with `/** @jsxImportSource @pyreon/react-compat */` stays as it is in any project.
+
+- [#5888](https://github.com/pyreon/pyreon/pull/5888) [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the server's mode while the page hydrates and the mode of the browser before the next paint, so on a dark system the first render agrees with the HTML: elements stay, with their focus and what was typed in them. The same holds for a part that hydrates later, for example an island. On a system with the mode of the server nothing runs twice, and a page that is only mounted in the browser has the mode of the browser from the start.
+
+  On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
+
+  Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+  A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // once, when the component is created
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // follows
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+  In a zero app `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too; it was `light` there. An app without dark styles calls `colorMode.set('light')` when it starts.
+
+- [#5848](https://github.com/pyreon/pyreon/pull/5848) [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Ordinary React, Preact, Vue, Solid or Svelte code is no finding any more in an app with `pyreon({ compat })` ([#5578](https://github.com/pyreon/pyreon/issues/5578)). `pyreon-lint`, `pyreon check` and `pyreon doctor` go by that option, so `doctor:ci` of a new `--compat` project stays green.
+
+  In a project on a compat layer:
+
+  - `className`, `htmlFor` and a destructured context are right with `react` and `preact`. Destructured props, `.map()` and a ternary or `&&` in JSX are right with every layer except `solid`, and `onChange` with every layer.
+  - Nothing suggests a function of Pyreon: `useEventListener`, `useStorage`, `useIsActive`, `cx()`, `styled()`, `isServer`.
+  - A rule about an export of Pyreon looks at files that import it from a package of Pyreon. TanStack's `useQuery`, the `<For>` of Chakra UI or Solid and the `effect` of Preact's signals are left alone.
+  - `no-mutate-store-state` and `no-store-outside-provider` are on when the project depends on `@pyreon/store`.
+  - `document` and `window` are safe in `useEffect`, `onMounted`, `createEffect(on(…))`, `watchEffect` with `flush: 'post'` and the other hooks that a server never runs.
+  - `onCleanup` of Solid and `onDestroy` of Svelte count as the cleanup of a listener in `onMount`. The advice for Solid names `onCleanup`.
+  - A file that begins with `/** @jsxImportSource @pyreon/core */` is checked as in any Pyreon app. One that names a layer there, as in `@pyreon/react-compat`, counts as React code for the linter in any project.
+
+  The nearest Vite config counts, so two apps in one package can differ. Without one, or when it computes the option, `jsxImportSource` in `tsconfig.json` says it, and then the compat package in `package.json`. With `@pyreon/vue-compat` there, `@pyreon/core` in `tsconfig.json` does not count, because Vue code works with those types too.
+
+  A rule that you set by its id in `.pyreonlintrc.json`, or with `--rule`, is on in such a project too. A preset or a group does not do that.
+
+  In every project:
+
+  - `no-missing-cleanup` accepts an `onUnmount` beside the `onMount`, and `no-dom-in-setup` the callback of `nextTick`, and that of `watch` without `immediate`.
+  - `no-window-in-ssr` reports a browser global in the callback of `watch(source, callback, { immediate: true })`, which runs in the setup, on a server too. With options that it cannot read it does the same.
+  - Destructured props in `nativeCompat(({ label }) => …)` are reported now. A marked component runs once, so read `props.label` where you use it. `pyreon check` and the `pyreon-patterns` gate report a copy of the props or an early return in it too.
+  - `useCartStore()` is no store for `no-mutate-store-state` and `no-store-outside-provider` when the file that makes it is found and has no `defineStore` of Pyreon.
+  - `pyreon-lint --why-off` names the layer when a rule is silent because of it. For a file it reads the first comment and the imports, as a run does. With the folder of a package, or without a path, it looks at that package. It used to look at the one above, so it called a rule silent although the project has the library.
+  - `detectPyreonPatterns` has the option `isCompat`: a finding by the name of an export then needs its import from a package of Pyreon.
+
+- Updated dependencies [[`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c), [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`78109be`](https://github.com/pyreon/pyreon/commit/78109be587eff3fea42b61eac84cada8b20450ce), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f), [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f), [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/compiler@0.63.0
+  - @pyreon/lint@0.63.0
+  - @pyreon/native-compiler@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes

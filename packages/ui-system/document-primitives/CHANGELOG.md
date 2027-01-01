@@ -1,5 +1,18 @@
 # @pyreon/document-primitives
 
+## 0.63.0
+
+### Patch Changes
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/elements@0.63.0
+  - @pyreon/ui-core@0.63.0
+  - @pyreon/unistyle@0.63.0
+  - @pyreon/rocketstyle@0.63.0
+  - @pyreon/document@0.63.0
+  - @pyreon/connector-document@0.63.0
+
 ## 0.62.0
 
 ### Patch Changes

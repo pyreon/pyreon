@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _readPath } from '@pyreon/router/internal'
 import type { RawResponse } from './runner-harness'
 import { raw, startRunner, which } from './runner-harness'
 import { seeded } from './random'
@@ -30,10 +31,10 @@ import {
   writeSecurityHeadersFile,
 } from '../adapters/host-headers'
 import type { Parts } from '../adapters/host-paths'
-import { globParts, globTail, isEverything, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
+import { cloudflareForms, globOf, globParts, globTail, isEverything, sourceOfParts, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
 import { netlifyAdapter } from '../adapters/netlify'
 import { nodeAdapter } from '../adapters/node'
-import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, NO_OWN_HEADERS } from '../adapters/own-host-files'
+import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, headersFile, NO_OWN_HEADERS, readOwnHeaders } from '../adapters/own-host-files'
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from '../adapters/security-runtime'
 import { staticAdapter } from '../adapters/static'
 import { vercelAdapter } from '../adapters/vercel'
@@ -65,6 +66,9 @@ const EXACT: ZeroConfig = {
   },
 }
 
+/** A key for pages, and one for the pages below them. */
+const BELOW: ZeroConfig = { routeRules: { '/docs/*': { frame: 'deny' }, '/docs/*/*': { frame: [PARTNER] } } }
+
 const FILES = [
   '/index.html', '/404.html', '/robots.txt', '/open.html', '/open/index.html',
   '/embed/index.html', '/embed/a/b/index.html', '/embed/admin/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html',
@@ -74,13 +78,19 @@ const URLS = ['/', '/about', '/robots.txt', '/open', '/open/', '/embed', '/embed
 
 const planOf = (config: ZeroConfig): SecurityPlan => resolveSecurity(config) as SecurityPlan
 
-/** What the server answers with for `path`. */
-function served(config: ZeroConfig, path: string): Record<string, string> {
-  const headers = new Headers()
-  addSecurityHeaders(headers, planOf(config), new URL(path, 'http://site.example'))
+/** What the server answers with for a path. */
+function serverOf(config: ZeroConfig): (path: string) => Record<string, string> {
+  const plan = planOf(config)
 
-  return Object.fromEntries(headers)
+  return (path) => {
+    const headers = new Headers()
+    addSecurityHeaders(headers, plan, new URL(path, 'http://site.example'))
+
+    return Object.fromEntries(headers)
+  }
 }
+
+const served = (config: ZeroConfig, path: string): Record<string, string> => serverOf(config)(path)
 
 interface HeadersRule {
   path: string
@@ -103,19 +113,34 @@ function parseHeadersFile(text: string): HeadersRule[] {
   return rules
 }
 
-const rulePattern = (path: string): RegExp =>
-  new RegExp(`^${path.split('*').map((part) => part.split(/:\w+/).map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')).join('.*')}$`)
+const PATTERNS = new Map<string, RegExp>()
 
-/** Cloudflare Pages: https://developers.cloudflare.com/pages/configuration/headers/ */
-function onCloudflare(text: string, path: string): Record<string, string> {
-  const headers = new Headers()
-  for (const rule of parseHeadersFile(text).filter((r) => rulePattern(r.path).test(path))) {
-    for (const name of rule.unset) headers.delete(name)
-    for (const [name, value] of rule.set) headers.append(name, value)
-  }
+/** The path of a `_headers` rule as an expression. The random runs ask for a few thousand paths, many times each. */
+function rulePattern(path: string): RegExp {
+  const known = PATTERNS.get(path)
+  if (known !== undefined) return known
+  const pattern = new RegExp(`^${path.split('*').map((part) => part.split(/:\w+/).map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')).join('.*')}$`)
+  PATTERNS.set(path, pattern)
 
-  return Object.fromEntries(headers)
+  return pattern
 }
+
+/** Cloudflare Pages: https://developers.cloudflare.com/pages/configuration/headers/. It reads the path of a rule as a URL. */
+function readByCloudflare(text: string): (path: string) => Record<string, string> {
+  const rules = parseHeadersFile(text).map((rule) => ({ ...rule, on: rulePattern(new URL(`http://a.example${rule.path}`).pathname) }))
+
+  return (path) => {
+    const headers = new Headers()
+    for (const rule of rules.filter(({ on }) => on.test(path))) {
+      for (const name of rule.unset) headers.delete(name)
+      for (const [name, value] of rule.set) headers.append(name, value)
+    }
+
+    return Object.fromEntries(headers)
+  }
+}
+
+const onCloudflare = (text: string, path: string): Record<string, string> => readByCloudflare(text)(path)
 
 /** A host that documents nothing about overlaps: two different values for one header fail the test. */
 function onUnknownHost(text: string, path: string): Record<string, string> {
@@ -154,7 +179,7 @@ function onVercel(routes: Route[], path: string): Record<string, string> {
 }
 
 describe('globTail is the language of matchesServedPath', () => {
-  it.each(['/', '/**', '/a', '/a/*', '/a/**', '/a/**/b', '/**/b', '/a/*/c', '/a.b', '/*', '/**/a/**', '/**/**'])('%s', (glob) => {
+  it.each(['/', '/**', '/a', '/a/*', '/a/*/*', '/a/*/**', '/a/**', '/a/**/b', '/a/**/*', '/**/b', '/a/*/c', '/a.b', '/*', '/*/**', '/**/a/**', '/**/**'])('%s', (glob) => {
     const pattern = new RegExp(`^/(?:${globTail('', glob)})$`)
     const underBase = new RegExp(`^/(?:${globTail('/app', glob)})$`)
     for (const path of ['/', '/a', '/a/', '/b', '/a/b', '/a/b/', '/a/x/b', '/a/b/c', '/a/x/y/b', '/ab', '/a.b', '/axb', '/x/a/y']) {
@@ -164,7 +189,7 @@ describe('globTail is the language of matchesServedPath', () => {
         expect([served, pattern.test(served)]).toEqual([served, matchesServedPath(glob, served)])
         expect([served, underBase.test(`/app${served}`)]).toEqual([served, matchesServedPath(glob, served)])
       }
-      if (matchesServedPath(glob, path)) expect(matchesServedPath(glob, `${page}/index.html`)).toBe(true)
+      expect([path, matchesServedPath(glob, `${page}/index.html`)]).toEqual([path, matchesServedPath(glob, path)])
     }
   })
 })
@@ -240,6 +265,104 @@ describe('Vercel routes', () => {
   })
 })
 
+describe('the file of a page has the rule of the page', () => {
+  it('beside a key for the pages below it, on the server and on each host that has the file under its name', () => {
+    const keys = ['/', '/docs', '/docs/a', '/docs/*', '/docs/*/*', '/docs/**', '/*', '/*/**', '/**/a']
+    const pages = ['', '/docs', '/docs/a', '/docs/a/b', '/x', '/x/a']
+    for (const one of keys) {
+      for (const other of keys) {
+        const config: ZeroConfig = { base: '/app/', routeRules: { [one]: { frame: 'deny' }, [other]: { frame: [PARTNER] } } }
+        const routes = vercelHeaderRoutes(planOf(config), NO_OWN_HEADERS)
+        const text = portableHeaders(planOf(config), NO_OWN_HEADERS, pages.map((page) => `${page}/index.html`))
+        for (const page of pages) {
+          const [answer, file] = [served(config, `/app${page}/`), `/app${page}/index.html`]
+          expect([one, other, file, served(config, file)]).toEqual([one, other, file, answer])
+          expect([one, other, file, onVercel(routes, file)]).toEqual([one, other, file, answer])
+          expect([one, other, file, onUnknownHost(text, file)]).toEqual([one, other, file, answer])
+        }
+      }
+    }
+    expect(served(BELOW, '/docs/a/index.html')['x-frame-options']).toBe('DENY')
+    expect(served(BELOW, '/docs/a/b/index.html')['content-security-policy']).toContain(PARTNER)
+  })
+})
+
+describe('names with signs that a URL has encoded', () => {
+  const NAMES = ['café', 'a b', '@acme', '東京', 'c++', 'Talk:Main', '(old)', '100%', 'plain']
+  /** As browsers send it, and with every sign encoded. */
+  const formsOf = (name: string): string[] => [new URL(`http://a.example/${name}`).pathname.slice(1), encodeURIComponent(name)]
+  const configFor = (key: string, base = '/'): ZeroConfig => ({ base, routeRules: { [`/${key}/**`]: { frame: [PARTNER] }, [`/${key}/own`]: { frame: 'deny' }, [`/*/${key}`]: { frame: 'same-origin' } } })
+  const PAGES = ['', '/', '/a/b', '/own', '/own/']
+
+  it.each(NAMES)('%s: every form of the address has the headers that the server gives it, on each host', (name) => {
+    for (const base of ['', '/app', '/größe']) {
+      for (const key of new Set([name, ...formsOf(name)])) {
+        const config = configFor(key, `${base}/`)
+        const plan = planOf(config)
+        const pages = [...PAGES.map((page) => [name, page] as const), ['x', `/${name}`] as const]
+        const files = pages.filter(([, page]) => !page.endsWith('/')).map(([first, page]) => `/${first}${page}/index.html`)
+        const texts = { cloudflare: cloudflareHeaders(plan, NO_OWN_HEADERS), any: portableHeaders(plan, NO_OWN_HEADERS, files) }
+        for (const [first, page] of pages) {
+          const written = `${base}/${first}${page}`
+          const encoded = written.split('/').map((part) => encodeURIComponent(part)).join('/')
+          const sent = new URL(`http://a.example${written}`).pathname
+          const answer = served(config, sent)
+          expect([key, encoded, served(config, encoded)]).toEqual([key, encoded, answer])
+          // A `:` is the start of a placeholder there, so it is only there as `%3A`, which is how the host has the file. So is a `%`.
+          for (const path of /[:%]/.test(name) ? [encoded] : [sent, encoded]) expect([key, path, onCloudflare(texts.cloudflare, path)]).toEqual([key, path, answer])
+          for (const path of [written, sent, encoded]) expect([key, path, onVercel(vercelHeaderRoutes(plan, NO_OWN_HEADERS), path)]).toEqual([key, path, answer])
+          // A `%` of the name itself is `%25` in an address.
+          for (const path of [written, name.includes('%') ? encoded : sent]) expect([key, path, onUnknownHost(texts.any, path)]).toEqual([key, path, answer])
+        }
+        expect(served(config, `${base}/${name}/a`)['content-security-policy']).toContain(PARTNER)
+        expect(served(config, `${base}/x/${name}`)['x-frame-options']).toBe('SAMEORIGIN')
+      }
+    }
+  })
+
+  it('a header that no browser reads as a list has one form of the address', () => {
+    const own = { ...configFor('café'), security: { headers: { 'Cross-Origin-Resource-Policy': 'same-site' } } } satisfies ZeroConfig
+    // A page with a value of its own, so that the others are written for each address.
+    const text = portableHeaders(planOf(own), readOwnHeaders(planOf(own), [headersFile('/x\n  Cross-Origin-Resource-Policy: same-origin\n  Referrer-Policy: no-referrer\n', 'portable')]), ['/café/index.html', '/x/index.html'])
+    const both = parseHeadersFile(text)
+    const names = (path: string): string[] => both.filter((rule) => rule.path === path).flatMap((rule) => rule.set.map(([name]) => name))
+    expect(names('/caf%C3%A9')).toEqual(expect.arrayContaining(['referrer-policy', 'cross-origin-resource-policy']))
+    expect(names('/café')).toContain('referrer-policy')
+    expect(names('/café')).not.toContain('cross-origin-resource-policy')
+  })
+
+  it.each([['/caf%C3%A9/*'], ['/café/*']])('a value the file has for %s is the one of the page in both forms', (path) => {
+    const config: ZeroConfig = { security: { frame: 'deny' } }
+    const own = `${path}\n  Referrer-Policy: no-referrer\n  Content-Security-Policy: img-src 'self'\n`
+    const text = portableHeaders(planOf(config), readOwnHeaders(planOf(config), [headersFile(own, 'portable')]), ['/café/a/index.html', '/x/index.html'])
+    for (const url of ['/café/a', '/caf%C3%A9/a']) {
+      expect([url, onUnknownHost(`${text}${own}`, url)]).toEqual([url, expect.objectContaining({ 'referrer-policy': 'no-referrer', 'content-security-policy': "img-src 'self'", 'x-frame-options': 'DENY' })])
+    }
+    expect(onUnknownHost(`${text}${own}`, '/x')).toEqual(served(config, '/x'))
+  })
+
+  it('zero reads its own expressions back', () => {
+    for (const name of NAMES.map((name) => _readPath(name))) {
+      for (const glob of [`/${name}`, `/${name}/**`, `/*/${name}`, `/**/${name}/*`]) {
+        const source = `/(${globTail('', glob)})`
+        expect([source, vercelParts(source)]).toEqual([source, globParts(glob, true)])
+        const parts = globParts(glob, false)[0] as Parts
+        expect([glob, vercelParts(sourceOfParts(parts))]).toEqual([glob, [parts]])
+        // The same in the paths of `_headers`, where Cloudflare has a `:` only as `%3A`.
+        for (const path of cloudflareForms(globOf(parts))) {
+          if (glob.includes('**')) continue
+          const names = splatParts(path)?.map((part) => (part === '/rest' ? '/one' : _readPath(part)))
+          expect([path, names]).toEqual([path, parts])
+        }
+      }
+    }
+    // One of two names is still an expression of the app.
+    expect(vercelParts('/(café|cafe)')).toBeNull()
+    // The text a path starts with that cannot be read.
+    expect(['/caf%C3%A9/*.html', '^/caf%C3%A9/(a|b)$', '/caf%C3%A9/(a|b)'].map((path) => startOf(path, _readPath).start)).toEqual(['/café/', '', '/café/'])
+  })
+})
+
 interface VercelRule {
   source: string
   headers: { key: string; value: string }[]
@@ -251,13 +374,16 @@ interface VercelRule {
  * group inside them.
  */
 function expectVercelSource(source: string): void {
-  expect(source).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?))*\/?(?:\((?!\?).*\))?$/)
-  expect(source.slice(source.indexOf('(') + 1, -1).replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
+  const path = source.replaceAll(String.raw`((?!index\.html$)[^/]+)`, '')
+  expect(path).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?|\((?!\?)[^()]*\)))*\/?(?:\((?!\?).*\))?$/)
+  // The names in front of the last expression have none in their parentheses.
+  const last = /^(?:\/(?:[^/()]+|\([^()]*\)))*\/?\((.*)\)$/.exec(path)?.[1] ?? ''
+  expect(last.replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
 }
 
-/** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. */
+/** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. A name can have an expression of its own. */
 const sourcePattern = (source: string): RegExp =>
-  new RegExp(`^${source.replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
+  new RegExp(`^${source.replace(/\/:\w+(?=\()/g, '/').replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
 
 /** The value `headers` of a `vercel.json` give a path: the last matching rule's. */
 function inVercelJson(rules: readonly VercelRule[], path: string): Record<string, string> {
@@ -387,7 +513,7 @@ describe('reading the app\'s own host files', () => {
     for (const unread of ['/(a|b)', '/:id(\\d+)', '/a(.*)', '^/a.b$', '^/a|/b$', '/:id?']) expect([unread, vercelParts(unread)]).toEqual([unread, null])
     // The expressions zero prints itself.
     for (const glob of ['/', '/**', '/a', '/a.b/*', '/**/a', '/a/**/b', '/*/a/**']) expect([glob, vercelParts(`/(${globTail('', glob)})`)]).toEqual([glob, glob === '/**' ? vercelParts('/(.*)') : globParts(glob, true)])
-    expect(['/foo-(\\d+)', '/a/:id.html', '/(a|b)', '^/ab?$', '^/ab(c)$', '^/a|/b$'].map((path) => startOf(path).start)).toEqual(['/foo-', '/a/', '/', '/a', '/ab', ''])
+    expect(['/foo-(\\d+)', '/a/:id.html', '/(a|b)', '^/ab?$', '^/ab(c)$', '^/a|/b$'].map((path) => startOf(path, _readPath).start)).toEqual(['/foo-', '/a/', '/', '/a', '/ab', ''])
   })
 
   it('one URL of every kind: no other URL matches a combination of paths that none of them does', () => {
@@ -650,20 +776,35 @@ interface Host {
   /** The file with the rules the build printed. */
   pasted: (text: string, printed: string) => string
   build: (config: ZeroConfig) => Promise<void>
-  /** Reads the files as they are now: every value a URL gets for a header, from the app's file and ours. */
-  answers: () => Promise<(url: string) => Record<string, string>>
+  /**
+   * Reads the files as they are now: every value a URL gets for a header, from the app's file and ours. A host that does not
+   * say how it compares names may do it as they are written, or as `read` gives them.
+   */
+  answers: (read?: (path: string) => string) => Promise<(url: string) => Record<string, string>>
   sent: (url: string) => Promise<Record<string, string>>
 }
 
 const headersText = (rules: readonly OwnRule[]): string =>
   rules.map(({ path, name, value }) => `${path}\n  ${value === null ? `! ${name}` : `${name}: ${value}`}\n`).join('')
 
-/** The headers of every matching rule, joined: what is not in it is on no reading of the file. */
-function anyOf(rules: readonly HeadersRule[], url: string): Record<string, string> {
-  const headers = new Headers()
-  for (const rule of rules.filter((r) => rulePattern(r.path).test(url))) for (const [name, value] of rule.set) headers.append(name, value)
+const asItIs = (path: string): string => path
 
-  return Object.fromEntries(headers)
+/**
+ * The headers of every matching rule, joined: what is not in it is on no reading of the file. With `read` a rule in each form
+ * of a name is there twice, and browsers read two equal values of these headers like one.
+ */
+function readByAny(rules: readonly HeadersRule[], read = asItIs): (url: string) => Record<string, string> {
+  const known = rules.map(({ path, set }) => ({ on: rulePattern(read(path)), set }))
+
+  return (url) => {
+    const address = read(url)
+    const values = new Map<string, string[]>()
+    for (const { set } of known.filter(({ on }) => on.test(address))) {
+      for (const [name, value] of set) values.set(name, [...(values.get(name) ?? []).filter((other) => read === asItIs || other !== value), value])
+    }
+
+    return Object.fromEntries([...values].map(([name, all]) => [name, all.join(', ')]))
+  }
 }
 
 const tomlRules = (text: string): HeadersRule[] =>
@@ -681,11 +822,7 @@ const HOSTS = ([
     text: headersText,
     pasted: (text, printed) => `${text}${printed}`,
     build: (config) => writeSecurityHeadersFile({ dir: dist, config, dialect: 'cloudflare' }),
-    answers: async () => {
-      const text = await ownFile('dist/_headers')
-
-      return (url) => onCloudflare(text, url)
-    },
+    answers: async () => readByCloudflare(await ownFile('dist/_headers')),
   },
   {
     name: 'any host, _headers',
@@ -693,11 +830,7 @@ const HOSTS = ([
     text: (rules) => headersText(rules.filter(({ value }) => value !== null)),
     pasted: (text, printed) => `${text}${printed}`,
     build: (config) => writeSecurityHeadersFile({ dir: dist, config, dialect: 'portable' }),
-    answers: async () => {
-      const rules = parseHeadersFile(await ownFile('dist/_headers'))
-
-      return (url) => anyOf(rules, url)
-    },
+    answers: async (read) => readByAny(parseHeadersFile(await ownFile('dist/_headers')), read),
   },
   {
     name: 'Netlify, netlify.toml',
@@ -709,10 +842,10 @@ const HOSTS = ([
         .join(''),
     pasted: (text, printed) => `${text}${printed}`,
     build: (config) => writeSecurityHeadersFile({ dir: dist, config, dialect: 'portable', projectRoot: root }),
-    answers: async () => {
-      const rules = [...parseHeadersFile(await ownFile('dist/_headers')), ...tomlRules(await ownFile('netlify.toml'))]
+    answers: async (read) => {
+      const ours = parseHeadersFile(await ownFile('dist/_headers'))
 
-      return (url) => anyOf(rules, url)
+      return readByAny([...ours, ...tomlRules(await ownFile('netlify.toml'))], read)
     },
   },
   {
@@ -722,7 +855,8 @@ const HOSTS = ([
       JSON.stringify({
         headers: rules
           .filter(({ value }) => value !== null)
-          .map(({ path, name, value }) => ({ source: path.replace('*', '(.*)'), headers: [{ key: name, value }] })),
+          // A `+` is a part of an expression there.
+          .map(({ path, name, value }) => ({ source: path.replaceAll('+', String.raw`\+`).replace('*', '(.*)'), headers: [{ key: name, value }] })),
       }),
     pasted: (text, printed) => {
       const added = JSON.parse(`[${printed}]`) as VercelRule[]
@@ -790,6 +924,21 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
       }
     }
     expect(wanted.common.length).toBeGreaterThan(0)
+  })
+
+  it('the file of a page has the rule of the page, beside a list for the pages below it', async () => {
+    const files = host.name.startsWith('Cloudflare') ? [] : ['/embed/index.html', '/embed/admin/index.html', '/embed/a/b/index.html']
+    for (const frame of ['deny', 'same-origin', ["'self'"]] as const) {
+      const config = { routeRules: { '/embed/*': { frame: frame as FramePolicy }, '/embed/*/*': { frame: [PARTNER] } } } satisfies ZeroConfig
+      await start([own('/*', CSP)])
+      await write({ [host.file]: host.pasted(await read(host.file), await printedBy(config)) })
+      await host.build(config)
+      for (const url of ['/embed', '/embed/admin', '/embed/a/b', ...files]) {
+        const [sent, zero] = [await host.sent(url), served(config, url)]
+        const list = /frame-ancestors [^;,]*/.exec(sent['content-security-policy']?.split(', ').at(-1) ?? '')?.[0]
+        expect([frame, url, list ?? sent['x-frame-options']]).toEqual([frame, url, list === undefined ? zero['x-frame-options'] : /frame-ancestors [^;,]*/.exec(zero['content-security-policy'] ?? '')?.[0]])
+      }
+    }
   })
 
   it('the printed lines keep every policy the file has', async () => {
@@ -980,30 +1129,63 @@ type HeaderSet = Record<string, string>
 describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (host) => {
   beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
   const isCloudflare = host.name.startsWith('Cloudflare')
+  const isVercel = host.file === 'vercel.json'
   const ANCESTORS = /frame-ancestors [^;,]*/g
   const listsOf = (csp = ''): string[] => [...new Set(csp.match(ANCESTORS))].sort()
-  // Where a host may send one rule only, it is the last.
-  const deciding = (csp = ''): string => listsOf(isCloudflare ? csp : csp.split(', ').at(-1)).join()
+  // Where a host may send one rule only, it is the last. `isOneValue`: it is one line, and a browser takes each policy in it.
+  const deciding = (csp = '', isOneValue = isCloudflare): string => listsOf(isOneValue ? csp : csp.split(', ').at(-1)).join()
   const policiesOf = (csp = ''): string[] => [...new Set(csp.split(', ').map((policy) => policy.replace(/;? ?frame-ancestors .*$/, '')).filter(Boolean))].sort()
 
-  /** What is wrong with the headers `sent`, for a file that sends `theirs` alone and a server that sends `zero`. */
-  function differences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
-    const others = Object.keys(zero).filter((name) => name !== 'content-security-policy' && name !== 'x-frame-options')
+  /** The frame lists that `routeRules` and `security` can bring, as they stand in a policy. */
+  const listsOfKeys = ({ security, routeRules = {} }: ZeroConfig): string[] => {
+    const frames = [...Object.values(routeRules), ...(security === false ? [] : [security])].map((rule) => rule?.frame)
+    const words: Record<string, string> = { deny: "'none'", 'same-origin': "'self'" }
 
-    return [...others.filter((name) => sent[name] !== (theirs[name] ?? zero[name])), ...policyDifferences(rules, url, theirs, sent, zero)]
+    return frames.map((frame) => `frame-ancestors ${Array.isArray(frame) ? frame.join(' ') : words[String(frame)]}`)
   }
 
-  function policyDifferences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+  /** What a page is compared with: the lines of the app, its config, and the headers of the server. */
+  interface Compared {
+    rules: readonly OwnRule[]
+    config: ZeroConfig
+    zero: HeaderSet
+  }
+
+  /** What is wrong with the headers `sent`, for a file that sends one of `theirs` alone. */
+  function differences(it: Compared, url: string, theirs: readonly HeaderSet[], sent: HeaderSet): string[] {
+    const { zero } = it
+    const others = Object.keys(zero).filter((name) => name !== 'content-security-policy' && name !== 'x-frame-options')
+    // Without a line of the file for it, a URL has one from zero.
+    const isOneValue = isCloudflare || theirs[0]?.['content-security-policy'] === undefined
+    const policies = theirs.map((own) => policyDifferences(it, url, own, sent, isOneValue))
+
+    return [
+      ...others.filter((name) => theirs.every((own) => sent[name] !== (own[name] ?? zero[name]))),
+      ...(policies.some((wrong) => wrong.length === 0) ? [] : (policies[0] ?? [])),
+    ]
+  }
+
+  function policyDifferences({ rules, config, zero }: Compared, url: string, theirs: HeaderSet, sent: HeaderSet, isOneValue: boolean): string[] {
     const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy'])
     const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
     const isSame = policiesOf(has).join() === policiesOf(policy ?? want).join()
     const isRight = isSame || (policy === undefined && isRemoved && has === undefined)
-    const isFrameLeft = (policy !== undefined || isRemoved) && deciding(has) === deciding(want)
+    const isRule = deciding(has, isOneValue) === deciding(want)
+    const isFrameLeft = (policy !== undefined || isRemoved) && isRule
 
     return [
       ...(isRight ? [] : [policy === undefined ? 'the policy of zero' : 'the policies']),
-      ...frameDifferences(theirs, sent, { isRule: deciding(has) === deciding(want), isFrameLeft, xfo: zero['x-frame-options'] }),
+      ...(isOneValue && !isCloudflare && listsOf(policy).length > 0
+        ? copyDifferences(policy, sent, isRule ? listsOfKeys(config) : [])
+        : frameDifferences(theirs, sent, { isRule, isFrameLeft, xfo: zero['x-frame-options'] })),
     ]
+  }
+
+  /** The same for a page with the `policy` of its other form: one list, the last of the app. One of `orRule` can be a printed one. */
+  function copyDifferences(policy: string | undefined, sent: HeaderSet, orRule: readonly string[]): string[] {
+    const [last, lists] = [policy?.match(ANCESTORS)?.at(-1) ?? '', listsOf(sent['content-security-policy'])]
+
+    return lists.length < 2 && (lists[0] === last || orRule.includes(last)) ? [] : ['the last list of the file']
   }
 
   function frameDifferences(theirs: HeaderSet, sent: HeaderSet, { isRule, isFrameLeft, xfo }: { isRule: boolean; isFrameLeft: boolean; xfo: string | undefined }): string[] {
@@ -1019,39 +1201,73 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     return said('the frame', isRule || (lists.length === 0 && sent['x-frame-options'] === xfo))
   }
 
-  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
+  /** The forms of a name: as it is written, as a browser sends it, and with every sign encoded. */
+  const asSent = (name: string): string => new URL(`http://a.example/${name}`).pathname.slice(1)
+  const [one, other] = isCloudflare ? [asSent, encodeURIComponent] : [asItIs, asSent]
+  // An expression for Vercel is for both forms of a name. For the others a line is for the form it is written in.
+  const FORMS = isVercel ? [[one], [other]] : [[one], [other], [one, other]]
+  // One path is in one form there. Another spelling of a name is no form of an address at all.
+  const isMixed = isCloudflare
+
+  it.each([
+    ['docs', 'embed', 300],
+    ['@acme', 'c++', 150],
+    ['a b', 'café', 150],
+    ['café', 'embed', 150],
+  ] as const)('pages under %s and %s: every URL has the headers of the file, and the ones of zero for what the file leaves out', async (docs, embed, runs) => {
     const { random, pick } = seeded(5510)
     const some = <T>(most: number, make: (i: number) => T): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, (_, i) => make(i))
-    const path = (): string => `/${[pick(['docs', 'embed', ':p0']), ...some(2, (i) => pick(['docs', 'embed', `:p${i + 1}`]))].join('/')}${pick(['', '', '/', '/*'])}`
-    const rule = (path: string, i: number): OwnRule => {
+    let forms = [one]
+    const own = (name: string): string => (name.startsWith(':') ? name : pick(forms)(name))
+    const path = (): string => {
+      const form = pick(forms)
+      const names = [pick([docs, embed, ':p0']), ...some(2, (i) => pick([docs, embed, `:p${i + 1}`]))]
+
+      return `/${names.map((name) => (isMixed || name.startsWith(':') ? own(name) : form(name))).join('/')}${pick(['', '', '/', '/*'])}`
+    }
+    const rule = (path: string): OwnRule => {
       const kind = random()
       if (kind < 0.1) return { path, name: 'Referrer-Policy', value: pick(['no-referrer', 'origin']) }
       if (kind < 0.13) return { path, name: 'X-Frame-Options', value: 'SAMEORIGIN' }
-      const policy = `${['default', 'script', 'img', 'font', 'style', 'media'][i]}-src 'self'`
+      // Few texts, so that lines repeat each other's policy.
+      const policy = `${pick(['default', 'img'])}-src 'self'`
 
-      return { path, name: 'Content-Security-Policy', value: kind < 0.2 ? null : kind < 0.3 ? `${policy}; frame-ancestors 'self'` : policy }
+      return { path, name: 'Content-Security-Policy', value: kind < 0.2 ? null : kind < 0.35 ? `${policy}; frame-ancestors ${pick(["'self'", "'none'", 'https://own.example'])}` : policy }
     }
     const frame = (): FramePolicy => pick([[PARTNER], ["'self'"], [PARTNER], ["'self'", PARTNER], 'deny', 'same-origin', false] as const) as FramePolicy
     const glob = (): string => {
-      const segments = some(3, () => pick(['docs', 'embed', '*']))
+      const segments = some(3, () => pick([docs, embed, '*']))
       if (random() < 0.5) segments.splice(pick([0, segments.length, segments.length]), 0, '**')
       // Cloudflare takes one in a rule.
       if (!isCloudflare && random() < 0.2) segments.splice(pick([0, segments.length]), 0, '**')
 
       return `/${segments.join('/')}`
     }
-    const pages = ['docs', 'embed', 'x'].flatMap((a) => [`/${a}`, ...['docs', 'embed', 'x'].map((b) => `/${a}/${b}`)])
-    pages.push('/docs/embed/x', '/docs/x/embed', '/x/embed/docs', '/embed/docs/embed', '/x/x/x', '/docs/docs/x')
-    const urls = ['/', ...pages, ...pages.map((page) => `${page}/`)]
+    const pages = [docs, embed, 'x'].flatMap((a) => [`/${a}`, ...[docs, embed, 'x'].map((b) => `/${a}/${b}`)])
+    pages.push(`/${docs}/${embed}/x`, `/${docs}/x/${embed}`, `/x/${embed}/${docs}`, `/${embed}/${docs}/${embed}`, '/x/x/x', `/${docs}/${docs}/x`)
+    const urlsIn = (form: (name: string) => string): string[] => {
+      const all = pages.map((page) => page.split('/').map(form).join('/'))
+
+      return ['/', ...all, ...all.map((page) => `${page}/`), ...(isCloudflare ? [] : all.map((page) => `${page}/index.html`))]
+    }
+    const [oneUrls, otherUrls] = [urlsIn(one), urlsIn(other)]
+    // Each URL with its other form.
+    const both = [...new Map([...oneUrls.map((url, i) => [url, otherUrls[i] as string] as const), ...otherUrls.map((url, i) => [url, oneUrls[i] as string] as const)])]
+    // Names that have one form are the same for every reader.
+    const readings = isCloudflare || isVercel || both.every(([url, twin]) => url === twin) ? [asItIs] : [asItIs, _readPath]
     await write(Object.fromEntries(pages.map((page) => [`dist${page}/index.html`, page])))
     const wrong: Record<string, unknown[]> = {}
+    const cases = new Set<string>()
     let printed = 0
-    for (let run = 0; run < 800; run++) {
-      const rules = [rule(pick(['/*', '/*', '/', '/*/embed']), 0), ...some(4, (i) => rule(path(), i + 1))]
+    for (let run = 0; run < runs; run++) {
+      forms = pick(FORMS)
+      const urls = isVercel ? both.filter(([url]) => (forms[0] === one ? oneUrls : otherUrls).includes(url)) : both
+      const rules = [rule(pick(['/*', '/*', '/', `/*/${own(embed)}`])), ...some(4, () => rule(path()))]
       const config: ZeroConfig = { security: { frame: frame() }, routeRules: Object.fromEntries(some(3, () => [glob(), { frame: frame() }])) }
+      cases.add(JSON.stringify([rules, config]))
       const note = (kind: string, more: object): void => void (wrong[kind] ??= []).push({ rules, config, ...more })
       await write({ 'dist/_headers': '', 'routes.json': '[]', [host.file]: host.text(rules) })
-      const alone = await host.answers()
+      const alone = await Promise.all(readings.map((read) => host.answers(read)))
       const error = await host.build(config).then(() => null, (e: Error) => e.message)
       if (error !== null && !error.includes('Add at the end of')) {
         if (!/sets X-Frame-Options|zero does not print it|cannot tell which pages/.test(error)) note('stops without a reason', { error })
@@ -1065,14 +1281,21 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
         if (again !== null && !again.includes('sets X-Frame-Options')) note('stops with its own lines', { error, again })
         if (again !== null) continue
       }
-      const all = await host.answers()
-      for (const url of urls) {
-        const [theirs, sent, zero] = [alone(url), all(url), served(config, url)]
-        for (const kind of differences(rules, url, theirs, sent, zero)) note(kind, { url, theirs, sent, zero, error })
+      const all = await Promise.all(readings.map((read) => host.answers(read)))
+      const server = serverOf(config)
+      for (const [url, twin] of urls) {
+        const zero = server(url)
+        for (const [i, own] of alone.entries()) {
+          const [theirs, sent] = [own(url), all[i]?.(url) ?? {}]
+          // Where nobody says which form counts, a page may have what the file has for the other one.
+          const allowed = isCloudflare || isVercel ? [theirs] : [theirs, { ...own(twin), ...theirs }]
+          for (const kind of differences({ rules, config, zero }, url, allowed, sent)) note(kind, { url, theirs, sent, zero, error, i })
+        }
       }
     }
     expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
-    expect(printed).toBeGreaterThan(100)
+    expect(printed).toBeGreaterThan(runs / 8)
+    expect(cases.size).toBeGreaterThan(runs * 0.95)
   }, 60_000)
 })
 
@@ -1156,7 +1379,7 @@ describe('every pair of own rules ends in their policy or ours, never in neither
         built++
         const text = await read(host.file)
         for (const path of [...pages, '/', '/embed/']) {
-          const sent = host.name.startsWith('Cloudflare') ? onCloudflare(text, path) : anyOf(parseHeadersFile(text), path)
+          const sent = host.name.startsWith('Cloudflare') ? onCloudflare(text, path) : readByAny(parseHeadersFile(text))(path)
           if (!isClosed(sent)) open.push({ rules, config, path })
         }
       }
@@ -1207,9 +1430,16 @@ describe('a build passes only when it is proven that a frame list is on every pa
   })
 
   it('a key inside the pages of a printed line has a line of its own', async () => {
-    const config: ZeroConfig = { routeRules: { '/*': { frame: [PARTNER] }, '/*/*/**': { frame: 'same-origin' }, '/*/*/embed': { frame: 'deny' } } }
+    const config: ZeroConfig = { routeRules: { '/docs/**': { frame: [PARTNER] }, '/*/new/**': { frame: 'same-origin' }, '/embed/new/*': { frame: 'deny' } } }
     const lines = (await vercel([{ source: '/(.*)', headers: csp(CSP) }], config)).split('\n').filter((line) => line.startsWith('{'))
     expect(lines.map((line) => /frame-ancestors [^"]*/.exec(line)?.[0])).toEqual([`frame-ancestors ${PARTNER}`, "frame-ancestors 'self'", "frame-ancestors 'none'"])
+  })
+
+  it('the file of the page above a printed line has a line of its own', async () => {
+    const message = await cloudflare(`/*\n  Content-Security-Policy: ${CSP}\n`, { routeRules: { '/embed/*': { frame: [PARTNER] } } }, 'portable')
+    // `:s1` is for `index.html` too.
+    expect(message.split('\n').filter((line) => line.startsWith('/'))).toEqual(['/embed/:s1', '/embed/:s1/', '/embed/:s1/index.html', '/embed/index.html'])
+    expect(message).toContain(`\n/embed/index.html\n  Content-Security-Policy: ${CSP}; frame-ancestors 'none'\n`)
   })
 
   it('a path that cannot be read stops it, unless it starts elsewhere or its policy has the origins', async () => {
@@ -1281,6 +1511,117 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await cloudflare(`/caf%C3%A9/*\n  Content-Security-Policy: ${CSP}\n`, config)).toContain(`/caf%C3%A9/*\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}\n`)
     // Also where only the file has the name.
     expect(await cloudflare(`/embed/caf%C3%A9\n  Content-Security-Policy: ${CSP}\n`, EMBED_LIST)).toContain(`/embed/caf%C3%A9\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}\n`)
+  })
+
+  it.each([
+    ['cloudflare', '@acme', ['', '/*']],
+    ['cloudflare', 'Talk:Main', ['', '/*']],
+    ['portable', 'café', ['', '/*', '.html']],
+    ['portable', 'a b', ['', '/*', '.html']],
+  ] as const)('a line of `_headers` (%s) is for the form of %s it is written in, and the others are printed', async (dialect, name, ends) => {
+    const config: ZeroConfig = { routeRules: { [`/${name}/**`]: { frame: [PARTNER] } } }
+    const sentAs = new URL(`http://a.example/${name}`).pathname.slice(1)
+    // Cloudflare reads the path of a rule as a URL, where a `:` in a name is `%3A`.
+    const forms = dialect === 'portable' ? [name, sentAs] : [...new Set([sentAs.replace(':', '%3A'), encodeURIComponent(name)])]
+    const LISTED = `${CSP}; frame-ancestors ${PARTNER}`
+    const IMAGES = "img-src 'self'"
+    const all = `/*\n  Content-Security-Policy: ${CSP}\n`
+    const pathsOf = (form: string): string[] => ends.map((end) => `/${form}${end}`)
+    const everyPath = forms.flatMap(pathsOf)
+    for (const form of forms) {
+      const listed = pathsOf(form).map((path) => `${path}\n  Content-Security-Policy: ${LISTED}\n`).join('')
+      for (const [own, printedPaths] of [
+        [`/${form}/*\n  Content-Security-Policy: ${IMAGES}\n`, everyPath],
+        [listed, everyPath.filter((path) => !pathsOf(form).includes(path))],
+      ] as const) {
+        const message = await cloudflare(`${all}${own}`, config, dialect)
+        const printed = message.split('\n\n').slice(1).join('\n\n')
+        expect([own, [...new Set(parseHeadersFile(printed).map(({ path }) => path))].sort()]).toEqual([own, [...printedPaths].sort()])
+        expect([own, await cloudflare(`${all}${own}${printed}`, config, dialect)]).toEqual([own, 'built'])
+        const text = await read('dist/_headers')
+        for (const url of forms.flatMap((one) => [`/${one}`, `/${one}/`, `/${one}/a`])) {
+          const policy = (dialect === 'portable' ? readByAny(parseHeadersFile(text))(url) : onCloudflare(text, url))['content-security-policy'] ?? ''
+          const isOwn = own.includes(IMAGES) && url.startsWith(`/${form}/`)
+          expect([own, url, policy.includes(`frame-ancestors ${PARTNER}`), policy.includes(CSP), policy.includes(IMAGES)]).toEqual([own, url, true, true, isOwn])
+        }
+      }
+    }
+  })
+
+  it('a line of `_headers` with a name in another spelling: the build says how to write it when a list may be lost there', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
+    const own = `/caf%c3%a9/*\n  Content-Security-Policy: ${CSP}`
+    for (const wider of ['', `/*\n  Content-Security-Policy: ${CSP}\n`]) {
+      expect(await cloudflare(`${wider}${own}\n`, config, 'portable')).toMatch(/for \/caf%c3%a9\/\* \(write \/café\/\*\), and `routeRules\["\/café\/\*\*"\]\.frame` lists origins/)
+    }
+    // With the list in it, the page has it whichever way the host reads the name.
+    await write({ 'dist/café/a/index.html': '' })
+    expect(await cloudflare(`${own}; frame-ancestors ${PARTNER}\n`, config, 'portable')).toBe('built')
+    const rules = parseHeadersFile(await read('dist/_headers'))
+    for (const url of ['/café/a', '/caf%C3%A9/a']) for (const as of [asItIs, _readPath]) expect(readByAny(rules, as)(url)['content-security-policy']).toContain(`frame-ancestors ${PARTNER}`)
+    // It is no other page where the host says how it reads a path, and nothing to say without a list.
+    expect(await cloudflare(`${own}\n`, { routeRules: { '/café/**': { frame: 'deny' } } }, 'portable')).toBe('built')
+  })
+
+  it('an address has each of its names in the same form, and so have the printed lines', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
+    for (const [own, path] of [['/:page/a b', '/café/a b'], ['/:page/a%20b', '/caf%C3%A9/a%20b']]) {
+      const text = `${own}\n  Content-Security-Policy: ${CSP}\n`
+      const printed = (await cloudflare(text, config, 'portable')).split('\n\n').slice(1).join('\n\n')
+      expect(parseHeadersFile(printed)).toEqual([{ path, set: [['content-security-policy', `${CSP}; frame-ancestors ${PARTNER}`]], unset: [] }])
+      expect(await cloudflare(`${text}${printed}`, config, 'portable')).toBe('built')
+    }
+  })
+
+  const listing = (list: string): string => `${CSP}; frame-ancestors ${list}`
+  it.each<[name: string, own: [path: string, policy: string][], frames: Record<string, FramePolicy>, list: string | null, page?: string]>([
+    ['the last list of the app', [['*', CSP], ['embed', listing("'none'")]], { '/**': ["'self'"] }, "'none'"],
+    ['the last list of the app, with a policy below it that has none', [['embed', listing("'none'")], [':page', CSP]], { '/café/embed': false }, "'none'"],
+    ['the last list of the app, which a key has too', [['embed', listing("'self'")], ['embed', CSP]], { '/café/**': ["'self'"], '/café/embed': false }, "'self'"],
+    ['the last list of the app, not the one that the build prints', [['*', CSP], [':page', "img-src 'self'; frame-ancestors 'self'"]], { '/**': ["'self'", PARTNER] }, "'self'"],
+    ['none with `frame: false`', [['*', CSP]], { '/café/**': [PARTNER], '/café/embed/**': false }, null],
+    ['the last printed list', [['*', CSP]], { '/café/**': [PARTNER], '/café/embed/**': ["'self'"] }, "'self'"],
+    ['the last printed list, below one for fewer pages', [['*', CSP]], { '/**': [PARTNER], '/café/*': 'deny', '/café/embed': ["'self'"] }, "'self'"],
+    ['the last printed list, for the file of a page', [[':page/:part', CSP]], { '/café/*/*': [PARTNER], '/café/embed': ["'self'"] }, "'self'", 'embed/index.html'],
+  ])('a page whose policy the file has for one form of its address has one list in the other form: %s', async (_name, own, frames, list, page = 'embed') => {
+    const config: ZeroConfig = { routeRules: Object.fromEntries(Object.entries(frames).map(([key, frame]) => [key, { frame }])) }
+    await write({ 'dist/café/embed/index.html': '' })
+    for (const [form, other] of [['/café', '/caf%C3%A9'], ['/caf%C3%A9', '/café']] as const) {
+      const text = own.map(([path, policy]) => `${form}/${path}\n  Content-Security-Policy: ${policy}\n`).join('')
+      const answer = await cloudflare(text, config, 'portable')
+      if (answer !== 'built') expect(await cloudflare(`${text}${answer.split('\n\n').slice(1).join('\n\n')}`, config, 'portable')).toBe('built')
+      const { set } = parseHeadersFile(await read('dist/_headers')).findLast(({ path }) => path === `${other}/${page}`) as HeadersRule
+      const policy = Object.fromEntries(set)['content-security-policy']
+      expect([form, policy?.match(/frame-ancestors [^;,]*/g) ?? []]).toEqual([form, list === null ? [] : [`frame-ancestors ${list}`]])
+      expect(policy).toContain(CSP)
+    }
+  })
+
+  it('Cloudflare: a name that has one form is one address, however the line has it', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
+    const LISTED = `${CSP}; frame-ancestors ${PARTNER}`
+    for (const path of ['/café/*', '/caf%C3%A9/*']) {
+      const text = `${path.slice(0, -2)}\n  Content-Security-Policy: ${LISTED}\n${path}\n  Content-Security-Policy: ${LISTED}\n`
+      expect([path, await cloudflare(text, config)]).toEqual([path, 'built'])
+      expect(await cloudflare(`${path}\n  Content-Security-Policy: ${CSP}\n`, config)).toContain(`/caf%C3%A9/*\n  Content-Security-Policy: ${LISTED}`)
+    }
+  })
+
+  it('the printed lines have each form of a name that a host may compare, and are enough', async () => {
+    const list: ZeroConfig = { routeRules: { '/@acme/**': { frame: [PARTNER] }, '/@acme/a b': { frame: 'deny' } } }
+    const linesOf = (message: string): string => message.split('\n\n').slice(1).join('\n\n')
+    const file = `/*\n  Content-Security-Policy: ${CSP}\n`
+    for (const [dialect, forms, others] of [['cloudflare', ['/@acme/*', '/%40acme/*', '/@acme/a%20b', '/%40acme/a%20b'], ['/@acme/a b']], ['portable', ['/@acme/*', '/@acme/a b', '/@acme/a%20b'], ['/%40acme/*']]] as const) {
+      const printed = linesOf(await cloudflare(file, list, dialect))
+      const paths = parseHeadersFile(printed).map(({ path }) => path)
+      expect(paths).toEqual(expect.arrayContaining([...forms]))
+      for (const path of others) expect(paths).not.toContain(path)
+      expect(await cloudflare(`${file}${printed}`, list, dialect)).toBe('built')
+    }
+    const source = { source: '/(.*)', headers: csp(CSP) }
+    const printed = JSON.parse(`[${linesOf(await vercel([source], list))}]`) as VercelRule[]
+    expect(printed.map(({ source: path }) => path)).toContain(`/(${globTail('', '/@acme/**')})`)
+    expect(await vercel([source, ...printed], list)).toBe('built')
   })
 
   it('a page under the name of its file, where the host has it', async () => {
@@ -1403,10 +1744,11 @@ const evaluate = (config: ZeroConfig): HeadersOf =>
   new Function(`${securityRuntime(config)}\nreturn __pyreonSecurityHeaders`)() as HeadersOf
 
 describe('securityRuntime', () => {
-  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
+  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, BELOW, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
   const PATHS = [
     ...URLS, '/app', '/app/embed/x', '/%65mbed/x', '//embed//x', '/%zz', '/%65mbed/%zz', '/embed/%2561', '/embed/index.html', '/embed.html', '/embed/admin.html',
-    '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin',
+    '/docs/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html', '/index.html', '/app/index.html', '/app/embed/admin/index.html', '/embed%2Findex.html',
+    '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin', '/cafe\u0301/embed/admin', '/embed%252Fadmin', '/embed/100%25',
   ]
 
   it('gives what the request pipeline gives in production', () => {

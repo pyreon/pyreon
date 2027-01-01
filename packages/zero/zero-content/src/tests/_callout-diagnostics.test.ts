@@ -18,6 +18,7 @@ import {
   calloutEditDistance,
   looksUnclosed,
   suggestCalloutType,
+  unknownBlockWarning,
 } from '../pipeline/remark-plugins/callout'
 import { compileMarkdown } from '../pipeline/parse'
 import { unified } from 'unified'
@@ -45,14 +46,21 @@ describe('PR-A H6 — unknown directive name with Levenshtein hint', () => {
     expect(calloutEditDistance('tip', 'tip')).toBe(0)
   })
 
-  it('compileMarkdown surfaces a `did you mean…?` warning for `:::warn`', async () => {
-    const md = ':::warn\nbody\n:::\n'
+  it('compileMarkdown names an unknown block once and shows what is inside it', async () => {
+    const md = ':::warn\nbody\n:::\n\n:::warn\n:::success\nmore\n:::\n:::\n'
     const result = await compileMarkdown(md, '/abs/p/src/content/docs/x.md', {
       highlight: false,
     })
-    expect(result.warnings.length).toBeGreaterThan(0)
-    expect(result.warnings[0]).toContain('Unknown callout directive `:::warn`')
-    expect(result.warnings[0]).toContain('did you mean `:::warning`')
+    expect(result.unknownBlocks).toEqual(['warn', 'success'])
+    expect(result.warnings).toEqual([])
+    expect(result.code).toContain('<div><p>body</p></div>')
+    expect(result.code).toContain('<p>more</p>')
+    expect(result.code).not.toContain('unhandled')
+  })
+
+  it('the build says which name is meant, or which there are', () => {
+    expect(unknownBlockWarning('warn')).toContain('Did you mean `:::warning`?')
+    expect(unknownBlockWarning('success')).toContain('Callouts are: tip, warning, note, danger, info, caution, important.')
   })
 
   it('compileMarkdown stays silent for the canonical types', async () => {
@@ -87,8 +95,10 @@ describe('PR-A C9 — unclosed-fence heuristic', () => {
         const found = findContainer(c)
         if (found) return found
       }
+
       return null
     }
+
     return findContainer(walked)
   }
 
@@ -213,14 +223,13 @@ describe('raw-leak diagnostic — bare text after a callout name', () => {
     expect(w).toContain('{title="Title"}')
   })
 
-  // An UNKNOWN name with bare text never becomes a directive, so the
-  // `Unknown callout directive` check cannot see it — `docs/table.md`
-  // shipped five literal `:::caution …` lines through a green gate.
+  // An UNKNOWN name with bare text never becomes a directive, so it is not
+  // in `unknownBlocks`: this warning is the only one.
   it('fires for an UNKNOWN name followed by bare text, suggesting the closest type', async () => {
-    const ws = await warns(':::caution Some title\nbody\n:::')
+    const ws = await warns(':::success Some title\nbody\n:::')
     const w = ws.find((x) => x.includes('did not parse'))
     expect(w).toBeDefined()
-    expect(w).toContain('`:::caution`')
+    expect(w).toContain('`:::success`')
     expect(w).toContain('not a callout type')
   })
 

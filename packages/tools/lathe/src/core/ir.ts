@@ -493,6 +493,7 @@ export type IrNoteCode =
   | 'int64-precision'
   | 'int64-native'
   | 'native-free-form-json'
+  | 'native-large-schema'
   | 'missing-operation-id'
   | 'multiple-content-types'
   | 'no-servers'
@@ -555,6 +556,8 @@ export const NOTE_SEVERITY: Readonly<Record<IrNoteCode, IrNoteSeverity>> = {
   // in a model a native module declares: PMTC has no type that decodes
   // arbitrary JSON, so that model does not build for iOS / Android.
   'native-free-form-json': 'loss',
+  // zod on native: a schema too large to nest the models it refers to names them, and PMTC does not check those fields.
+  'native-large-schema': 'loss',
   'missing-operation-id': 'choice',
   'multiple-content-types': 'choice',
   'no-servers': 'loss',

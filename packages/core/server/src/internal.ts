@@ -47,7 +47,7 @@ export {
   _headerNames,
 } from './cache-front'
 export type { ServerParts } from './server-parts'
-export { _serverParts, _withServerParts } from './server-parts'
+export { _serverParts, _unhandledPart, _withServerParts } from './server-parts'
 export { _renderForStore } from './stored-query'
 export { processTemplate as _processTemplate } from './html'
 export { withTemplateSlots as _withTemplateSlots } from './template-slots'

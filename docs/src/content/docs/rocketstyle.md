@@ -736,7 +736,7 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 **A value for `tablet` has no effect, or the CSS contains `NaNrem`.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
 
-**One property has no effect.** Check its name: a key that is no CSS property writes nothing. In 0.61 some properties have no key: write `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
+**One property has no effect.** Check its name. Since 0.63 the console names an old key in development, such as `borderWidthTop`, with the one to write: `borderTopWidth`. 0.62 takes both names, and 0.61 only `borderWidthTop`. See [How values become CSS](#how-values-become-css).
 
 **The factory got a tag name.**
 

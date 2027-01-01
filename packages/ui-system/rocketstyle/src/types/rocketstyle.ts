@@ -5,6 +5,7 @@ import type { DefaultProps } from './configuration'
 import type {
   CheckedDimension,
   CheckedParams,
+  CheckedTheme,
   DimensionCallbackParam,
   DimensionProps,
   Dimensions,
@@ -214,7 +215,8 @@ export interface IRocketStyleComponent<
 
   // THEME chaining method
   theme: <P extends TObj = TObj>(
-    param: ThemeObject<Partial<P> | Partial<Styles<CSS>>> | ThemeCb<P, Theme<T>>,
+    param: (ThemeObject<Partial<P> | Partial<Styles<CSS>>> | ThemeCb<P, Theme<T>>) &
+      CheckedTheme<P, Styles<CSS>>,
   ) => RocketStyleComponent<OA, EA, T, MergeTypes<[CSS, P]>, S, HOC, D, UB, DKP>
 
   // PARAMS chaining method — caller-chosen values mapped into the theme.

@@ -146,6 +146,20 @@ for (const { name, root } of SITES) {
       expect(await linksOf(page)).toEqual(links)
       expect(asked).toHaveLength(3)
     })
+
+    test('a link to the not-found page loads its document, which starts no app', async ({ page }) => {
+      await page.goto(`${root}/plain`)
+      await waitForHydration(page)
+      const answer = page.waitForResponse(`${root}/nowhere`)
+      await page.getByRole('link', { name: 'Nowhere' }).click()
+      expect((await answer).status()).toBe(404)
+      await expect(page.locator('.missing')).toHaveCSS('order', '8')
+
+      const next = page.waitForRequest(`${root}/about`)
+      await page.getByRole('link', { name: 'About' }).click()
+      expect((await next).isNavigationRequest()).toBe(true)
+      await expect(page.locator('.about')).toHaveCSS('order', '4')
+    })
   })
 }
 

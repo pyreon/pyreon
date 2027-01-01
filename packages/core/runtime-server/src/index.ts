@@ -39,6 +39,7 @@ import {
   _isFlowControl,
   booleanAttr,
   _jsxToJson,
+  _logFailure,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isElementReplacingProp,
@@ -2898,7 +2899,7 @@ function reportCaught(mark: VisitorMark | undefined, err: unknown): void {
   // A `notFound()` a `NotFoundBoundary` took (or a `redirect()`) is flow
   // control, not a failure: nothing to report, nothing to log.
   if (_isFlowControl(err) || !firstReport(mark, err)) return
-  console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+  _logFailure('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
   reportContained(mark, err, 'ErrorBoundary')
 }
 
@@ -2931,7 +2932,7 @@ function hostTakesFlowControl(err: unknown): boolean {
 function logStreamComponentError(vnode: VNode, err: unknown): void {
   if (hostTakesFlowControl(err)) return
   const name = (vnode.type as ComponentFn).name || 'Anonymous'
-  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
+  _logFailure(`[Pyreon SSR] Error rendering <${name}>:`, err)
 }
 
 /**

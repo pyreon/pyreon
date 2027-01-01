@@ -283,6 +283,17 @@ describe('written pages that middleware or a guard covers', () => {
     expect(lines(await stopFor([...written, '/later'], answered))).toEqual(['/later ([...slug].tsx): middleware in _layout.tsx'])
   })
 
+  it('a pattern has the same meaning however the name of the page is written', async () => {
+    routes({ 'any/_layout.tsx': LAYOUT + MIDDLEWARE, 'any/[name].tsx': PAGE })
+    for (const names of [['caf\u00e9', 'cafe\u0301', 'caf%C3%A9'], ['a b', 'a%20b'], ['@me', '%40me'], ['100%25', '100%']]) {
+      for (const pattern of names) {
+        for (const name of names) expect([pattern, name, await stopFor([`/any/${name}`], { mode: 'ssr', ssg: { withoutMiddleware: [`/any/${pattern}`] } })]).toEqual([pattern, name, ''])
+        expect(await stopFor(['/any/other'], { mode: 'ssr', ssg: { withoutMiddleware: [`/any/${pattern}`] } })).not.toBe('')
+      }
+    }
+    expect(await stopFor(['/any/a%2Fb'], { mode: 'ssr', ssg: { withoutMiddleware: ['/any/a/b'] } })).not.toBe('')
+  })
+
   it('an address with a _layout and no page of its own stops the build too, and asks for the page', async () => {
     routes({
       'index.tsx': PAGE,

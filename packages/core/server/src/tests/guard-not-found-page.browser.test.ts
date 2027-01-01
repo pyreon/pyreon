@@ -3,7 +3,7 @@ import { createRouter, hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
-import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
+import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER, teamAlone, teamInBrowser, teamRoutes } from './guard-not-found-page.fixture'
 
 /**
  * #5114, real Chromium: the page the server answered for a guard's
@@ -68,7 +68,7 @@ function historyWrites(): { pushes: () => number; replacedPaths: () => string[] 
 }
 
 /** Land on `url` as the server answered it, type into `inputId`, start the client. */
-async function land(url: string, answer: { html: string; blob: Record<string, unknown> }, inputId?: string) {
+async function land(url: string, answer: { html: string; blob: Record<string, unknown> }, inputId?: string, of = routes) {
   window.history.replaceState(null, '', url)
   const writes = historyWrites()
   host.innerHTML = answer.html
@@ -80,7 +80,7 @@ async function land(url: string, answer: { html: string; blob: Record<string, un
   win.__PYREON_LOADER_DATA__ = answer.blob
   const mismatches: unknown[] = []
   const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
-  dispose = startClient({ App, routes, container: host })
+  dispose = startClient({ App, routes: of, container: host })
   await settle()
   off()
 
@@ -111,12 +111,43 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(window.location.pathname).toBe('/shop/item')
   })
 
+  it.each(['/board', '/unknown'])("a group with its own not-found page refused %s: the root layout's page is adopted", async (url) => {
+    const { mismatches, input } = await land(url, SERVER.board, 'root-nf-q', teamRoutes)
+    expect(markup(host)).toBe(asParsed(SERVER.board.html))
+    expect(mismatches).toEqual([])
+    expect([input?.isConnected, input?.value]).toEqual([true, 'typed'])
+    expect(ran).not.toContain('team')
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  // A `false` leaves the page of the server where it is, until there is another one (#5495).
+  it("a group says false to an address without a page, only in the browser: the page above it takes the place of the server's", async () => {
+    const mismatches: unknown[] = []
+    const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
+    await land('/unknown', SERVER.unknown, undefined, teamInBrowser)
+    await vi.waitFor(() => expect(host.querySelector('#root-nf')).not.toBeNull())
+    off()
+    expect(markup(host)).toBe(asParsed(SERVER.board.html))
+    expect(ran).not.toContain('team')
+    expect(mismatches).toEqual([])
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it("the same without a page above it: the server's stays, and nothing of the app runs", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await land('/unknown', SERVER.unknown, undefined, teamAlone)
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('"/unknown" was refused')))
+    expect(markup(host)).toBe(asParsed(SERVER.unknown.html))
+    expect(ran).toEqual([])
+  })
+
   it("denied only in the browser: the browser's guard decides, as on a navigation (its not-found page), no document load", async () => {
     denyOnlyInBrowser(true)
     await land('/dash', SERVER.dashBrowserOnly)
+    // The code that picks the page loads with the first denial.
+    await vi.waitFor(() => expect(host.querySelector('#root-nf')).not.toBeNull())
     expect(host.querySelector('#dash')).toBeNull()
     expect(host.querySelector('#group')).toBeNull()
-    expect(host.querySelector('#root-nf')).not.toBeNull()
     expect(window.location.pathname).toBe('/dash')
   })
 
