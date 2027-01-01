@@ -5495,7 +5495,9 @@ This is only for authors of such plugins. **By hand:**
 
 **What changed.** A value has to satisfy every part of an `allOf`, a limit beside an `allOf` or a `$ref` applies, and an `allOf` that adds nothing to one `$ref` keeps the name of that model. Objects inside models that lead back to each other can have a name of their own, with the same fields. With `target: 'multiplatform'`, a web app accepts free-form JSON in an answer.
 
-**By hand:** run `lathe generate` again, and read its notes. Then look at these:
+**By hand:** run `lathe generate` again, read its notes, and commit the new files. Until then `lathe check` ends with exit code 1, and a job with `--fail-on-breaking` is red if a type that was written out has the name of its model now.
+
+Then look at these:
 
 - **An answer that breaks a limit of your spec** is refused by the client. A new `unsupported-schema` note names a place where the spec contradicts itself.
 - **A field that only a child model declares as `nullable`** refuses `null`, because the base model does. Write it in both:
@@ -5520,9 +5522,11 @@ This is only for authors of such plugins. **By hand:**
       name: { type: string, nullable: true }
   ```
 
-- **A bare `type: object` in an `allOf`, beside a `$ref` to an object,** no longer types the model as open to other keys. If it is open, write `additionalProperties: true` there.
-- **Swift and Kotlin code that names an enum of a field.** For a field `status` of `Order` with `allOf: [{ $ref: Status }]` the enum is `Status`, and `OrderStatus` is gone.
-- **With `validator: 'zod'`,** a note `native-large-schema` lists the native schemas that name their models because they would be too large written out. `lathe generate` stops at a union, list or map model of a native module that would still be written out with more than 100,000 types, and names it.
+- **A bare `type: object` in an `allOf`, beside a `$ref` to an object,** no longer makes the model open to other keys. The client takes such keys out of the answer, without an error. If the model is open, write `additionalProperties: true` there, and they stay.
+- **Swift and Kotlin code that names the type of a field.** For a field `status` of `Order` with `allOf: [{ $ref: Status }]` the type is `Status`, and `OrderStatus` is gone. The same holds for an object: `owner` with `allOf: [{ $ref: Person }]` has the type `Person`, and `OrderOwner` is gone.
+- **A job with `--strict-native`** can be red at such a field of an object, `owner` in this example. With the default validator the check on iOS and Android leaves the field out, as it does for a plain `$ref`, and `--strict-native` does not accept that. With `validator: 'zod'` the field is checked.
+- **With `target: 'multiplatform'`,** `lathe generate` stops at a model or an operation that would be written out with more than 100,000 types. That happens where unions, lists and maps refer to each other many times. The message names the model or the operation and says what you can do.
+- **With `validator: 'zod'` as well,** a note `native-large-schema` lists the native schemas that name their models because they would be too large written out.
 
 ### Smaller changes in 0.63
 
