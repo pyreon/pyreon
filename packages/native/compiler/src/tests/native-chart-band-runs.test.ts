@@ -105,6 +105,8 @@ for (a, b) in zip(actual${i}, expected${i}) {
             read(swiftDir + 'PyreonNumber.swift'),
             // A slice with a runtime bound goes through the runtime's pyreonSlice.
             read(swiftDir + 'PyreonSlice.swift'),
+            // A `Map` of the engine is the runtime's ordered PyreonMap.
+            read(swiftDir + 'PyreonCollections.swift'),
             read(swiftDir + 'PyreonChartEngine.swift'),
             cases,
           ].join('\n'),

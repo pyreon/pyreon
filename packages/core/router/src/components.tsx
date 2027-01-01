@@ -646,7 +646,7 @@ export { _RouterView as RouterView }
 //
 // Synthetic layout used by the layout-less-app 404 fallback. When the user
 // has a page-level `notFoundComponent` (`_404.tsx` at the route root without
-// a wrapping `_layout.tsx`), `findNotFoundFallback` in match.ts synthesizes
+// a wrapping `_layout.tsx`), `notFoundPage` in match.ts synthesizes
 // a chain `[DefaultChromeLayout, syntheticLeaf]` and the render pipeline
 // produces 404 HTML wrapped in `<main data-pyreon-default-chrome>` instead
 // of the bare component output.

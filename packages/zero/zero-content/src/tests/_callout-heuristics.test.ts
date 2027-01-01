@@ -32,12 +32,12 @@ describe('a typo gets a suggestion; a different word does not', () => {
     // against a function that suggests nothing.
     expect(suggestCalloutType('warn')).toBe('warning')
     expect(suggestCalloutType('nvote')).toBe('note')
-    // The five types are tip / warning / note / danger / info — there is
-    // no `caution`, which is itself worth pinning, since Docusaurus and
-    // Starlight both have one and an author arriving from either will
-    // reach for it.
+    // The five types are tip / warning / note / danger / info. `caution`,
+    // which Docusaurus and Starlight have, is another name for `warning`.
     expect(suggestCalloutType('dnager')).toBe('danger')
-    expect(isCalloutType('caution'), 'not one of ours').toBe(false)
+    expect(isCalloutType('caution'), 'a name, not a type').toBe(false)
+    expect(suggestCalloutType('importent')).toBe('important')
+    expect(suggestCalloutType('cation')).toBe('caution')
   })
 
   it('suggests a one-character slip', () => {
@@ -57,7 +57,7 @@ describe('a typo gets a suggestion; a different word does not', () => {
   })
 
   it('does NOT suggest for a long unrelated word', () => {
-    for (const word of ['foobarbaz', 'somethingelse', 'aside-panel']) {
+    for (const word of ['foobarbaz', 'somethingelse', 'aside-panel', 'section', 'portrait']) {
       expect(suggestCalloutType(word), word).toBeNull()
     }
   })

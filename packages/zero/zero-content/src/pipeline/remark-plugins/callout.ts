@@ -25,6 +25,14 @@ const VALID_TYPES = new Set<CalloutType>(['tip', 'warning', 'note', 'danger', 'i
 const VALID_TYPES_LIST: CalloutType[] = ['tip', 'warning', 'note', 'danger', 'info']
 
 /**
+ * Names that a text brings along from another tool, with the type that looks like them: `caution` from Docusaurus,
+ * Starlight and GitHub, `important` from GitHub and VuePress. The title is the name.
+ */
+const OTHER_NAMES: ReadonlyMap<string, CalloutType> = new Map([['caution', 'warning'], ['important', 'info']])
+
+const NAMES = [...VALID_TYPES_LIST, ...OTHER_NAMES.keys()]
+
+/**
  * Whether a directive name maps to a callout type. Exported for the
  * codegroup plugin which needs to distinguish callout containers from
  * its own.
@@ -38,10 +46,7 @@ export function isCalloutType(name: string): name is CalloutType {
 /**
  * Container-directive names owned by OTHER plugins in this pipeline
  * (`codegroup.ts`, `math-mermaid-details.ts`). They are valid, so the
- * callout pass must not report them as unknown — before this list only
- * `code-group` was skipped, so every `:::math` / `:::mermaid` /
- * `:::details` block emitted a spurious `Unknown callout directive`
- * warning (and failed `check-docs-content-drops`) while rendering fine.
+ * callout pass must not report them as unknown.
  */
 const OTHER_PLUGIN_DIRECTIVES = new Set(['code-group', 'math', 'mermaid', 'details'])
 
@@ -63,6 +68,8 @@ interface RemarkCalloutOptions {
   source?: string
   /** Diagnostics collector. */
   warnings?: CalloutWarnings
+  /** Gets the name of every block that is neither a callout nor one of our other blocks. */
+  onUnknown?: (name: string) => void
 }
 
 import { levenshtein } from '../../_shared/levenshtein'
@@ -91,12 +98,11 @@ export function calloutEditDistance(a: string, b: string): number {
  * @internal exported for testing
  */
 export function suggestCalloutType(name: string): string | null {
-  let best: { name: string; dist: number; ref: string } | null = null
-  for (const t of VALID_TYPES_LIST) {
+  let best = { name: '', dist: Infinity }
+  for (const t of NAMES) {
     const d = calloutEditDistance(name, t)
-    if (best === null || d < best.dist) best = { name: t, dist: d, ref: t }
+    if (d < best.dist) best = { name: t, dist: d }
   }
-  if (best === null) return null
   // Accept either:
   //   - small absolute distance for short inputs (≤ 2), OR
   //   - ratio-bound for longer inputs (distance < 50% of longer string).
@@ -104,10 +110,10 @@ export function suggestCalloutType(name: string): string | null {
   // The ratio bound is the key: `warn` (4) → `warning` (7) has distance
   // 3 / 7 ≈ 0.43, suggested. `qux` (3) → `tip` (3) has distance 3 / 3
   // = 1.0, NOT suggested. `foobarbaz` (9) → anything ≥ 6, NOT suggested.
-  const longer = Math.max(name.length, best.ref.length)
-  if (best.dist <= 2) return best.name
-  if (longer > 0 && best.dist / longer < 0.5) return best.name
-  return null
+  // A name from another tool only gets the first: `section` is no slip of `caution`.
+  const longer = Math.max(name.length, best.name.length)
+
+  return best.dist <= 2 || (isCalloutType(best.name) && best.dist / longer < 0.5) ? best.name : null
 }
 
 /**
@@ -137,7 +143,38 @@ export function looksUnclosed(
   const children = directive.children ?? []
   let headingCount = 0
   for (const c of children) if ((c as { type: string }).type === 'heading') headingCount++
+
   return headingCount >= 2 || children.length >= 30
+}
+
+/**
+ * What a block says when it is a callout: its type and its title. The title is the `{title="…"}` attribute, else the
+ * `[label]`, else the name another tool gave it; without one the type has its own. The label leaves the body in any case,
+ * or it would stand there a second time. The title of an unknown block goes into its body.
+ */
+export function calloutOf(directive: ContainerDirective): { type: CalloutType; title: string | undefined } | null {
+  const other = OTHER_NAMES.get(directive.name)
+  const type = isCalloutType(directive.name) ? directive.name : other
+  if (!type) {
+    // The block is unknown, its title is text of the page all the same, as a `[label]` is.
+    const title = OTHER_PLUGIN_DIRECTIVES.has(directive.name) ? undefined : directive.attributes?.title
+    if (title) directive.children.unshift({ type: 'paragraph', children: [{ type: 'text', value: title }] })
+
+    return null
+  }
+  const label = takeDirectiveLabel(directive)
+  const name = other && directive.name[0]!.toUpperCase() + directive.name.slice(1)
+
+  return { type, title: directive.attributes?.title ?? label ?? name }
+}
+
+/** Said once for a name in a build: the block shows its content, without a look. */
+export function unknownBlockWarning(name: string): string {
+  const hint = suggestCalloutType(name)
+
+  return `[Pyreon] zero-content does not know the block \`:::${name}\`, so a page shows only what is inside it. ${
+    hint ? `Did you mean \`:::${hint}\`?` : `Callouts are: ${NAMES.join(', ')}.`
+  }`
 }
 
 export function remarkCallout(options: RemarkCalloutOptions = {}) {
@@ -149,25 +186,10 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
       if (node.type !== 'containerDirective') return
       const directive = node as ContainerDirective
       if (parent == null || index == null) return
+      const callout = calloutOf(directive)
+      if (!callout) {
+        if (!OTHER_PLUGIN_DIRECTIVES.has(directive.name)) options.onUnknown?.(directive.name)
 
-      // (H6) Unknown directive name — suggest the closest callout
-      // type. We only emit a "did you mean…?" hint for plausibly-
-      // close typos; the codegroup plugin handles `code-group` and
-      // doesn't want this warning either, so it explicitly registers
-      // its own name AFTER this plugin runs (the visitor short-
-      // circuits on `isCalloutType` so codegroup is left intact for
-      // its own pass).
-      if (!isCalloutType(directive.name)) {
-        // Skip the names other plugins own (see OTHER_PLUGIN_DIRECTIVES);
-        // anything else is unknown.
-        if (!OTHER_PLUGIN_DIRECTIVES.has(directive.name) && warnings) {
-          const hint = suggestCalloutType(directive.name)
-          warnings.push(
-            hint
-              ? `[@pyreon/zero-content] Unknown callout directive \`:::${directive.name}\` — did you mean \`:::${hint}\`?`
-              : `[@pyreon/zero-content] Unknown callout directive \`:::${directive.name}\` — valid types: tip, warning, note, danger, info.`,
-          )
-        }
         return
       }
 
@@ -183,26 +205,8 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
         }
       }
 
-      const type = directive.name
-      // Title resolution, in priority order:
-      //   1. `{title="…"}` attribute — explicit, unambiguous.
-      //   2. `[label]` bracket form (`:::warning[Title]`) — the natural
-      //      convention shared with Starlight / Docusaurus / Astro.
-      //      remark-directive surfaces the label as a `directiveLabel`
-      //      first-child paragraph; we lift it to the title AND strip it
-      //      from the body, or it would render twice (once as the title,
-      //      once as leading body text — the pre-fix behaviour that made
-      //      every `:::type[Title]` in the docs silently drop its title).
-      let title = typeof directive.attributes?.title === 'string'
-        ? directive.attributes.title
-        : undefined
-      // A `[label]` always gets stripped from the body when present (or it
-      // renders as leading body text). Its VALUE becomes the title only when
-      // no explicit `{title="…"}` attribute overrides it — the attribute wins.
-      const label = takeDirectiveLabel(directive)
-      title ??= label
-
-      const callout: MdxJsxFlowElement = {
+      const { type, title } = callout
+      const element: MdxJsxFlowElement = {
         type: 'mdxJsxFlowElement',
         name: 'Callout',
         attributes: [
@@ -212,7 +216,8 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
         // The directive's own array: the walker goes on into it, so a callout in this one is replaced too.
         children: directive.children,
       }
-      parent.children.splice(index, 1, callout)
+      parent.children.splice(index, 1, element)
+
       return index + 1
     })
 
@@ -227,11 +232,10 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
     // sample that shows `:::warning …` is a `code` node, never a paragraph,
     // so it is never flagged.
     //
-    // The match is on ANY directive name, not just the five callout types:
-    // an unknown name with bare text (`:::caution Title`) is rejected before
-    // it becomes a directive, so the `Unknown callout directive` check above
-    // never sees it — `table.md` shipped five literal `:::caution …` lines
-    // that way. The same holds for `:::details Label` / `:::math inline`.
+    // The match is on ANY directive name: an unknown name with bare text
+    // (`:::success Title`) is rejected before it becomes a directive, so
+    // `onUnknown` never gets it. The same holds for `:::details Label` and
+    // `:::math inline`.
     if (warnings) {
       visit(tree, 'paragraph', (para) => {
         const first = (para.children as Array<{ type: string; value?: string }>)[0]
@@ -241,8 +245,8 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
         const m = /^:::([A-Za-z][\w-]*)/.exec(first.value)
         if (!m) return
         const name = m[1] as string
-        const known = isCalloutType(name) || OTHER_PLUGIN_DIRECTIVES.has(name)
-        const callout = isCalloutType(name)
+        const callout = isCalloutType(name) || OTHER_NAMES.has(name)
+        const known = callout || OTHER_PLUGIN_DIRECTIVES.has(name)
         const hint = known ? null : suggestCalloutType(name)
         const target = known ? name : (hint ?? 'warning')
         const fix =
@@ -252,7 +256,7 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
               ? '`:::details[Summary]` (the summary must be bracketed)'
               : `\`:::${target}[Title]\` (bracketed) or \`:::${target}{title="Title"}\``
         warnings.push(
-          `[@pyreon/zero-content] \`:::${name}\` did not parse as a ${callout || !known ? 'callout' : 'directive'} — use ${fix}. Bare text after the name is not valid directive syntax and ships as literal \`:::${name}…\` text.${known ? '' : ` \`${name}\` is not a callout type either — valid types: tip, warning, note, danger, info.`}`,
+          `[@pyreon/zero-content] \`:::${name}\` did not parse as a ${callout || !known ? 'callout' : 'directive'} — use ${fix}. Bare text after the name is not valid directive syntax and ships as literal \`:::${name}…\` text.${known ? '' : ` \`${name}\` is not a callout type either — valid types: ${NAMES.join(', ')}.`}`,
         )
       })
     }

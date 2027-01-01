@@ -3275,6 +3275,16 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // Development only, once per layout: a layout without a child route at its
+    // own address has no page there.
+    pattern: /\[Pyreon Router\] "([^"\n]*)" is not found: the layout at "([^"\n]*)" has no page for its own address/,
+    diagnose: (m) => ({
+      cause: `${m[1] && m[1] !== '${}' ? `"${m[1]}"` : 'The address'} is the own address of a layout, and the layout has no page there, only pages below it. So the router shows the not-found page, with status 404 from a server.`,
+      fix: 'With @pyreon/zero, add an `index.tsx` beside the `_layout.tsx`; an empty one is enough. In a route table by hand, add a child with the path of the layout.',
+      fixCode: '// routes/app/index.tsx\nexport default () => <h1>Overview</h1>',
+    }),
+  },
+  {
     // #5146: on the client, steps (guards, middleware, loaders, afterEach) that
     // push() each other synchronously are stopped 11 step calls deep.
     pattern: /\[Pyreon\] (?:Navigation to "([^"\n]*)" stopped: guards or afterEach hooks kept starting navigations from one another|navigation loop stopped)/,

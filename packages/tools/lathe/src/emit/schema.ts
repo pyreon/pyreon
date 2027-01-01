@@ -37,6 +37,8 @@ export interface SchemaExprOptions {
    * inlined ref is a nested object, which the zod recogniser does lower.
    */
   models?: ReadonlyMap<string, IrType> | undefined
+  /** Name the struct models instead of nesting them: the schema is too large with them (`nestsReferences`). */
+  nameStructs?: boolean | undefined
   /**
    * Refs currently being inlined, so a `$ref` CYCLE terminates.
    *
@@ -247,7 +249,7 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
       // declares no binding for it (#4924), so it is inlined too.
       const target = opts.native ? opts.models?.get(type.name) : undefined
       const inline =
-        target !== undefined && (dialect.inlineRefsOnNative || !isStructType(target))
+        target !== undefined && ((dialect.inlineRefsOnNative && opts.nameStructs !== true) || !isStructType(target))
       if (inline && opts.expanding?.has(type.name) !== true) {
         if (target) {
           const expanding = new Set(opts.expanding ?? [])

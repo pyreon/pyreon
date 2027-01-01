@@ -125,7 +125,6 @@ import type {
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
-import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
@@ -555,6 +554,10 @@ function parsePyreonClassic(
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
   // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
+  // `export default interface Row { … }` declares `Row`, as `export interface Row { … }` does.
+  for (const stmt of ast.program.body as AnyNode[]) {
+    if (stmt.type === 'ExportDefaultDeclaration' && stmt.declaration?.type === 'TSInterfaceDeclaration') Object.assign(stmt, { type: 'ExportNamedDeclaration', specifiers: [], source: null })
+  }
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
   // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
@@ -1005,11 +1008,6 @@ function parsePyreonClassic(
   recordScanState(result, ctx.pluginState)
   recordParsedText(result, ctx.source)
   recordDecodeEvidence(result, decodeTypes.evidence)
-  // `const Pet = …` beside `type Pet = …` is two namespaces in TypeScript and
-  // one on native — the value is renamed so the pair compiles (a feature's
-  // alias, a schema binding and a plain const alike). See
-  // value-type-namespaces.ts.
-  disambiguateValueTypeNames(result)
 
   return result
 }

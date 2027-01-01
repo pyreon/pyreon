@@ -9,7 +9,8 @@
  * - Netlify and any other host that reads `_headers`: what happens when two
  *   rules set one header is not documented, so no URL ever matches two of our
  *   blocks that set the same name. With `routeRules` frames, the framing
- *   headers are written per file.
+ *   headers are written per file. A URL with signs that browsers encode has two
+ *   blocks, one for each of its forms: see `isHarmedTwice`.
  * - Vercel: `routes` of the Build Output API, one matching route per path.
  *
  * HSTS is in none of them: these files cannot tell an https request from an
@@ -18,15 +19,15 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { globSegments } from '../route-globs'
+import { globSegments, matchesRouteGlob, matchesServedPath, readablePath } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
-import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
+import { frameAncestorsIn, frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
 import { HostConfigError } from './host-config-error'
-import { globTail, splatPaths } from './host-paths'
+import { cloudflareForms, globTail, splatPaths, writtenName } from './host-paths'
 import type { OwnHeaders } from './own-host-files'
 import { declaredInVercelJson, FRAMING, headersFile, netlifyTomlFile, NO_OWN_HEADERS, readOwnHeaders, vercelJsonFile } from './own-host-files'
-import { alternatives, listStaticFiles } from './static-files'
+import { alternatives, listStaticFiles, pathForms } from './static-files'
 
 type HeaderList = readonly (readonly [name: string, value: string])[]
 
@@ -57,15 +58,63 @@ function fileHeaders(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, t
 const besideOwn = (own: OwnHeaders, frame: FrameHeaders): FrameHeaders =>
   own.names.has(XFO.toLowerCase()) && frame.xfo !== null ? { ...frame, ancestors: null } : frame
 
-/** Our headers for the file at `url`: what the server would add to an answer with the headers of the app's file. */
-function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url: string): HeaderList {
+/** `policy` without its `frame-ancestors`. */
+const withoutAncestors = (policy: string): string =>
+  policy.split(';').filter((directive) => directive.trim() !== '' && frameAncestorsIn(directive) === null).join(';').trim()
+
+/**
+ * The frames of the lines that a stopped build can print for `path`: of the keys for this page, or for its file by name. The
+ * one of `security` is printed when it is a list, and for the files that a line for other pages takes with it (`filesTaken`).
+ */
+const framesFor = (plan: SecurityPlan, path: string): FrameHeaders[] => [
+  ...(plan.frame.xfo === null || path.endsWith('/index.html') ? [plan.frame] : []),
+  ...plan.rules.filter(({ glob }) => matchesServedPath(glob, readablePath(path)) || matchesRouteGlob(glob, readablePath(path))).map(({ frame }) => frame),
+]
+
+/**
+ * The policies that a file has for one form of an address, as one value for the other form. A browser takes only what every
+ * policy of a value allows, so one `frame-ancestors` stays. This one, the first that there is:
+ *
+ * 1. The last list that the app wrote.
+ * 2. None, when the page is for everybody (`frame: false`) and the last value has none.
+ * 3. The last list that a stopped build printed.
+ *
+ * A printed line repeats a policy that stands above it, with a list of `frames`. A line of the app that does the same counts
+ * as printed, also with the `'none'` of `security` at `…/index.html`: nothing tells the two apart.
+ */
+function policyOfForm(values: readonly string[], frame: FrameHeaders, frames: readonly FrameHeaders[]): string {
+  const policies = values.flatMap((value) => value.split(',')).map((policy) => {
+    const list = frameAncestorsIn(policy)
+
+    return { policy: policy.trim(), list, bare: withoutAncestors(policy) }
+  })
+  const lists = policies.filter(({ list }) => list !== null)
+  const isPrinted = (one: (typeof policies)[number]): boolean =>
+    frames.some(({ ancestors }) => ancestors === one.list) &&
+    policies.slice(0, policies.indexOf(one)).some(({ list, bare }) => list === null && bare === one.bare)
+  const isForAll = frame.xfo === null && frame.ancestors === null && frameAncestorsIn(values.at(-1) ?? null) === null
+  const stays = lists.findLast((one) => !isPrinted(one)) ?? (isForAll ? undefined : lists.at(-1))
+
+  return [...new Set(policies.map((one) => (one === stays ? one.policy : one.bare)))].filter(Boolean).join(', ')
+}
+
+/**
+ * Our headers for the page at `url`: what the server would add to an answer with the headers of the app's file. A header that
+ * the file has for another of the `forms` of the page only has the same value here, so the blocks of a page agree.
+ */
+function headersAt(plan: SecurityPlan, { path, frame, forms }: FileUrl, own: OwnHeaders, url: string): HeaderList {
   const answer = new Headers()
+  const same: [string, string][] = []
   for (const name of own.names) {
-    const values = own.valuesAt(url, name)
-    if (values.length > 0) answer.set(name, values.join(', '))
+    const here = own.valuesAt(url, name)
+    const values = here.length > 0 ? here : forms.map((form) => own.valuesAt(form, name)).find((other) => other.length > 0)
+    if (values === undefined) continue
+    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values, frame, framesFor(plan, path)) : values.join(', ')
+    answer.set(name, value)
+    if (here.length === 0 && !isHarmedTwice(name)) same.push([name, value])
   }
 
-  return missingHeaders(plan, frame, answer)
+  return [...same, ...missingHeaders(plan, frame, answer)]
 }
 
 const isFraming = ([name]: readonly [string, string]): boolean => (FRAMING as readonly string[]).includes(name)
@@ -86,7 +135,7 @@ export function cloudflarePaths(base: string, glob: string): string[] {
     )
   }
 
-  return splatPaths(base, glob)
+  return splatPaths(base, glob).flatMap(cloudflareForms)
 }
 
 /** The `_headers` rules for Cloudflare Pages. */
@@ -124,9 +173,24 @@ function urlsOf(file: string): string[] {
   return file.endsWith('.html') ? [file.slice(0, -'.html'.length), file] : [file]
 }
 
+/** The URL of a static file, as it is written and as it is requested, where these differ. */
+interface FileUrl {
+  /** Without the base. */
+  path: string
+  forms: readonly string[]
+  frame: FrameHeaders
+}
+
 /** Every URL of the static `files` (as `listStaticFiles` lists them), with its frame. */
-const fileUrls = (plan: SecurityPlan, files: readonly string[]): { url: string; frame: FrameHeaders }[] =>
-  [...new Set(files.flatMap(urlsOf))].map((path) => ({ url: `${plan.base}${path}`, frame: frameOf(plan, path) }))
+const fileUrls = (plan: SecurityPlan, files: readonly string[]): FileUrl[] =>
+  [...new Set(files.flatMap(urlsOf))].map((path) => ({ path, forms: pathForms(`${writtenName(plan.readableBase)}${path}`), frame: frameOf(plan, path) }))
+
+/**
+ * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read
+ * two equal values of all our others like one: `X-Frame-Options`, the two of the CSP, `X-Content-Type-Options`,
+ * `Referrer-Policy` and `Permissions-Policy`.
+ */
+const isHarmedTwice = (name: string): boolean => /^cross-origin-/i.test(name)
 
 /**
  * The `_headers` rules for a host whose rule for overlapping paths is unknown.
@@ -140,14 +204,18 @@ export function portableHeaders(plan: SecurityPlan, own: OwnHeaders, files: read
 
     return block('/*', headerLines(fileHeaders(plan, besideOwn(own, plan.frame), own, new Set(theirs))))
   }
-  const urls = fileUrls(plan, files).map(({ url, frame }) => ({ url, headers: headersAt(plan, frame, own, url) }))
+  const urls = fileUrls(plan, files).flatMap((file) =>
+    file.forms.map((url, i) => ({ url, isLast: i === file.forms.length - 1, headers: headersAt(plan, file, own, url) })),
+  )
   const shared = (urls[0]?.headers ?? []).filter(
     ([name, value]) => !own.names.has(name.toLowerCase()) && urls.every(({ headers }) => headers.some((h) => h[0] === name && h[1] === value)),
   )
 
   return [
     block('/*', headerLines(shared)),
-    ...urls.map(({ url, headers }) => block(url, headerLines(headers.filter(([name]) => !shared.some((h) => h[0] === name))))),
+    ...urls.map(({ url, isLast, headers }) =>
+      block(url, headerLines(headers.filter(([name]) => (isLast || !isHarmedTwice(name)) && !shared.some((h) => h[0] === name)))),
+    ),
   ].join('')
 }
 
@@ -211,7 +279,7 @@ async function headersFileRules(plan: SecurityPlan, options: HeadersFileOptions,
   if (options.singlePage === true && portable && plan.rules.length > 0) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] routeRules[${JSON.stringify(plan.rules[0]?.glob)}].frame does not reach this mode: 'spa' build: its host's ` +
+      `[Pyreon] routeRules[${JSON.stringify(plan.rules[0]?.key)}].frame does not reach this mode: 'spa' build: its host's ` +
         '`_headers` cannot give one path of a single page other headers. Every path gets `security.frame`; set that, or ' +
         'configure the path at your host.',
     )

@@ -748,7 +748,8 @@ export function Nav() {
   from `@pyreon/native-router-kotlin`.
 - **Not on native**: `external` is ignored on iOS and Android, and the compiler
   warns. The link still pushes the URL onto the in-app router. To open a
-  website, call `useLinking().openUrl(url)` from `@pyreon/hooks` instead.
+  website, keep `const linking = useLinking()` (from `@pyreon/hooks`) in the
+  component and call `linking.openUrl(url)`.
 
 ## Input
 

@@ -949,7 +949,7 @@ export function generateRouteModuleFromRoutes(
     indent: string,
     loadingName: string | undefined,
     errorName: string | undefined,
-    notFoundName: string | undefined,
+    notFoundProps: readonly string[],
   ): string {
     const exp = page.exports ?? EMPTY_EXPORTS
     const props: string[] = [`${indent}  path: ${JSON.stringify(page.urlPath)}`]
@@ -1162,9 +1162,7 @@ export function generateRouteModuleFromRoutes(
       }
     }
 
-    if (notFoundName) {
-      props.push(`${indent}  notFoundComponent: ${notFoundName}`)
-    }
+    props.push(...notFoundProps.map((prop) => `${indent}  ${prop}`))
 
     // Route OG images — `export const og` is referenced ONLY from the
     // server module graph (SSG sub-build + SSR bundle), as a lazy getter so
@@ -1202,7 +1200,7 @@ export function generateRouteModuleFromRoutes(
     children: string[],
     indent: string,
     errorName: string | undefined,
-    notFoundName: string | undefined,
+    notFoundProps: readonly string[],
   ): string {
     const layout = node.layout as FileRoute
     const exp = layout.exports ?? EMPTY_EXPORTS
@@ -1258,9 +1256,9 @@ export function generateRouteModuleFromRoutes(
     if (errorName) {
       props.push(`${indent}errorComponent: ${errorName}`)
     }
-    if (notFoundName) {
-      props.push(`${indent}notFoundComponent: ${notFoundName}`)
-    }
+    props.push(...notFoundProps.map((prop) => `${indent}${prop}`))
+    // Its own address is a page only when a child has it (`index.tsx`).
+    props.push(`${indent}layout: true`)
     // Also without any: that is how a layout differs from a page.
     props.push(children.length > 0 ? `${indent}children: [\n${children.join(',\n')}\n${indent}]` : `${indent}children: []`)
 
@@ -1268,28 +1266,42 @@ export function generateRouteModuleFromRoutes(
   }
 
   /**
-   * Generate route definitions for a tree node.
+   * The not-found page of a directory, with the `meta` and `hydrate` of its file. Its layout carries it, or each page
+   * of a directory without one. The router shows that second kind outside every layout, so it states the `hydrate`
+   * that the file has from a layout above.
    */
-  function generateNode(node: RouteNode, depth: number): string[] {
+  function notFoundPropsOf(node: RouteNode, hydrateAbove: string | undefined): string[] {
+    if (!node.notFound) return []
+    const { filePath, exports: exp = EMPTY_EXPORTS } = node.notFound
+    const hydrate = exp.hydrateLiteral ?? (node.layout ? undefined : hydrateAbove)
+    const meta = [...(exp.hasMeta ? [`...${nextImport(filePath, 'meta')}`] : []), ...(hydrate ? [`hydrate: ${hydrate}`] : [])]
+
+    return [`notFoundComponent: ${nextImport(filePath)}`, ...(meta.length > 0 ? [`notFoundMeta: { ${meta.join(', ')} }`] : [])]
+  }
+
+  /**
+   * Generate route definitions for a tree node. `hydrateAbove`: the `hydrate` of the nearest layout above it.
+   */
+  function generateNode(node: RouteNode, depth: number, hydrateAbove?: string): string[] {
     const indent = '  '.repeat(depth + 1)
 
     const errorName = node.error ? nextImport(node.error.filePath) : undefined
     const loadingName = node.loading ? nextImport(node.loading.filePath) : undefined
-    const notFoundName = node.notFound ? nextImport(node.notFound.filePath) : undefined
+    const notFoundProps = notFoundPropsOf(node, hydrateAbove)
 
     const childRouteDefs: string[] = []
     for (const [, childNode] of node.children) {
-      childRouteDefs.push(...generateNode(childNode, depth + 1))
+      childRouteDefs.push(...generateNode(childNode, depth + 1, node.layout?.exports?.hydrateLiteral ?? hydrateAbove))
     }
 
     const pageRouteDefs = node.pages.map((page) =>
-      generatePageRoute(page, indent, loadingName, errorName, notFoundName),
+      generatePageRoute(page, indent, loadingName, errorName, notFoundProps),
     )
 
     const allChildren = [...pageRouteDefs, ...childRouteDefs]
 
     if (node.layout) {
-      return [wrapWithLayout(node, allChildren, indent, errorName, notFoundName)]
+      return [wrapWithLayout(node, allChildren, indent, errorName, notFoundProps)]
     }
 
     return allChildren
@@ -2402,15 +2414,16 @@ export function assertHydrateExports(
   const problems = invalidHydrateDeclarations(routes, rules)
   const resolveHydrate = createHydrateResolver(routes, rules)
   const resolveMode = createFileRouteModeResolver(routes, appMode, rules)
+  const isIslandsOnly = islandsOnlyPages(routes, rules)
   for (const r of routes) {
-    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
-    const effective = resolveHydrate(r)
-    if (effective?.value !== 'islands') continue
-    if (resolveMode(r).mode !== 'spa') continue
-    const from = hydrateSourceLabel(effective)
+    if (r.isLayout || r.isError || r.isLoading || !isIslandsOnly(r)) continue
+    // A not-found page is shown at addresses without a route, in the mode of the app.
+    if ((r.isNotFound ? appMode : resolveMode(r).mode) !== 'spa') continue
+    const from = hydrateSourceLabel(resolveHydrate(r)!)
+    const where = r.isNotFound ? 'the not-found page' : r.urlPath
+    const fix = `Write \`export const hydrate = 'app'\` in the page${r.isNotFound ? '' : ", or give it a server render mode (`export const renderMode = 'ssg'`)"}.`
     problems.push(
-      `"${r.filePath}" (${r.urlPath}) is islands-only (\`hydrate = 'islands'\`${from}) but renders as 'spa', which has no server HTML to keep. ` +
-        `Give it a server render mode (\`export const renderMode = 'ssg'\`), or \`export const hydrate = 'app'\` in the page.`,
+      `"${r.filePath}" (${where}) is islands-only (\`hydrate = 'islands'\`${from}) but renders as 'spa', which has no server HTML to keep. ${fix}`,
     )
   }
   if (problems.length > 0) {

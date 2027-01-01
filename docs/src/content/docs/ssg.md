@@ -176,7 +176,7 @@ export default function NotFound() {
 }
 ```
 
-The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (`resolveRoute` walks the tree, finds the deepest parent `notFoundComponent`, and builds a matched chain `[...ancestorLayouts, syntheticLeaf]`). Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
+The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (a matched chain of `[...layouts, not-found page]`). It is the not-found page of the site's root, whatever other pages there are: since 0.63 also beside a `routes/[slug].tsx` or `routes/[...all].tsx`, which has a page for every address. While it renders, `useRoute()` has the path `/404.html`. If a [route group](/docs/zero#route-groups) has a `_404.tsx` of its own, that one is taken before the root's. The `guard` of the layouts around it is asked; when one refuses or redirects, the file has the page alone, without layouts. With a `_404.tsx` only in a folder below, the file has no content of its own, and the build says so: the app starts in it, shows that page for an address in the folder, and an empty page for any other. So put one in the root as well. The same goes for the page of a layout with a parameter, `routes/[lang]/_404.tsx`: there is no file for each value of `lang`. At `/de/unknown` the host answers with the page of the site, and the app then shows the one of `[lang]`. Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
 
 Disable with `ssg.emit404: false`. Skipped silently when no `_404.tsx` exists. Per-locale 404s are covered in [i18n](#per-locale-404).
 
@@ -372,17 +372,21 @@ With `init({ cssVariables: true })` the variables of the theme are in a file of 
 
 #### Under `style-src 'self'`
 
-In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS. Add the hash of an empty text, and the browser can add rules too:
+In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS:
+
+```http
+Content-Security-Policy: style-src 'self'
+```
+
+Everything works as without a policy: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
+
+To add rules, the styler creates an empty `<style>`. This policy refuses it. The styler then adds them to the linked file with its rules. If the page has none, or it comes from another origin, they go to [a sheet without an element](/docs/styler#without-a-nonce-style-src-self) (since 0.63). The browser reports the refused element once in the console. To avoid that message, add the hash of an empty text, which no `<style>` with content has:
 
 ```http
 Content-Security-Policy: style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
 ```
 
-The styler creates an empty `<style>` and fills it by script. The hash allows exactly that: only a `<style>` without content has it, so no other inline style gets in.
-
-With this policy everything works as without one: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
-
-Without the hash, the prerendered page has all of its styles, but **a component that appears later has none**. A change of the theme works only if the files come from the origin of the page.
+Up to 0.62 the hash is needed: without it, a component that appears later has no style.
 
 > Rule of thumb: stay on `'inline'` until you have enough routes that the duplicated-per-page bytes outweigh one cacheable request — then `'asset'` wins. There's no above-the-fold "critical subset" knob because styler's per-page sheet is already that subset.
 
@@ -770,7 +774,7 @@ Four opt-in options tune how the prerendered pages *ship*:
 
 - **`speculationRules: 'prefetch' | 'prerender'`** — emits a `<script type="speculationrules">` block into every prerendered page (Chrome's Speculation Rules API: near-instant navigations at `moderate` eagerness). It lists the page's links to other PRERENDERED pages only, so a speculative fetch is always a static file and never makes a server run a route's middleware, guards or loaders. `'prerender'` also runs the listed page's client code in a hidden tab, router guards included: choose it only for pages whose client code is safe to run unseen. Progressive enhancement; unsupported browsers ignore the block.
 - **`viewTransitions: true`** — opts prerendered pages into cross-document View Transitions (`@view-transition { navigation: auto }`): MPA navigations between prerendered pages animate with zero JS in supporting browsers.
-- **`cssMode: 'asset'`** — ships the styler's collected CSS as content-hashed shared files (`assets/pyreon-ssg.<hash>.css`: one for each distinct rule set, one for each theme with `cssVariables`) that the pages link, instead of the default `'inline'` per-page `<style>` tag. Pages share the browser-cached file; HTML shrinks by the full sheet per page (an extra request on first visit). No-op without `@pyreon/styler`.
+- **`cssMode: 'asset'`** — ships the styler's collected CSS as content-hashed shared files (`assets/pyreon-ssg.<hash>.css`: one for each distinct rule set, one for each theme with `cssVariables`) that the pages link (since 0.63 the not-found page too), instead of the default `'inline'` per-page `<style>` tag. Pages share the browser-cached file; HTML shrinks by the full sheet per page (an extra request on first visit). No-op without `@pyreon/styler`.
 - **`earlyHints: true`** — writes per-path `Link` entries into `_headers`: `rel=preload; as=style` for [the stylesheets of the page](/docs/zero#the-stylesheets-of-a-page), and `rel=modulepreload` for each page's route-chunk closure (the same delta the [modulepreload head tags](#per-route-link-relmodulepreload-islands-safe) carry). Cloudflare Pages and Netlify turn `Link` headers into HTTP 103 Early Hints, so the browser starts fetching route chunks before the HTML arrives. Appends to an existing `_headers` rather than clobbering it.
 
 See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the full `ssg` surface.

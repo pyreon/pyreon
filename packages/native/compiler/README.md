@@ -112,7 +112,8 @@ These optional fields extend the plugin protocol:
   plugin's hook is lowered end to end (on both targets) when it is imported from
   `@pyreon/*` or from one of the plugin's `modules`.
   A method that takes a runtime struct declares its parameters in
-  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register' }] }`) and the
+  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register', optional? }] }`,
+  `optional: true` on a last parameter that a call may leave out) and the
   struct in `structs` (`{ name, fields: [{ name, type, optional? }] }`, fields
   in initialiser order). An object literal argument is then built as that struct
   (`AcmeOptions(name: "main")`), on its own or as the result of a closure

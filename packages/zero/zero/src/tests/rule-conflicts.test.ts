@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import pyreon from '@pyreon/vite-plugin'
 import { validateZeroConfig } from '../config-validation'
 import { createServer } from '../entry-server'
-import { ruleConflicts, ruleProblems, ruleWarnings } from '../rule-conflicts'
+import { doubledKeys, ruleConflicts, ruleProblems, ruleWarnings } from '../rule-conflicts'
 import { matchesRouteGlob, matchRouteRule, type RouteRules } from '../route-modes'
 import { zeroPlugin } from '../vite-plugin'
 import { seeded } from './random'
@@ -107,6 +107,39 @@ describe('two keys with a different `renderMode` or `hydrate` that share pages',
   })
 })
 
+describe('two keys for the same pages', () => {
+  const SAME = [
+    ['/docs', '/docs/'],
+    ['/docs/index.html', '/docs'],
+    ['/café/*', '/caf%C3%A9/*'],
+    ['/caf\u00e9', '/cafe\u0301'],
+    ['/a/**', '/a/**/**'],
+    ['/a/**/*', '/a/*/**'],
+  ] as const
+
+  it('with a different `frame` the config is refused, with another setting there is a warning', () => {
+    for (const [one, other] of SAME) {
+      const keys = `\`routeRules["${one}"]\` and \`routeRules["${other}"]\` are for the same pages and have a different`
+      expect(ruleProblems({ [one]: { frame: 'deny' }, [other]: { frame: false } })).toEqual([`${keys} \`frame\`. Keep one of them.`])
+      expect(ruleWarnings({ [one]: { renderMode: 'ssr' }, [other]: { renderMode: 'spa' } })).toEqual([`${keys} \`renderMode\`. The first one decides. Keep one of them.`])
+    }
+  })
+
+  it('nothing to say: the same value, another setting, other pages', () => {
+    for (const [one, other] of SAME) {
+      expect(ruleProblems({ [one]: { frame: 'deny' }, [other]: { frame: 'deny', renderMode: 'ssr' } })).toEqual([])
+      expect(ruleProblems({ [one]: { frame: 'deny' }, [other]: { renderMode: 'ssr' } })).toEqual([])
+      expect(ruleProblems({ [one]: { frame: 'deny' }, [`/more${other}`]: { frame: false } })).toEqual([])
+    }
+  })
+
+  it('a key for the pages that two others share settles it in each form of its name', () => {
+    for (const name of ['café', 'caf%C3%A9', 'cafe\u0301']) {
+      expect(ruleProblems({ '/café/*': { frame: [PARTNER] }, '/**/admin/**': { frame: 'deny' }, [`/${name}/admin`]: { frame: 'deny' } })).toEqual([])
+    }
+  })
+})
+
 const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
 
 /** The names that a key has in the places of an address, and `other` in the places it leaves open: one list for each way to read it. */
@@ -142,9 +175,15 @@ it('random rules: every pair that does not agree on a page is found, no other, a
   for (const path of paths) if (path.split('/').length < 6) paths.push(...['a', 'b', 'page'].map((name) => `${path === '/' ? '' : path}/${name}`))
   const wrong: object[] = []
   let found = 0
+  let doubled = 0
   for (let run = 0; run < 1500; run++) {
     const rules: RouteRules = Object.fromEntries(Array.from({ length: 1 + upTo(3) }, () => [glob(), { renderMode: pick(['ssr', 'spa', 'isr'] as const) }]))
     const wanted = crossingPairs(rules, paths)
+    const pagesOf = (key: string): string => paths.filter((path) => matchesRouteGlob(key, path)).join()
+    const same = Object.keys(rules).flatMap((one, i, keys) => keys.slice(i + 1).filter((other) => rules[one]?.renderMode !== rules[other]?.renderMode && pagesOf(one) === pagesOf(other)).map((other) => [one, other].sort().join(' ')))
+    const twice = doubledKeys(rules, 'renderMode').map((pair) => pair.sort().join(' '))
+    doubled += same.length
+    if (same.sort().join() !== twice.sort().join()) wrong.push({ rules, same, twice })
     const conflicts = ruleConflicts(rules, 'renderMode')
     const names = conflicts.map(({ winner, other }) => `${winner} ${other}`)
     found += wanted.length
@@ -161,4 +200,5 @@ it('random rules: every pair that does not agree on a page is found, no other, a
   }
   expect(wrong.slice(0, 3)).toEqual([])
   expect(found).toBeGreaterThan(200)
+  expect(doubled).toBeGreaterThan(5)
 }, 60_000)

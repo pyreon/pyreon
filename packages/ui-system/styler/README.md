@@ -213,6 +213,11 @@ The nonce also lands on the client `<style>` element created on mount. (Client
 CSSOM `insertRule` mutations are CSP-exempt regardless — this covers only the
 two inline-`<style>` surfaces.)
 
+Without a nonce (`style-src 'self'`) the browser refuses that client element. Since
+0.63 the styler then writes into the linked CSS file of a static page, or into a sheet in
+`document.adoptedStyleSheets`, which comes after every other sheet of the page. The policy
+allows both.
+
 #### `@layer` support
 
 ```ts
