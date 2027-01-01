@@ -399,6 +399,8 @@ class Bluetooth(private val context: Context) {
 
 The contract is small and checked by the platform compiler, not by PMTC: the **class name** matches the string, the **initialiser** matches the shape above, and **method names/arities** match what the shared source calls. A mismatch is a normal `swiftc` / `kotlinc` error in your own build. `await bt.connect(id)` works with no extra machinery — an awaited module method rides the same async lowering the built-in services use.
 
+Since 0.64, the members have the types of the type argument. A `number` is a whole number there. For a method that returns a fractional one, write `type Double = number` in the file and `level(): Double`.
+
 Because the module name is emitted verbatim as a native type name and PMTC resolves one file at a time, it must be a **string literal at the call site** (not an imported constant) and a valid identifier; anything else skips the declaration with a warning that says why, and native code that still reads it stops the build.
 
 > **Why this matters.** Before this hatch existed, platform services were recognised by hard-coded hook name inside the compiler, so *every* new capability required a framework PR — an app that needed Bluetooth simply had no path. `useNativeModule` is what makes the platform layer extensible by applications. Device-proven: the counter reference app renders a value produced by an app-provided `DeviceInfo` class on both iOS and Android.

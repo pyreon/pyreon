@@ -20,8 +20,11 @@ const STORE = `import { signal } from '@pyreon/reactivity'
 import { defineStore } from '@pyreon/store'
 
 type Double = number
+type Float = number
 type Mode = 'light' | 'dark'
 interface Account { id: string }
+const FIRST = 3
+const STEPS = [1, 2]
 
 export const useAuth = defineStore('auth', () => {
   const token = signal<string | null>(null)
@@ -29,6 +32,13 @@ export const useAuth = defineStore('auth', () => {
   const accounts = signal<Account[] | null>(null)
   const note = signal<string | null>('new')
   const balance = signal<Double>(0)
+  const limit = signal<Double>(60 * 5)
+  const start = signal<Double>(FIRST)
+  const least = signal<Double | null>(-FIRST)
+  const levels = signal<Double[]>([60 * 5, FIRST, 0.5])
+  const steps = signal<Double[] | null>(STEPS)
+  const share = signal<Float>(0.5)
+  const rows = signal<Double[]>([...STEPS])
   const mode = signal<Mode>('light')
   const visits = signal(0)
   const signIn = (value: string, all: Account[]) => {
@@ -37,10 +47,17 @@ export const useAuth = defineStore('auth', () => {
     accounts.set(all)
     note.set(null)
     balance.set(0.5)
+    limit.set(0.5)
+    start.set(limit())
+    least.set(null)
+    levels.set([0.5])
+    steps.set(levels())
+    share.set(0.25)
+    rows.set(levels())
     mode.set('dark')
     visits.set(visits() + 1)
   }
-  return { token, name, accounts, note, balance, mode, visits, signIn }
+  return { token, name, accounts, note, balance, limit, start, least, levels, steps, share, rows, mode, visits, signIn }
 })
 `
 
@@ -72,13 +89,25 @@ describe('a signal of a store on iOS and Android', () => {
     ['accounts', 'List<Account>?', 'null', 'nil'],
     ['note', 'String?', '"new"', '"new"'],
     ['balance', 'Double', '0.0', '0.0'],
+    ['limit', 'Double', '(60L * 5L).toDouble()', 'Double(60 * 5)'],
+    ['start', 'Double', '(FIRST).toDouble()', 'Double(FIRST)'],
+    ['least', 'Double?', '(pyreonNeg(FIRST)).toDouble()', 'Double(pyreonNeg(FIRST))'],
+    ['steps', 'List<Double>?', '(STEPS).map { it.toDouble() }', '(STEPS).map { Double($0) }'],
     ['mode', 'Mode', 'Mode.light', '.light'],
   ])('`%s` is a %s', (name, type, kotlin, swift) => {
     expect(code.kotlin).toContain(`var ${name} by mutableStateOf<${type}>(${kotlin})`)
-    expect(code.swift).toContain(`var ${name}: ${type.replace('List<Account>', '[Account]')} = ${swift}`)
+    expect(code.swift).toContain(`var ${name}: ${type.replace(/List<(\w+)>/, '[$1]')} = ${swift}`)
   })
 
-  it('leaves the type out where the first value has it', () => expect(code.kotlin).toContain('var visits by mutableStateOf(0L)'))
+  it('converts each whole number of a list', () => {
+    expect(code.kotlin).toContain('var levels by mutableStateOf(listOf((60L * 5L).toDouble(), (FIRST).toDouble(), 0.5))')
+    expect(code.swift).toContain('var levels: [Double] = [Double(60 * 5), Double(FIRST), 0.5]')
+  })
+
+  it('leaves the type out where the first value has it', () => {
+    expect(code.kotlin).toContain('var visits by mutableStateOf(0L)')
+    expect(code.kotlin).toContain('var share by mutableStateOf(0.5)')
+  })
 
   describe.skipIf(!isSwiftcAvailable())('swiftc', () => {
     it('compiles with swiftc', () => {

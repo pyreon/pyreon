@@ -210,6 +210,7 @@ Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWe
 - The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook of this package that takes options in a native app. A spread of anything else stops the build.
 - A name in such a constant means what it means at the top of the file. If the component has the same name for something else, the build stops and names it.
 - A signal cannot be an option. Pass a prop, or change the value later: `map.setCamera({ ...map.camera(), zoom: 3 })`.
+- Since 0.64, the delay of a timer (`useInterval`, `useTimeout`) is a number, a constant of the file, or a calculation of these with `+ - * /`: `useInterval(() => poll(), 5 * SECOND)`. A delay that only the running app knows, such as a prop, a signal or a function, stops the build.
 - The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
 - If the build cannot keep an option, it stops and names the option. That is also the rule for `useFetch`: a `method` or `headers` from a prop stops the build. A header value and the `body` can be any string.
 
@@ -1280,7 +1281,9 @@ function Stopwatch() {
   const seconds = signal(0)
   const { value: running, toggle } = useToggle()
 
-  useInterval(() => seconds.update((n) => n + 1), () => (running() ? 1000 : null))
+  useInterval(() => {
+    if (running()) seconds.update((n) => n + 1)
+  }, 1000)
 
   return (
     <button onClick={toggle}>
@@ -1296,6 +1299,8 @@ function useInterval(
   delay: number | null | (() => number | null), // null pauses
 ): void
 ```
+
+In a browser, the delay can also be a function. Then the timer itself stops and starts again: `() => (running() ? 1000 : null)`. An app for iOS or Android needs [a delay that is known when the app is built](#options-in-an-app-for-ios-or-android).
 
 ### useTimeout
 

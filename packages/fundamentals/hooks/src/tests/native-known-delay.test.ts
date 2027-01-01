@@ -72,6 +72,10 @@ describe('the delay of a timer hook on iOS and Android', () => {
     expect(run(`useInterval(() => tick(), ${delay})`, top, inner)).toEqual(known(ms))
   })
 
+  it('a timer that pauses in its callback builds', () => {
+    expect(run('useInterval(() => { if (!paused()) tick() }, 1000)', '', 'const paused = signal(false)')).toEqual(known('1000'))
+  })
+
   it.each([
     ['a prop', 'props.ms', ''],
     ['a signal', 'n()', ''],
@@ -79,6 +83,7 @@ describe('the delay of a timer hook on iOS and Android', () => {
     ['a variable that the app changes', 'wait', 'let wait = 5000\nexport function slower() { wait = 9000 }'],
     ['a number that is none', '1 / 0', ''],
     ['another operator', '2 ** 10', ''],
+    ['a field of an object', 'TIMES.poll', 'const TIMES = { poll: 5000 }'],
     ['two constants that need each other', 'A', 'const A: number = B * 2\nconst B: number = A * 2'],
   ])('stops the build for %s', (_name, delay, top) => {
     for (const hook of ['useInterval', 'useTimeout']) {

@@ -1258,11 +1258,12 @@ Declarative `setInterval`. A number sets a fixed interval, `null` PAUSES, and a 
 
 ```tsx
 const paused = signal(false)
-useInterval(() => tick(), () => paused() ? null : 1000)
+useInterval(() => { if (!paused()) tick() }, 1000)
 ```
 
 **Common mistakes**
 
+- A delay that only the running app knows (a prop, a signal, a getter) in code that also compiles for iOS or Android — the native build stops and names the hook. Write a number, a constant of the file or a calculation of these, and ask for the pause inside the callback.
 - Passing `delay: 0` expecting a pause — use `null` to pause; `0` runs as fast as the event loop allows.
 - Expecting a NUMBER delay to react to a signal — only the getter form (`() => number | null`) is reactive; a plain number is read once at setup.
 - Relying on a fresh `callback` per render — the callback is captured once (Pyreon bodies run once); read reactive values INSIDE the callback.

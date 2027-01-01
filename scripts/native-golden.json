@@ -3672,12 +3672,12 @@
       "warnings": 1
     },
     "golden-fixture:http-43.tsx|swift": {
-      "sha": "06bb8cd49e252d87ea7dc87d4729598f3f003d109854aac2b36cbedbc2616199",
+      "sha": "7ac8d8ce787390c004814e716cb175ef187c7baf70812862205bd279e129f953",
       "bytes": 0,
       "warnings": 1
     },
     "golden-fixture:http-43.tsx|kotlin": {
-      "sha": "06bb8cd49e252d87ea7dc87d4729598f3f003d109854aac2b36cbedbc2616199",
+      "sha": "7ac8d8ce787390c004814e716cb175ef187c7baf70812862205bd279e129f953",
       "bytes": 0,
       "warnings": 1
     },
