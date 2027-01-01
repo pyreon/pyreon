@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { effect, signal } from '@pyreon/reactivity'
 import type { WebVitalMetric } from '../web-vitals'
 import { reportWebVitals } from '../web-vitals'
 
@@ -9,7 +10,7 @@ const frames = (n = 2) => new Promise<void>((r) => {
 })
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-function fakeRouter() {
+function fakeRouter(first?: string) {
   let hook: ((to: { path: string }) => void) | null = null
   return {
     afterEach(h: (to: { path: string }) => void) {
@@ -17,6 +18,7 @@ function fakeRouter() {
       return () => { hook = null }
     },
     go(path: string) { hook?.({ path }) },
+    ...(first ? { currentRoute: () => ({ path: first }) } : {}),
   }
 }
 
@@ -78,6 +80,29 @@ describe('reportWebVitals in real Chromium', () => {
     expect(cls[1]!.path).toBe('/next')
     expect(cls[1]!.navigationType).toBe('soft-navigation')
     expect(cls[1]!.id).not.toBe(cls[0]!.id)
+  })
+
+  it('the first page has the path of its route, and a new query on it is the same page', async () => {
+    const router = fakeRouter('/café')
+    const got: WebVitalMetric[] = []
+    stop = reportWebVitals((m) => got.push(m), { router })
+    router.go('/café')
+    expect(got.filter((m) => m.name === 'CLS')).toEqual([])
+    router.go('/next')
+    expect(got.filter((m) => m.name === 'CLS').map((m) => m.path)).toEqual(['/café'])
+    expect(new Set(got.map((m) => m.path))).toEqual(new Set(['/café']))
+  })
+
+  it('started in an effect, it is not started again by the next page', () => {
+    const route = signal({ path: '/' })
+    let starts = 0
+    const watching = effect(() => {
+      starts++
+      stop = reportWebVitals(() => {}, { router: { currentRoute: route, afterEach: () => () => {} } })
+    })
+    route.set({ path: '/next' })
+    watching.dispose()
+    expect(starts).toBe(1)
   })
 
   it('reports TTFB and FCP from the page load', async () => {

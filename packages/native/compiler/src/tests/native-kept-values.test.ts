@@ -70,6 +70,11 @@ export function AnObject() {
   const box = { n: 0 }
   return <Button onPress={() => { box.n = box.n + 1; console.log(box.n) }}>x</Button>
 }
+export function AnObjectInAText() {
+  const box = { open: false, turns: 0, at: { x: 1 } }
+  const press = () => { box.open = !box.open; box.turns += 2; box.at.x++; console.log(String(box.open) + box.turns + '/' + box.at.x) }
+  return <Button onPress={press}>x</Button>
+}
 export function AnObjectOfAType() {
   const user: Person = { name: 'ann', age: 30 }
   const birthday = () => { user.age++ }
@@ -220,12 +225,18 @@ describe('a value that a component changes in place is kept', () => {
     expect(emit('kotlin', map)).toContain('val seen = remember { mutableMapOf<String, Long>() }')
   })
 
+  it('has the types of the literal that it starts with, also where the component has a function', () => {
+    const box = ['const box = { turns: 0, at: { x: 1 } }\n  const again = (): void => { box.turns += 2 }', "again(); box.at.x++; console.log('n' + box.turns + box.at.x)"]
+    expect(emit('swift', box)).toContain('"n" + String(box.turns) + String(box.at.x)')
+    expect(emit('kotlin', box)).toContain('"n" + (box.turns).toString() + (box.at.x).toString()')
+  })
+
   it('is sorted where it lies only when the comparator is proven not to read it', () => {
-    const sorted = (compare: string): string => emit('swift', ["const log = ['b', 'a']\n  const by = (a: string, b: string): number => log.indexOf(a) - log.indexOf(b)", `log.sort((a, b) => ${compare})`, 'const tools = { by: (a: string, b: string): number => a.length - b.length }'])
-    const reads = ['by(a, b)', 'tools.by(a, b)', 'log.length - a.length', 'props.start - a.length', '[a].concat(b).length - 1']
+    const sorted = (compare: string): string => emit('swift', ["const rows = ['b', 'a']\n  const by = (a: string, b: string): number => rows.indexOf(a) - rows.indexOf(b)", `rows.sort((a, b) => ${compare})`, 'const tools = { by: (a: string, b: string): number => a.length - b.length }'])
+    const reads = ['by(a, b)', 'tools.by(a, b)', 'rows.length - a.length', 'props.start - a.length', '[a].concat(b).length - 1']
     const proven = ['a.length - b.length', 'a.toLowerCase().localeCompare(b.toLowerCase())', '(a > b ? 1 : a < b ? -1 : 0)', 'Math.abs(a.length) - Number(b)']
-    for (const compare of reads) expect(sorted(compare)).toContain('log = log.sorted(by: { a, b in ')
-    for (const compare of proven) expect(sorted(compare)).toContain('log.sort(by: { a, b in ')
+    for (const compare of reads) expect(sorted(compare)).toContain('rows = rows.sorted(by: { a, b in ')
+    for (const compare of proven) expect(sorted(compare)).toContain('rows.sort(by: { a, b in ')
   })
 
   it('takes its first value from a prop, in the init of the view', () => {

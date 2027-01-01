@@ -53,6 +53,7 @@ beforeEach(clear)
 afterEach(() => {
   vi.restoreAllMocks()
   clear()
+  document.adoptedStyleSheets = []
 })
 
 describe('StyleSheet.setRootVariables — client', () => {
@@ -240,18 +241,17 @@ describe('StyleSheet.setRootVariables — on a static page with the CSS in files
     expect(tags()).toEqual(['style', 'link', 'style'])
   })
 
-  it('leaves the link where a <style> is refused, and tries again with the next theme', () => {
-    let sheet: CSSStyleSheet | null = null
-    const s = serveLinks(() => sheet)
+  // happy-dom knows no `@layer`: `refused-styles.browser.test.ts` has the values.
+  it('takes the link away where a <style> is refused, and makes one sheet without an element', () => {
+    const s = serveLinks(unreadable)
     const refused = refuseStyles()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     s.setRootVariables(':root{--v:2px}')
-    expect(tags()).toEqual(['link', 'link', 'style'])
-    // The file is there now.
-    sheet = loaded()
     s.setRootVariables(':root{--v:3px}')
+    warn.mockRestore()
     refused.mockRestore()
-    expect(tags()).toEqual(['link', 'link', 'style'])
-    expect(look()).toEqual(['3px', '', '7px'])
+    expect(tags()).toEqual(['link', 'style'])
+    expect(document.adoptedStyleSheets).toHaveLength(1)
   })
 })
 

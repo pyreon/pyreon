@@ -93,6 +93,11 @@ describe('filePathToUrlPath', () => {
 // ─── parseFileRoutes ─────────────────────────────────────────────────────────
 
 describe('parseFileRoutes', () => {
+  it('a file whose name has an accent as a character of its own: the path has the form of an address, the import names the file', () => {
+    const file = `${'café'.normalize('NFD')}.tsx`
+    expect(parseFileRoutes([file]).map(({ filePath, urlPath }) => [filePath, urlPath])).toEqual([[file, '/café']])
+  })
+
   it('parses basic routes', () => {
     const routes = parseFileRoutes(['index.tsx', 'about.tsx'])
     expect(routes).toHaveLength(2)

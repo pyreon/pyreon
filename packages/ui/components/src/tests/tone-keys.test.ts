@@ -137,8 +137,8 @@ describe('fieldVariant', () => {
     focus: { backgroundColor: field.fieldSurface, borderColor: field.fieldFocus },
   }))
   const underline = fieldVariant((field) => ({
-    borderColorBottom: field.fieldBorder,
-    focus: { borderColorBottom: field.fieldFocus },
+    borderBottomColor: field.fieldBorder,
+    focus: { borderBottomColor: field.fieldFocus },
   }))
 
   it('an error field keeps its error border in `filled`, and focusing it does not turn it primary', () => {
@@ -153,8 +153,8 @@ describe('fieldVariant', () => {
   it('an error field keeps its error border in `underline`, focused or not', () => {
     const resolved = { ...fieldKeys(theme, modeFor('dark')), ...fieldStatus(theme, 'error') }
     expect(underline(resolved)).toEqual({
-      borderColorBottom: sys.error.base,
-      focus: { borderColorBottom: sys.error.base },
+      borderBottomColor: sys.error.base,
+      focus: { borderBottomColor: sys.error.base },
     })
   })
 
@@ -166,13 +166,13 @@ describe('fieldVariant', () => {
       focus: { backgroundColor: tones(theme, m).surface, borderColor: sys.primary.base },
     })
     expect(underline(resolved)).toEqual({
-      borderColorBottom: tones(theme, m).border,
-      focus: { borderColorBottom: sys.primary.base },
+      borderBottomColor: tones(theme, m).border,
+      focus: { borderBottomColor: sys.primary.base },
     })
   })
 
   it("reads a key nobody set, or a non-string one, as ''", () => {
-    expect(underline({ fieldFocus: 1 })).toEqual({ borderColorBottom: '', focus: { borderColorBottom: '' } })
+    expect(underline({ fieldFocus: 1 })).toEqual({ borderBottomColor: '', focus: { borderBottomColor: '' } })
   })
 })
 

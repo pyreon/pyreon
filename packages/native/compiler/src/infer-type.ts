@@ -547,7 +547,7 @@ function typeValuesAgain(decls: readonly DeclIR[], ctx: InferenceCtx): void {
   ctx.objectLocals = new Map()
   for (const d of decls) {
     if (d.kind !== 'value' || d.type !== undefined || fullyKnown(ctx.valueConsts.get(d.name) ?? { kind: 'unknown' })) continue
-    ctx.valueConsts.set(d.name, inferType(d.expr, ctx))
+    ctx.valueConsts.set(d.name, ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
   }
   ctx.locals = locals
   ctx.objectLocals = objectLocals
@@ -652,7 +652,7 @@ export function buildInferenceCtx(
       const isOpen = d.type?.kind === 'array' && lit.kind === 'array' && lit.elements.length === 0
       // `let user: User | null = { … }` that a function gives a new value: it may be `null` where it is read.
       const mayBeNull = d.kept === 'reassigned' && d.type !== undefined && typeIsOptional(d.type)
-      ctx.valueConsts.set(d.name, named || isOpen || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      ctx.valueConsts.set(d.name, named || isOpen || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1526,7 +1526,7 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   while (x.kind === 'paren') x = x.inner
   if (x.kind === 'object' || x.kind === 'array') return x
   if (x.kind === 'identifier') {
-    const own = ctx.locals.get(x.name)
+    const own = ctx.locals.get(x.name) ?? constType(x.name, ctx)
 
     return ctx.objectLocals.get(x.name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
   }
@@ -1545,6 +1545,22 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   }
 
   return undefined
+}
+
+/** The type of a constant of the component or the file, where no other thing has that name. */
+function constType(name: string, ctx: InferenceCtx): TypeIR | undefined {
+  if (ctx.signals.has(name) || ctx.computeds.has(name)) return undefined
+
+  return ctx.valueConsts.get(name) ?? (ctx.props?.has(name) === true ? undefined : ctx.moduleConsts?.get(name))
+}
+
+/** `type` for a name that stands for `literal`: a literal without a type of its own says what its fields are. */
+function ofLiteral(type: TypeIR, literal: ExprIR | undefined): TypeIR {
+  if (type.kind !== 'unknown' || literal?.kind !== 'object') return type
+  const own: TypeIR = { ...type }
+  literalFieldTypes.set(own, literal)
+
+  return own
 }
 
 /** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
@@ -2827,7 +2843,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // bare `return o` is unaffected — `o`'s own type stays whatever `locals`
       // holds (never the nameless object type).
       if (objLit.kind === 'identifier') {
-        const own = ctx.locals.get(objLit.name)
+        const own = ctx.locals.get(objLit.name) ?? constType(objLit.name, ctx)
         const rec = ctx.objectLocals.get(objLit.name) ?? (own?.kind === 'unknown' ? literalFieldTypes.get(own) : undefined)
         if (rec) {
           const f = rec.fields.find((fld) => fld.name === expr.property)

@@ -122,7 +122,7 @@ describe('the start page of a router with global guards', () => {
   it('a guard that can throw refuses, and a hook that can throw ends there', () => {
     // Kotlin exceptions need no mark at the call: the runtime catches them (router-kotlin's own tests).
     expect(emit(throwing, 'swift')).toContain(
-      'PyreonRouter(beforeEach: [{ to in (try? check(to)) ?? false }], afterEach: [{ to in _ = try? log(to) }])',
+      'PyreonRouter(beforeEach: [{ to in (try? check(to)) ?? false }], afterEach: [{ to in _ = try? log_(to) }])',
     )
   })
 

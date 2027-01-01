@@ -25,6 +25,7 @@ export const noBareSignalInJsx: Rule = {
     // compiles byte-identically to `{() => sig()}` — so it must not gate CI on
     // correct code, and the autofix (below) is removed because a rewrite is pure
     // churn (identical output).
+    about: ['signal', 'computed'],
     severity: 'info',
     // Opt-in (matches the "Opt-in." description above): the rule cannot tell a
     // signal from a pure formatter (it never resolves the callee to a
@@ -93,6 +94,7 @@ export const noBareSignalInJsx: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

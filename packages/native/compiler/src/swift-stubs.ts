@@ -937,7 +937,12 @@ public struct PyreonShare {
   public func textUrl(_ t: String, _ u: String) {}
   public func canShare() -> Bool { true }
 }
-public struct PyreonLinking { public init() {}; public func openUrl(_ u: String) {} }
+public struct PyreonOpenUrlOptions { public init(schemes: [String]? = nil) {} }
+public struct PyreonLinking {
+  public init() {}
+  public func openUrl(_ u: String) {}
+  public func openUrl(_ u: String, _ o: PyreonOpenUrlOptions) {}
+}
 // Mirrors PyreonNotifications.swift EXACTLY — the stub carried only notify,
 // so requestPermission (which the real runtime has, and which the web hook
 // exposes for prompting ahead of time) was rejected by the type gate.

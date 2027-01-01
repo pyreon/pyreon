@@ -140,6 +140,8 @@ export interface ServiceParam {
   readonly type: TypeIR
   /** The Swift argument label, when the runtime declares one (`connect(register:)`). Kotlin passes by position. */
   readonly swiftLabel?: string
+  /** The call may leave it out (`openUrl(url)`); the runtime method then uses its default. Only trailing parameters. */
+  readonly optional?: true
 }
 
 /** A runtime struct a service method takes, built field by field from an object literal. */

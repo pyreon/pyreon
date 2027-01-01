@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/cli",
-  "version": "0.61.1",
+  "version": "0.63.0",
   "description": "CLI tools for Pyreon — doctor, generate, context",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/cli#readme",
@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@pyreon/compiler": "workspace:^",
-    "@pyreon/lint": "workspace:^"
+    "@pyreon/lint": "workspace:*"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",

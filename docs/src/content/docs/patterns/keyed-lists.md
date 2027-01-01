@@ -109,7 +109,7 @@ function TodoList(props: { todos: Todo[] }) {
 
 ## Why not `.map()`
 
-`{todos().map((todo) => <li>{todo.text}</li>)}` follows `todos` too, but it builds every row again on each change, and focus and typed text are lost. With a `key` on the row it behaves like `<For>`, including the rule above. Use `.map()` for a short list that never changes.
+`{todos().map((todo) => <li>{todo.text}</li>)}` follows `todos` too, but it builds every row again on each change, and focus and typed text are lost. With a `key` on the row it behaves like `<For>`, including the rule above, and [the keys are in the HTML of a server](/docs/core#keying-strategy). Use `.map()` for a short list that never changes.
 
 ## Anti-pattern
 

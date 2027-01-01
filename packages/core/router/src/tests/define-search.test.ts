@@ -309,7 +309,7 @@ describe('the not-found page in place of a refused address', () => {
     expect(resolvePage('/in/unknown?page=2&team=x', routes).search).toEqual({ page: 2, team: 'x' })
   })
 
-  it('is the same one when a loader says there is nothing', async () => {
+  it('is not the one for a loader that says there is nothing: the page of a layout beside it is no page of its own', async () => {
     const routes: RouteRecord[] = [
       { path: '/', component: Page },
       {
@@ -326,8 +326,7 @@ describe('the not-found page in place of a refused address', () => {
     await preloadRoute(router, '/in/7')
     const shown = router.currentRoute()
     expect(shown.isNotFound).toBe(true)
-    expect(shown.matched.length).toBeGreaterThan(0)
-    expect(shown.matched.some((record) => record.search)).toBe(false)
+    expect(shown.matched).toEqual([])
     expect(shown.search).toEqual({})
   })
 

@@ -228,6 +228,12 @@ const BRANCHES: Record<string, string> = {
   For: 'const App = () => <ul><For each={() => list()} by={(x) => x}>{(x) => <Part n={x} />}</For></ul>',
 }
 
+/** In these a row that both show is taken over first, and then the list is updated: a new row is set up after it. */
+const KEYED = ['rows with keys', 'For']
+
+/** What each part did, in its own order. */
+const perPart = (log: string[]): Record<string, string[]> => Object.groupBy(log, (entry) => entry.split(' ')[1]!) as Record<string, string[]>
+
 /** The value differs, the part it picks does not. */
 const SAME: Record<string, string> = {
   'a condition': 'const App = () => <div>{count() < 9 ? <p><Part n="same" /><input /></p> : <i>x</i>}</div>',
@@ -271,9 +277,10 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual([])
   })
 
-  it.each(Object.entries(BRANCHES))('%s: never sets up what only the server showed', async (_name, source) => {
+  it.each(Object.entries(BRANCHES))('%s: never sets up what only the server showed', async (name, source) => {
     const { page, fresh, did, doneFresh, reports } = await hydrate(source)
-    expect(did).toEqual(doneFresh)
+    if (KEYED.includes(name)) expect(perPart(did)).toEqual(perPart(doneFresh))
+    else expect(did).toEqual(doneFresh)
     expect(page).toBe(fresh)
     expect(reports).toEqual([])
   })

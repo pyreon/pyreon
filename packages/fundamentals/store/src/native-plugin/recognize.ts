@@ -1,4 +1,4 @@
-import type { DeclIR, ExprIR, ModuleParseContext, StatementIR, TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { authorsNames, type DeclIR, type ExprIR, type ModuleParseContext, type StatementIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import type { StoreComputed, StoreIR } from './types'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally.
@@ -221,17 +221,18 @@ export function recognizeStore(
   ])
   for (const prop of (unwrapped.properties as AnyNode[]) ?? []) {
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
-    if (prop.shorthand !== true) {
+    const { key, value } = prop
+    // A shorthand property whose value is an own name (own-names.ts) has a key of its own.
+    const isShorthand = prop.shorthand === true || (value?.type === 'Identifier' && value.name !== key?.name && authorsNames(value.name as string) === key?.name)
+    if (!isShorthand) {
       ctx.report(
         `defineStore \`${hookName}\`: only shorthand keys are supported in the returned object (\`return { x, y }\`, not \`return { x: x }\`).`,
       )
       return null
     }
-    if (prop.key?.type !== 'Identifier') continue
-    const k = prop.key.name as string
-    if (!declaredNames.has(k)) {
+    if (!declaredNames.has(value.name as string)) {
       ctx.report(
-        `defineStore \`${hookName}\`: returned key \`${k}\` doesn't match any setup-body decl.`,
+        `defineStore \`${hookName}\`: returned key \`${key.name}\` doesn't match any setup-body decl.`,
       )
       return null
     }

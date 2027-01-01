@@ -290,7 +290,7 @@ const base = signal(1.0)
       example: `<Link to="/profile">Profile</Link>`,
       mistakes: [
         'Hardcoding an href for internal routes — use `to` so it routes natively too',
-        'Relying on `external` natively — it is IGNORED on iOS and Android (the compiler warns) and the URL is pushed onto the in-app router; open websites with `useLinking().openUrl(url)`',
+        'Relying on `external` natively — it is IGNORED on iOS and Android (the compiler warns) and the URL is pushed onto the in-app router; open websites with `linking.openUrl(url)`, after `const linking = useLinking()` (`@pyreon/hooks`)',
         'Expecting SPA navigation on web without calling `init({ navigate })` — the link then does a full page load',
       ],
       seeAlso: ['Button'],
