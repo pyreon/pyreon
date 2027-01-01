@@ -56,6 +56,17 @@ const LAYERS: Record<string, () => Promise<Layer>> = {
   },
 }
 
+/** `Component` of the frameworks whose components can be classes, and what these tests use of it. */
+const CLASSES: Record<string, () => Promise<unknown>> = {
+  React: async () => (await import('@pyreon/react-compat')).Component,
+  Preact: async () => (await import('@pyreon/preact-compat')).Component,
+}
+
+interface ClassBody {
+  props: Record<string, unknown>
+  setState: (next: { text: string }) => void
+}
+
 function withSetter(jsx: Layer['jsx'], use: () => readonly [string, (next: string) => unknown]): Layer {
   let last: ((next: string) => unknown) | undefined
 
@@ -186,6 +197,37 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (name, load) => {
     await settled()
     expect(html(root)).toBe('1<b>b</b>')
     expect(errors).not.toHaveBeenCalled()
+  })
+
+  describe.runIf(name in CLASSES)('a class component is made, and not called as a value', () => {
+    it.each([
+      ['<List itemProps={{ at: 1 }}>{Panel}</List>', '<b>a1</b>', '<b>b1</b>'],
+      ['<List itemProps={{ at: 1 }}>{[Panel, Panel]}</List>', '<b>a1</b><b>a1</b>', '<b>a1</b><b>b1</b>'],
+      ['<List itemProps={{ at: 1 }}><i/>{Panel}</List>', '<i></i><b>a1</b>', '<i></i><b>b1</b>'],
+      ['<List wrapComponent="li"><i/>{Panel}</List>', '<li><i></i></li><li><b>a</b></li>', '<li><i></i></li><li><b>b</b></li>'],
+      ['<List>{() => Panel}</List>', '<b>a</b>', '<b>b</b>'],
+      ['<Util className="hot">{Panel}</Util>', '<b class="hot">a</b>', '<b class="hot">b</b>'],
+    ])('%s', async (source, before, after) => {
+      const Base = (await CLASSES[name]!()) as unknown as new () => ClassBody
+      let last: ClassBody | undefined
+      class Panel extends Base {
+        state = { text: 'a' }
+        render() {
+          last = this
+
+          const { at, className } = this.props
+
+          return layer.jsx('b', { ...(className ? { className } : {}), children: [this.state.text, at] })
+        }
+      }
+      const root = await show(source, { Panel })
+      expect(html(root)).toBe(before)
+      last?.setState({ text: 'b' })
+      await settled()
+      expect(html(root)).toBe(after)
+      expect(html(await rendered(source, { Panel }))).toBe(before)
+      expect(errors).not.toHaveBeenCalled()
+    })
   })
 
   it.each([

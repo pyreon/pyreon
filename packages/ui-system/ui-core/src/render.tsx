@@ -1,8 +1,8 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _childInLayer, _isVNode } from '@pyreon/core/internal'
-import { computed, type EffectScope, effectScope, getContextOwner } from '@pyreon/reactivity'
-import { _ownerScope } from '@pyreon/reactivity/internal'
+import { effect, signal } from '@pyreon/reactivity'
+import { _claimContextOwner } from '@pyreon/reactivity/internal'
 import { hasMarker } from './isPyreonComponent'
 import { withProps } from './withProps'
 
@@ -51,9 +51,12 @@ const render: Render = (content, attachProps) => show(content, attachProps, with
 export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChild =>
   show(content, attachProps, (one) => one as VNodeChild)
 
-/** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
+/**
+ * A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`.
+ * A class with a `render`, a component of React or Preact, is not one: it cannot be called.
+ */
 export const isBare = (value: unknown): value is () => unknown =>
-  typeof value === 'function' && value.length === 0 && !hasMarker(value)
+  typeof value === 'function' && value.length === 0 && !value.prototype?.render && !hasMarker(value)
 
 interface Followed {
   /** The function. It gives the child of now. */
@@ -63,31 +66,23 @@ interface Followed {
 }
 
 const Follow = ({ read, put }: Followed): VNodeChild => {
-  let scope: EffectScope | undefined
-  const end = (): void => scope?.dispose()
-  // On a server this is the scope of the request.
-  _ownerScope()?.add(end)
   // A function that gives the child: a list which was changed in place counts as a new one, and an error is thrown where the
-  // child belongs, not in the computed.
-  const child = computed((): (() => unknown) => {
-    // What the function sets up, an effect or a cleanup, is over when it runs again.
-    end()
-    scope = effectScope()
-    scope._parent = getContextOwner()
+  // child belongs, not in the effect.
+  const child = signal<() => unknown>(() => null)
+  // What the function provides is for the child, in every run. A later run would give it to the parent of this component.
+  _claimContextOwner()
+  // The first run is part of this setup: if the function is a component after all, its hooks work. An effect, because that
+  // runs again when the function writes a signal it has read, and it ends what the last run set up.
+  effect(() => {
     try {
-      const value = scope.runInScope(read)
-
-      return () => value
+      const value = read()
+      child.set(() => value)
     } catch (error) {
-      end()
-
-      return () => {
+      child.set(() => {
         throw error
-      }
+      })
     }
   })
-  // The first run is part of this setup: if the function is a component after all, its hooks work.
-  child()()
 
   return () => put(child()())
 }
