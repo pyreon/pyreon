@@ -2,7 +2,32 @@ type PropertyValue = string | number | null | undefined
 type Color = string | null | undefined
 type NumberOrText = string | number
 
-export interface ITheme {
+type EdgeSide = 'X' | 'Y' | 'Top' | 'Left' | 'Bottom' | 'Right'
+type CornerSide = Exclude<EdgeSide, 'X' | 'Y'> | `${'Top' | 'Bottom'}${'Left' | 'Right'}`
+
+/** The names of a side before 0.63: `borderWidthTop`, `borderRadiusTopLeft`. */
+type OldNames<Kind extends string, Side extends string> = {
+  [S in Side as `border${Kind}${S}`]?: `border${Kind}${S} draws nothing. Write border${S}${Kind}`
+}
+
+/**
+ * Names that look like a style key, and nothing is written for them. The type is
+ * a sentence, so no value fits, also where a theme may hold keys of its own, and
+ * the error says which key to write. Rocketstyle finds them by `draws nothing`.
+ */
+type NoKeys = OldNames<'Width', EdgeSide> &
+  OldNames<'Style', EdgeSide> &
+  OldNames<'Color', EdgeSide> &
+  OldNames<'Radius', CornerSide> & {
+    lineClamp?: "lineClamp draws nothing. Write '-webkit-line-clamp'"
+    boxOrient?: "boxOrient draws nothing. Write '-webkit-box-orient'"
+    fontSmooth?: "fontSmooth draws nothing. Write '-webkit-font-smoothing'"
+  }
+
+/** `WebkitLineClamp`, but not `Mozart`. */
+type Prefixed = `${'Webkit' | 'Moz'}${Uppercase<string>}${string}`
+
+export interface ITheme extends NoKeys {
   // Special
   fullScreen?: boolean
   hideEmpty?: boolean
@@ -38,6 +63,7 @@ export interface ITheme {
   maxSize?: PropertyValue
   gap?: PropertyValue
   aspectRatio?: NumberOrText
+  frameSizing?: string
   contain?: string
   containerType?: string
   containerName?: string
@@ -107,6 +133,7 @@ export interface ITheme {
   flexGrow?: NumberOrText
   flexShrink?: NumberOrText
   flexWrap?: string
+  flexLineCount?: NumberOrText
   justifyContent?: string
   justifyItems?: string
   justifySelf?: string
@@ -140,6 +167,8 @@ export interface ITheme {
   objectFit?: string
   objectPosition?: string
   order?: NumberOrText
+  readingFlow?: string
+  readingOrder?: NumberOrText
   opacity?: number | string
   resize?: string
   verticalAlign?: string
@@ -172,6 +201,7 @@ export interface ITheme {
   fontSynthesisWeight?: string
   fontSynthesisStyle?: string
   fontSynthesisSmallCaps?: string
+  fontSynthesisPosition?: string
   textAlign?: string
   textAlignLast?: string
   textTransform?: string
@@ -200,6 +230,9 @@ export interface ITheme {
   textBox?: string
   textBoxTrim?: string
   textBoxEdge?: string
+  textFit?: string
+  textSpacingTrim?: string
+  hangingPunctuation?: string
   textAutospace?: string
   textOrientation?: string
   textCombineUpright?: string
@@ -230,6 +263,7 @@ export interface ITheme {
   listStyleImage?: string
   listStylePosition?: string
   listStyleType?: string
+  speakAs?: string
 
   // Background & colors
   color?: Color
@@ -247,14 +281,10 @@ export interface ITheme {
 
   // Borders
   borderRadius?: PropertyValue
-  borderRadiusTop?: PropertyValue
-  borderRadiusBottom?: PropertyValue
-  borderRadiusLeft?: PropertyValue
-  borderRadiusRight?: PropertyValue
-  borderRadiusTopLeft?: PropertyValue
-  borderRadiusTopRight?: PropertyValue
-  borderRadiusBottomLeft?: PropertyValue
-  borderRadiusBottomRight?: PropertyValue
+  borderTopRadius?: PropertyValue
+  borderRightRadius?: PropertyValue
+  borderBottomRadius?: PropertyValue
+  borderLeftRadius?: PropertyValue
   borderTopLeftRadius?: PropertyValue
   borderTopRightRadius?: PropertyValue
   borderBottomRightRadius?: PropertyValue
@@ -263,6 +293,11 @@ export interface ITheme {
   borderStartEndRadius?: PropertyValue
   borderEndStartRadius?: PropertyValue
   borderEndEndRadius?: PropertyValue
+  borderBlockStartRadius?: PropertyValue
+  borderBlockEndRadius?: PropertyValue
+  borderInlineStartRadius?: PropertyValue
+  borderInlineEndRadius?: PropertyValue
+  borderShape?: string
   cornerShape?: string
   cornerTopShape?: string
   cornerRightShape?: string
@@ -286,34 +321,22 @@ export interface ITheme {
   borderLeft?: string
   borderRight?: string
   borderWidth?: PropertyValue
-  borderWidthX?: PropertyValue
-  borderWidthY?: PropertyValue
-  borderWidthTop?: PropertyValue
-  borderWidthLeft?: PropertyValue
-  borderWidthBottom?: PropertyValue
-  borderWidthRight?: PropertyValue
+  borderXWidth?: PropertyValue
+  borderYWidth?: PropertyValue
   borderTopWidth?: PropertyValue
   borderRightWidth?: PropertyValue
   borderBottomWidth?: PropertyValue
   borderLeftWidth?: PropertyValue
   borderStyle?: string
-  borderStyleX?: string
-  borderStyleY?: string
-  borderStyleTop?: string
-  borderStyleLeft?: string
-  borderStyleBottom?: string
-  borderStyleRight?: string
+  borderXStyle?: string
+  borderYStyle?: string
   borderTopStyle?: string
   borderRightStyle?: string
   borderBottomStyle?: string
   borderLeftStyle?: string
   borderColor?: Color
-  borderColorX?: Color
-  borderColorY?: Color
-  borderColorTop?: Color
-  borderColorLeft?: Color
-  borderColorBottom?: Color
-  borderColorRight?: Color
+  borderXColor?: Color
+  borderYColor?: Color
   borderTopColor?: Color
   borderRightColor?: Color
   borderBottomColor?: Color
@@ -390,6 +413,17 @@ export interface ITheme {
   viewTimelineName?: string
   viewTimelineAxis?: string
   viewTimelineInset?: PropertyValue
+  animationTrigger?: string
+  triggerScope?: string
+  timelineTrigger?: string
+  timelineTriggerName?: string
+  timelineTriggerSource?: string
+  timelineTriggerActivationRange?: string
+  timelineTriggerActivationRangeStart?: string
+  timelineTriggerActivationRangeEnd?: string
+  timelineTriggerActiveRange?: string
+  timelineTriggerActiveRangeStart?: string
+  timelineTriggerActiveRangeEnd?: string
   timelineScope?: string
   transition?: string
   transitionDelay?: string
@@ -399,6 +433,7 @@ export interface ITheme {
   transitionBehavior?: string
   viewTransitionName?: string
   viewTransitionClass?: string
+  viewTransitionScope?: string
 
   // Transform
   transform?: string
@@ -457,10 +492,22 @@ export interface ITheme {
   scrollbarWidth?: string
   scrollbarColor?: string
   scrollbarGutter?: string
+  scrollAxisLock?: string
+  scrollInitialTarget?: string
+  scrollMarkerGroup?: string
+  scrollTargetGroup?: string
   caretColor?: Color
+  caretShape?: string
+  caretAnimation?: string
   accentColor?: Color
   colorScheme?: string
   forcedColorAdjust?: string
+  interactivity?: string
+  interestDelay?: string
+  interestDelayStart?: string
+  interestDelayEnd?: string
+  linkParameters?: string
+  windowDrag?: string
 
   // Other
   captionSide?: string
@@ -505,6 +552,12 @@ export interface ITheme {
   maskComposite?: string
   maskMode?: string
   maskType?: string
+  maskBorder?: string
+  maskBorderOutset?: NumberOrText
+  maskBorderRepeat?: string
+  maskBorderSlice?: NumberOrText
+  maskBorderSource?: string
+  maskBorderWidth?: NumberOrText
 
   // Shapes
   shapeOutside?: string
@@ -514,6 +567,8 @@ export interface ITheme {
   // Columns
   columnCount?: number | string
   columnWidth?: PropertyValue
+  columnHeight?: PropertyValue
+  columnWrap?: string
   columnRule?: string
   columnRuleWidth?: PropertyValue
   columnRuleStyle?: string
@@ -526,6 +581,9 @@ export interface ITheme {
   breakBefore?: string
   breakAfter?: string
   breakInside?: string
+  pageBreakBefore?: string
+  pageBreakAfter?: string
+  pageBreakInside?: string
   orphans?: NumberOrText
   widows?: NumberOrText
   printColorAdjust?: string
@@ -546,6 +604,7 @@ export interface ITheme {
   fillOpacity?: NumberOrText
   fillRule?: string
   stroke?: Color
+  strokeColor?: Color
   strokeWidth?: NumberOrText
   strokeOpacity?: NumberOrText
   strokeDasharray?: NumberOrText
@@ -563,6 +622,7 @@ export interface ITheme {
   floodOpacity?: NumberOrText
   lightingColor?: Color
   colorInterpolation?: string
+  colorRendering?: string
   colorInterpolationFilters?: string
   marker?: string
   markerStart?: string
@@ -587,14 +647,15 @@ export interface ITheme {
    * (`'-webkit-line-clamp': 3`).
    */
   [name: CssName]: PropertyValue
+  [name: Prefixed]: "A name with a prefix draws nothing. Write the CSS name, such as '-webkit-line-clamp'"
 }
 
 type CssName = `${string}-${string}`
 
-// `unknown` for the CSS names: a responsive styles callback is handed a theme
-// whose values nobody checked yet (`Record<string, unknown>`).
+// `unknown` for the names with a pattern: a responsive styles callback is handed
+// a theme whose values nobody checked yet (`Record<string, unknown>`).
 export type InnerTheme = {
-  [K in keyof ITheme]?: K extends CssName ? unknown : ITheme[K] | null | undefined
+  [K in keyof ITheme]?: K extends CssName | Prefixed ? unknown : ITheme[K] | null | undefined
 }
 
 export type Theme = {

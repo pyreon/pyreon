@@ -8,8 +8,14 @@ import {
   useContext,
   useProvidedColorMode,
 } from '@pyreon/core'
-import { _showsChildren, PortalWrapperContext } from '@pyreon/core/internal'
-import { computed, effect, isClient, signal } from '@pyreon/reactivity'
+import {
+  _hydratesAsServed,
+  _hydratesNow,
+  _osColorMode,
+  _showsChildren,
+  PortalWrapperContext,
+} from '@pyreon/core/internal'
+import { computed, effect, isClient } from '@pyreon/reactivity'
 import { sheet, ThemeContext } from '@pyreon/styler'
 import { setStyleExtraction } from '@pyreon/styler/internal'
 import { resolveCssVariables, resolveStyleExtraction } from './config'
@@ -76,35 +82,6 @@ export interface PyreonUIProps {
   children?: VNodeChild
 }
 
-// ─── System mode detection ──────────────────────────────────────────────────
-
-// `isClient` is the canonical DOM-present guard; `matchMedia` is an extra
-// FEATURE check (system color-scheme needs it), kept rather than folded in.
-const _isBrowser = isClient && typeof matchMedia === 'function'
-
-/** Reactive signal tracking the OS dark mode preference. Lazy-initialized on first use. */
-let _systemMode: ReturnType<typeof signal<ColorMode>> | undefined
-
-function getSystemMode(): ReturnType<typeof signal<ColorMode>> {
-  if (_systemMode) return _systemMode
-
-  // Ternary (not `&&`) so the typeof-derived `_isBrowser` guard is
-  // statically verifiable as protecting the `matchMedia` access — same
-  // runtime value (`false` on the server), SSR-safe + analyzer-clear.
-  /* v8 ignore next 3 — `_isBrowser` is always true in tests (happy-dom + matchMedia); SSR branch covered by typeof guard */
-  const prefersDark = _isBrowser ? matchMedia('(prefers-color-scheme: dark)').matches : false
-  _systemMode = signal<ColorMode>(prefersDark ? 'dark' : 'light')
-
-  /* v8 ignore next 5 — same SSR/typeof gate as above */
-  if (_isBrowser) {
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-      _systemMode?.set(e.matches ? 'dark' : 'light')
-    })
-  }
-
-  return _systemMode
-}
-
 const INVERSED: Record<ColorMode, ColorMode> = { light: 'dark', dark: 'light' }
 
 // ─── Auto-init ──────────────────────────────────────────────────────────────
@@ -126,7 +103,11 @@ function autoInit(): void {
 function keepPageInStep(attribute: string, mode: () => ColorMode, applyTheme: () => void): void {
   if (!isClient) return applyTheme()
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
-  effect(() => document.documentElement.setAttribute(attribute, mode()))
+  effect(() => {
+    // The script in the head has set the browser's mode before the first paint:
+    // the server's must not replace it while the page hydrates.
+    if (!_hydratesNow()) document.documentElement.setAttribute(attribute, mode())
+  })
   effect(applyTheme)
 }
 
@@ -205,14 +186,14 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
       resolved = parentMode?.() ?? 'light'
     } else {
       const raw = typeof mode === 'function' ? mode() : mode
-      resolved = raw === 'system' ? getSystemMode()() : raw
+      resolved = raw === 'system' ? _osColorMode() : raw
     }
 
     return props.inversed ? INVERSED[resolved] : resolved
   }
 
-  // Wrap in computed for memoization
-  const modeComputed = computed(resolveMode)
+  // Memoized; a component that hydrates gets the mode the server rendered it in.
+  const currentMode = _hydratesAsServed(resolveMode, computed(resolveMode))
 
   // Enrich theme — wrapped in computed so user-preference theme swaps
   // propagate. `enrichTheme` is memoized on the raw theme's identity, so a
@@ -315,15 +296,15 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   //    Rocketstyle reads mode/isDark/isLight by calling the getter.
   //
   //    LAZY getters (not eager fields) are load-bearing: reading `.theme`
-  //    must NOT transitively subscribe to `modeComputed`. With eager fields
-  //    (`{ theme: enrichedTheme(), mode: modeComputed() }`) the object
-  //    construction reads modeComputed(), so ANY consumer touching `.theme`
+  //    must NOT transitively subscribe to the mode. With eager fields
+  //    (`{ theme: enrichedTheme(), mode: currentMode() }`) the object
+  //    construction reads the mode, so ANY consumer touching `.theme`
   //    re-runs on every mode flip — even under cssVariables, where component
   //    resolution is supposed to be mode-free (the flip is an attribute write,
   //    the cascade does the rest). Getters defer each read: a component that
   //    reads only `.theme` subscribes only to `enrichedTheme` (stable on flip
   //    → no re-run); classic-mode resolution that reads `.mode` still
-  //    subscribes to `modeComputed` (re-runs on flip → correct).
+  //    subscribes to the mode (re-runs on flip → correct).
   //
   //    Built ONCE and returned by identity: the getters already read the
   //    computeds lazily, so a fresh object per read bought nothing — and a
@@ -336,13 +317,13 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
       return enrichedTheme()
     },
     get mode() {
-      return modeComputed()
+      return currentMode()
     },
     get isDark() {
-      return modeComputed() === 'dark'
+      return currentMode() === 'dark'
     },
     get isLight() {
-      return modeComputed() === 'light'
+      return currentMode() === 'light'
     },
   }
   provide(coreContext, () => coreValue)
@@ -350,7 +331,7 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   // 3. The framework-wide mode (`useColorMode` from @pyreon/core). Components of
   // the app read it, and so does every other package: charts, flow and the code
   // editor below a PyreonUI follow its mode with no wiring of their own.
-  provideColorMode(() => modeComputed())
+  provideColorMode(currentMode)
 
   if (!cssVars.enabled) return props.children ?? null
 
@@ -377,7 +358,7 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
       ownTheme()
       if (hasThemeEngine()) enrichedTheme()
     }
-    keepPageInStep(cssVars.attribute, modeComputed, applyTheme)
+    keepPageInStep(cssVars.attribute, currentMode, applyTheme)
 
     return props.children ?? null
   }
@@ -414,7 +395,7 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
 
           return held.className
         },
-        [cssVars.attribute]: () => modeComputed(),
+        [cssVars.attribute]: currentMode,
         // Told when the element goes, also in a portal outside of a component's setup.
         ref: (element: Element | null) => {
           if (!element) held?.release()

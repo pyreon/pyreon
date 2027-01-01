@@ -929,12 +929,14 @@ onMount(() => { lock(); return unlock })`,
     {
       name: 'useLinking',
       kind: 'hook',
-      signature: 'useLinking() => { openUrl: (url: string) => void }',
+      signature: 'useLinking() => { openUrl: (url: string, options?: { schemes?: readonly string[] }) => void }',
       summary:
-        'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.',
+        'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. `schemes` names more schemes for one call (`openUrl("myapp://orders/42", { schemes: ["myapp"] })`: no colon, any case), the same on web, iOS and Android; `javascript:`, `data:`, `file:`, `content:` and `intent:` are never opened. SSR-safe.',
       example: `const { openUrl } = useLinking()
-<button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>`,
+<button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>
+<button onClick={() => openUrl('myapp://orders/42', { schemes: ['myapp'] })}>Open the app</button>`,
       mistakes: [
+        "Writing the colon in `schemes` — `{ schemes: ['myapp:'] }` matches nothing; write `['myapp']`.",
         'Expecting configurable target/features — it always opens a new tab with `noopener,noreferrer` hard-coded. For in-app navigation use `@pyreon/router`, not this.',
       ],
       seeAlso: ['useShare'],

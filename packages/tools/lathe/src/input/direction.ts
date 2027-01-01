@@ -20,19 +20,16 @@
  */
 import type { IrField, IrModel, IrOperation, IrType, IrWebhook } from '../core/ir'
 import { typeStem } from '../core/naming'
-import { childTypes, collectRefNames } from '../core/walk'
+import { childTypes } from '../core/walk'
 
 type Direction = 'request' | 'response'
 
-/** Whether a type ITSELF (refs not followed) hides a field in `direction`. */
-function hidesDirectly(type: IrType, direction: Direction): boolean {
-  const stack: IrType[] = [type]
-  while (stack.length > 0) {
-    const t = stack.pop() as IrType
-    if (t.kind === 'object' && t.fields.some((f) => hidden(f, direction))) return true
-    stack.push(...childTypes(t))
-  }
-  return false
+/** Everything a type holds (refs not followed), once each: before they are named, copied shapes are shared or hold themselves. */
+function typesIn(type: IrType): Set<IrType> {
+  const all = new Set([type])
+  for (const t of all) for (const c of childTypes(t)) all.add(c)
+
+  return all
 }
 
 /**
@@ -46,14 +43,13 @@ function differingModels(models: readonly IrModel[]): Set<string> {
   const out = new Set<string>()
   const work: string[] = []
   for (const m of models) {
-    const refs = new Set<string>()
-    collectRefNames(m.type, refs)
-    for (const r of refs) {
+    const types = [...typesIn(m.type)]
+    for (const r of new Set(types.flatMap((t) => (t.kind === 'ref' ? [t.name] : [])))) {
       const list = dependents.get(r)
       if (list) list.push(m.name)
       else dependents.set(r, [m.name])
     }
-    if (hidesDirectly(m.type, 'request') || hidesDirectly(m.type, 'response')) {
+    if (types.some((t) => t.kind === 'object' && t.fields.some((f) => f.readOnly || f.writeOnly))) {
       out.add(m.name)
       work.push(m.name)
     }
@@ -98,22 +94,35 @@ function project(type: IrType, direction: Direction, rename: (name: string) => s
 }
 
 /**
+ * The name of each model's REQUEST shape, for the models that need one: a model that (transitively) hides a field in
+ * either direction. Names in `claimed` stay. Asked once before the objects inside models are named, so that `FilterInput`
+ * is the request shape of `Filter` and not the object under its `input`, and again for the models added since.
+ */
+export function claimInputNames(
+  models: readonly IrModel[],
+  claimName: (base: string) => string,
+  claimed: ReadonlyMap<string, string> = new Map(),
+): Map<string, string> {
+  const differ = differingModels(models)
+
+  return new Map(models.filter((m) => differ.has(m.name)).map((m) => [m.name, claimed.get(m.name) ?? claimName(`${m.name}Input`)]))
+}
+
+/**
  * Split models by direction and rewrite operations to the right shape.
  *
  * `claimName` must return a name no model uses yet (it is the input layer's
- * collision-safe allocator). Mutates `models` and `operations` in place.
+ * collision-safe allocator); `claimed` holds the names it gave out before, by
+ * {@link claimInputNames}. Mutates `models` and `operations` in place.
  */
 export function splitByDirection(
   models: IrModel[],
   operations: IrOperation[],
   claimName: (base: string) => string,
   webhooks: IrWebhook[] = [],
+  claimed: ReadonlyMap<string, string> = new Map(),
 ): void {
-  // A model needs an Input variant when its REQUEST shape is not its
-  // RESPONSE shape: it (transitively) hides a field in either direction.
-  const differ = differingModels(models)
-  const inputName = new Map<string, string>()
-  for (const m of models) if (differ.has(m.name)) inputName.set(m.name, claimName(`${m.name}Input`))
+  const inputName = claimInputNames(models, claimName, claimed)
   if (inputName.size === 0 && !operations.some((op) => hasMarkers(op)) && webhooks.length === 0) return
 
   const toInput = (name: string): string => inputName.get(name) ?? name

@@ -228,7 +228,7 @@ Every path/filename the plugin treats specially, in one place. **`<root>`** is t
 | `<root>/.pyreon/schemas/<collection>.json`                  | Frontmatter JSON Schema per collection (consumed by the YAML extension via `.vscode-settings`).  |
 | `<root>/dist/search-index.json` + `dist/search-index-<name>.json` | Built-time search index emitted at `closeBundle` (chunked per collection).                  |
 | **Built-in components**: `<Callout>`, `<CodeGroup>`, `<CodeBlock>` | Always available in any `.md`/`.mdx` — no import needed. Source of truth: `src/_shared/built-ins.ts`. |
-| **Markdown directives**: `:::tip`, `:::warning`, `:::note`, `:::danger`, `:::info` | Container directives → `<Callout type="…">`. Unknown names get a `did-you-mean…?` warning; forgetting the closing `:::` triggers an unclosed-fence heuristic. |
+| **Markdown directives**: `:::tip`, `:::warning`, `:::note`, `:::danger`, `:::info` | Container directives → `<Callout type="…">`. `:::caution` and `:::important` from other tools work too. Of an unknown block the page shows the content, and the build names it once; forgetting the closing `:::` triggers an unclosed-fence heuristic. |
 | **Markdown directives**: `:::code-group`                    | Tabbed code blocks → `<CodeGroup>`. Each child fence carries its label in `[brackets]`.          |
 
 In development, the search middleware builds the same catalog and collection chunks lazily. It collects static metadata through Vite transforms, without evaluating markdown page modules or their application dependencies. Content configuration still loads normally to define the searchable collections.
@@ -237,7 +237,7 @@ In development, the search middleware builds the same catalog and collection chu
 
 The plugin surfaces non-fatal compile warnings through Vite's `this.warn(...)`:
 
-- **Unknown callout name** — `:::warn` triggers `Unknown callout directive ::: warn — did you mean ::: warning?` (Levenshtein-based suggestion).
+- **Unknown block** — `:::warn` triggers ``zero-content does not know the block `:::warn` ``, with the name that is meant or the list of callouts, once for a name in a build.
 - **Unclosed `:::` fence** — when a callout body extends near the file end with many headings, the plugin warns `Suspected unclosed :::tip directive — the body spans N block(s) up to line L. Add a closing ::: line.`
 - **Unknown JSX component** — `<Unknown />` fails the build with a `did-you-mean…?` hint from the union of built-ins + `src/mdx/` scan.
 

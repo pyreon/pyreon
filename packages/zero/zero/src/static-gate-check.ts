@@ -19,12 +19,14 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { _readPath } from '@pyreon/router/internal'
 import { findServerEntry, readEntryMiddleware } from './entry-source'
 import { createLayoutChain, scanRouteFilesWithExports } from './fs-router'
 import { hasServer } from './has-server'
 import { expandRoutesForLocales } from './i18n-routing'
 import { createFileFinder } from './page-paths'
-import { globSegments, matchesRouteGlob, namesEveryPage } from './route-globs'
+import { globSegments, matchesRouteGlob, namesEveryPage, pagePath } from './route-globs'
+import { keyOfRoute } from './rule-keys'
 import { stripLocalePrefix } from './seo-internals'
 import type { FileRoute, ZeroConfig } from './types'
 
@@ -56,7 +58,8 @@ const inNoLanguage = ({ i18n }: ZeroConfig, path: string): string => (i18n ? str
 
 /** Does `ssg.withoutMiddleware` name the page at `path`, as it is written or without the prefix of its language? */
 function goesWithout(config: ZeroConfig, path: string): boolean {
-  const names = [path, inNoLanguage(config, path)]
+  // A path of the app's own, so its names are read like the ones of a pattern.
+  const names = [path, inNoLanguage(config, path)].map((name) => _readPath(pagePath(name), true))
 
   return config.ssg?.withoutMiddleware?.some((pattern) => names.some((name) => matchesRouteGlob(pattern, name))) === true
 }
@@ -125,7 +128,7 @@ function describeGate(gate: StaticGate): string {
 function patternOf(gate: StaticGate, scanned: readonly FileRoute[]): string {
   const { urlPath = '/' } = scanned.find(({ filePath }) => filePath === gate.filePath) ?? {}
 
-  return urlPath.replace(/:[^/]*\*$/, '**').replace(/:[^/]+/g, '*')
+  return keyOfRoute(urlPath)
 }
 
 /**
