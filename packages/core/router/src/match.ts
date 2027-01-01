@@ -1407,7 +1407,7 @@ function reportLayoutAlone(path: string, routes: RouteRecord[]): void {
   // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- the one caller asks for development, so production has no call
   console.warn(
     `[Pyreon Router] "${path}" is not found: the layout at "${place.slice(0, -1) || '/'}" has no page for its own address. ` +
-      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. An empty one is enough.',
+      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. A page that returns `null` is enough.',
   )
 }
 

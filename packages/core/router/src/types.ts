@@ -64,6 +64,13 @@ export interface RouteMeta {
    * a layout route's `viewTransition: true` covers its children.
    */
   viewTransition?: boolean
+  /**
+   * What starts in the browser on this page: the app (`'app'`, the default) or
+   * only its `island()`s (`'islands'`). `@pyreon/server` reads it. With
+   * `@pyreon/zero`, write `export const hydrate` in the route file instead.
+   * Merged down the matched chain like any meta.
+   */
+  hydrate?: 'islands' | 'app'
 }
 
 // ─── Resolved route ───────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 /** Compile-time tests: what a route has to say. */
 import type { ComponentFn } from '@pyreon/core'
 import { describe, expectTypeOf, it } from 'vitest'
-import type { RouteRecord } from '../types'
+import type { RouteMeta, RouteRecord } from '../types'
 
 const Page: ComponentFn = () => null
 
@@ -27,5 +27,16 @@ describe('RouteRecord', () => {
       children: [{ path: 'users' }],
     }
     expectTypeOf([empty, nested]).toEqualTypeOf<RouteRecord[]>()
+  })
+
+  it('says in its meta what the browser starts, also for its not-found page', () => {
+    const routes: RouteRecord[] = [
+      { path: '/', component: Page, meta: { hydrate: 'app' }, notFoundComponent: Page, notFoundMeta: { hydrate: 'islands' } },
+      { path: '/help', component: Page, meta: { hydrate: 'islands' } },
+      // @ts-expect-error no such kind of page
+      { path: '/other', component: Page, meta: { hydrate: 'island' } },
+    ]
+    expectTypeOf(routes).toEqualTypeOf<RouteRecord[]>()
+    expectTypeOf<RouteMeta['hydrate']>().toEqualTypeOf<'islands' | 'app' | undefined>()
   })
 })

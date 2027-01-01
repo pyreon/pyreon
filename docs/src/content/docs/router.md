@@ -581,6 +581,7 @@ interface RouteMeta {
   description?: string // Page description (for meta tags)
   requiresAuth?: boolean // Guards can check this
   scrollBehavior?: 'top' | 'restore' | 'none'
+  hydrate?: 'islands' | 'app' // Since 0.64: 'islands' starts only the islands of the page
 }
 ```
 
@@ -602,7 +603,7 @@ const routes = [
 // (title from child overrides parent, requiresAuth is inherited)
 ```
 
-The router automatically sets `document.title` when `meta.title` is present.
+The router automatically sets `document.title` when `meta.title` is present. `hydrate` is for an app with `@pyreon/server` and without zero: see [Pages that are only islands](/docs/island-architecture#pages-that-are-only-islands).
 
 **Extending `RouteMeta` via module augmentation:**
 

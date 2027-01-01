@@ -1895,7 +1895,7 @@ async function islandsOnlyPageRoute(
 ): Promise<boolean> {
 	const route = await pageRouteOf(server, pathname);
 
-	return (route?.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
+	return route?.meta.hydrate === "islands";
 }
 
 /**

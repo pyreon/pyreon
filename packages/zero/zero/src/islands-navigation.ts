@@ -16,7 +16,7 @@ import { _asDocument } from '@pyreon/router/internal'
  */
 export function islandsOnlyNavigation(base: string): (to: ResolvedRoute, from: ResolvedRoute) => string | false | undefined {
   return (to, from) => {
-    if ((to.meta as { hydrate?: unknown }).hydrate !== 'islands') return undefined
+    if (to.meta.hydrate !== 'islands') return undefined
     // The route the app is already on (a cold start re-running loaders for
     // the current URL) is rendered here, never reloaded: reloading it would
     // loop when a static host served this app's shell at that URL.
