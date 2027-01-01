@@ -49,9 +49,9 @@ const Alert = el
     lineHeight: t.lineHeight.base,
     backgroundColor: t.color.system.info[100],
     color: tintText(t, m, 'info'),
-    borderWidthLeft: '4px',
-    borderStyleLeft: 'solid',
-    borderColorLeft: t.color.system.info.base,
+    borderLeftWidth: '4px',
+    borderLeftStyle: 'solid',
+    borderLeftColor: t.color.system.info.base,
     borderWidth: '0',
     borderStyle: 'solid',
     borderColor: 'transparent',
@@ -61,25 +61,25 @@ const Alert = el
       ...toneKeys(t, m, 'info'),
       backgroundColor: t.color.system.info[100],
       color: tintText(t, m, 'info'),
-      borderColorLeft: t.color.system.info.base,
+      borderLeftColor: t.color.system.info.base,
     },
     success: {
       ...toneKeys(t, m, 'success'),
       backgroundColor: t.color.system.success[100],
       color: tintText(t, m, 'success'),
-      borderColorLeft: t.color.system.success.base,
+      borderLeftColor: t.color.system.success.base,
     },
     warning: {
       ...toneKeys(t, m, 'warning'),
       backgroundColor: t.color.system.warning[100],
       color: tintText(t, m, 'warning'),
-      borderColorLeft: t.color.system.warning.base,
+      borderLeftColor: t.color.system.warning.base,
     },
     error: {
       ...toneKeys(t, m, 'error'),
       backgroundColor: t.color.system.error[100],
       color: tintText(t, m, 'error'),
-      borderColorLeft: t.color.system.error.base,
+      borderLeftColor: t.color.system.error.base,
     },
   }))
   // `solid` fills with the active state's tone (`toneKeys`); `outline` draws in
@@ -89,13 +89,13 @@ const Alert = el
     solid: toneVariant((tone) => ({
       backgroundColor: tone.toneFill,
       color: tone.toneContrast,
-      borderWidthLeft: '0',
+      borderLeftWidth: '0',
     })),
     outline: {
       backgroundColor: 'transparent',
       borderWidth: '1px',
       borderColor: 'currentColor',
-      borderWidthLeft: '1px',
+      borderLeftWidth: '1px',
     },
   }))
 

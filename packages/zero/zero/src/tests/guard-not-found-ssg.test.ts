@@ -58,6 +58,7 @@ describe("SSG and a guard's notFound() (#5114)", () => {
     const source = readFileSync(join(__dirname, '..', 'ssg-plugin.ts'), 'utf8')
     const entry = source.slice(source.indexOf('export default async function renderPath'), source.indexOf('const result = await renderPage('))
     expect(entry).toContain('createApp({')
-    expect(entry).not.toContain('guardNotFound')
+    // The option, not the `_guardNotFound` that the entry sets for `404.html`.
+    expect(entry).not.toMatch(/\bguardNotFound\b/)
   })
 })

@@ -253,12 +253,8 @@ export function P() {
   const p = useFetch<Item>('http://h/i', { method: 'POST, url: "x"); pwn(); _ = PyreonHttpRequest(method: .get' })
   return <Stack><Text>Id: {p.data()?.id ?? 'none'}</Text></Stack>
 }`
-  it.each(['swift', 'kotlin'] as const)('%s: an unknown method is refused with a warning and never spliced', (target) => {
-    const r = run(src, target)
-    expect(codeHits(r.code, target)).toEqual([])
-    expect(r.code).not.toContain('pwn')
-    expect(r.code).toContain(target === 'swift' ? 'method: .get' : 'PyreonHttpMethod.GET')
-    expect(r.warnings.some((w) => w.includes('is not one the native HTTP runtime supports'))).toBe(true)
+  it.each(['swift', 'kotlin'] as const)('%s: an unknown method stops the build and is never spliced', (target) => {
+    expect(() => run(src, target)).toThrow('is not one the native HTTP runtime supports')
   })
   it.each(['swift', 'kotlin'] as const)('%s: a supported method still lowers as itself', (target) => {
     const r = run(src.replace(/method: '[^']*'/, "method: 'patch'"), target)

@@ -14,9 +14,9 @@ export interface ClientStyles {
   routes?: Readonly<Record<string, readonly string[]>> | undefined
   /**
    * What `lazy()` loads in those files. Only an islands-only page links it, because the browser never runs their code
-   * there. `always`: no page of the app is another one.
+   * there.
    */
-  lazy?: (Pick<ClientStyles, 'shared' | 'routes'> & { always?: boolean | undefined }) | undefined
+  lazy?: Pick<ClientStyles, 'shared' | 'routes'> | undefined
   /** What an island brings, by its name: a page links them for the islands that it shows. */
   islands?: Readonly<Record<string, readonly string[]>> | undefined
   /** Vite's `html.cspNonce`, which its own links carry. */
@@ -35,7 +35,7 @@ export function pageStylesheets(styles: ClientStyles | undefined, router: Router
   const { islands = {}, lazy = {} } = styles
   const parts = [...page.islands].flatMap((name) => (Object.hasOwn(islands, name) ? islands[name]! : []))
 
-  return [...new Set([...ofRoutes(styles), ...(page.islandsOnly || lazy.always ? ofRoutes(lazy) : []), ...parts])]
+  return [...new Set([...ofRoutes(styles), ...(page.islandsOnly ? ofRoutes(lazy) : []), ...parts])]
 }
 
 export interface ShownPage {

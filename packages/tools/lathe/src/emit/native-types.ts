@@ -25,16 +25,9 @@
  *    HOISTED into a named declaration when the caller collects them.
  */
 import type { IrField, IrType } from '../core/ir'
+import { isNullableStruct, isStructType } from '../core/walk'
 
-/** A model PMTC declares as a struct: an object with at least one field. */
-export function isStructType(type: IrType | undefined): boolean {
-  return type?.kind === 'object' && type.fields.length > 0
-}
-
-/** A model whose native declaration is its non-null object, named by every reference as `Name | null`. */
-export function isNullableStruct(type: IrType | undefined): type is { kind: 'nullable'; inner: IrType } {
-  return type?.kind === 'nullable' && isStructType(type.inner)
-}
+export { isNullableStruct, isStructType }
 
 /** Inline objects hoisted out of positions PMTC cannot synthesize a struct for, in declaration order. */
 export interface NativeHoist {

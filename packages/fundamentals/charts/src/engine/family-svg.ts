@@ -20,8 +20,9 @@ import { renderDial } from './gauge-dial'
 import type { DialSpec } from './gauge-dial'
 import { renderRadar } from './radar'
 import type { RadarAxis } from './radar'
-import { ohlcExtent, renderCandles } from './candlestick'
+import { ohlcExtent } from './candlestick'
 import type { CandleOptions, Ohlc } from './candlestick'
+import { renderCandlestickChart } from './candlestick-chart'
 import { buildHeatGrid } from './heat'
 import { renderHeatChart } from './heat-chart'
 import { renderFunnel } from './funnel'
@@ -52,8 +53,6 @@ import type { CalendarOptions } from './calendar'
 import { calendarValues } from './calendar-web'
 import type { FunnelOptions, FunnelStage } from './funnel'
 import type { HeatGrid } from './heat'
-import { computeLayout, valueTickTarget } from './layout'
-import { niceDomain } from './scale'
 import { defaultTheme } from './render'
 import type { ChartTheme } from './render'
 import { renderLegend } from './legend'
@@ -410,58 +409,9 @@ export function candlestickToSvg<T>(options: CandlestickToSvgOptions<T>): string
     low: options.low(d, i),
     close: options.close(d, i),
   }))
-  const ticks = valueTickTarget(width, height, t.fontSize, false)
-  const domain = niceDomain(ohlcExtent(candles), ticks)
-  const measure = options.measure ?? measureApprox()
   const loc = svgLocale(options)
-  const l = computeLayout(
-    {
-      width,
-      height,
-      xDomain: { min: 0.0, max: candles.length > 1 ? candles.length - 1 : 1.0 },
-      yDomain: domain,
-      categories: options.x !== undefined ? rows.map((d, i) => options.x!(d, i)) : [],
-      fontSize: t.fontSize,
-      xTickCount: 0.0,
-      yTickCount: ticks,
-      showXAxis: true,
-      showYAxis: true,
-      yFormat: loc.format,
-      xFormat: loc.format,
-    },
-    measure,
-  )
-  const cmds: DrawCmd[] = []
-  for (const tick of l.yTicks) {
-    cmds.push({
-      kind: 'line',
-      from: { x: l.plot.x, y: tick.pos },
-      to: { x: l.plot.x + l.plot.w, y: tick.pos },
-      stroke: t.grid,
-      width: 1.0,
-    })
-    cmds.push({
-      kind: 'text',
-      text: tick.label,
-      at: { x: l.plot.x - 6.0, y: tick.pos },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'end',
-      baseline: 'middle',
-    })
-  }
-  for (const tick of l.xTicks) {
-    cmds.push({
-      kind: 'text',
-      text: tick.label,
-      at: { x: tick.pos, y: l.plot.y + l.plot.h + 6.0 },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'middle',
-      baseline: 'top',
-    })
-  }
-  for (const c of renderCandles(candles, l.plot, domain, { upColor: t.positive, downColor: t.negative, ...options.candle })) cmds.push(c)
+  const categories = options.x !== undefined ? rows.map((d, i) => options.x!(d, i)) : []
+  const cmds = renderCandlestickChart(candles, width, height, categories, t, options.candle, options.measure ?? measureApprox(), loc.format)
 
   const fmt = loc.format ?? groupThousands
 

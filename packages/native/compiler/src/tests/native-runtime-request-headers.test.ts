@@ -106,18 +106,14 @@ describe('useFetch — a runtime header value', () => {
   }, 180_000)
 })
 
-describe('a header value that cannot cross is named, not dropped', () => {
+describe('a header value that cannot cross is named', () => {
   const cases: [string, string, RegExp][] = [
     ['a value that may be null', 'token()', /may be null or undefined.*\?\? ''/],
     ['a number', '42 + 1', /must be a string.*got number/],
   ]
   for (const [what, header, msg] of cases) {
-    it(`useFetch: ${what}`, () => {
-      for (const target of ['swift', 'kotlin'] as const) {
-        const r = transform(fetchScreen(header), { target })
-        expect(r.warnings.join('\n'), target).toMatch(msg)
-        expect(r.code, target).not.toMatch(/"authorization"/)
-      }
+    it(`useFetch: ${what} stops the build`, () => {
+      for (const target of ['swift', 'kotlin'] as const) expect(() => transform(fetchScreen(header), { target }), target).toThrow(msg)
     })
   }
 

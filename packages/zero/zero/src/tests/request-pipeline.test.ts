@@ -58,6 +58,39 @@ describe('route middleware cannot be bypassed', () => {
     expect(await res.text()).toContain('TOP-SECRET')
   })
 
+  it('a page and the middleware for its name answer every way to write the address', async () => {
+    const named = createServer({
+      routes: [{ path: '/město/:rest*', component: Page }, { path: '/město/users', component: Page }, { path: '/docs/@acme', component: Page }],
+      routeMiddleware: ['/město/:rest*', '/docs/@acme'].map((pattern) => ({ pattern, middleware: requireAuth })),
+      notFoundComponent: Page,
+    })
+    for (const path of ['/m%C4%9Bsto/users', '/m%C4%9Bsto/a', '/docs/@acme', '/docs/%40acme']) {
+      const [asked, allowed] = [await named(req(path)), await named(req(path, { headers: { authorization: 'ok' } }))]
+      expect([path, asked.status, allowed.status]).toEqual([path, 401, 200])
+    }
+    expect((await named(req('/mesto/users', { headers: { authorization: 'ok' } }))).status).toBe(404)
+  })
+
+  it('an API route answers the one address that middleware reads for it', async () => {
+    const read: string[] = []
+    const named = createServer({
+      routes: routes(),
+      apiRoutes: ['/api/město', '/api/@acme/list'].map((pattern) => ({ pattern, module: { GET: () => new Response(pattern) } })),
+      middleware: [(ctx) => void read.push(ctx.url.pathname)],
+      notFoundComponent: Page,
+    })
+    const ask = async (path: string): Promise<[number, string[]]> => {
+      read.length = 0
+      const { status } = await named(req(path))
+
+      return [status, [...read]]
+    }
+    expect(await ask('/api/m%C4%9Bsto')).toEqual([200, ['/api/m%C4%9Bsto']])
+    expect(await ask('/api/m%c4%9bsto')).toEqual([200, ['/api/m%C4%9Bsto']])
+    expect(await ask('/api/@acme/list')).toEqual([200, ['/api/@acme/list']])
+    expect((await ask('/api/%40acme/list'))[0]).toBe(404)
+  })
+
   it('is gated under a base path and under an i18n locale prefix', async () => {
     const based = createServer({
       routes: routes(),
