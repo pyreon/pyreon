@@ -20,11 +20,11 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
+import { nilKindsOf, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
-import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, walkScoped, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -4464,19 +4464,51 @@ function emitSwiftFunction(
   }
 }
 
-/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). */
-function swiftFunctionParams(d: Extract<DeclIR, { kind: 'function' }>): string {
+type FunctionIR = Extract<DeclIR, { kind: 'function' }>
+type ParamIR = FunctionIR['params'][number]
+
+/** The default of `p` in Swift. One of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972). */
+function swiftDefaultValue(p: ParamIR, value: ExprIR): string {
+  return namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, value, 0) : emitSwiftExpr(value, 0)
+}
+
+/** Whether a default reads what a Swift signature cannot: a parameter (`b = a`), or a member of the component. */
+function isDefaultOfBody({ defaultValue }: ParamIR): boolean {
+  let isOfBody = false
+  if (defaultValue !== undefined) {
+    walkScoped(defaultValue, [], (e, isBound) => {
+      isOfBody ||= e.kind === 'identifier' && !isBound(e.name) && (isPropsRef(e) || ownerHere(e.name, e) !== 'module')
+
+      return isOfBody
+    })
+  }
+
+  return isOfBody
+}
+
+/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). A default of the body leaves `nil` here. */
+function swiftFunctionParams(d: FunctionIR): string {
   return d.params
     .map((p) => {
-      // A default of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972).
-      const dflt =
-        p.defaultValue === undefined
-          ? ''
-          : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+      const isOfBody = isDefaultOfBody(p)
+      const type: TypeIR = isOfBody && !typeIsOptional(p.type) ? { kind: 'union', branches: [p.type, { kind: 'undefined' }] } : p.type
+      const dflt = p.defaultValue === undefined ? '' : ` = ${isOfBody ? 'nil' : swiftDefaultValue(p, p.defaultValue)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(type, p.name, d.body)}${dflt}`
     })
     .join(', ')
+}
+
+/** `let b = b ?? a` for each default that the signature cannot hold: the first lines of the body. */
+function swiftDefaultsOfBody(d: FunctionIR): string[] {
+  return d.params.filter(isDefaultOfBody).map((p) => {
+    const value = inlineValueConsts(p.defaultValue!)
+    if (nilKindsOf(p.type).null) {
+      throw thrownIn(value, new Error(`[Pyreon] The default value of \`${p.name}\` in \`${d.name}\` reads a parameter or the component, and \`${p.name}\` may be \`null\`. iOS has one missing value, so it cannot tell a \`null\` from a call without \`${p.name}\`. Take the \`null\` out of its type, or choose the value in the body.`))
+    }
+
+    return `let ${swiftIdent(p.name)} = ${swiftIdent(p.name)} ?? ${swiftCoalesceOperand(swiftDefaultValue(p, value))}`
+  })
 }
 
 function emitSwiftFunctionIn(
@@ -4555,6 +4587,7 @@ function emitSwiftFunctionIn(
     _exprInferCtx.locals.set(p.name, p.type)
   }
   try {
+    const defaults = swiftDefaultsOfBody(d)
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
       const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
       const conciseRaw = swiftAtStringPosition(
@@ -4572,10 +4605,10 @@ function emitSwiftFunctionIn(
           ? `do { ${concise} } ${SWIFT_UNHANDLED_ASYNC}`
           : concise
 
-        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${SWIFT_TASK} { ${body} } }`
+        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${[...defaults, `${SWIFT_TASK} { ${body} }`].join('; ')} }`
       }
 
-      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${concise} }`
+      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${defaults.length === 0 ? concise : `${defaults.join('; ')}; return ${concise}`} }`
     }
     // Inline component value-consts into the body — a `private func` handler,
     // like a struct-level computed, can't reference the body-local `let`s the
@@ -4585,7 +4618,7 @@ function emitSwiftFunctionIn(
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
-    const bodyLines = withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4).join('\n'))
+    const bodyLines = [...defaults.map((line) => `    ${line}`), ...withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4))].join('\n')
     const vis2 = visibility === 'private' ? 'private ' : ''
     if (isAsync) {
       const task = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow

@@ -290,9 +290,10 @@ class ScopeWalker {
   decl(d: DeclIR, chain: readonly Frame[]): void {
     switch (d.kind) {
       case 'function': {
-        for (const p of d.params) if (p.defaultValue !== undefined) this.expr(p.defaultValue, chain)
-        const params = new Map(d.params.map((p) => [p.name, callableIf(p.type.kind === 'function')]))
-        this.block(d.body, [...chain, params])
+        const inner = [...chain, new Map(d.params.map((p) => [p.name, callableIf(p.type.kind === 'function')]))]
+        // A default value sees the parameters: in `(a, b = a)` it is the first one.
+        for (const p of d.params) if (p.defaultValue !== undefined) this.expr(p.defaultValue, inner)
+        this.block(d.body, inner)
 
         return
       }
