@@ -384,7 +384,7 @@ With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and
 | `no-raw-addeventlistener`, `no-raw-localstorage` | Silent with every layer. `useEventListener` and `useStorage` work there too, [once for each run of the body](/docs/native-compat#without-nativecompat), but what the framework has for this is right. |
 | `no-raw-setinterval` | Silent with every layer except `svelte`. |
 | `prefer-isserver`, `prefer-cx`, `prefer-style-modifier`, `prefer-use-is-active`, `no-inline-style-object`, `no-raw-css-string` | Silent with every layer: they suggest functions of Pyreon. |
-| `no-iterate-children-without-resolve` | Silent with every layer: only Pyreon's compiler hands children on as a function. |
+| `no-iterate-children-without-resolve` | Silent with every layer. In Solid, children can be a function too, and `children()` of `solid-js` resolves them. |
 | Rules about an export of Pyreon: `no-missing-for-by` about `For`, `no-peek-in-tracked` about `effect`, `query-options-as-function` about `useQuery`, `no-submit-without-validation` about `useForm`, and so on | On in a file that imports the export from a package of Pyreon. Solid and Chakra UI have a `<For>` too, and TanStack Query a `useQuery`. |
 | `no-mutate-store-state`, `no-store-outside-provider` | On when the project depends on `@pyreon/store`. |
 
