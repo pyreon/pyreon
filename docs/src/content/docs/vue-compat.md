@@ -111,7 +111,7 @@ It does not make an app smaller. A page with one counter is about 30 KB (gzip) w
 
 ## How a component updates
 
-This holds since 0.63. Up to 0.62 a component ran as a whole with each change, and its children were mounted again.
+This holds since 0.64. Up to 0.63 a component ran as a whole with each change, and its children were mounted again.
 
 - **`setup()` runs once.** A change runs the render function again, and only that of the components that read what has changed: a `ref` of the component, a store outside of it, a `computed`, a prop.
 - **`props` is one object that always has the newest values.** Read `props.label` in the render function, a `computed` or a watcher. `const { label } = props` keeps the first value, as in Vue.
@@ -247,7 +247,7 @@ form.value.tags.push('vip') // a change
 form.value = { name: '', tags: [] } // a change
 ```
 
-This holds since 0.63. Up to 0.62 a ref kept its value as it was, so only a new object was a change.
+This holds since 0.64. Up to 0.63 a ref kept its value as it was, so only a new object was a change.
 
 Writing the object that is already there is no change, as in Vue.
 
@@ -2075,7 +2075,7 @@ const MyComp = defineComponent({
 | `v-model="name"` | `value={name.value} onInput={(e) => (name.value = e.currentTarget.value)}` |
 | `v-on:click="fn"` | `onClick={fn}` |
 | `v-bind:class="cls"` | `class={cls}`, text, an object or a list |
-| `v-bind:style="[base, { color }]"` | `style={[base, { color }]}`, a list since 0.63 |
+| `v-bind:style="[base, { color }]"` | `style={[base, { color }]}`, a list since 0.64 |
 
 **4. Replace Options API with Composition API:**
 

@@ -98,7 +98,7 @@ This is a **runtime** shim. It covers what code imports at runtime — the same 
 
 ## How a component updates
 
-As in Vue, since 0.63:
+As in Vue, since 0.64:
 
 - `setup()` runs once. After a change only the render functions run that read what has changed, in a component or in a store outside of it.
 - `props` is one object that always has the newest values.
