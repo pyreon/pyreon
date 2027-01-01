@@ -130,10 +130,12 @@ describe('a native parameter label that shares a spelling with a Pyreon export',
 // A Pyreon TYPE used as an annotation is copied through with the annotation and no Swift/Kotlin type of that name exists.
 // Found by the example sweep: `(s: TransitionStage) => …` and `(t: TransitionStateResult): string`.
 describe('a Pyreon type that survives into the output undeclared', () => {
-  const typeApp = (imports: string, top: string) => `${imports}
+  const typeApp = (imports: string, top: string, shown = 'x') => `${imports}
 import { Stack, Text } from '@pyreon/primitives'
 ${top}
-export function App() { return <Stack><Text>x</Text></Stack> }`
+export function App() { return <Stack><Text>${shown}</Text></Stack> }`
+  // A helper that nothing reads is left out, and its type with it.
+  const SHOWN = `{isAnimating('entering') ? 'yes' : 'no'}`
 
   for (const target of ['swift', 'kotlin'] as const) {
     it(`${target}: warns, naming the type and its package`, () => {
@@ -141,6 +143,7 @@ export function App() { return <Stack><Text>x</Text></Stack> }`
         typeApp(
           `import type { TransitionStage } from '@pyreon/kinetic'`,
           `const isAnimating = (s: TransitionStage) => s === 'entering' || s === 'leaving'`,
+          SHOWN,
         ),
         { target },
       )
@@ -156,10 +159,17 @@ export function App() { return <Stack><Text>x</Text></Stack> }`
       typeApp(
         `import { type TransitionStage } from '@pyreon/kinetic'`,
         `const isAnimating = (s: TransitionStage) => s === 'entering'`,
+        SHOWN,
       ),
       { target: 'swift' },
     )
     expect(r.warnings.some((x) => x.startsWith('type TransitionStage'))).toBe(true)
+  })
+
+  it('a helper that nothing reads is left out, with its type', () => {
+    const r = transform(typeApp(`import { type TransitionStage } from '@pyreon/kinetic'`, `const isAnimating = (s: TransitionStage) => s === 'entering'`), { target: 'swift' })
+    expect(r.code).not.toMatch(/isAnimating|TransitionStage/)
+    expect(r.warnings).toEqual([])
   })
 
   it('a type the emitted file declares itself is not a leftover', () => {
