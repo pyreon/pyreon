@@ -13,11 +13,11 @@ import { trimTrailingSlashes, undecodableFields } from '../verify/lower'
 type Method = (this: unknown, ...args: unknown[]) => unknown
 
 /** Methods that look at one place of a text, or give back a part of it without reading it. */
-const AT_ONE_PLACE = new Set(['at', 'charAt', 'charCodeAt', 'codePointAt', 'endsWith', 'slice', 'startsWith', 'substring'])
-const TRIMS = new Set(['trim', 'trimEnd', 'trimStart'])
+const AT_ONE_PLACE = new Set<PropertyKey>(['at', 'charAt', 'charCodeAt', 'codePointAt', 'endsWith', 'slice', 'startsWith', 'substring'])
+const TRIMS = new Set<PropertyKey>(['trim', 'trimEnd', 'trimStart'])
 
 /** The characters one call of a string method reads: all of them, unless it is known to stop earlier. */
-function charactersRead(name: string, text: string, args: unknown[], result: unknown): number {
+function charactersRead(name: PropertyKey, text: string, args: unknown[], result: unknown): number {
   // `countRegexSteps` counts what a regular expression reads.
   if (AT_ONE_PLACE.has(name) || args[0] instanceof RegExp) return 1
   if (TRIMS.has(name)) return 1 + text.length - (result as string).length
@@ -27,11 +27,16 @@ function charactersRead(name: string, text: string, args: unknown[], result: unk
   return end - ((args[1] as number | undefined) ?? 0)
 }
 
-/** The characters `read` takes from `text`: by string methods (also from parts of it) and by index (`text[i]`, from `text` itself). */
+/**
+ * The characters `read` takes from `text`: by string methods and `for…of` (also
+ * from parts of it), and by index from `text` itself. Nothing can see an index
+ * read on a part (`text.slice(3)[i]`), so a reader of parts has to use `charAt`.
+ */
 function textSteps(read: (text: string) => unknown, text: string): number {
   let steps = 0
-  const proto = String.prototype as unknown as Record<string, Method>
-  const methods = Object.getOwnPropertyNames(proto)
+  const proto = String.prototype as unknown as Record<PropertyKey, Method>
+  // The symbols too: `for…of` calls `[Symbol.iterator]`.
+  const methods = Reflect.ownKeys(proto)
     .filter((name) => name !== 'constructor' && typeof proto[name] === 'function')
     .map((name) => [name, proto[name] as Method] as const)
   // A plain string does not tell that `text[i]` was read; an object in its place does.
@@ -114,6 +119,18 @@ describe('the verifier reads hostile text in linear time', () => {
     }],
     ['by a string method', (text) => {
       for (let from = 0; from < text.length; from++) text.slice(from).includes('x')
+    }],
+    ['by `charAt` on a part of it', (text) => {
+      for (let from = 0; from < text.length; from++) {
+        const part = text.slice(from)
+        for (let at = 0; at < part.length; at++) part.charAt(at)
+      }
+    }],
+    ['by `for…of` on a part of it', (text) => {
+      for (let from = 0; from < text.length; from++) {
+        let slashes = 0
+        for (const c of text.slice(from)) if (c === '/') slashes++
+      }
     }],
     ['by a regular expression', (text) => text.replace(/\/+$/, '')],
   ])('the count sees a text that is read again and again %s', (_name, read) => {

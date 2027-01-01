@@ -586,7 +586,8 @@ function kotlinAnyFields(code: string): AnyField[] {
 function annotationEnd(text: string): number {
   let depth = 0
   for (let i = 1; i < text.length; i++) {
-    const c = text[i] as string
+    // Not `text[i]`: `verify-linear-scan.test.ts` counts the characters read, and cannot see that on a part of the source.
+    const c = text.charAt(i)
     if (c === '(') depth++
     else if (c === ')') depth--
     else if (depth === 0 && /\s/.test(c)) return i
