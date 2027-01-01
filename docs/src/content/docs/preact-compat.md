@@ -248,7 +248,7 @@ As in Preact, a component keeps its state, its effects and its DOM nodes as long
 - `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
 - In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
 - State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
-- What stands in a component of `@pyreon/elements` or `@pyreon/coolgrid` is kept, also in one that you built on them with `styled()`, `attrs()` or `rocketstyle()`. Since 0.63.
+- What stands in a component of `@pyreon/elements` or `@pyreon/coolgrid` is kept, also in one that you built on them with `styled()`, `attrs()` or `rocketstyle()`. Since 0.64.
 
 What stands in one of these components still starts new in these cases:
 
