@@ -195,7 +195,8 @@ export function App() {
 }`.replace('import { Color,', 'import { type Color,'),
     },
     types: {
-      swift: { 'types.tsx': ['Color_', 'Column', 'Role', 'Row', 'Text_'], 'App.tsx': [] },
+      // `App.tsx` reads the type `Text` under two other names and has the element of that name.
+      swift: { 'types.tsx': ['Color_', 'Column', 'Role', 'Row', 'Text_types'], 'App.tsx': [] },
       kotlin: { 'types.tsx': ['Color_', 'Column_', 'Role_', 'Row', 'Text_'], 'App.tsx': [] },
     },
   },
