@@ -5,12 +5,12 @@
  * loads the page as the first one of a document, guards included, unless a
  * navigation of the app already does.
  */
-import { h } from '@pyreon/core'
+import { h, Show } from '@pyreon/core'
 import { registerReset, resetScope, signal } from '@pyreon/reactivity'
 import { hydrateRoot, KeepAlive, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, hydrateLoaderData, Link, RouterProvider, RouterView, serverData, useLoaderData } from '../index'
-import type { NavigationGuard, RouterInstance, RouterOptions } from '../types'
+import { createRouter, hydrateLoaderData, Link, RouterProvider, RouterView, serverData, useLoaderData, useRoute } from '../index'
+import type { NavigationGuard, RouteRecord, RouterInstance, RouterOptions } from '../types'
 
 let undo: (() => unknown)[] = []
 
@@ -263,13 +263,13 @@ describe('a navigation of the app goes first', () => {
     expect(loads).toHaveBeenCalledOnce()
   })
 
-  it('it ends in an error: the error page of its target is shown, reported once', async () => {
+  it('it ends in an error: that is reported once, and the page of the router is loaded', async () => {
     const { router, onError } = await left('/other')
     const pushed = router.push('/broken')
     const again = put(view(router))
     await expect(pushed).resolves.toBe('cancelled')
     await settle()
-    expect(again.text()).toBe('the error page of /broken')
+    expect(again.text()).toBe('other')
     expect(onError).toHaveBeenCalledOnce()
     await router.push('/orders')
     expect(again.text()).toBe('orders: three')
@@ -477,4 +477,139 @@ describe('coming back is no move from one page to another', () => {
     await settle()
     expect([reload.mock.calls.length, onError.mock.calls.length, again.text()]).toEqual([1, 0, ''])
   })
+})
+
+/** Ways to use the router below a provider: with a view, with one behind `<Show>`, and without any. */
+const APPS = {
+  view: () => h(RouterView, null),
+  show: () => {
+    const route = useRoute()
+
+    return h(Show, { when: () => route().matched.length > 0, fallback: 'LOADING' }, h(RouterView, null))
+  },
+  route: () => {
+    const route = useRoute()
+
+    return h('p', null, () => (route().matched.length > 0 ? `PAGE ${route().path}` : 'LOADING'))
+  },
+}
+
+type Kind = keyof typeof APPS
+
+const app = (router: RouterInstance, kind: Kind) => h(RouterProvider, { router: router as never }, h(APPS[kind], null))
+
+describe('a guard that goes to a refused page and says no', () => {
+  /** Ends by itself after 500 questions. */
+  function restless() {
+    const asked = vi.fn((): boolean => {
+      if (asked.mock.calls.length > 500) return true
+      void router.push('/no').catch(() => {})
+
+      return false
+    })
+    const router = createRouter({
+      mode: 'memory',
+      initialEntries: ['/x'],
+      onError: () => {},
+      routes: [
+        { path: '/x', component: () => 'x', beforeEnter: asked },
+        { path: '/no', component: () => 'no', beforeEnter: () => false },
+      ],
+    } as RouterOptions) as unknown as RouterInstance
+
+    return { router, asked }
+  }
+
+  it.each<Kind>(['view', 'show', 'route'])('is asked ten times more for the provider that comes back (%s)', async (kind) => {
+    const { router, asked } = restless()
+    put(app(router, kind)).leave()
+    await settle()
+    asked.mockClear()
+    put(app(router, kind))
+    await settle()
+    expect(asked.mock.calls.length).toBeGreaterThan(0)
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(11)
+  })
+
+  it("and after `resetScope('test')`, with no provider at all", async () => {
+    const { router, asked } = restless()
+    await settle()
+    await resetScope('test')
+    asked.mockClear()
+    await router.push('/no')
+    await settle()
+    expect(asked.mock.calls.length).toBeGreaterThan(0)
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(11)
+  })
+})
+
+/** Numbers that are the same in every run. */
+let state = 4711
+const next = (): number => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647
+const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!
+
+type Answer = 'yes' | 'no' | 'throws' | `goes to ${string}` | `returns ${string}`
+
+const NAMES = ['a', 'b', 'c', 'd']
+
+function randomRouter() {
+  let asked = 0
+  const answers: Record<string, Answer> = { e: 'yes' }
+  for (const name of NAMES) answers[name] = pick<Answer>(['yes', 'yes', 'no', 'throws', `goes to ${pick(NAMES)}`, `returns ${pick(NAMES)}`])
+  const guard = (name: string, ms: number) => async (): Promise<boolean | string> => {
+    if (++asked > 2000) return true
+    if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms))
+    const answer = answers[name]!
+    if (answer === 'throws') throw new Error(`${name} is down`)
+    // Only in the same turn: a guard that goes on after a wait has left it.
+    if (answer.startsWith('goes to ')) void (ms === 0 && router.push(`/${answer.at(-1)}`).catch(() => {}))
+
+    return answer.startsWith('returns ') ? `/${answer.at(-1)}` : answer === 'yes'
+  }
+  const routes = [...NAMES, 'e'].map((name): RouteRecord => ({ path: `/${name}`, component: () => `PAGE /${name}`, beforeEnter: guard(name, pick([0, 0, 2, 5])) }))
+  const router = createRouter({ mode: 'memory', initialEntries: ['/a'], onError: () => {}, routes } as RouterOptions) as unknown as RouterInstance
+
+  return { router, answers, asked: () => asked }
+}
+
+it('random apps whose providers come and go, with and without a view: an allowed page shows, and nothing is asked for ever', async () => {
+  vi.useFakeTimers()
+  undo.push(() => vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const wrong: string[] = []
+
+  for (let run = 0; run < 300; run++) {
+    const { router, answers, asked } = randomRouter()
+    const kind = pick(['view', 'show', 'route'] as const)
+    const steps: string[] = []
+    const shown: { page?: ReturnType<typeof put> | undefined } = {}
+    const come = () => (shown.page ??= put(app(router, kind)))
+    for (let left = pick([1, 3, 5, 7]); left > 0; left--) {
+      const step = pick(['come', 'come', 'leave', 'push', 'push', 'reset', 'wait'] as const)
+      const to = pick(NAMES)
+      steps.push(step === 'push' ? `push ${to}` : step)
+      if (step === 'come') come()
+      else if (step === 'push') void router.push(`/${to}`).catch(() => {})
+      else if (step === 'reset') void resetScope('user')
+      else if (step === 'leave') {
+        shown.page?.leave()
+        shown.page = undefined
+      }
+      await vi.advanceTimersByTimeAsync(step === 'wait' ? 20 : pick([0, 0, 1, 3]))
+    }
+    const page = come()
+    await vi.advanceTimersByTimeAsync(300)
+    const at = router._currentPath.peek()
+    const text = page.text()
+    const found: string[] = []
+    if (answers[at.slice(1)] === 'yes' && text !== `PAGE ${at}`) found.push(`${at} is allowed, and "${text}" shows`)
+    if (text.startsWith('PAGE') && answers[text.at(-1)!] !== 'yes') found.push(`the refused ${text} shows`)
+    if (asked() > 400) found.push(`asked ${asked()} times`)
+    void router.push('/e').catch(() => {})
+    await vi.advanceTimersByTimeAsync(40)
+    if (page.text() !== 'PAGE /e') found.push(`then /e shows "${page.text()}"`)
+    if (found.length > 0) wrong.push(`run ${run}, ${kind} ${JSON.stringify(answers)} [${steps.join(', ')}]: ${found.join('; ')}`)
+    page.leave()
+  }
+  expect(wrong).toEqual([])
 })

@@ -356,7 +356,8 @@ export const { currency, tax: { rate }, sizes: [smallest] } = settings`
         { 'settings.tsx': SETTINGS, 'Page.tsx': PAGE(`import { currency, rate, smallest } from './settings'`, "`${currency} ${rate} ${smallest}`") },
         target,
       )
-      for (const name of ['currency', 'rate', 'smallest']) {
+      // The native runtimes have a `currency`, so the app's is `currency_` in both files.
+      for (const name of ['currency_', 'rate', 'smallest']) {
         expect(code['settings.tsx']).toMatch(new RegExp(`^(?:public |internal )?(?:let|val) ${name}\\b`, 'm'))
         expect(code['Page.tsx']).toContain(name)
       }

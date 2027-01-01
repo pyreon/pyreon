@@ -97,7 +97,7 @@ async function runsAgainOnTheWeb(shape: Shape): Promise<boolean> {
   const App = load('App.tsx', sourceOf(shape)).App as (props: object) => void
   const given = shape.props === undefined ? undefined : made(1)
   // A prop the parent feeds from a signal is a getter, as the compiler writes it.
-  App({ get n() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {}, run: (f: () => number) => f(), all: (list: (() => number)[]) => list.map((f) => f()) })
+  App({ get n() { return given!() }, get count() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {}, run: (f: () => number) => f(), all: (list: (() => number)[]) => list.map((f) => f()) })
   await sleep(5)
   const before = runs
   if (mounts.length > 0) for (const run of mounts) run()
@@ -148,28 +148,28 @@ const RUN = '{ run: (f: () => number) => void }'
 const ITEM = 'interface Item { size: number; next?: Item; left?: Item; right?: Item }'
 const FIRST = 'const first: Item = { size: 1, next: { size: 2 } }'
 
-const DOOR = `const door = createMachine({ initial: 'closed', states: { closed: { on: { PRESS: 'open' } }, open: { on: { PRESS: 'closed' } } } })`
+const DOOR = `const door = createMachine({ initial: 'closed', states: { closed: { on: { PRESS: 'open' } }, open: { on: { SHUT: 'closed', LOCK: 'closed' } } } })`
 const PRESSED = `onMount(() => { door.send('PRESS') })`
 const TEXTS = `const i18n = createI18n({ locale: 'en', messages: { en: { hello: 'Hello', books_other: '{{count}} books' }, cs: { hello: 'Ahoj', books_other: '{{count}} knih' } } })`
 const SPOKEN = `onMount(() => { i18n.locale.set('cs') })`
 
-/** What an effect can ask a machine or an i18n instance: every answer follows the one state behind it. */
-const ASKED: Record<string, readonly [made: string, change: string, effect: string, trigger: string]> = {
-  'the state of a machine': [DOOR, PRESSED, 'log.set(door().length)', 'door.state'],
-  'whether a machine is in a state': [DOOR, PRESSED, "if (door.matches('open')) log.set(1)", 'door.state'],
-  'whether a machine can': [DOOR, PRESSED, "if (door.can('PRESS')) log.set(1)", 'door.state'],
-  'the next events of a machine': [DOOR, PRESSED, 'log.set(door.nextEvents().length)', 'door.state'],
-  'the language': [TEXTS, SPOKEN, 'log.set(i18n.locale().length)', 'i18n.locale'],
-  'a text': [TEXTS, SPOKEN, "log.set(i18n.t('hello').length)", 'i18n.locale'],
-  'a text with values': [TEXTS, SPOKEN, "log.set(i18n.t('books', { count: 5 }).length)", 'i18n.locale'],
+/** What an effect can ask a machine or an i18n instance: every answer follows the one state behind it, and is another number after the change. */
+const ASKED: Record<string, readonly [made: string, change: string, asked: string, trigger: string]> = {
+  'the state of a machine': [DOOR, PRESSED, 'door().length', 'door.state'],
+  'whether a machine is in a state': [DOOR, PRESSED, "door.matches('open') ? 1 : 0", 'door.state'],
+  'whether a machine can': [DOOR, PRESSED, "door.can('PRESS') ? 1 : 0", 'door.state'],
+  'the next events of a machine': [DOOR, PRESSED, 'door.nextEvents().length', 'door.state'],
+  'the language': [TEXTS, SPOKEN, "i18n.locale() === 'en' ? 1 : 0", 'i18n.locale'],
+  'a text': [TEXTS, SPOKEN, "i18n.t('hello').length", 'i18n.locale'],
+  'a text with values': [TEXTS, SPOKEN, "i18n.t('books', { count: 5 }).length", 'i18n.locale'],
 }
 
 const ASKED_SHAPES = Object.fromEntries(
-  Object.entries(ASKED).flatMap(([name, [made, change, effect, trigger]]): [string, Shape][] => [
-    [`${name}, made in the component`, { before: `${made}; ${change}`, effect, triggers: [trigger] }],
-    [`${name}, made in the file`, { top: made, before: change, effect, triggers: [trigger] }],
-    [`${name}, asked by a function of the file`, { top: `${made}\nconst log = signal(0)\nfunction ask(): void { ${effect} }`, before: change, effect: 'ask()', triggers: [trigger] }],
-    [`${name}, in a computed`, { top: `${made}\nconst log = signal(0)\nfunction ask(): number { ${effect}; return 1 }`, before: `${change}; const asked = computed(() => ask())`, effect: 'other.set(asked())', triggers: ['asked'] }],
+  Object.entries(ASKED).flatMap(([name, [made, change, asked, trigger]]): [string, Shape][] => [
+    [`${name}, made in the component`, { before: `${made}; ${change}`, effect: `log.set(${asked})`, triggers: [trigger] }],
+    [`${name}, made in the file`, { top: made, before: change, effect: `log.set(${asked})`, triggers: [trigger] }],
+    [`${name}, asked by a function of the file`, { top: `${made}\nfunction ask(): number { return ${asked} }`, before: change, effect: 'log.set(ask())', triggers: [trigger] }],
+    [`${name}, in a computed`, { top: `${made}\nfunction ask(): number { return ${asked} }`, before: `${change}; const answer = computed(() => ask())`, effect: 'log.set(answer())', triggers: ['answer'] }],
   ]),
 )
 
@@ -384,6 +384,10 @@ const DOES_NOT: Record<string, Shape> = {
   'a parameter with the same name': { before: 'const f = (n: number): number => n + 1', effect: 'log.set(f(2))' },
   'a local with the same name': { effect: 'const n = () => 2; log.set(n())' },
   'a prop kept in a const': { props: 'props: { n: number }', before: 'const first = props.n', effect: 'log.set(first)' },
+  'a prop taken apart in the parameter': { props: '{ n }: { n: number }', effect: 'log.set(n)' },
+  'one with the name of a function of a package': { props: '{ count }: { count: number }', effect: 'log.set(count)' },
+  'one under another name': { props: '{ n: size }: { n: number }', effect: 'log.set(size)' },
+  'one with a default': { props: '{ n = 3 }: { n?: number }', effect: 'log.set(n)' },
 }
 
 /**
@@ -507,10 +511,14 @@ describe('an effect that sends an event to the machine it asks', () => {
 })
 
 describe('a machine that the component hides from its effect', () => {
-  it.each(TARGETS)('%s: is named', (target) => {
-    const shape = { top: `${DOOR}\nfunction isOpen(): boolean { return door.matches('open') }`, before: 'const door = signal(0)', effect: 'if (isOpen()) log.set(door())' }
+  const hides = (top: string): Shape => ({ top: `${top}\nfunction isOpen(): boolean { return door.matches('open') }`, before: 'const door = signal(0)', effect: 'if (isOpen()) log.set(door())' })
 
-    expect(() => natively(shape, target)).toThrow(/Component App: effect\(\) calls a function that reads `door` of its file, and the component calls something else `door`/)
+  it.each(TARGETS)('%s: has a name of its own, which the effect follows', (target) => {
+    expect(natively(hides(DOOR), target)).toEqual({ triggers: [expect.stringMatching(/^pyreonShared_\w+\.state$/), 'door'], warnings: [] })
+  })
+
+  it.each(TARGETS)('%s: is named where other files read it under the same name', (target) => {
+    expect(() => natively(hides(`export ${DOOR}`), target)).toThrow(/Component App: effect\(\) calls a function that reads `door` of its file, and the component calls something else `door`/)
   })
 })
 

@@ -187,8 +187,10 @@ describe('Tag replaces Chip, ApiChip, BenchJump and HomeTagLink', () => {
     const want = await renderRoot(h(JumpLink, { href: '#method' }, 'method'))
     const got = await both(<Tag href="#method">method</Tag>, h(Tag, { href: '#method' }, 'method'))
     expect(got.open).toBe(want.open)
-    expect(cssDiff(want.css, got.css)).toEqual(LINK_BASE_DIFF.concat(['||border-color', '||padding']).sort())
-    expect([want.css['||padding'], got.css['||padding']]).toEqual(['0.4375rem 0.8125rem', '0.4375rem 0.75rem'])
+    expect(cssDiff(want.css, got.css)).toEqual(LINK_BASE_DIFF.concat(['||border-color', '||padding-left', '||padding-right']).sort())
+    const paddings = (css: Record<string, string>) => ['top', 'right', 'bottom', 'left'].map((side) => css[`||padding-${side}`])
+    expect(paddings(want.css)).toEqual(['0.4375rem', '0.8125rem', '0.4375rem', '0.8125rem'])
+    expect(paddings(got.css)).toEqual(['0.4375rem', '0.75rem', '0.4375rem', '0.75rem'])
   })
 
   it('link sm: HomeTagLink', async () => {

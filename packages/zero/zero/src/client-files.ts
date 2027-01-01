@@ -256,12 +256,10 @@ export function clientStyles(build: {
   stylesheets: (file: string) => readonly string[]
   /** The same for a module of an island, where another build can have it. */
   ofIsland?: (file: string) => readonly string[]
-  /** Every page is islands-only. */
-  noAppPages?: boolean
   /** Vite's `html.cspNonce`. */
   nonce: string | undefined
 }): ClientStyles | undefined {
-  const { parts, shared, stylesheets, ofIsland = stylesheets, noAppPages = false, nonce } = build
+  const { parts, shared, stylesheets, ofIsland = stylesheets, nonce } = build
   const allOf = (files: readonly string[], one = stylesheets): string[] => [...new Set(files.flatMap(one))]
   const own = withoutEmpty(shared, [...parts.routes.keys()].map((file) => [file, stylesheets(file)]))
   const lazy = withoutEmpty(allOf(parts.everywhere), [...parts.routes].map(([file, loaded]) => [file, allOf(loaded)]))
@@ -270,7 +268,7 @@ export function clientStyles(build: {
 
   return {
     ...own,
-    ...(lazy ? { lazy: { ...lazy, ...(noAppPages ? { always: true } : {}) } } : {}),
+    ...(lazy ? { lazy } : {}),
     ...(islands ? { islands } : {}),
     ...(nonce ? { nonce } : {}),
   }

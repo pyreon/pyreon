@@ -7,6 +7,7 @@
 // they refuse, so a followed node carries a mark they check (`guardedName`). And the names a guard reads from other files
 // go to `compiler.ts`, which compiles those files with the same rule (`GuardRead`).
 
+import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import type { ExtModuleItem } from './types'
 
@@ -117,7 +118,7 @@ export function followGuard(root: unknown, scope: GuardScope, alsoLost: (node: o
     for (const word of words) {
       const item = scope.items.get(word)
       if (item === undefined) continue
-      for (const member of namedParts(item.payload)) if (words.has(member.name)) enter(member, member.name, names)
+      for (const member of namedParts(item.payload)) if (words.has(member.name) || words.has(authorsNames(member.name))) enter(member, member.name, names)
     }
   }
 

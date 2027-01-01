@@ -77,7 +77,6 @@ export type {
   ExtExprSpec,
   ExtItemSpec,
   FieldValidators,
-  ItemBindings,
   CallExprRecognizer,
   CallExprSite,
   MethodCallRecognizer,
@@ -154,6 +153,7 @@ export {
 } from './plugin-ast'
 export { BOUND, type AppDeclaration, type Binding, type Meaning, bindingOf, boundElement, boundIdentifier, madeElement, madeIdentifier } from './binding'
 export { inPlaceOf, madeName, namedTag, parsedBinding } from './parsed-binding'
+export { authorsNames } from './own-names'
 export { cloneIr } from './source-location'
 export { forEachExpr } from './expr-walk'
 export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'

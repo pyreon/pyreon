@@ -1,5 +1,95 @@
 # @pyreon/elements
 
+## 0.63.0
+
+### Patch Changes
+
+- [#5876](https://github.com/pyreon/pyreon/pull/5876) [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element, and a function of a Pyreon package, lowers for iOS and Android as what its name stands for, however a file names it:
+
+  - `import { Container as Grid } from '@pyreon/coolgrid'`, `import * as P from '@pyreon/primitives'` with `<P.Stack>`, and `const Row = Stack`
+  - `signal`, `computed`, `effect` and `batch` from `@pyreon/store`, and every other export that one Pyreon package takes from another
+  - the same through a file of the app: `export const Row = Stack` in `./ui`
+  - `attrs({ component: P.Stack })`, and a base imported under another name because the component has the name of the element (`const Stack = attrs({ component: Base })`)
+
+  What your app itself calls like an export is yours, in every scope: a prop `effect`, a store key `batch`, a constant `signal`, a function `announce`, a type `useOnline`. It keeps its name in Swift and Kotlin, and an alias of the export beside it (`announce as say`) is lowered.
+
+  Where a native runtime or the platform has a function of that name itself (`compact`, `step`, `useParams`; `max`, `print`, `run`, `listOf`), yours has a `_` at its end in Swift and Kotlin: `compact_`. So `format={compact}` with your own function and `format={short}` with `import { compact as short } from '@pyreon/charts'` are two formats, and a `max` of yours can use `Math.max`. Swift or Kotlin that you write by hand and that calls such a function of your app needs the `_`.
+
+  A prop, a store key and a type keep their name. A prop `max` or a store key `print` can stand beside `Math.max` and `console.log`. Where a component has a prop, or a store or model a key, with the name of a runtime's function that its own native code calls (a prop `compact` beside an axis with `format={compact}`), the build for iOS stops and says which one to rename.
+
+  A prop with the name of an array or signal method (`reverse`, `join`, `peek`) is the function that the component gets: `props.reverse()` calls it.
+
+  A component that takes its props apart with another name or a default (`function Card({ label: title = 'a' }: Props)`) lowers also where a function or a block inside declares `title` again. An `effect` that reads such a prop runs once, as on the web: what the parameter takes apart is the value from the start. Read `props.title` in the effect to follow it.
+
+  An import of `fillBy` or `shadeBy` from `@pyreon/charts` no longer warns that it has no native lowering: both have one.
+
+  Warnings and errors have the names of the file: `<Grid …>` and `cell(…)`, not `<Stack …>` and `signal(…)`.
+
+  An element from another package that has the name of a built-in one (`import { Text } from '@acme/kit'`), and a component of another file that a constant gives another name, stop the build with the name and what to write. On Android, a built-in element under another name (`import { Text as Label }`) beside a component of the app that has its name stops too. So does an element that is neither imported nor declared: a native build does not read `jsxAutoImport.mappings` of the Vite config.
+
+  Upgrade: manual — for authors of plugins of the native compiler. An element is claimed by the package and the export it stands for, so remove `ElementLowering.aliasable` and `ElementClaimGuard`. `namedTag` reads `P.Stack` too. `ElementRegistry.find` takes the element instead of its tag, `hasTag` is gone, and `rewriteElement` sees the name of the export in `el.tag`. `calls`, `identifiers` and `tier2Calls` mean the exports of the plugin's own `modules`: a function of the same name from another package is not reported as the plugin's. To hold a declaration of the app against a key that the app wrote, compare with `authorsNames(name)` from `@pyreon/native-compiler/plugin-api`.
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/ui-core@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/unistyle@0.63.0
+  - @pyreon/sized-map@0.63.0
+
+## 0.62.0
+
+### Patch Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- [#5772](https://github.com/pyreon/pyreon/pull/5772) [`2cf87f9`](https://github.com/pyreon/pyreon/commit/2cf87f9f5b110c3e3d7fe9b2f6fe0dfb6a48df1f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A layer of `Overlay` or `useOverlay` that has no width of its own stands at its trigger, or a modal in its place in the window, from the first frame: it is measured with its `position` set and without the offsets of its last place. A field in it that takes the focus as it opens no longer scrolls the page.
+
+  The `trigger` and content functions of `Overlay` name every ARIA prop that they get in their types: `aria-expanded`, `aria-haspopup` and `aria-describedby` for the trigger, `role`, `id` and `aria-modal` for the content.
+
+- [#5788](https://github.com/pyreon/pyreon/pull/5788) [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `Util`, `Overlay` and `render()` give their props to a child that is an element: `<Util className="hot"><b class="own">x</b></Util>` shows `<b class="own hot">`. Before, only a component got them, and an element lost them without a word. An `Overlay` with `trigger={<button>Open</button>}` now opens, stands beside its trigger and says to a screen reader whether it is open.
+
+  What the element sets itself stays: the classes are joined, the styles are merged with its own value on top, an attribute of its own is not replaced, and both refs and both handlers of an event are called, its own first. It is the same on the server and after hydration.
+
+  `itemProps` of `List` and `Iterator` do not reach a child that is written out, such as `<List itemProps={…}><li>…</li></List>`. Development builds now say so, and how it works: `data` with a `component`.
+
+  `@pyreon/ui-core` has `@pyreon/runtime-dom` as a peer dependency, as `@pyreon/kinetic` has it. An app that shows a page has it already.
+
+  Upgrade: none
+
+- [#5826](https://github.com/pyreon/pyreon/pull/5826) [`ddb1833`](https://github.com/pyreon/pyreon/commit/ddb18330949b224221198d6bfadfe0ae84219688) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A declaration that stays the same is written again at a breakpoint where a change resets it:
+
+  ```ts
+  .theme({ background: ['red', 'blue'], backgroundSize: 'cover' })
+  // from the second breakpoint on: background: blue; background-size: cover;
+  ```
+
+  The same goes for `font` and `lineHeight`, `borderTop` and `borderColor`, `inset` and `top`, `margin-inline` and `margin-left`, for blocks such as `&:hover` and `&:focus`, and for a value that comes back at a larger breakpoint.
+
+  - A function inside the CSS of a component with values per breakpoint is called with the props of the element, also in `extendCss` and in the `css` prop of `Element`, `Row` and `Col`: `` css`color: ${(p) => p.theme.colors.primary};` ``.
+  - Two components that are given the same theme object each write their own CSS.
+  - `value()` writes the unit it is asked for: `value(32, 16, 'em')` is `2em`, `value(50, 16, '%')` is `50%`. It wrote `rem`.
+  - `createMediaQueries()` works without `rootSize`.
+  - A comment with a `;` or a brace in it does not split a declaration.
+
+  **Changed:** `extendCss()` with a callback returns the result of the `css` tag, not a string. Inside a template nothing changes; for text, use `String(result)`.
+
+  Upgrade: manual — where your own code reads the result of `extendCss()` as a string, wrap it in `String()`.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`86a5aa5`](https://github.com/pyreon/pyreon/commit/86a5aa5721d0a80eff821aaa7273214e43c7a1e1), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`579d835`](https://github.com/pyreon/pyreon/commit/579d835853764fc9ad140b1036d0a610301bf78a), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b), [`ddb1833`](https://github.com/pyreon/pyreon/commit/ddb18330949b224221198d6bfadfe0ae84219688)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/unistyle@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/ui-core@0.62.0
+  - @pyreon/sized-map@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

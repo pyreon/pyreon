@@ -19,10 +19,11 @@ import { uiCorePlugin } from '../packages/ui-system/ui-core/src/native-plugin/pl
  * Add a plugin here when another library moves its lowering into its package.
  */
 import { createCompiler } from '../packages/native/compiler/src/compiler'
+import { parsePyreon } from '../packages/native/compiler/src/index'
 import type { CompilerPlugin } from '../packages/native/compiler/src/plugin'
 import type { ServiceDescriptor } from '../packages/native/compiler/src/services'
 import type { ValidateOptions } from '../packages/native/compiler/src/stub-augmentation'
-import type { EmitOptions, TransformResult } from '../packages/native/compiler/src/types'
+import type { EmitOptions, ParseResult, TransformResult } from '../packages/native/compiler/src/types'
 import { formPlugin } from '../packages/fundamentals/form/src/native-plugin/plugin'
 import { formStubs } from '../packages/fundamentals/form/src/native-plugin/stubs'
 import { chartsPlugin } from '../packages/fundamentals/charts/src/native-plugin/plugin'
@@ -150,6 +151,9 @@ const compiler = createCompiler({ discovered: FIRST_PARTY_PLUGINS })
 export function transform(source: string, options: EmitOptions): TransformResult {
   return compiler.transform(source, options)
 }
+
+/** What a tool reads of `source`, with every first-party plugin loaded. */
+export const parse = (source: string, filename: string): ParseResult => parsePyreon(source, filename, { registries: compiler.registries })
 
 /** The `@pyreon/hooks` plain-service table as descriptors, in the plugin's own (meaningful) order. */
 export const HOOKS_SERVICE_DESCRIPTORS: readonly ServiceDescriptor[] = Object.entries(

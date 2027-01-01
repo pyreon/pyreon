@@ -10,3 +10,6 @@ export const SUPPLIED = 'supplied by onPathError'
  */
 export const supplyNotStatic = (path: string): string | null =>
   NOT_STATIC.some((page) => path.endsWith(page)) ? `<!doctype html><title>Supplied</title><p>${SUPPLIED}</p>` : null
+
+/** The pages with middleware that the static builds write for everybody: `ssg.withoutMiddleware`. */
+export const WITHOUT_MIDDLEWARE = ['/guarded', '/members', '/vault']

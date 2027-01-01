@@ -58,6 +58,48 @@ function compileApp(compile: Backend, source: string, S: Record<string, unknown>
 
 const strip = (html: string) => html.replace(/<!--[^>]*-->/g, '')
 
+/** A part of a component that fails while the page hydrates, and works again later. */
+const PARTS: Record<string, string> = {
+  'a condition': `{S.tab() === 'a' ? <p>{S.bad()}</p> : 'other'}`,
+  'a condition with an attribute': `{S.tab() === 'a' ? <p title={S.bad()}>x</p> : 'other'}`,
+  'a condition between others': `<b>1</b>{S.tab() === 'a' ? <p>{S.bad()}</p> : 'other'}<i>2</i>`,
+  'a function': `{() => S.tab() === 'a' ? <p>{S.bad()}</p> : 'other'}`,
+  'several nodes': `{() => S.tab() === 'a' ? <><u>{S.live()}</u><p>{S.bad()}</p></> : 'other'}`,
+  'Show': `<Show when={() => S.tab() === 'a'} fallback="other"><p>{S.bad()}</p></Show>`,
+  'a list': `{() => S.tab() === 'a' ? <For each={[1, 2, 3]} by={(id) => id}>{(id) => <p>{id === 2 ? S.bad() : S.live()}</p>}</For> : 'other'}`,
+  'a map': `{S.tab() === 'a' ? [1, 2, 3].map((id) => <p>{id === 2 ? S.bad() : S.live()}</p>) : 'other'}`,
+}
+
+async function worksAgain(compile: Backend, part: string): Promise<void> {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const src = `const App = () => <main>${part}</main>`
+  const page = (state: Record<string, unknown>, ssr: boolean) => core.h(compileApp(compile, src, state, ssr).App as never, null)
+  const fromServer = (tab: string, live: string) => renderToString(page({ tab: () => tab, live: () => live, bad: () => 'x' }, true) as never)
+  const [tab, live, isBroken] = [signal('a'), signal('n'), signal(true)]
+  const bad = () => {
+    if (isBroken()) throw new Error('bad')
+
+    return 'x'
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  host.innerHTML = await fromServer('a', 'n')
+  const stop = dom.hydrateRoot(host, page({ tab, live, bad }, false))
+  const expectPage = async () => expect(strip(host.innerHTML)).toBe(strip(await fromServer(tab(), live())))
+  await expectPage()
+  tab.set('b')
+  await expectPage()
+  isBroken.set(false)
+  tab.set('a')
+  await expectPage()
+  live.set('m')
+  await expectPage()
+  tab.set('b')
+  await expectPage()
+  stop()
+  expect(strip(host.innerHTML)).toBe('')
+  expect([_hasSubscribers(isBroken), _hasSubscribers(tab)]).toEqual([false, false])
+}
+
 afterEach(() => {
   document.body.innerHTML = ''
   setErrorHandler(() => {})
@@ -91,5 +133,7 @@ for (const [name, compile] of backends) {
         expect(_hasSubscribers(data)).toBe(false)
       })
     }
+
+    it.each(Object.entries(PARTS))('%s that works again later: nothing of the server is left beside it', (_label, part) => worksAgain(compile, part))
   })
 }

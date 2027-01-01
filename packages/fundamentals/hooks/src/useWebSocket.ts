@@ -39,9 +39,8 @@
 //     than stringified into something the native side could never produce.
 //   - No automatic reconnect or backoff. The native half has none either;
 //     adding it on one target only would make the targets disagree.
-//   - `messages` grows without bound by default, like `[String]` natively.
-//     A long-lived feed should pass `maxMessages` (web) or read `lastMessage`
-//     and keep its own bounded history.
+//   - `messages` grows without bound by default, on every target. A long-lived
+//     feed should pass `maxMessages`.
 
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
@@ -74,8 +73,8 @@ export interface UseWebSocketOptions {
    */
   readonly autoConnect?: boolean
   /**
-   * Keep only the newest N frames in `messages` (web). Default unbounded, to
-   * match the native `[String]`. Every frame copies the history into a new
+   * Keep only the newest N frames in `messages`. Default unbounded, on every
+   * target. Every frame copies the history into a new
    * array, so an unbounded feed costs O(n) per message — O(n²) overall — and
    * holds every frame ever received.
    */

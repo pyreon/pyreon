@@ -3,7 +3,7 @@ import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteC
 // ─── Default chrome layout registration ──────────────────────────────────────
 //
 // Late-bound registration for the synthetic layout used by the layout-less-app
-// 404 fallback in `findNotFoundFallback`. The component lives in
+// 404 fallback in `notFoundPage`. The component lives in
 // `./components.tsx` (it needs JSX + RouterView), which sits ABOVE this file in
 // the dependency graph, so importing it here would create a cycle. Instead
 // `components.tsx` calls `_setDefaultChromeLayout(...)` at module load — and any
@@ -11,7 +11,7 @@ import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteC
 // `resolveRoute()` call.
 //
 // When the setter hasn't been called (unit tests exercising `resolveRoute` in
-// isolation), `findNotFoundFallback` returns `null` for the layout-less case and
+// isolation), `notFoundPage` returns `null` for the layout-less case and
 // the standalone-render path picks up — so it degrades gracefully.
 let _defaultChromeLayout: RouteComponent | null = null
 
@@ -60,6 +60,44 @@ function safeDecodeURIComponent(raw: string): string {
     return raw
   }
 }
+
+/** `path` with each segment decoded, and the `signs` in it as escapes. */
+const readSegments = (path: string, isName: boolean, signs: RegExp): string =>
+  path.replace(/[^/]+/g, (segment) => {
+    const text = safeDecodeURIComponent(segment)
+
+    return (isName ? text.normalize('NFC') : text).replace(signs, encodeURIComponent)
+  })
+
+/**
+ * `path`, or one segment of a path, as names are compared: `/caf%c3%a9` is
+ * `/café`. Inside a segment `/` and `%` stay escapes, so `a%2Fb` is one name
+ * and never two. A segment that does not decode counts as it is written.
+ *
+ * `isName`: the path of a route or a rule, not an address. An accent can be a
+ * character of its own there, as in the names of files on a Mac: it is brought
+ * into the form that addresses have (NFC). An address is read as it came.
+ *
+ * @internal
+ */
+export const _readPath = (path: string, isName = false): string =>
+  isName || path.includes('%') ? readSegments(path, isName, /[%/]/g) : path
+
+/** An address that reading leaves as it is. The usual case, so it is asked first. */
+const PLAIN_ADDRESS = /^[\w./~!$&'()*+,;=:@[\]-]*$/
+/** The same for one character, for `scanCleanPath`: by its code, up to 127. */
+const PLAIN_SIGNS = Array.from({ length: 128 }, (_, code) => PLAIN_ADDRESS.test(String.fromCharCode(code)))
+/** What stays an escape in an address: `/`, `?`, `#`, `%`, `\\`, `<`, `>`, `"`, `^`, `|`, `{`, `}`, a backtick, a space, a control character. */
+const NOT_IN_AN_ADDRESS = /[^\w.~!$&'()*+,;=:@[\]\u00a1-\uffff-]|\s/g
+
+/**
+ * `_readPath` for the `path` of a route, which is still an address: a space and
+ * signs such as `?` and `<` stay escapes, too. The names of routes are compared
+ * in this form. Two paths are the same in it when they are the same for
+ * `_readPath`, but never compare one form with the other.
+ */
+export const _readAddress = (path: string, isName = false): string =>
+  PLAIN_ADDRESS.test(path) ? path : readSegments(path, isName, NOT_IN_AN_ADDRESS)
 
 /**
  * Decode a query component: `+` → space (per application/x-www-form-urlencoded),
@@ -182,7 +220,7 @@ export function stringifyQuery(query: Record<string, string>): string {
  * Avoids repeated split()/filter()/startsWith(":") on hot paths.
  */
 interface CompiledSegment {
-  /** Original segment string */
+  /** The segment as it is written; a name as `_readAddress` reads it */
   raw: string
   /** true if this segment is a `:param` */
   isParam: boolean
@@ -260,7 +298,7 @@ function compileSegment(raw: string): CompiledSegment {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
 
-  return { raw, isParam: false, isSplat: false, isOptional: false, paramName: '' }
+  return { raw: _readAddress(raw, true), isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
 function compileRoute(route: RouteRecord): CompiledRoute {
@@ -431,8 +469,8 @@ function flattenOne(
   chain: RouteRecord[],
   meta: RouteMeta,
 ): void {
-  // A group (`children`, no component) is no page: its address is the one of a child, or of none.
-  const isPage = c.route.component || c.route.redirect || !c.children?.length
+  // A group (`children`, no component) and a `layout` are no page: their address is the one of a child, or of none.
+  const isPage = c.route.redirect || (!c.route.layout && (c.route.component || !c.children?.length))
   if (c.isWildcard) {
     if (isPage) result.push(makeFlatEntry(parentSegments, chain, meta, true))
     if (c.children && c.children.length > 0) {
@@ -488,159 +526,113 @@ interface RouteIndex {
    * first char is non-ASCII).
    */
   firstCharMask: Uint8Array | null
-  /**
-   * PR-S9: pre-built trie of `notFoundComponent`-bearing records keyed by
-   * their full URL path. `findNotFoundFallback` walks the trie by URL
-   * segment instead of scanning every route on every 404 (O(URL segments)
-   * vs O(routes-in-tree)). Mirrors the existing `staticMap` / `_indexCache`
-   * caching strategy — built once per `RouteRecord[]` identity, cached
-   * via WeakMap.
-   */
-  notFoundTrie: NotFoundTrieNode
+  /** Filled by `notFoundIndexOf`. */
+  notFound: NotFoundIndex | undefined
 }
 
-// ─── notFoundComponent trie ─────────────────────────────────────────────────
-//
-// Indexes notFoundComponent-bearing records by URL-path segments at build time,
-// so `/de/posts/unknown` walks root -> "de" -> "posts" in O(URL segments)
-// instead of scanning the whole route tree per 404 (previously O(N) with heavy
-// per-record string work; real i18n x dynamic trees have dozens of such records).
-//
-// Two parallel tracks per node: `layout` (deepest layout-record whose
-// notFoundComponent applies at this prefix) and `page` (deepest page-record,
-// used only for the layout-less synthetic-chrome fallback). Both `chain.length`
-// and `segmentCount` are tracked so the depth/specificity tiebreaker in
-// `findNotFoundFallback` is preserved.
-interface NotFoundEntry {
-  record: RouteRecord
+// ─── notFoundComponent ──────────────────────────────────────────────────────
+
+/** A record, and the path it stands at. */
+interface PlacedRecord {
+  /** The record with its parents, outermost first. */
   chain: RouteRecord[]
-  fullPath: string
-  depth: number
-  specificity: number
+  /** Its path (`/:lang/`, names as in `partsOf`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
+  prefix: string
+  /** `holdsPages` of the record, so its component can hold the not-found page. */
+  isLayout: boolean
 }
 
-interface NotFoundTrieNode {
-  layout: NotFoundEntry | null
-  page: NotFoundEntry | null
-  children: Map<string, NotFoundTrieNode>
+/** A layout, or a route with children: its component stands around other pages. An empty list of children is none. */
+const holdsPages = ({ layout, children }: RouteRecord): boolean => layout === true || !!children?.length
+
+const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
+
+/**
+ * The parts of a path as they are compared here: a name as `_readAddress` reads it. Only in the path of a route
+ * (`isRoute`) does a `:` start a parameter, so at the start of a name it is written `%3A`.
+ */
+const partsOf = (path: string, isRoute: boolean): string[] =>
+  splitPath(path).map((part) => (isRoute && part.startsWith(':') ? part : _readAddress(part, isRoute).replace(/^:/, '%3A')))
+
+/** Every record at its path and at each `alias`, in the order of `routes`. */
+function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
+  return records.flatMap((record) => {
+    const { path = '', alias = [] } = record
+    const children = record.children ?? []
+    const chain = [...parents, record]
+    const isLayout = holdsPages(record)
+    // As in `flattenOne`: the path decides for the aliases too whether the parent's comes before them.
+    const start = path.startsWith('/') ? '' : parentPath
+
+    return [path, alias].flat().flatMap((at) => {
+      const prefix = withSlashes([start, ...partsOf(at, true)].join('/'))
+
+      return [{ chain, prefix, isLayout }, ...placed(children, chain, prefix)]
+    })
+  })
 }
 
-function makeTrieNode(): NotFoundTrieNode {
-  return { layout: null, page: null, children: new Map() }
+const depthOf = ({ prefix }: PlacedRecord): number => prefix.split('/').length
+
+/** The best one first: a layout, then the one with most parents, then the one with the longest path. */
+const byRank = (a: PlacedRecord, b: PlacedRecord): number =>
+  Number(b.isLayout) - Number(a.isLayout) || b.chain.length - a.chain.length || depthOf(b) - depthOf(a)
+
+/** `/a/b/` and the paths above it: `/`, `/a/`, `/a/b/`. */
+const startsOf = (prefix: string): string[] =>
+  prefix
+    .split('/')
+    .slice(0, -1)
+    .map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)
+
+interface NotFoundIndex {
+  /** The records with a `notFoundComponent` of each path. More than one where a route group stands. */
+  pages: ReadonlyMap<string, readonly PlacedRecord[]>
+  /** Every path that a route goes through. */
+  known: ReadonlySet<string>
+  /** Of a path, the ones that go on with a parameter: `/shop/` has `/shop/:id/`. */
+  open: ReadonlyMap<string, ReadonlySet<string>>
+  /** Development, filled by `reportLayoutAlone`: the layouts at their paths. */
+  layouts?: ReadonlyMap<string, RouteRecord>
 }
 
-function insertNotFoundEntry(root: NotFoundTrieNode, entry: NotFoundEntry, isLayout: boolean): void {
-  const segments = pathSegments(entry.fullPath)
-  let node = root
-  for (const seg of segments) {
-    let next = node.children.get(seg)
-    if (!next) {
-      next = makeTrieNode()
-      node.children.set(seg, next)
-    }
-    node = next
+/** Built for the first address without a page: most apps never need it. */
+function notFoundIndexOf(routes: RouteRecord[]): NotFoundIndex {
+  const index = buildRouteIndex(routes)
+  if (index.notFound) return index.notFound
+  const records = placed(routes)
+  const known = new Set(records.flatMap(({ prefix }) => startsOf(prefix)))
+  const open = new Map<string, Set<string>>()
+  for (const path of known) {
+    const at = path.lastIndexOf('/', path.length - 2) + 1
+    if (path[at] === ':') open.set(path.slice(0, at), (open.get(path.slice(0, at)) ?? new Set()).add(path))
   }
-  // Tiebreaker: deeper chain wins; on tie, more specific path wins.
-  if (isLayout) {
-    const existing = node.layout
-    if (
-      !existing ||
-      entry.depth > existing.depth ||
-      (entry.depth === existing.depth && entry.specificity > existing.specificity)
-    ) {
-      node.layout = entry
-    }
-  } else {
-    const existing = node.page
-    if (
-      !existing ||
-      entry.depth > existing.depth ||
-      (entry.depth === existing.depth && entry.specificity > existing.specificity)
-    ) {
-      node.page = entry
-    }
+  const pages = new Map<string, PlacedRecord[]>()
+  for (const page of records) {
+    if (typeof page.chain.at(-1)!.notFoundComponent === 'function') pages.set(page.prefix, [...(pages.get(page.prefix) ?? []), page])
   }
-}
 
-function pathSegments(fullPath: string): string[] {
-  if (fullPath === '' || fullPath === '/') return []
-  return fullPath.split('/').filter((s) => s.length > 0)
-}
-
-function buildNotFoundTrie(routes: RouteRecord[]): NotFoundTrieNode {
-  const root = makeTrieNode()
-  function walk(records: RouteRecord[], parentChain: RouteRecord[], parentPath: string): void {
-    for (const r of records) {
-      const rawPath = typeof r.path === 'string' ? r.path : ''
-      const fullPath = rawPath.startsWith('/')
-        ? rawPath
-        : `${parentPath}/${rawPath}`.replace(/\/+/g, '/')
-      const chain = [...parentChain, r]
-      if (typeof r.notFoundComponent === 'function') {
-        const isLayout = Array.isArray(r.children) && r.children.length > 0
-        const entry: NotFoundEntry = {
-          record: r,
-          chain,
-          fullPath,
-          depth: chain.length,
-          specificity: countSegments(fullPath),
-        }
-        insertNotFoundEntry(root, entry, isLayout)
-      }
-      if (Array.isArray(r.children)) walk(r.children, chain, fullPath)
-    }
-  }
-  walk(routes, [], '')
-
-  return root
+  return (index.notFound = { pages, known, open })
 }
 
 /**
- * Walk the trie by URL segments. At each step, track the deepest layout
- * entry seen — that's our best layout fallback. Stop when the URL path
- * runs out OR no further child exists. The returned entry is the deepest
- * layout that applies at any prefix of `urlPath`.
- *
- * The trie naturally encodes the path-prefix semantics: an entry at path
- * `/de` lives at depth 1 in the trie, so URL `/de/unknown` traverses
- * root → "de" → "unknown" (no match), passing through the `/de` layout
- * entry at the `de` node. Root entries live at the trie root, applying
- * to every URL. `/encyclopedia` traverses root → "encyclopedia" (no
- * match), seeing only the root entry — no false `/de` match.
+ * How far an address goes down the routes, part by part: a part that a route
+ * writes out before a parameter, as for a page. So `/shop/x` stays below
+ * `/shop`, whatever stands at `/:lang`. More than one path when several have a
+ * parameter at the same place.
  */
-function findInTrie(
-  trie: NotFoundTrieNode,
-  urlPath: string,
-): { layout: NotFoundEntry | null; page: NotFoundEntry | null } {
-  let bestLayout: NotFoundEntry | null = trie.layout
-  let bestPage: NotFoundEntry | null = trie.page
-  let node = trie
-  const segments = pathSegments(urlPath)
-  for (const seg of segments) {
-    const next = node.children.get(seg)
-    if (!next) break
-    node = next
-    if (node.layout) {
-      if (
-        !bestLayout ||
-        node.layout.depth > bestLayout.depth ||
-        (node.layout.depth === bestLayout.depth && node.layout.specificity > bestLayout.specificity)
-      ) {
-        bestLayout = node.layout
-      }
-    }
-    if (node.page) {
-      if (
-        !bestPage ||
-        node.page.depth > bestPage.depth ||
-        (node.page.depth === bestPage.depth && node.page.specificity > bestPage.specificity)
-      ) {
-        bestPage = node.page
-      }
-    }
+function goDown({ known, open }: NotFoundIndex, parts: readonly string[]): string[] {
+  let ends = ['/']
+  const withParameter = (): string[] => ends.flatMap((end) => [...(open.get(end) ?? [])])
+  for (const part of parts) {
+    const written = ends.map((end) => `${end}${part}/`).filter((path) => known.has(path))
+    const deeper = written.length > 0 ? written : withParameter()
+    if (deeper.length === 0) return ends
+    ends = deeper
   }
 
-  return { layout: bestLayout, page: bestPage }
+  // The address is at its end, and an optional parameter may be missing.
+  return [...ends, ...withParameter().filter((path) => path.endsWith('?/'))]
 }
 
 const _indexCache = new WeakMap<RouteRecord[], RouteIndex>()
@@ -730,12 +722,6 @@ function buildRouteIndex(routes: RouteRecord[]): RouteIndex {
     indexFlatRoute(f, staticMap, segmentMap, dynamicFirst, wildcards)
   }
 
-  // PR-S9: build the notFoundComponent trie at the same step. Walking
-  // the route tree once for both the segmentMap AND the notFoundTrie is
-  // cheaper than two separate walks; the trie is empty (root with no
-  // children + no entries) when no record carries `notFoundComponent`.
-  const notFoundTrie = buildNotFoundTrie(routes)
-
   const segmentDispatch: Record<string, BucketDispatch | null> = Object.create(null)
   for (const key in segmentMap) {
     const bucket = segmentMap[key]
@@ -782,8 +768,8 @@ function buildRouteIndex(routes: RouteRecord[]): RouteIndex {
     segmentDispatch,
     dynamicFirst,
     wildcards,
-    notFoundTrie,
     firstCharMask,
+    notFound: undefined,
   }
   _indexCache.set(routes, index)
 
@@ -829,8 +815,8 @@ function decodeSafe(s: string): string {
 // and only materializes segments that become param values, dropping dynamic
 // resolves from ~5 allocations to ~2.
 //
-// It only runs for "plain" paths — no `%` escapes, no `//` empty segments, no
-// trailing slash, all of which change segment-boundary semantics.
+// It only runs for "plain" paths — nothing that has to be read (escapes,
+// accents), no `//` empty segments, no trailing slash.
 // `scanCleanPath` detects those in the same pass that counts segments and
 // returns -1, so every edge shape falls back to the general matcher and stays
 // byte-identical by construction.
@@ -849,8 +835,9 @@ let _scanFirstSlash = -1
 
 /**
  * Single-pass scan of a clean path (no query/hash): returns the segment
- * count when the path is "plain" (no `%`, no `//`, no trailing slash), or
- * -1 when the general split-based matcher must be used instead. On success it
+ * count when the path is "plain" (only signs that `_readAddress` leaves as they
+ * are, no `//`, no trailing slash), or -1 when it must be read first and goes
+ * to the general split-based matcher. On success it
  * also records the first internal `/` offset in `_scanFirstSlash` (see above).
  */
 function scanCleanPath(path: string): number {
@@ -870,7 +857,7 @@ function scanCleanPath(path: string): number {
       if (firstSlash < 0) firstSlash = i // first internal boundary (for the fast-lane key)
       prevSlash = true
     } else {
-      if (c === 37 /* % */) return -1 // encoded char — needs decode path
+      if (!PLAIN_SIGNS[c]) return -1 // an escape, an accent, … — has to be read
       if (prevSlash) {
         count++
         prevSlash = false
@@ -991,7 +978,7 @@ function matchPatternSegment(
     return 'continue'
   }
 
-  return pp === pt ? 'continue' : 'fail'
+  return _readAddress(pp, true) === _readAddress(pt) ? 'continue' : 'fail'
 }
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
@@ -1070,8 +1057,8 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
 function matchFlattened(
   f: FlattenedRoute,
   pathParts: string[],
-  pathLen: number,
 ): Record<string, string> | null {
+  const pathLen = pathParts.length
   if (!isSegmentCountCompatible(f, pathLen)) return null
 
   let params: Record<string, string> | null = null
@@ -1105,12 +1092,11 @@ function matchFlattened(
 function searchCandidates(
   candidates: FlattenedRoute[],
   pathParts: string[],
-  pathLen: number,
 ): MatchResult | null {
   for (let i = 0; i < candidates.length; i++) {
     const f = candidates[i]
     if (!f) continue
-    const params = matchFlattened(f, pathParts, pathLen)
+    const params = matchFlattened(f, pathParts)
     if (params) {
       // Carry the pre-merged `f.meta` (computed ONCE at flatten time, byte-for-
       // byte equal to `mergeMeta(f.matchedChain)`) so the dynamic-route paths in
@@ -1215,7 +1201,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   const hash = hIdx >= 0 ? rawPath.slice(hIdx + 1) : ''
 
   const qIdx = beforeHash.indexOf('?')
-  const cleanPath = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash
+  const sentPath = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash
   const queryPart = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : ''
 
   // Inline empty-query fast path — the dominant case (no query string)
@@ -1234,8 +1220,19 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
     _lastIndex = index
   }
 
-  // Fast path 1: O(1) static Map lookup (covers nested static too)
-  const staticMatch = index.staticMap[cleanPath]
+  // Fast path 1: O(1) static Map lookup (covers nested static too). Its keys
+  // are read already, so an address that is one needs no reading.
+  let staticMatch = index.staticMap[sentPath]
+  // From here on there is one form for every way to write an address. The
+  // route has it as its `path`, so a guard that compares `to.path` sees the
+  // names that decide which page is shown. A plain path has it already.
+  const plainLength = staticMatch ? 0 : scanCleanPath(sentPath)
+  let cleanPath = sentPath
+  if (plainLength < 0) {
+    // The lookup again: `//` is the page `/`, which the lanes below do not have.
+    cleanPath = _readAddress(sentPath).replace(/\/{2,}/g, '/')
+    staticMatch = index.staticMap[cleanPath]
+  }
   if (staticMatch) {
     return {
       path: cleanPath,
@@ -1250,15 +1247,13 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
 
   // First-char fail-fast (see RouteIndex.firstCharMask): after the static
   // miss, a path whose first-segment char no non-wildcard route starts with
-  // can only match a wildcard — return it directly, skipping the plain-shape
-  // scan, dispatch, and general matcher (the first-char fail a radix tree
-  // gets for free; a 12-char miss paid ~4ns/char here). Excluded chars fall
-  // through to the full pipeline: `%` (an encoded first char decodes to
-  // anything) and `/` (a leading `//` collapses in the general lane's
-  // splitPath, so `//foo` can still match `/foo`). `charCodeAt(1)` is NaN
-  // for the bare root `'/'` and for `''` — both fail `cc < 128` and jump:
-  // correct, since a root route would have hit the staticMap above, and the
-  // general lane resolves both to the same wildcard/not-found tail.
+  // can only match a wildcard — return it directly, skipping the dispatch and
+  // the general matcher (the first-char fail a radix tree gets for free). The
+  // path is read by now, as the names of the routes are, so their first
+  // characters are the same. `charCodeAt(1)` is NaN for the bare root `'/'` and for `''` —
+  // both fail `cc < 128` and jump: correct, since a root route would have hit
+  // the staticMap above, and the general lane resolves both to the same
+  // wildcard/not-found tail.
   //
   // A path that does not start with `/` takes the same miss tail: no route
   // matches it. Every lane below assumes the leading `/` (the fast lane slices
@@ -1268,7 +1263,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   const cc = cleanPath.charCodeAt(1)
   if (
     cleanPath.charCodeAt(0) !== 47 ||
-    (mask && cc !== 37 && cc !== 47 && !(cc < 128 && mask[cc] === 1))
+    (mask && !(cc < 128 && mask[cc] === 1))
   ) {
     const w = index.wildcards[0]
     if (w) {
@@ -1284,19 +1279,18 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
     }
     // Same not-found tail as the full pipeline: the mask only skips MATCHING
     // work, never changes what a non-match resolves to.
-    return unmatched(cleanPath, query, hash, routes, index)
+    return unmatched(cleanPath, query, hash, routes)
   }
 
   // Split path for segment-based matching
-  // Fast lane: plain paths (no `%`, no `//`, no trailing slash — the
-  // overwhelmingly common shape) match via the offset walker: static
-  // pattern segments compare in place, only param values are sliced, no
+  // Fast lane: plain paths (the overwhelmingly common shape) match via the
+  // offset walker: static pattern segments compare in place, only param values
+  // are sliced, no
   // parts array is allocated. `scanCleanPath` certifies the shape in a
   // single pass and returns -1 for anything that needs the general
   // split-based matcher, which is preserved below byte-for-byte.
-  const fastLen = scanCleanPath(cleanPath)
-  if (fastLen >= 0) {
-    if (fastLen > 0) {
+  if (plainLength >= 0) {
+    if (plainLength > 0) {
       // `_scanFirstSlash` was just set by `scanCleanPath` — reuse it to slice
       // the first segment instead of re-scanning with `indexOf('/', 1)`.
       const first =
@@ -1305,7 +1299,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       if (dispatch !== undefined) {
         // Candidates: count-indexed when the bucket is all-fixed (null =
         // bucket has splat/optional candidates → ordered flat scan).
-        const candidates = dispatch !== null ? dispatch.exact[fastLen] : index.segmentMap[first]
+        const candidates = dispatch !== null ? dispatch.exact[plainLength] : index.segmentMap[first]
         if (candidates) {
           for (let i = 0; i < candidates.length; i++) {
             const f = candidates[i]
@@ -1313,7 +1307,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
             // Every candidate in this bucket is keyed by `first` (its static
             // `firstSegment`), so segment 0 is a guaranteed match — skip it via
             // `_scanFirstSlash`.
-            const params = matchFlattenedFast(f, cleanPath, fastLen, _scanFirstSlash)
+            const params = matchFlattenedFast(f, cleanPath, plainLength, _scanFirstSlash)
             if (params) {
               return {
                 path: cleanPath,
@@ -1334,7 +1328,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       const f = dyn[i]
       if (!f) continue
       // Param-first routes: segment 0 is NOT pre-validated — match from the top.
-      const params = matchFlattenedFast(f, cleanPath, fastLen, -1)
+      const params = matchFlattenedFast(f, cleanPath, plainLength, -1)
       if (params) {
         return {
           path: cleanPath,
@@ -1360,40 +1354,24 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
       }
     }
   } else {
-    // General lane: %-encoded / `//` / trailing-slash paths — split-based
-    // matching with per-segment decode, exactly as before the fast lane.
+    // General lane: paths with an escape, or with a slash at the end.
     const pathParts = splitPath(cleanPath)
-    const pathLen = pathParts.length
-
-    if (pathLen > 0) {
-      const first = pathParts[0] as string
-      const bucket = index.segmentMap[first]
-      if (bucket) {
-        const match = searchCandidates(bucket, pathParts, pathLen)
-        if (match) {
-          return {
-            path: cleanPath,
-            params: match.params,
-            query,
-            hash,
-            matched: match.matched,
-            meta: match.meta,
-            search: searchAt(match.searches, query),
-          }
-        }
-      }
-    }
-
-    const dynMatch = searchCandidates(index.dynamicFirst, pathParts, pathLen)
-    if (dynMatch) {
+    // A page without params goes first here too, as it does under its plain address.
+    const own = index.staticMap[`/${pathParts.join('/')}`]
+    const bucket = index.segmentMap[pathParts[0]!]
+    const match =
+      (own && searchCandidates([own], pathParts)) ??
+      (bucket && searchCandidates(bucket, pathParts)) ??
+      searchCandidates(index.dynamicFirst, pathParts)
+    if (match) {
       return {
         path: cleanPath,
-        params: dynMatch.params,
+        params: match.params,
         query,
         hash,
-        matched: dynMatch.matched,
-        meta: dynMatch.meta,
-        search: searchAt(dynMatch.searches, query),
+        matched: match.matched,
+        meta: match.meta,
+        search: searchAt(match.searches, query),
       }
     }
 
@@ -1411,7 +1389,26 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
     }
   }
 
-  return unmatched(cleanPath, query, hash, routes, index)
+  return unmatched(cleanPath, query, hash, routes)
+}
+
+/** The layouts `reportLayoutAlone` has named. Development only. */
+const _toldAlone = new WeakSet<RouteRecord>()
+
+/** Development: somebody asks for the address of a layout that has no page there. Said once for each layout. */
+function reportLayoutAlone(path: string, routes: RouteRecord[]): void {
+  const index = notFoundIndexOf(routes)
+  const layouts = (index.layouts ??= new Map(placed(routes).flatMap(({ chain, prefix }) => (chain.at(-1)!.layout ? [[prefix, chain.at(-1)!]] : []))))
+  const parts = partsOf(path, false)
+  const place = goDown(index, parts).find((end) => layouts.has(end) && splitPath(end).length === parts.length)
+  const layout = place && layouts.get(place)
+  if (!layout || _toldAlone.has(layout)) return
+  _toldAlone.add(layout)
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- the one caller asks for development, so production has no call
+  console.warn(
+    `[Pyreon Router] "${path}" is not found: the layout at "${place.slice(0, -1) || '/'}" has no page for its own address. ` +
+      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. An empty one is enough.',
+  )
 }
 
 /**
@@ -1426,32 +1423,30 @@ function unmatched(
   query: Record<string, string>,
   hash: string,
   routes: RouteRecord[],
-  index: RouteIndex,
 ): ResolvedRoute {
+  if (process.env.NODE_ENV !== 'production') reportLayoutAlone(path, routes)
   const nowhere: ResolvedRoute = { path, params: {}, query, hash, matched: [], meta: {}, search: {} }
-  const nfb = findNotFoundFallback(routes, path, index.notFoundTrie)
+  const page = notFoundPage(routes, path)
 
-  return nfb ? notFoundRoute(nowhere, nfb) : nowhere
+  return page ? notFoundRoute({ ...nowhere, params: page.params }, page.matched) : nowhere
 }
 
 /**
  * The not-found state of a route that MATCHED but whose loader threw
- * `notFound()` ("matched route, missing resource"). Same chain an unmatched
- * URL resolves to — the deepest `notFoundComponent` inside its ancestor
- * layouts — keeping the URL's path, params, query and hash. `matched` is
- * empty when no record carries a `notFoundComponent`; `isNotFound` is `true`
- * either way, so SSR answers 404.
+ * `notFound()` ("matched route, missing resource"): the closest not-found page
+ * in the layouts of the route itself (`notFoundAt`), keeping the URL's path,
+ * params, query and hash. `matched` is empty when none of them has one;
+ * `isNotFound` is `true` either way, so SSR answers 404.
  *
- * `guard.at` is the path the not-found page is looked up for (default: the
- * route's own); `guard` is kept as `_guard`. A guard's `notFound()` (#5114)
- * passes the path of a layout above the record that denied, chosen by
- * `guardNotFoundPages()`; any path resolves, so a stale one is still a
- * not-found page, never a throw.
+ * `guard.at` names another page, and `guard` is kept as `_guard`: a guard's
+ * `notFound()` (#5114) asks for the one above the record that denied, a static
+ * `404.html` for the one of its folder. Any path resolves, so a stale one is
+ * still a not-found page, never a throw.
  */
 export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
-  const nfb = findNotFoundFallback(routes, guard?.at ?? route.path, buildRouteIndex(routes).notFoundTrie)
+  const at = guard ? guard.at : notFoundAt(route.matched, routes)
 
-  return shown(notFoundRoute({ ...route, _guard: guard }, nfb ?? []), routes)
+  return shown(notFoundRoute({ ...route, _guard: guard }, (at !== null && notFoundPage(routes, at, true)?.matched) || []), routes)
 }
 
 /** `matched` at the address of `at`. Its layouts read the search like on any other page. */
@@ -1475,9 +1470,9 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
   const parts = splitPath(path)
   // Not one that refuses the address itself: it may be the route this is about.
   const rest = [...(index.segmentMap[parts[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
-  const { params, matched } = searchCandidates(rest, parts, parts.length) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
+  const { params, matched } = searchCandidates(rest, parts) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
 
-  return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes, index)
+  return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes)
 }
 
 // ─── notFoundComponent walking ───────────────────────────────────────────────
@@ -1487,92 +1482,72 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
  * a parent `notFoundComponent` is the closest fallback for the URL. */
 const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
+const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRecord => ({
+  path: SYNTHETIC_NOT_FOUND_PATH,
+  component: notFoundComponent as RouteComponent,
+  ...(notFoundMeta && { meta: notFoundMeta }),
+})
+
+/** The records with a `notFoundComponent` at the path of `parts` and above it, the closest one first. */
+const pagesAbove = (index: NotFoundIndex, parts: readonly string[]): PlacedRecord[] =>
+  goDown(index, parts)
+    .flatMap(startsOf)
+    .flatMap((start) => index.pages.get(start) ?? [])
+    .sort(byRank)
+
 /**
- * Walk the route tree finding records with `notFoundComponent`. Return
- * the chain `[...ancestors, parentWithNotFound, syntheticLeaf]` for the
- * DEEPEST record whose URL path is a prefix of `urlPath`.
+ * The closest not-found page that belongs only to layouts among `above`, as
+ * the path it is looked up with (`notFoundPage`: `/`, `/admin`, `/#1`), or
+ * `null` when there is none. For a loader's `notFound()` `above` is the page
+ * with its layouts, for a guard's the layouts above the record that denied.
  *
- * The path-prefix check: a record at `'/de'` applies to `/de/unknown`
- * and `/de` itself but NOT to `/about` or `/encyclopedia` (full-segment
- * boundary required, not substring). A record at `'/'` (root layout)
- * applies to every URL. Deeper matches win — `/de` layout takes
- * precedence over root layout for URLs under `/de/...`.
- *
- * Returns `null` when no record has `notFoundComponent`.
+ * A route group has the path of what is around it, so a path alone can name the
+ * page of another folder: those are stepped over.
  */
-function findNotFoundFallback(
-  _routes: RouteRecord[],
-  urlPath: string,
-  trie: NotFoundTrieNode,
-): RouteRecord[] | null {
-  // PR-S9: O(URL segments) trie lookup. Replaces the previous full
-  // route-tree walk (O(routes-in-tree) per 404, with constant-factor
-  // string ops per record). The trie is built once at `buildRouteIndex`
-  // time and cached via `_indexCache` (WeakMap keyed on `routes`
-  // identity). On large i18n × dynamic-route trees this drops 404
-  // resolution from "scan every route" to "walk N segments of the URL".
-  //
-  // The trie's `layout` / `page` tracks at each node preserve the same
-  // tiebreaker semantics as the old walk: deeper chain wins, ties go to
-  // more specific (more-segments) paths.
-  const { layout, page } = findInTrie(trie, urlPath)
+export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[]): string | null {
+  const index = notFoundIndexOf(routes)
+  let place = '/'
+  const places = [place, ...above.map(({ path }) => (place = path.startsWith('/') ? path : `${place}/${path}`.replace(/\/+/g, '/')))]
+  const found = places
+    .flatMap((at) => pagesAbove(index, partsOf(at, true)).map((page, nth) => ({ ...page, at: at.replace(/#/g, '%23') + (nth ? `#${nth}` : '') })))
+    // fs-router gives the page of a layout to each page in it too.
+    .filter(({ chain }) => chain.every((r) => !holdsPages(r) || above.includes(r)))
 
-  // Layout pass — preferred over page-level fallback. fs-router attaches
-  // `notFoundComponent` to BOTH the parent layout AND every page record
-  // under that layout. The trie distinguishes the two via `isLayout`
-  // at insert time (records with non-empty `children`). Layout matches
-  // produce a chain `[...ancestors, syntheticLeaf]` where the synthetic
-  // leaf renders the notFoundComponent inside the layout's
-  // `<RouterView />`.
-  if (layout) {
-    const syntheticLeaf: RouteRecord = {
-      path: SYNTHETIC_NOT_FOUND_PATH,
-      component: layout.record.notFoundComponent as RouteComponent,
-    }
-
-    return [...layout.chain, syntheticLeaf]
-  }
-
-  // Layout-less fallback. The user has a page-level `notFoundComponent`
-  // (e.g. `_404.tsx` at the route root with no `_layout.tsx`). Without
-  // a parent layout to wrap the leaf, we synthesize ONE: a minimal
-  // "default chrome" layout that renders `<main data-pyreon-default-chrome>
-  // <RouterView /></main>`. This provides a semantic-HTML landmark for
-  // accessibility + a hook for users to target the wrapper via CSS, while
-  // routing the render through the normal `<RouterView />` pipeline (so
-  // `isNotFound` propagation and runtime SSR status-404 still work).
-  //
-  // The DefaultChromeLayout component is registered by `components.tsx`
-  // at module load time via `_setDefaultChromeLayout()` (setter pattern
-  // to avoid the components.tsx → match.ts circular import). If the
-  // setter hasn't been called yet (consumer never imported anything
-  // from `@pyreon/router` that triggers components.tsx's side effects),
-  // we fall back to returning null — the standalone-render path in the
-  // SSG plugin / runtime handler picks up from there.
-  if (page && _defaultChromeLayout) {
-    const syntheticChromeLayout: RouteRecord = {
-      path: page.fullPath,
-      component: _defaultChromeLayout,
-    }
-    const syntheticLeaf: RouteRecord = {
-      path: SYNTHETIC_NOT_FOUND_PATH,
-      component: page.record.notFoundComponent as RouteComponent,
-    }
-
-    return [syntheticChromeLayout, syntheticLeaf]
-  }
-
-  return null
+  return found.sort(byRank)[0]?.at ?? null
 }
 
-/** Count `/`-separated path segments. `/` → 0; `/de` → 1; `/de/about` → 2. */
-function countSegments(path: string): number {
-  let count = 0
-  for (let i = 0; i < path.length; i++) {
-    if (path.charCodeAt(i) === 47 /* / */ && i + 1 < path.length) count++
+/**
+ * The chain `[...parents, record, syntheticLeaf]` of the closest record with a
+ * `notFoundComponent` above `path`, or `null` when there is none. `params` are
+ * those that its layouts have in this address.
+ *
+ * One at `/de` is for `/de` and `/de/unknown`, and not for `/desk`. One at
+ * `/:lang` is for `/fr/unknown`. One at `/` is for every address.
+ *
+ * `isRoute`: the path of a route, as `notFoundAt` gives it, and not an address.
+ * `/de#1` asks for the second closest one above `/de`, `/de#2` for the third,
+ * and a number that is too high for the last one.
+ */
+function notFoundPage(routes: RouteRecord[], path: string, isRoute = false): { matched: RouteRecord[]; params: Record<string, string> } | null {
+  const index = notFoundIndexOf(routes)
+  const [place = '', nth = 0] = path.split('#')
+  const parts = splitPath(place)
+  const pages = pagesAbove(index, partsOf(place, isRoute))
+  const found = pages[+nth] ?? pages.at(-1)
+  if (!found) return null
+  const { chain, prefix, isLayout } = found
+  const params: Record<string, string> = {}
+  for (const [i, { isParam, isSplat, paramName }] of splitPath(prefix).map(compileSegment).entries()) {
+    const part = parts[i]
+    if (isParam && part !== undefined) params[paramName] = isSplat ? captureSplat(parts, i, parts.length) : decodeSafe(part)
   }
+  const leaf = notFoundLeaf(chain.at(-1)!)
+  // fs-router gives the component to the layout and to every page under it. In a layout it shows in the layout's `<RouterView />`.
+  if (isLayout) return { matched: [...chain, leaf], params }
 
-  return count
+  // A page has no place for it, so a default layout of our own holds it: `<main data-pyreon-default-chrome><RouterView /></main>`.
+  // `components.tsx` hands it in when it loads (`_setDefaultChromeLayout`). Without it the caller renders the page alone.
+  return _defaultChromeLayout ? { matched: [{ path: prefix.slice(0, -1) || '/', component: _defaultChromeLayout }, leaf], params } : null
 }
 
 /** Merge meta from matched routes (leaf takes precedence) */

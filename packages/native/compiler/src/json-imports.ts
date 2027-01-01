@@ -2,7 +2,7 @@
 // is, `const en = { … }`, by every step after this one. What the app shows from it is native code like any other
 // constant; what only the build reads (the messages of `createI18n`) leaves nothing behind (`unread-constants.ts`).
 import { isAbsolute, resolve } from 'node:path'
-import type { ModuleIndex, SourceView } from './module-index'
+import { AS_WRITTEN, type ModuleIndex, type SourceView } from './module-index'
 import { parseModule } from './module-language'
 import { applyEdits, type Edit } from './source-trace'
 
@@ -36,9 +36,9 @@ export function writeJsonImports(source: string, filename: string | undefined, i
 
 /** The files of the app as written, with the data they import: what a step reads that looks for a value in another file. */
 export const withJsonImports = (index: ModuleIndex): SourceView => ({
+  ...AS_WRITTEN,
   key: 'with-json',
   rewrite: (source, path) => writeJsonImports(source, path, index).source,
-  written: (name) => name,
 })
 
 function read(file: { readonly path: string; readonly source: string }): unknown {

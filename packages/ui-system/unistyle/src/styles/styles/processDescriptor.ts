@@ -1,15 +1,10 @@
 import values, { type Values } from '../../units/values'
-import type { BorderRadius } from '../shorthands/borderRadius'
-import type { Edge } from '../shorthands/edge'
 import type { PropertyDescriptor } from './propertyMap'
 import type { InnerTheme } from './types'
 import backgroundImageValue from './backgroundImage'
 
 type Css = (strings: TemplateStringsArray, ...values: any[]) => any
 type Calc = (...params: any[]) => ReturnType<Values>
-
-/** Mirrors the Value / PropertyValue types used by edge and borderRadius shorthands. */
-type Value = string | number | null | undefined
 
 const toCssDecl = (css: string, v: unknown) => (v == null ? '' : `${css}: ${v};`)
 
@@ -25,8 +20,7 @@ export const namedDeclaration = (key: string, v: unknown): string =>
  * - `simple`  — pass-through (no unit conversion)
  * - `convert` — number→rem via `calc()`, or number→px for line widths
  * - `convert_fallback` — picks first non-null from multiple theme keys, then converts
- * - `edge`    — delegates to the edge shorthand (margin, padding, inset, border-*)
- * - `border_radius` — delegates to the border-radius shorthand
+ * - `side`    — a whole (`padding`) or some of its sides (`paddingX`), one declaration each
  * - `special` — one-off logic (fullScreen, backgroundImage url wrapping of bare paths, animation combo, etc.)
  *
  * IMPORTANT: special cases MUST return `css` tagged-template results,
@@ -99,8 +93,6 @@ const processDescriptor = (
   t: InnerTheme,
   css: Css,
   calc: Calc,
-  shorthand: ReturnType<Edge>,
-  borderRadiusFn: ReturnType<BorderRadius>,
 ): string | ReturnType<typeof css> => {
   switch (d.kind) {
     case 'simple':
@@ -112,33 +104,13 @@ const processDescriptor = (
     case 'convert_fallback':
       return toCssDecl(d.css, calc(...d.keys.map((k) => t[k])))
 
-    case 'edge':
-      return (
-        shorthand(d.property, {
-          full: t[d.keys.full] as Value,
-          x: t[d.keys.x] as Value,
-          y: t[d.keys.y] as Value,
-          top: t[d.keys.top] as Value,
-          left: t[d.keys.left] as Value,
-          bottom: t[d.keys.bottom] as Value,
-          right: t[d.keys.right] as Value,
-        }) ?? ''
-      )
+    case 'side': {
+      const v = t[d.key]
+      if (!v && v !== 0) return ''
+      const text = d.unit === 'px' ? values([v], undefined, 'px') : d.unit ? calc(v) : v
 
-    case 'border_radius':
-      return (
-        borderRadiusFn({
-          full: t[d.keys.full] as Value,
-          top: t[d.keys.top] as Value,
-          bottom: t[d.keys.bottom] as Value,
-          left: t[d.keys.left] as Value,
-          right: t[d.keys.right] as Value,
-          topLeft: t[d.keys.topLeft] as Value,
-          topRight: t[d.keys.topRight] as Value,
-          bottomLeft: t[d.keys.bottomLeft] as Value,
-          bottomRight: t[d.keys.bottomRight] as Value,
-        }) ?? ''
-      )
+      return d.css.map((property) => toCssDecl(property, text)).join('')
+    }
 
     case 'special':
       return processSpecial(d, t, css)

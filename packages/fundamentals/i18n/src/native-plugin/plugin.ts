@@ -169,16 +169,16 @@ function readTexts(node: AnyNode, { language, prefix, into }: TextGroup, ctx: Pa
  * `defaultLocale` a string — each written inline or as a `const` (module-level or in the component) holding one.
  * Anything else (a prop, a signal read, a call) is reported by name and the declaration declines, on BOTH targets.
  *
- * The callee is matched by its CLAIMED binding (the IR names it so), so an aliased import still matches and a
- * same-named user function (renamed `matchLocale_` by the hook-binding pass) does not: `undefined` lets the caller
- * report its generic "not a string literal" warning.
+ * The callee is matched by its name in the compiled file, so an aliased import still matches and a function of the app
+ * under the same name does not (it has an own name there): `undefined` lets the caller report its generic "not a string
+ * literal" warning.
  */
 function deviceLocale(node: AnyNode, ctx: ParseContext): LocaleMatchPayload | 'reported' | undefined {
   if (node?.type !== 'CallExpression') return undefined
   const ir = ctx.expr(node)
   if (ir.kind !== 'call' || ir.callee.kind !== 'identifier' || ir.callee.name !== 'matchLocale') {
-    // Any other call — the file's own `matchLocale` (renamed `matchLocale_` by the hook-binding pass), a helper, a
-    // signal read — runs on the web but has no value the seed position can hold. Name it.
+    // Any other call — the file's own `matchLocale`, a helper, a signal read — runs on the web but has no value the seed
+    // position can hold. Name it.
     ctx.report(
       `createI18n declaration \`${ctx.declName}\`: \`locale\` is ${describeArg(node)}, which is not @pyreon/i18n's matchLocale — the only call that can seed PyreonI18n (with a literal or a const holding one). It is not lowered on either target. Import matchLocale from '@pyreon/i18n', or pass a literal locale and switch later with i18n.locale.set(…).`,
     )

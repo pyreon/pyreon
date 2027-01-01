@@ -18,7 +18,7 @@ function assertElementLowering(plugin: string, value: unknown): void {
       `[Pyreon] Plugin "${plugin}" element lowering needs a nonempty module string and a nonempty tags array of strings.`,
     )
   }
-  const { retag, emit, styleBase, aliasable } = lowering
+  const { retag, emit, styleBase } = lowering
   if (retag !== undefined && typeof retag !== 'function') {
     throw new Error(
       `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} retag must be a function.`,
@@ -40,11 +40,6 @@ function assertElementLowering(plugin: string, value: unknown): void {
   if (retag === undefined && emit === undefined) {
     throw new Error(
       `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} needs a retag or an emit — a lowering with neither claims tags and does nothing.`,
-    )
-  }
-  if (aliasable !== undefined && typeof aliasable !== 'boolean') {
-    throw new Error(
-      `[Pyreon] Plugin "${plugin}" element lowering for ${lowering.module} aliasable must be a boolean.`,
     )
   }
   if (styleBase !== undefined && typeof styleBase !== 'boolean') {
@@ -240,16 +235,13 @@ export function assertPluginExtensions(name: string, plugin: object): void {
       }
       const extensions = entry as typeof entry & {
         iteration?: unknown
-        rename?: unknown
         valueBinding?: unknown
         shared?: unknown
         state?: unknown
         lifecycle?: { earlyOrder?: unknown; midOrder?: unknown; tailOrder?: unknown }
       }
-      for (const key of ['iteration', 'rename'] as const) {
-        if (extensions[key] !== undefined && typeof extensions[key] !== 'function')
-          throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" ${key} must be a function.`)
-      }
+      if (extensions.iteration !== undefined && typeof extensions.iteration !== 'function')
+        throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" iteration must be a function.`)
       if (extensions.valueBinding !== undefined) {
         const binding = extensions.valueBinding as { swift?: unknown; kotlin?: unknown } | null
         if (

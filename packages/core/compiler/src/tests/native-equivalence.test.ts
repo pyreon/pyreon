@@ -1518,8 +1518,8 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
     compareSsrTemplate(`const A = (p) => <svg><Wrap v={p.v} /><g>{p.x}</g><Wrap v={p.w} /></svg>`)
     compareSsrTemplate(`const A = (p) => <div><Wrap v={p.v} /><svg><Wrap v={<g>{p.w}</g>} /></svg></div>`)
     const js = transformJSX_JS(`const A = (p) => <svg><g>{p.a}</g><foreignObject>{p.b}</foreignObject></svg>`, 'test.tsx', { ssr: true, ssrTemplate: true }).code
-    expect(js).toContain('_escSole(p.a, "s")')
-    expect(js).toContain('_escSole(p.b, "sf")')
+    expect(js).toContain('_escSole(_ssrRows(p.a), "s")')
+    expect(js).toContain('_escSole(_ssrRows(p.b), "sf")')
     const attr = transformJSX_JS(`const A = (p) => <svg><a title={p.t}>x</a></svg>`, 'test.tsx', { ssr: true, ssrTemplate: true }).code
     expect(attr).not.toMatch(/, "s"\)/)
     const html = transformJSX_JS(`const A = (p) => <div>{p.a}<span>{p.b}</span></div>`, 'test.tsx', { ssr: true, ssrTemplate: true }).code
@@ -1531,9 +1531,9 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
       const source = `const A = (p) => <div>{p.a}<${tag}>{p.b}<g>{p.c}</g></${tag}><Wrap /></div>`
       compareSsrTemplate(source)
       const js = transformJSX_JS(source, 'test.tsx', { ssr: true, ssrTemplate: true }).code
-      expect(js).toContain('_esc(p.b, "c")')
-      expect(js).toContain('_escSole(p.c, "c")')
-      expect(js).not.toMatch(/_esc\(p\.a, "/)
+      expect(js).toContain('_esc(_ssrRows(p.b), "c")')
+      expect(js).toContain('_escSole(_ssrRows(p.c), "c")')
+      expect(js).toContain('_esc(_ssrRows(p.a))')
     }
   })
   test('conditional between two string literals bakes both attribute renderings', () => {
@@ -1580,6 +1580,29 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
     compareSsrTemplate(
       `const L = (rows) => <ul>{rows.map(r => <li class="row">{r.name}</li>)}</ul>`,
     )
+  })
+  test('.map with a key on the item — _ssrMapKeyed', () => {
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <li key={r.id}>{r.name}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul><b>x</b>{p.rows.map((r, i) => <li key={`${i}-${r.id}`} class="row">{r.name}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map(({ id }) => <li key={(log(id), id)}>{id}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <li key="a">{r}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <li key="a &amp; b">{r}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <li key>{r}</li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <li key={r.id as string}>{r.name}</li>)}</ul>')
+    compareSsrTemplate('const names = ["a"]; const L = () => <ul>{names.map((n) => <li key={n}>{n}</li>)}</ul>')
+  })
+  test('a child that can be a list of rows — _ssrRows', () => {
+    compareSsrTemplate('const L = (p) => <ul>{p.rows}</ul>')
+    compareSsrTemplate('const L = (p) => <ul><b>x</b>{p.rows}{(p.a, p.b)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.on && p.rows}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows || <li>none</li>}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.on ? <li>x</li> : p.rows}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.on ? `${p.a}` : p.a + 1}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.on ? -p.a : typeof p.a}<i></i>{p.on && <b>x</b>}</ul>')
+    compareSsrTemplate('const L = (p) => <ul>{p.rows.map((r) => <Row key={r.id} />)}</ul>')
+    compareSsrTemplate('const L = (p) => <ul><b>x</b>{p.rows.map((r) => <li key={r.id}><Link to={r.to} /></li>)}</ul>')
+    compareSsrTemplate('const L = (p) => <svg>{p.rows}<g></g>{p.on ? p.rows : p.rows.map((r) => <Row key={r.id} />)}</svg>')
+    compareSsrTemplate('const L = (p) => <ul>{(p.a, p.rows.map((r) => <Row key={r.id} />))}</ul>')
   })
   test('.map with no-param callback', () => {
     compareSsrTemplate(`const L = (rows) => <ul>{rows.map(() => <li>x</li>)}</ul>`)
