@@ -22,3 +22,10 @@ export async function POST(ctx: ApiContext) {
   const body = (await ctx.request.json()) as { echo?: string }
   return Response.json({ echo: body.echo ?? null }, { status: 201 })
 }
+
+/** Something fails after the answer, and nothing waits for it. */
+export function DELETE() {
+  void Promise.reject(new Error('EDGE_UNHEARD_FAILURE'))
+
+  return Response.json({ answered: true })
+}

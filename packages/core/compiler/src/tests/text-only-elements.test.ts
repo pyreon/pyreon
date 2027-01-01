@@ -58,16 +58,16 @@ describe('the children of a <title> or a <textarea>', () => {
   }
 
   it('the server is told that an expression stands in one', () => {
-    expect(server('<title>{props.name}</title>')).toContain('_escSole(props.name, "t")')
-    expect(server('<svg><title>{props.name}</title></svg>')).toContain('_escSole(props.name, "st")')
-    expect(server('<p>{props.name}</p>')).toContain('_escSole(props.name)')
+    expect(server('<title>{props.name}</title>')).toContain('_escSole(_ssrRows(props.name), "t")')
+    expect(server('<svg><title>{props.name}</title></svg>')).toContain('_escSole(_ssrRows(props.name), "st")')
+    expect(server('<p>{props.name}</p>')).toContain('_escSole(_ssrRows(props.name))')
   })
 
   it('and in which parts of an <svg> and a <math> the content is HTML', () => {
-    expect(server('<svg><desc>{props.name}</desc></svg>')).toContain('_escSole(props.name, "sd")')
+    expect(server('<svg><desc>{props.name}</desc></svg>')).toContain('_escSole(_ssrRows(props.name), "sd")')
     for (const tag of ['mi', 'mn', 'mo', 'ms', 'mtext']) {
-      expect(server(`<math><${tag}>{props.name}</${tag}></math>`)).toContain('_escSole(props.name, "mi")')
+      expect(server(`<math><${tag}>{props.name}</${tag}></math>`)).toContain('_escSole(_ssrRows(props.name), "mi")')
     }
-    expect(server('<math><mrow>{props.name}</mrow></math>')).toContain('_escSole(props.name, "m")')
+    expect(server('<math><mrow>{props.name}</mrow></math>')).toContain('_escSole(_ssrRows(props.name), "m")')
   })
 })

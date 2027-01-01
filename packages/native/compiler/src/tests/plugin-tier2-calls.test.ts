@@ -12,9 +12,9 @@ const toy = (tier2Calls: readonly string[] | undefined): CompilerPlugin => ({
   ...(tier2Calls === undefined ? {} : { tier2Calls }),
 })
 
-const SRC = `import { signal } from '@pyreon/reactivity'
+const source = (from = '@acme/widgets') => `import { signal } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
-import { makeWidget } from '@acme/mine'
+import { makeWidget } from '${from}'
 export function App() {
   const own = makeWidget(1)
   const w = makeWidget(2)
@@ -22,7 +22,7 @@ export function App() {
   return <Stack><Text>{String(n())}</Text></Stack>
 }`
 
-const run = (plugin: CompilerPlugin) => createCompiler({ plugins: [reactivityPlugin, plugin] }).transform(SRC, { target: 'swift' })
+const run = (plugin: CompilerPlugin, from?: string) => createCompiler({ plugins: [reactivityPlugin, plugin] }).transform(source(from), { target: 'swift' })
 
 describe('tier2Calls', () => {
   it('reports the Tier-2 diagnostic for each declaration, naming the plugin and the binding, and declares nothing', () => {
@@ -38,9 +38,10 @@ describe('tier2Calls', () => {
     expect(run(toy(undefined)).warnings.filter((w) => w.includes('Tier-2'))).toEqual([])
   })
 
-  it('matches the callee as written: a same-named import from another module is still diagnosed, never renamed', () => {
-    // A name CLAIM (`calls`) would make the hook-binding pass rename this import to `makeWidget_`.
-    expect(run(toy(['makeWidget'])).code).not.toContain('makeWidget_')
+  it('says nothing about a function of another package that has the name, and leaves it its name', () => {
+    const r = run(toy(['makeWidget']), '@acme/mine')
+    expect(r.warnings.filter((w) => w.includes('@acme/widgets'))).toEqual([])
+    expect(r.code).toContain('makeWidget(1)')
   })
 
   it('REFUSES a malformed list by name', () => {

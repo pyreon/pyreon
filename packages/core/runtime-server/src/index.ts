@@ -29,6 +29,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import {
   _childText,
+  _createVNode,
   _entered,
   _hostVNode,
   _isVNode,
@@ -38,6 +39,7 @@ import {
   _isFlowControl,
   booleanAttr,
   _jsxToJson,
+  _logFailure,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isElementReplacingProp,
@@ -1635,7 +1637,7 @@ const holeInNs = (node: VNodeChild, ns: string, sole: boolean): HoleHtml => {
  */
 function renderHoleValue(node: VNodeChild, sole: boolean): HoleHtml {
   if (sole) {
-    const value = typeof node === 'function' ? callInRender(node as () => VNodeChild) : node
+    const value = typeof node === 'function' ? accessorValue(node as () => VNodeChild) : node
     if (typeof value !== 'string' && typeof value !== 'number') return renderAlone(value)
     // Text is all there is, so there is no place to keep (`renderAlone`).
     entered = LOST
@@ -2614,11 +2616,11 @@ async function streamElementContent(
       const streamChildren = async (): Promise<void> => {
         if (frame) {
           await _selectValueAls.run(frame, async () => {
-            if (sole) await streamTree(callInRender(sole), write)
+            if (sole) await streamTree(accessorValue(sole), write)
             else await streamList(children, write)
           })
         } else if (sole) {
-          await streamTree(callInRender(sole), write)
+          await streamTree(accessorValue(sole), write)
         } else {
           await streamList(children, write)
         }
@@ -2670,7 +2672,7 @@ async function streamNode(
     // closes the range it opened (see `streamElementNode`).
     enqueue('<!--$-->')
     try {
-      await streamTree(callInRender(node as () => VNodeChild), enqueue)
+      await streamTree(accessorValue(node as () => VNodeChild), enqueue)
     } finally {
       enqueue('<!--/$-->')
     }
@@ -2897,7 +2899,7 @@ function reportCaught(mark: VisitorMark | undefined, err: unknown): void {
   // A `notFound()` a `NotFoundBoundary` took (or a `redirect()`) is flow
   // control, not a failure: nothing to report, nothing to log.
   if (_isFlowControl(err) || !firstReport(mark, err)) return
-  console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+  _logFailure('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
   reportContained(mark, err, 'ErrorBoundary')
 }
 
@@ -2930,7 +2932,7 @@ function hostTakesFlowControl(err: unknown): boolean {
 function logStreamComponentError(vnode: VNode, err: unknown): void {
   if (hostTakesFlowControl(err)) return
   const name = (vnode.type as ComponentFn).name || 'Anonymous'
-  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
+  _logFailure(`[Pyreon SSR] Error rendering <${name}>:`, err)
 }
 
 /**
@@ -3856,13 +3858,45 @@ function soleAccessorChild(
  * and the HTML is the same as for the page itself.
  */
 const rootValue = (root: VNode | (() => VNode) | null): VNode | null =>
-  typeof root === 'function' ? callInRender(root) : root
+  typeof root === 'function' ? (accessorValue(root) as VNode | null) : root
+
+/** What an accessor renders. */
+const accessorValue = (accessor: () => VNodeChild): VNodeChild => _ssrRows(callInRender(accessor)) as VNodeChild
+
+const keyOfRow = (row: unknown): unknown => (row as VNode).key
+const itself = (row: unknown): unknown => row
+
+/** A key that hydration finds again by its text. */
+const isRowKey = (key: unknown): boolean => typeof key === 'string' || typeof key === 'number'
+
+/**
+ * The value of an accessor, `value`: when it is a list in which each row has a key
+ * (`{items().map((item) => <li key={item.id}>…</li>)}`), a `<For>` of these rows.
+ *
+ * The browser keeps such a list by key, as it keeps a `<For>`, and hydration can only find
+ * the rows again when the keys are in the HTML. So there is one writer for both
+ * (`renderForItems` and its twins) and one reader (`hydrateVNode` in runtime-dom). A list
+ * with a row that has no key, or one that is neither a string nor a number, is written
+ * without keys and built anew in the browser. Rows that render nothing (`null`, a boolean)
+ * are left out, there as here.
+ *
+ * Only for what an accessor gives: a list that is a plain value is not kept by key. The
+ * compiler calls it around the accessors that it writes as a hole of a template.
+ */
+export function _ssrRows(value: unknown): unknown {
+  if (!Array.isArray(value)) return value
+  const rows = value.filter((row) => row != null && typeof row !== 'boolean')
+  if (rows.length === 0 || !rows.every((row) => _isVNode(row) && isRowKey(row.key))) return value
+
+  // The rows are its children too: a promise in them is found there (`walkParts`).
+  return _createVNode(ForSymbol, { each: rows, by: keyOfRow, children: itself }, rows, null)
+}
 
 /** A reactive accessor's snapshot, in its range markers (an `<ErrorBoundary>` renders through its own path). */
 function renderAccessor(node: () => VNodeChild): MaybeAsync {
   const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
   if (boundary !== undefined) return renderErrorBoundary(boundary)
-  const inner = renderAtNewPlace(callInRender(node))
+  const inner = renderAtNewPlace(accessorValue(node))
   if (typeof inner === 'string') return `<!--$-->${inner}<!--/$-->`
 
   return inner.then((s) => `<!--$-->${s}<!--/$-->`)
@@ -3953,8 +3987,16 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
     /* v8 ignore next */
     const items = typeof each === 'function' ? callInRender(each) : (each as Iterable<unknown>)
     const arr = Array.isArray(items) ? (items as unknown[]) : [...items]
+    try {
+      const rows = renderForItems(arr, by, children, 0, '<!--pyreon-for-->')
+      // The rows of a `.map()` are there already (`_ssrRows`), with the promises in them.
+      if (typeof rows !== 'string') asyncParts(vnode)
 
-    return closed(renderForItems(arr, by, children, 0, '<!--pyreon-for-->'))
+      return closed(rows)
+    } catch (err) {
+      asyncParts(vnode)
+      throw err
+    }
   }
 
   // A Portal's content belongs to its target, which only the browser has: the
@@ -4025,7 +4067,7 @@ let _recordSingleEl = false
  *
  * Hydration (`@pyreon/runtime-dom`) still verifies EVERY key before adopting
  * anything. A typical keyed table becomes half as many DOM nodes to parse and
- * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` or
+ * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` with single dashes, or
  * percent-escaped), so the space separator can never occur inside one.
  */
 function isComponentVNode(row: unknown): row is VNode {
@@ -4301,7 +4343,7 @@ function renderElement(vnode: VNode): MaybeAsync {
     // extent, so no range markers. See `soleAccessorChild`.
     const sole = soleAccessorChild(children)
     const renderInner = sole
-      ? () => renderAtNewPlace(callInRender(sole))
+      ? () => renderAtNewPlace(accessorValue(sole))
       : () => {
           entered = 0
 
@@ -4922,6 +4964,40 @@ export function _ssrChildren(items: readonly unknown[]): RawHtml | Promise<RawHt
 }
 
 /**
+ * `_ssrChildren` for rows with a key: `items.map((item) => <li key={item.id}>…</li>)`. The
+ * keys go into the HTML as those of a `<For>` do (see `_ssrRows`). `list` is whatever has a
+ * `map`, and both functions get what `map` gives.
+ */
+export function _ssrMapKeyed<T>(
+  list: { map: (row: (item: T, index: number, all: readonly T[]) => unknown) => readonly unknown[] },
+  by: (item: T, index: number, all: readonly T[]) => unknown,
+  item: (item: T, index: number, all: readonly T[]) => unknown,
+): RawHtml | Promise<RawHtml> {
+  const keys: unknown[] = []
+  const rows = list.map((x, index, all) => {
+    keys.push(by(x, index, all))
+
+    return item(x, index, all)
+  })
+  if (rows.length === 0 || rows.length !== keys.length || !keys.every(isRowKey)) return _ssrChildren(rows)
+  // The rows are rendered: join them, unless one is still on its way.
+  let html = '<!--pyreon-for-->'
+  let texts = ''
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at]
+    if (typeof row !== 'string' && !(row instanceof RawHtml)) {
+      let next = 0
+
+      return _ssrForKeyed(rows, () => keys[next++], itself)
+    }
+    html += typeof row === 'string' ? row : row.value
+    texts += at === 0 ? safeKeyForMarker(keys[at]) : ` ${safeKeyForMarker(keys[at])}`
+  }
+
+  return new RawHtml(html + forCloseMarker(texts))
+}
+
+/**
  * Render ONE compiler-emitted child node — a COMPONENT element inside an
  * otherwise-templatable subtree — as an `_ssr(...)` hole.
  *
@@ -5307,24 +5383,25 @@ function normalizeStyle(value: unknown): string {
  * marker `<!--k:KEY-->`. If a user-supplied key contains `-->` the naive
  * form breaks out of the comment and may inject markup. Per-byte URL
  * encoding with an extra `-` substitution makes `-->` impossible in the
- * output: `%2D%2D>` no longer terminates the comment. Client-side
- * hydration does not read the marker body today, so any reversible-or-
- * irreversible encoding works; this one is predictable enough for a
- * future consumer to decode if needed.
+ * output: `%2D%2D>` no longer terminates the comment. Only single dashes inside
+ * a plain key (a UUID) stay as they are. Hydration reads the
+ * keys and decodes them (`placesOf` in runtime-dom), and a space, which
+ * separates them on the closing marker, is never in one.
  */
-// Keys made only of [\w.:] can never form `--` (no dash at all), so they are
-// comment-safe verbatim, and `%` is excluded so decodeURIComponent round-trips
+// Keys made only of [\w.:], with single dashes between them (a UUID), can never form `--`,
+// also not with the end of the comment, so they are comment-safe verbatim, and `%` is excluded so decodeURIComponent round-trips
 // them. Number.prototype.toString likewise never emits consecutive dashes. Both
 // fast paths skip the encodeURIComponent + replace pair, ~7% of non-GC SSR time
 // on list-heavy pages (numeric ids dominate <For> keys).
-const SIMPLE_KEY_RE = /^[\w.:]+$/
+const SIMPLE_KEY_RE = /^[\w.:]+(?:-[\w.:]+)*$/
 
 function safeKeyForMarker(key: unknown): string {
   if (typeof key === 'number') return String(key)
   const s = String(key)
   if (SIMPLE_KEY_RE.test(s)) return s
 
-  return encodeURIComponent(s).replace(/-/g, '%2D')
+  // Half of a surrogate pair cannot be encoded (it throws). Such a key is not found again, and its row is built anew.
+  return encodeURIComponent(s.replace(/\p{Cs}/gu, '\uFFFD')).replace(/-/g, '%2D')
 }
 
 /**

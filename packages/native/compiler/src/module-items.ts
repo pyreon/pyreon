@@ -133,21 +133,6 @@ export interface ModuleParseContext {
  */
 export type TopLevelRecognizer = (node: AstNode, ctx: ModuleParseContext) => ExtItemSpec | undefined
 
-/** The names an item puts in the file's one value/type namespace, and how it follows a rename. */
-export interface ItemBindings {
-  /** The value bindings the item declares — what a same-named type declaration would collide with. */
-  names(item: ExtModuleItem): readonly string[]
-  /** Every other name the item takes in the shared namespace (nested declarations), so a rename never collides with one. */
-  reserved?(item: ExtModuleItem): readonly string[]
-  /**
-   * Apply `renames` (old → new, the primary names already decided) to the item, in place. May ADD entries
-   * to `renames` for names that follow a renamed primary (`Book_Author` follows `Book`), choosing only
-   * names absent from `taken` and recording them there; the compiler applies the finished map everywhere
-   * else (identifiers, `useForm({ schema })`, expressions through {@link ExprEmitter.rename}).
-   */
-  rename(item: ExtModuleItem, renames: Map<string, string>, taken: Set<string>): void
-}
-
 /** Per-field validation an item may offer a form that names it (`useForm({ schema: Pet })`). */
 export interface FieldValidators {
   /**
@@ -231,7 +216,6 @@ export interface ModuleItemEmitter {
   readonly element?:
     | ((item: ExtModuleItem, element: JsxElementIR, ctx: EmitContext) => JsxElementIR | undefined)
     | undefined
-  readonly bindings?: ItemBindings | undefined
   readonly fieldValidators?: FieldValidators | undefined
   /** Expression chains rooted at this item's primary binding; `undefined` declines. */
   readonly receivers?: ModuleReceiverLowering | undefined
@@ -342,8 +326,6 @@ export interface ExprEmitter {
    * its place. A new plugin omits it.
    */
   legacyHash?(e: ExtExprIR): unknown
-  /** Apply a value rename (old → new) to the payload, in place. */
-  rename?(e: ExtExprIR, renames: ReadonlyMap<string, string>): void
   /**
    * The node is a reduction over a collection: its source, its reducer (an arrow whose second parameter is the element) and its
    * seed — returned as the SAME nodes the expression holds, since the core widens an integer-valued seed to a Double in place when

@@ -47,9 +47,9 @@ export default Accordion
 export const AccordionItem = el
   .config({ name: 'AccordionItem', component: AccordionItemBase })
   .theme((t) => ({
-    borderWidthBottom: 1,
-    borderStyleBottom: 'solid',
-    borderColorBottom: t.color.system.base[200],
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: t.color.system.base[200],
   }))
 
 export const AccordionTrigger = el

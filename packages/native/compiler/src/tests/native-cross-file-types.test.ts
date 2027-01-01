@@ -3,7 +3,7 @@
 // from a compiled sibling (`.tsx`) now types the importer (its fields are known) but is declared once, by the file
 // that declares it. Covered with it: interfaces, string unions, TS enums, re-exports through a barrel, a type the
 // imported type names in turn, an import cycle, the same type imported by two files, a render callback's untyped
-// parameters on a sibling's component, an aliased import (named), and a `.ts` types module (still declared by its one
+// parameters on a sibling's component, an import under another name, and a `.ts` types module (still declared by its one
 // importer). Every project is compiled as ONE module on both toolchains, as an app builds it.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -173,12 +173,10 @@ export function App() {
     await compilesTogether(files)
   })
 
-  it('names an aliased type import instead of leaving the alias unresolved', () => {
-    const [app] = compile(
-      { ...ISSUE, 'App.tsx': ISSUE['App.tsx'].replace('import type { Item }', 'import type { Item as Row }').replace('items: Item[]', 'items: Row[]') },
-      'swift',
-    )
-    expect(app!.warnings.join('\n')).toContain("The type `Item` is imported from './Shared' as `Row`")
+  it('a type imported under another name is the type', async () => {
+    const files = { ...ISSUE, 'App.tsx': ISSUE['App.tsx'].replace('import type { Item }', 'import type { Item as Row }').replace('items: Item[]', 'items: Row[]') }
+    for (const target of ['swift', 'kotlin'] as const) expect(compile(files, target), target).toEqual(compile(ISSUE, target))
+    await compilesTogether(files)
   })
 
   it('still declares a type from a module the build does not compile (a `.ts` file)', () => {

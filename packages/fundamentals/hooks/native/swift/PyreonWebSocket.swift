@@ -87,7 +87,12 @@ public final class PyreonWebSocket {
     /// AND `close` against double-close.
     @ObservationIgnored private var _connected: Bool = false
 
-    public init() {}
+    /// How many frames `messages` keeps; `nil` keeps every one.
+    @ObservationIgnored private let maxMessages: Double?
+
+    public init(maxMessages: Double? = nil) {
+        self.maxMessages = maxMessages
+    }
 
     /// True iff a `connect(to:)` is currently outstanding (between a matched
     /// `connect` / `close` pair). Distinct from `isConnected` — after a
@@ -111,10 +116,15 @@ public final class PyreonWebSocket {
         error = nil
     }
 
-    /// Record an inbound frame: set `lastMessage`, append to `messages`.
+    /// Record an inbound frame: set `lastMessage`, append to `messages` and keep the newest `maxMessages`.
     public func received(_ text: String) {
         lastMessage = text
-        messages.append(text)
+        let count = Double(messages.count + 1)
+        guard let maxMessages, count > maxMessages else {
+            messages.append(text)
+            return
+        }
+        messages = Array((messages + [text]).dropFirst(Int(count - max(maxMessages, 0))))
     }
 
     /// Record a failure: set `error`, flip `isConnected` false. Leaves

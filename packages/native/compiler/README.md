@@ -112,7 +112,8 @@ These optional fields extend the plugin protocol:
   plugin's hook is lowered end to end (on both targets) when it is imported from
   `@pyreon/*` or from one of the plugin's `modules`.
   A method that takes a runtime struct declares its parameters in
-  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register' }] }`) and the
+  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register', optional? }] }`,
+  `optional: true` on a last parameter that a call may leave out) and the
   struct in `structs` (`{ name, fields: [{ name, type, optional? }] }`, fields
   in initialiser order). An object literal argument is then built as that struct
   (`AcmeOptions(name: "main")`), on its own or as the result of a closure
@@ -136,7 +137,11 @@ These optional fields extend the plugin protocol:
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
 kotlin? }, styleBase? }`; `emit.kotlin` receives the `EmitContext` facade and
   `emit.swift` a `SwiftEmitContext`, which adds only the members with no Compose
-  analogue: `handlerName`, `markColorSchemeUsed()` and the `hostState` slot. The
+  analogue: `handlerName`, `markColorSchemeUsed()` and the `hostState` slot.
+  An element that a plugin builds, or gives another tag (`{ ...el, tag: 'Stack' }`), is the built-in
+  one, whatever the app calls its own components; one that the app wrote and the plugin passes on
+  stays what the app means. `retag` returns a built-in element; `emit` can hand any element but its
+  own to `ctx.emit`. The
   string / layout / action / const / read-only colour-scope members
   (`stringAttr`, `layoutModifiers`, `action`, `constExpr`, `colorScope<T>()`, `withColorScope(el, emit)`) are on
   the shared `EmitContext`). A target with no function falls through to the core, so
@@ -235,7 +240,8 @@ if (binding?.kind === 'package' && binding.module === '@acme/gadget' && binding.
 
 `kind` is `package` (an export: `module` and `name` are those of the package that declares it), `app` (a declaration of
 the app: its `file`, `name`, and what it `is`), `local`, `tag` (`<div>`), `free` (nothing in the file declares it) or
-`made` (a node of the compiler). `written` is the name as the author wrote it: use it in a message.
+`made` (a node of the compiler). `written` is the name as the author wrote it. A warning can say `<Gadget>` or
+`useGadget()`: the compiler puts in the names of the file.
 
 A plugin that returns IR says what its own nodes are:
 
@@ -244,6 +250,11 @@ A plugin that returns IR says what its own nodes are:
 - `{ ...node }`, `boundIdentifier(name, bindingOf(node))` or `boundElement(tag, bindingOf(node), …)` for a node that still
   means what the app's node means;
 - `cloneIr(value)` for a copy. `structuredClone` leaves the binding out.
+
+What the app declares under the name of an export (`const batch = signal(0)`) has another name while the file is compiled,
+so a comparison with `batch` never meets it. The output and the messages have the author's name again, but for a value under
+a name that a native runtime declares: an app's `compact` is `compact_` in the output. Where a plugin holds such a
+declaration against a key that the app wrote (`store.batch()`), it compares with `authorsNames(declaration.name)`.
 
 A recognizer reads parsed nodes, not IR: `parsedBinding(node)` is the same answer for a name in them, `namedTag(node)` for
 a component in an option (`component: Stack`).
@@ -311,7 +322,7 @@ the reference (`packages/fundamentals/charts/src/native-plugin/`).
 
 `intrinsicCalls` maps package exports onto generic `signal` or `computed` operations. Import aliases and foreign bindings follow the ordinary hook ownership rules; state IR, inference and target emission remain compiler operations. The reactivity plugin supplies its package's mapping.
 
-`constants(exportedName)` returns a compile-time string for named imports from the plugin's `modules`, or `undefined` for an unsupported export. Providers are registered before scanners run. A consuming plugin reads `scan.constant(node)` to get `{ module, name, value }` independently of plugin order. Kinetic consumes the separate kinetic-presets package's motion vocabulary through this seam.
+`constants(exportedName)` returns a compile-time string for named imports from the plugin's `modules`, or `undefined` for an unsupported export. Providers are registered before scanners run. A consuming plugin reads `scan.constant(node)`, with a node of the file, to get `{ module, name, value }` independently of plugin order. Kinetic consumes the separate kinetic-presets package's motion vocabulary through this seam.
 
 A factory component is a `topLevel` module item whose emitter supplies `element(item, element, context)`. The compiler looks up the visible item binding; the hook returns ordinary JSX/style IR, or `undefined` to keep normal rendering. `ModuleParseContext.binding(name)` distinguishes local bindings and named/default import aliases, and `theme` supplies static token resolution. Attrs, styler and rocketstyle own their factory syntax and definition payloads this way; the compiler retains generic style and theme rendering. New plugins omit `legacyList`, which exists only to keep earlier generated hashes stable.
 

@@ -156,9 +156,9 @@ describe('createHandler as a cache front', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const req = new Request('http://x/')
-      _callOnError(undefined, new Error('x'), req, 'middleware')
-      _callOnError(() => { throw new Error('hook') }, new Error('x'), req, 'middleware')
-      _callOnError(async () => { throw new Error('async hook') }, new Error('x'), req, 'render')
+      _callOnError(undefined, new Error('x'), { request: req, phase: 'middleware' })
+      _callOnError(() => { throw new Error('hook') }, new Error('x'), { request: req, phase: 'middleware' })
+      _callOnError(async () => { throw new Error('async hook') }, new Error('x'), { request: req, phase: 'render' })
       await Promise.resolve()
       await Promise.resolve()
       expect(error.mock.calls.filter((c) => String(c[0]).includes('[Pyreon] The onError hook itself failed'))).toHaveLength(2)

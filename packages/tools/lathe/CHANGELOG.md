@@ -1,5 +1,70 @@
 # @pyreon/lathe
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5878](https://github.com/pyreon/pyreon/pull/5878) [`ee5805d`](https://github.com/pyreon/pyreon/commit/ee5805d96cf943b56f2f7916c89957e8691dac58) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Models that lead back to each other no longer multiply in native modules. An inline object in a union, list or map model that leads back to the model, or is large and used more than once, becomes a model named after what tells it apart (`Filter: oneOf [{ and: Filter[] }, …]` gives `FilterAnd`), in every output. With `validator: 'zod'`, a native schema that would hold more than 10,000 types with the models it refers to nested in it names those models instead, and the new note `native-large-schema` lists what does. Below that limit a `zod` schema stays nested, as before, so the module can still be much larger than the spec: six unions that all lead to each other, each the response and the request body of an operation, give 49 MB. A union, list or map model of a native module that would still be written out with more than 100,000 types stops `lathe generate` with its name.
+
+  The notes `native-large-schema` and `native-free-form-json` name only what a native module holds, so a run without the `client` and `queries` plugins has neither.
+
+  Upgrade: manual — run `lathe generate` again. Objects inside a recursive union can now have a name of their own, with the same fields.
+
+- [#5890](https://github.com/pyreon/pyreon/pull/5890) [`6b2ead6`](https://github.com/pyreon/pyreon/commit/6b2ead69112ca63d7e689b991e0e89e86219751e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `allOf` that adds nothing to one `$ref` is read as that reference: `allOf: [{ $ref: Expr }]`, also with a description, `nullable: true` or, when `Expr` is an object, a bare `type: object` next to it, is typed `Expr` and keeps the name in every output. Fields of models that lead back to each other are fully typed. A merge that leads back to itself, or is large and used more than once, becomes a model named after its place (`NotArg`), and so does a large schema that several `$ref`s point to outside `components/schemas`. A model that leads back to its union no longer doubles the output and the reading time. Where fields merge models in ever new sets, the later declaration counts after 1,000 such shapes, and a note says so.
+
+  A value has to satisfy every part of an `allOf`. A field that a child model declares again keeps the limits of both declarations, written out or by `$ref`; the later one used to replace the first. A limit applies next to an `allOf` or a `$ref` as it does inside an `allOf`, with or without a `type` (`maxLength: 3`, `maximum: 5`, `minItems: 2`). An `enum` keeps the values that the other parts accept, and a list keeps the type of its items. A base field `name: string` that a child declares again with `nullable: true` stays `string`: the base refuses `null`. Where no value satisfies every part, one of them is kept with whatever fits it, and an `unsupported-schema` note names the place; where only `null` does, the type is `null`. Two models that are only names for each other no longer stop `lathe generate` from ending when an `allOf` reads them.
+
+  Unions are read as before: an `allOf` distributes over a `oneOf`, and of a field declared more than once, once as a union, the later declaration counts.
+
+  Upgrade: manual — run `lathe generate` again. Clients then check the limits above, so an answer that breaks them is refused, and new `unsupported-schema` notes name places where the spec contradicts itself. Fields that were inline objects can now name their model, with the same fields. For Swift and Kotlin, `status: { allOf: [{ $ref: Status }] }` of `Order` is now the enum `Status`, and `OrderStatus` is gone: app code that names it has to change. Where a child model may answer `null` for a field, write `nullable: true` in the base model as well. A bare `type: object` in an `allOf` with a `$ref` to an object no longer types it as open to other keys; write `additionalProperties: true` there if it is open.
+
+### Patch Changes
+
+- [#5860](https://github.com/pyreon/pyreon/pull/5860) [`1dfbb5e`](https://github.com/pyreon/pyreon/commit/1dfbb5efd1272552605966c7ebc58b14d9125fad) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `target: 'multiplatform'`, a web app accepts free-form JSON in an answer (no schema, a bare `type: object`, `additionalProperties: true`). Before, the generated `.native.tsx` module allowed only a string there, so `<ListOrdersData>` never showed such an answer, and a direct call of the endpoint failed. The same is repaired for a field that is always `null`.
+
+  For iOS and Android, the compiler now names such a field of a model and leaves it out of the check of the answer. Before, it asked for a string there.
+
+  Upgrade: run `lathe generate` again.
+
+- Updated dependencies [[`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/store@0.63.0
+  - @pyreon/validate@0.63.0
+  - @pyreon/validation@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/http@0.63.0
+  - @pyreon/query@0.63.0
+  - @pyreon/config@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5798](https://github.com/pyreon/pyreon/pull/5798) [`8f0401b`](https://github.com/pyreon/pyreon/commit/8f0401b2ce3aa2c86f3d97376f95bb36e37cb4bb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - Two queries that send different bodies to one endpoint each keep their own answer. Before, `search.query({ json: { text: 'dogs' } })` could show the answer of `{ text: 'cats' }`. This holds for `json`, `form`, a `multipart` form of texts and a `body` that is a string, in clients that Lathe generates too. On iOS and Android the key is still the method and the URL.
+  - On the web, a search whose body reads a signal is sent again when the signal changes. Before, it kept the first answer.
+  - The body is in the key as it is, beside `params` and `query`. `endpoint.key.prefix`, and the key of a query without a body, are the same as before.
+  - A file, a stream or bytes cannot be compared, so they are not in the key. In development, `.query()` warns and asks for `{ key: (base) => [...base, { file: id }] }`.
+
+  **To change in your app**, only if you use `.query()` or `.key()` with a body:
+
+  - A key goes where the answer goes: into the devtools, a persisted cache and the HTML of a page from the server. Send secrets with a mutation, or give the key yourself: `search.query(args, { key: () => [...search.key.prefix, { text }] })`. Do the same for a very large body.
+  - The body has a value that is new each time, such as `Date.now()` or a random id: every request has its own key now, so no stored answer is found, and the data of a page from the server is loaded once more in the browser. Send the value as a header, or give the key yourself as above.
+  - You write such a key by hand, or compare it: use `search.key({ json })`. `search.key.prefix` still matches every search.
+  - Answers that the browser keeps between visits: those of queries with a body are loaded once more.
+  - You use a client that Lathe generated: generate it again.
+
+### Patch Changes
+
+- Updated dependencies [[`8f0401b`](https://github.com/pyreon/pyreon/commit/8f0401b2ce3aa2c86f3d97376f95bb36e37cb4bb), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`7676855`](https://github.com/pyreon/pyreon/commit/7676855a2a37a9c676e9e0f3a04c682e7e2f7b50), [`eaf9d6e`](https://github.com/pyreon/pyreon/commit/eaf9d6e49054b32ceb35c058e403c740d721f44f), [`98029a8`](https://github.com/pyreon/pyreon/commit/98029a8e5964fd832919e612aaad5354aca24f40), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/http@0.62.0
+  - @pyreon/validation@0.62.0
+  - @pyreon/store@0.62.0
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/query@0.62.0
+  - @pyreon/config@0.62.0
+  - @pyreon/validate@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes
