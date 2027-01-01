@@ -461,6 +461,13 @@ describe('renderChild', () => {
       expect(html(content, given)).toBe('<b></b>text<i class=""></i>')
     }
   })
+
+  it('a position of a React app, a fragment that mounts itself: what stands there gets them', () => {
+    const position = (...children: VNodeChild[]) => Object.assign(h(Fragment, null, ...children), { _mount: () => () => {} })
+    expect(html(position(hNode()), given)).toBe('<b class="element"></b>')
+    const two = position(hNode(), hNode())
+    expect(renderChild(two, given)).toBe(two)
+  })
 })
 
 it('renderPlain gives props to a component and leaves an element alone', () => {
