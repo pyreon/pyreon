@@ -4,7 +4,7 @@
 '@pyreon/native-runtime-kotlin': patch
 ---
 
-These array and string methods now lower to iOS and Android and give the web's value. Each was refused before, with a warning that told the author to rewrite ordinary code:
+These array and string methods lower to iOS and Android and give the web's value:
 
 - `toReversed()` and `toSorted()` (with or without a comparator)
 - `findLastIndex()`, and `find` / `findLast` with a callback that takes the index
@@ -17,13 +17,13 @@ These array and string methods now lower to iOS and Android and give the web's v
 - `padStart` / `padEnd` with a pad of several characters or a pad held in a variable
 - `concat` with more than one argument: on an array, each array argument is appended element by element and any other value as one element (an argument whose type does not say which, such as `number | number[]`, is refused by name); on a string, a number, a boolean and a list join as their text, and only an object, a function or a date is refused by name
 
-`padStart` / `padEnd` now go through a runtime helper on both targets. On Android a negative target length used to throw (`padStart(-1)`); it returns the string, as on the web. A fractional length truncates, `NaN` is 0, and `-Infinity` (a `Math.max` over an empty list) pads nothing.
+`padStart` / `padEnd` go through a runtime helper on both targets. A negative target length returns the string, as on the web. A fractional length truncates, `NaN` is 0, and `-Infinity` (a `Math.max` over an empty list) pads nothing.
 
-`concat`, `padStart` / `padEnd`, `charAt`, `substring`, `slice` and `localeCompare` keep an optional chain on both targets: `user?.name.padStart(8)` is `undefined` for a missing `user`, and a link after the call still reads through it. Several of these did not build, and Kotlin's `user?.name.charAt(0)` gave `""`.
+`concat`, `padStart` / `padEnd`, `charAt`, `substring`, `slice` and `localeCompare` keep an optional chain on both targets: `user?.name.padStart(8)` is `undefined` for a missing `user`, and a link after the call still reads through it.
 
-`[...new Set(xs)]` and an array literal that mixes whole and fractional numbers (`[2.5, 10]`) now have a known element type, so `sort()` and the other array methods work on them.
+`[...new Set(xs)]` and an array literal that mixes whole and fractional numbers (`[2.5, 10]`) have a known element type, so `sort()` and the other array methods work on them.
 
-On iOS, an in-place array call used as a statement condition (`if (xs.reverse().length > 0)`) did not build; it does now.
+On iOS, an in-place array call can be a statement's condition (`if (xs.reverse().length > 0)`).
 
 Kotlin `findLast` no longer raises a false "no Kotlin lowering" warning.
 

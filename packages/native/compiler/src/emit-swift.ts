@@ -214,6 +214,7 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  isNilLiteral,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -395,7 +396,9 @@ import {
   concatTypes,
   concatUnknownArgWarning,
   ignoredTrailingArgs,
+  foldIndexWarning,
   isFold,
+  isOwnMethod,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -894,21 +897,22 @@ function swiftReceiverIsOptional(receiver: ExprIR, objDot: string): boolean {
 /**
  * A result built AROUND the receiver of `call` (`f(recv, …)`, `recv + x`), with the source's `?.` kept: a nil receiver
  * gives nil and nothing in the call runs. `map` is called on the PARENTHESISED chain, where it is `Optional.map`;
- * inside the chain it would be the string's or the array's own.
+ * inside the chain it would be the string's or the array's own. `gives`: whether the built result is itself optional.
  */
-function swiftAroundReceiver(call: ExprIR & { kind: 'call' }, obj: string, objDot: string, build: (recv: string) => string): string {
+function swiftAroundReceiver(call: ExprIR & { kind: 'call' }, obj: string, objDot: string, build: (recv: string) => string, gives: 'value' | 'optional' = 'value'): string {
   const receiver = call.callee.kind === 'member' ? call.callee.object : call.callee
   if (!swiftReceiverIsOptional(receiver, objDot)) return build(obj)
   _swiftOptionalResults.add(call)
 
-  return `${exprHasOptionalLink(receiver) ? `(${obj})` : obj}.map({ ${build('$0')} })`
+  return `${exprHasOptionalLink(receiver) ? `(${obj})` : obj}.${gives === 'value' ? 'map' : 'flatMap'}({ ${build('$0')} })`
 }
 
-/** The pad of `padStart` / `padEnd` as a String: an enum's raw value, and JS's default space for an absent one. */
-function swiftPadText(pad: ExprIR, emitted: string): string {
-  const text = swiftEnumRaw(pad, emitted) ?? emitted
+/** A text argument with a default (the pad of `padStart`, the form of `normalize`): an enum's raw value, and `fallback` for an absent one. */
+function swiftTextOr(arg: ExprIR, emitted: string, fallback: string): string {
+  if (isNilLiteral(arg)) return fallback
+  const text = swiftEnumRaw(arg, emitted) ?? emitted
 
-  return typeIsOptional(inferType(pad, _activeInferCtx)) ? `(${text} ?? " ")` : text
+  return typeIsOptional(inferType(arg, _activeInferCtx)) ? `(${text} ?? ${fallback})` : text
 }
 
 /** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
@@ -1591,11 +1595,19 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   return `({ ${lowered.stmt}; return ${lowered.value!} }())`
 }
 
-/** A JS index argument as a Swift `Int`: a fractional one truncates as the web does (`pyreonSliceIndex`). */
-function swiftIndexArg(a: ExprIR, emitted: string): string {
+/**
+ * A JS index argument as a Swift `Int`: a fractional one truncates as the web does (`pyreonSliceIndex`). `absent`: what an
+ * undefined one means to the method, the position 0 or no bound at all.
+ */
+function swiftIndexArg(a: ExprIR, emitted: string, absent: 'zero' | 'no bound' = 'zero'): string {
+  if (isNilLiteral(a)) return absent === 'zero' ? '0' : 'nil'
   const t = inferType(a, _activeInferCtx)
+  const inner = unwrapOptionalType(t)
+  const isFraction = inner.kind === 'number' && inner.float === true
+  if (!typeIsOptional(t)) return isFraction ? `pyreonSliceIndex(${emitted})` : emitted
+  const index = isFraction ? `(${emitted}).map({ pyreonSliceIndex($0) })` : isReReadableExpr(a) ? emitted : `(${emitted})`
 
-  return t.kind === 'number' && t.float === true ? `pyreonSliceIndex(${emitted})` : emitted
+  return absent === 'zero' ? `(${index} ?? 0)` : index
 }
 
 /** The `start, deleteCount?, [items]` arguments of the runtime's `pyreonSplice` / `pyreonToSpliced`. */
@@ -1649,7 +1661,7 @@ function warnUnjudgedCollectionLet(s: Extract<StatementIR, { kind: 'let' }>, kw:
 function swiftFillForm({ e, obj }: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
   if (args.length === 1) return { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj }
   if (args.length !== 2 && args.length !== 3) return undefined
-  const bounds = e.args.slice(1).map((a, i) => swiftIndexArg(a, args[i + 1]!))
+  const bounds = e.args.slice(1).map((a, i) => swiftIndexArg(a, args[i + 1]!, i === 1 ? 'no bound' : 'zero'))
 
   return { stmt: `pyreonFill(&${obj}, ${[args[0]!, ...bounds].join(', ')})`, value: obj }
 }
@@ -1657,7 +1669,7 @@ function swiftFillForm({ e, obj }: InPlaceCall, args: readonly string[]): InPlac
 /** `xs.copyWithin(target, start?, end?)`. */
 function swiftCopyWithinForm({ e, obj }: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
   if (args.length < 1 || args.length > 3) return undefined
-  const idx = e.args.map((a, i) => swiftIndexArg(a, args[i]!))
+  const idx = e.args.map((a, i) => swiftIndexArg(a, args[i]!, i === 2 ? 'no bound' : 'zero'))
   if (idx.length === 1) idx.push('0')
 
   return { stmt: `pyreonCopyWithin(&${obj}, ${idx.join(', ')})`, value: obj }
@@ -6716,6 +6728,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         }
         const pattern = listPatternWarning(e, _activeInferCtx)
         if (pattern !== undefined && !_emitWarnings.includes(pattern)) _emitWarnings.push(pattern)
+        const foldIndex = recvKind === 'array' ? foldIndexWarning(prop, e.args[0]) : undefined
+        if (foldIndex !== undefined && !_emitWarnings.includes(foldIndex)) _emitWarnings.push(foldIndex)
         const receiverType = inferType(e.callee.object, _activeInferCtx)
         const overPairs = mapForEach(e, receiverType)
         if (overPairs) return `${obj}${objDot}forEach(${emitSwiftPairClosure(e, overPairs, indent)})`
@@ -6804,7 +6818,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           if (inPlace !== undefined) return inPlace
         }
         const unknownReceiver = unknownReceiverWarning(prop, recvKind)
-        if (unknownReceiver !== undefined && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
+        if (unknownReceiver !== undefined && !isOwnMethod(receiverType, prop, _activeInferCtx.structs) && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
         switch (unknownReceiver === undefined ? prop : '') {
           case 'toString':
             // JS `x.toString()` on a NUMBER → Swift `String(x)` (Int has no
@@ -7069,8 +7083,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               // "-x"), a Double as JavaScript prints it (`String(2.0)` is "2.0" in Swift, #5199), a nested array as its
               // elements joined by ",". NOT `objDot`: a `?.` here would leave the chain optional and the trailing
               // `.joined` would not type-check.
-              if (jt.kind === 'array' && (normalizeNumericAlias(jt.element).kind !== 'string' || absentSpelling(jt.element) !== null)) {
-                return swiftArrayText(jt, obj, sep)
+              const list = unwrapOptionalType(jt)
+              if (list.kind === 'array' && (normalizeNumericAlias(list.element).kind !== 'string' || absentSpelling(list.element) !== null)) {
+                return swiftAroundReceiver(e, obj, objDot, (recv) => swiftArrayText(list, recv, sep))
               }
 
               return `${obj}${objDot}joined(separator: ${sep})`
@@ -7105,19 +7120,18 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             const max = prop === 'substr' ? 2 : 1
             if (e.args.length >= 1 && e.args.length <= max) {
               const fn = prop === 'substr' ? 'pyreonSubstr' : 'pyreonCodePointAt'
-              const idx = e.args.map((a, i) => swiftIndexArg(a, argExprs[i]!)).join(', ')
-              if (objDot === '?.') return `${obj}.${prop === 'substr' ? 'map' : 'flatMap'} { pyreonOwn in ${fn}(pyreonOwn, ${idx}) }`
+              const idx = e.args.map((a, i) => swiftIndexArg(a, argExprs[i]!, i === 1 ? 'no bound' : 'zero')).join(', ')
 
-              return `${fn}(${obj}, ${idx})`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${fn}(${recv}, ${idx})`, prop === 'substr' ? 'value' : 'optional')
             }
             break
           }
           case 'normalize':
             // The runtime's `pyreonNormalize` maps the form's name to Foundation's four mappings; no argument is NFC.
             if (e.args.length <= 1) {
-              const rest = argExprs.map((a) => `, ${a}`).join('')
+              const rest = e.args.map((a, i) => `, ${swiftTextOr(a, argExprs[i]!, '"NFC"')}`).join('')
 
-              return objDot === '?.' ? `${obj}.map { pyreonOwn in pyreonNormalize(pyreonOwn${rest}) }` : `pyreonNormalize(${obj}${rest})`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonNormalize(${recv}${rest})`)
             }
             break
           case 'toLocaleLowerCase':
@@ -7135,25 +7149,23 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             if (e.args.some((a) => a.kind === 'spread')) break
             if (e.args.length > 2) warnPushFit(e.callee.object, e.args.slice(2), _exprInferCtx)
             const rest = swiftSpliceArgs(e, e.args.map((a) => emitSwiftExpr(a, indent)))
-            if (objDot === '?.') return `${obj}.map { pyreonOwn in pyreonToSpliced(pyreonOwn, ${rest}) }`
 
-            return `pyreonToSpliced(${obj}, ${rest})`
+            return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonToSpliced(${recv}, ${rest})`)
           }
           case 'with': {
             // A copy with one element replaced (`pyreonWith`). Arrays only: `with` is an ordinary method name.
             if (e.args.length !== 2 || recvKind !== 'array') break
             warnPushFit(e.callee.object, e.args.slice(1), _exprInferCtx)
             const rest = `${swiftIndexArg(e.args[0]!, argExprs[0]!)}, ${emitSwiftExpr(e.args[1]!, indent)}`
-            if (objDot === '?.') return `${obj}.map { pyreonOwn in pyreonWith(pyreonOwn, ${rest}) }`
 
-            return `pyreonWith(${obj}, ${rest})`
+            return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonWith(${recv}, ${rest})`)
           }
           case 'reduceRight':
             // `reduce` over the elements last to first; Swift takes the seed first.
             if (e.args.length === 2) return `${obj}${objDot}reversed().reduce(${argExprs[1]!}, ${argExprs[0]!})`
             // Seedless: the LAST element seeds the fold over the rest (the receiver is named twice, so re-readable).
-            if (e.args.length === 1 && e.callee.kind === 'member' && isReReadableExpr(e.callee.object)) {
-              return `${obj}${objDot}dropLast().reversed().reduce(${obj}[${obj}.count - 1], ${argExprs[0]!})`
+            if (e.args.length === 1 && e.callee.kind === 'member' && (isReReadableExpr(e.callee.object) || swiftReceiverIsOptional(e.callee.object, objDot))) {
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${recv}.dropLast().reversed().reduce(${recv}[${recv}.count - 1], ${argExprs[0]!})`)
             }
             break
           case 'substring': {
@@ -7197,7 +7209,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               const lenT = inferType(e.args[0]!, _activeInferCtx)
               const len = lenT.kind === 'number' && lenT.float === true ? `pyreonSliceIndex(${argExprs[0]!})` : argExprs[0]!
               const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
-              const rest = [len, ...e.args.slice(1).map((a, i) => swiftPadText(a, argExprs[i + 1]!))].join(', ')
+              const rest = [len, ...e.args.slice(1).map((a, i) => swiftTextOr(a, argExprs[i + 1]!, '" "'))].join(', ')
 
               return swiftAroundReceiver(e, obj, objDot, (recv) => `${fn}(${recv}, ${rest})`)
             }
@@ -7280,17 +7292,19 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               // the same lowering on a string emitted uncompilable garbage
               // (a SILENT fail). String `.at` warns NAMED.
               const atT = inferType(e.callee.object, _activeInferCtx)
-              const atBase = atT.kind === 'union' ? atT.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : atT
               // A STRING: the UTF-16 unit at the index as a one-unit string, or nil out of range (`pyreonStringAt`).
-              if (atBase?.kind === 'string') {
+              if (unwrapOptionalType(atT).kind === 'string') {
                 const at = swiftIndexArg(e.args[0]!, argExprs[0]!)
 
-                return objDot === '?.' ? `${obj}.flatMap { pyreonOwn in pyreonStringAt(pyreonOwn, ${at}) }` : `pyreonStringAt(${obj}, ${at})`
+                return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonStringAt(${recv}, ${at})`, 'optional')
               }
               const i = argExprs[0]!
-              const resolved = `(${i} < 0 ? ${obj}${objDot}count + (${i}) : (${i}))`
 
-              return `(${obj}${objDot}indices.contains(${resolved}) ? ${obj}[${resolved}] : nil)`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => {
+                const resolved = `(${i} < 0 ? ${recv}.count + (${i}) : (${i}))`
+
+                return `(${recv}.indices.contains(${resolved}) ? ${recv}[${resolved}] : nil)`
+              }, 'optional')
             }
             break
           }
@@ -7465,7 +7479,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // mutates in place AND returns the array; the native idiom is the
             // non-mutating `reversed()` (render-safe, matches `rx.reverse`),
             // wrapped in `Array(...)` so the result is a concrete `[T]`.
-            if (e.args.length === 0) return `Array(${obj}${objDot}reversed())`
+            if (e.args.length === 0) return swiftAroundReceiver(e, obj, objDot, (recv) => `Array(${recv}.reversed())`)
             break
           case 'reduce':
             // JS `arr.reduce(reducer, initial)` → Swift `reduce(initial,

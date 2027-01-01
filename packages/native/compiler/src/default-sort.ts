@@ -3,7 +3,7 @@
 // JavaScript compares the TEXT of the elements, by UTF-16 unit (`[10, 9, 1]` sorts to `[1, 10, 9]`), and puts
 // `undefined` last without a look at its text. `null` sorts as the word.
 
-import { normalizeNumericAlias } from './infer-type'
+import { normalizeNumericAlias, unwrapOptionalType } from './infer-type'
 import type { ConcatTypes } from './method-shapes'
 import type { TypeIR } from './types'
 
@@ -31,7 +31,8 @@ function hasText(t: TypeIR, names: Names): boolean {
 }
 
 /** `undefined` where the element's type does not say what its text is. */
-export function defaultSortOf(list: TypeIR, names: Names): DefaultSort | undefined {
+export function defaultSortOf(receiver: TypeIR, names: Names): DefaultSort | undefined {
+  const list = unwrapOptionalType(receiver)
   if (list.kind !== 'array') return undefined
   const branches = list.element.kind === 'union' ? list.element.branches : [list.element]
   const nils = branches.filter(isNil)

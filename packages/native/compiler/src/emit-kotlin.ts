@@ -177,6 +177,7 @@ import {
   synthStructName,
   untypeableLiteralConsequence,
   untypeableTupleLabel,
+  isReReadableExpr,
 } from './expr-utils'
 import { guardedName } from './guard-reach'
 import {
@@ -202,6 +203,7 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  isNilLiteral,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -378,7 +380,9 @@ import {
   concatTypes,
   concatUnknownArgWarning,
   ignoredTrailingArgs,
+  foldIndexWarning,
   isFold,
+  isOwnMethod,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -793,8 +797,8 @@ function kotlinZero(t: TypeIR): string {
 }
 
 /** Widen the `Int` a Kotlin API returns (`size`, `length`, `indexOf`) to the `Long` a TS integer is. */
-function kotlinLongOf(raw: string): string {
-  return `${raw}.toLong()`
+function kotlinLongOf(raw: string, dot = '.'): string {
+  return `${raw}${dot}toLong()`
 }
 
 /**
@@ -866,6 +870,16 @@ function kotlinAsDouble(e: ExprIR, emitted: string): string {
 /** `emitted` as a Kotlin Long: unchanged when `e` is provably an integer (a `Long.toLong()` is a redundant call), `(…).toLong()` otherwise. */
 function kotlinAsLong(e: ExprIR, emitted: string): string {
   return kotlinFloatness(e) === 'int' ? emitted : `(${emitted}).toLong()`
+}
+
+/** An index argument that may be absent, as the runtime's `Long`: the position 0, or `null` where the method reads it as no bound. */
+function kotlinIndexArg(e: ExprIR, emitted: string, absent: 'zero' | 'no bound' = 'zero'): string {
+  if (isNilLiteral(e)) return absent === 'zero' ? '0L' : 'null'
+  const t = inferType(e, _kotlinExprInferCtx)
+  if (!typeIsOptional(t)) return kotlinAsLong(e, emitted)
+  const index = typeWantsFloat(t) ? `(${emitted})?.toLong()` : isReReadableExpr(e) ? emitted : `(${emitted})`
+
+  return absent === 'zero' ? `(${index} ?: 0L)` : index
 }
 
 function typeWantsFloat(t: TypeIR): boolean {
@@ -1032,11 +1046,12 @@ function kotlinAroundReceiver(obj: string, objDot: string, build: (recv: string)
   return objDot === '?.' ? `${obj}?.let { ${KOTLIN_RECEIVER_PARAM} -> ${build(KOTLIN_RECEIVER_PARAM)} }` : build(obj)
 }
 
-/** Mirror of emit-swift's `swiftPadText`. */
-function kotlinPadText(pad: ExprIR, emitted: string): string {
-  const text = kotlinEnumRaw(pad, emitted) ?? emitted
+/** Mirror of emit-swift's `swiftTextOr`. */
+function kotlinTextOr(arg: ExprIR, emitted: string, fallback: string): string {
+  if (isNilLiteral(arg)) return fallback
+  const text = kotlinEnumRaw(arg, emitted) ?? emitted
 
-  return typeIsOptional(inferType(pad, _kotlinExprInferCtx)) ? `(${text} ?: " ")` : text
+  return typeIsOptional(inferType(arg, _kotlinExprInferCtx)) ? `(${text} ?: ${fallback})` : text
 }
 
 /** Mirror of emit-swift's `swiftAtStringPosition`. */
@@ -5437,6 +5452,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         }
         const pattern = listPatternWarning(e, _kotlinExprInferCtx)
         if (pattern !== undefined && !_emitWarnings.includes(pattern)) _emitWarnings.push(pattern)
+        const foldIndex = recvKind === 'array' ? foldIndexWarning(prop, e.args[0]) : undefined
+        if (foldIndex !== undefined && !_emitWarnings.includes(foldIndex)) _emitWarnings.push(foldIndex)
         const receiverType = inferType(e.callee.object, _kotlinExprInferCtx)
         const overPairs = mapForEach(e, receiverType)
         if (overPairs) return `${obj}${objDot}toList()${objDot}forEach(${emitKotlinPairLambda(e, overPairs, indent)})`
@@ -5551,7 +5568,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           if (inPlace !== undefined) return inPlace
         }
         const unknownReceiver = unknownReceiverWarning(prop, recvKind)
-        if (unknownReceiver !== undefined && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
+        if (unknownReceiver !== undefined && !isOwnMethod(receiverType, prop, _kotlinExprInferCtx.structs) && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
         switch (unknownReceiver === undefined ? prop : '') {
           case 'some': {
             // 2-param INDEX callback `.some((el, idx) => …)`: `withIndex()`
@@ -5744,7 +5761,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             // length): the pad repeated and cut to the gap, a space when omitted.
             if (e.args.length === 1 || e.args.length === 2) {
               const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
-              const rest = [kotlinAsLong(e.args[0]!, argExprs[0]!), ...e.args.slice(1).map((a, i) => kotlinPadText(a, argExprs[i + 1]!))].join(', ')
+              const rest = [kotlinAsLong(e.args[0]!, argExprs[0]!), ...e.args.slice(1).map((a, i) => kotlinTextOr(a, argExprs[i + 1]!, '" "'))].join(', ')
 
               return kotlinAroundReceiver(obj, objDot, (recv) => `${fn}(${recv}, ${rest})`)
             }
@@ -5776,7 +5793,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               const idx = kotlinIdent(cb.params[1]!)
               const fn = prop === 'find' ? 'firstOrNull' : 'lastOrNull'
 
-              return `${obj}${objDot}withIndex().${fn}({ (${KOTLIN_INDEX_PARAM}, ${el}) ->${emitKotlinIndexedBody(cb, indent, fn, idx)}})?.value`
+              return `${obj}${objDot}withIndex()${objDot}${fn}({ (${KOTLIN_INDEX_PARAM}, ${el}) ->${emitKotlinIndexedBody(cb, indent, fn, idx)}})?.value`
             }
             break
           }
@@ -5846,16 +5863,15 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               // returns a STRING) and .size doesn't exist on String — a
               // SILENT fail. String `.at` warns NAMED (mirror of Swift).
               const atT = inferType(e.callee.object, _kotlinExprInferCtx)
-              const atBase = atT.kind === 'union' ? atT.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : atT
               // A STRING: the UTF-16 unit at the index as a one-unit string, or null out of range (`pyreonStringAt`).
-              if (atBase?.kind === 'string') {
-                const at = kotlinAsLong(e.args[0]!, argExprs[0]!)
+              if (unwrapOptionalType(atT).kind === 'string') {
+                const at = kotlinIndexArg(e.args[0]!, argExprs[0]!)
 
-                return objDot === '?.' ? `${obj}?.let { pyreonStringAt(it, ${at}) }` : `pyreonStringAt(${obj}, ${at})`
+                return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonStringAt(${recv}, ${at})`)
               }
               const i = kotlinIntArg(e.args[0]!, indent)
 
-              return `${obj}${objDot}getOrNull(if ((${i}) < 0) ${obj}${objDot}size + (${i}) else (${i}))`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `${recv}.getOrNull(if ((${i}) < 0) ${recv}.size + (${i}) else (${i}))`)
             }
             break
           }
@@ -5929,7 +5945,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               }
             }
             if (e.args.length === 1)
-              return kotlinLongOf(`${obj}${objDot}indexOfFirst(${argExprs[0]!})`)
+              return kotlinLongOf(`${obj}${objDot}indexOfFirst(${argExprs[0]!})`, objDot)
             break
           case 'replaceAll':
             // JS `str.replaceAll(a, b)` → Kotlin `String.replace(a, b)`
@@ -5963,7 +5979,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             break
           case 'findLastIndex':
             if (e.args.length === 1 && indexedArrayCallback(e.args) === null) {
-              return kotlinLongOf(`${obj}${objDot}indexOfLast(${argExprs[0]!})`)
+              return kotlinLongOf(`${obj}${objDot}indexOfLast(${argExprs[0]!})`, objDot)
             }
             break
           // `toReversed` is `reverse` on a copy, and `reversed()` below already returns a new list.
@@ -6068,18 +6084,18 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             const max = prop === 'substr' ? 2 : 1
             if (e.args.length >= 1 && e.args.length <= max) {
               const fn = prop === 'substr' ? 'pyreonSubstr' : 'pyreonCodePointAt'
-              const idx = e.args.map((a, i) => kotlinAsLong(a, argExprs[i]!)).join(', ')
+              const idx = e.args.map((a, i) => kotlinIndexArg(a, argExprs[i]!, i === 1 ? 'no bound' : 'zero')).join(', ')
 
-              return objDot === '?.' ? `${obj}?.let { ${fn}(it, ${idx}) }` : `${fn}(${obj}, ${idx})`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `${fn}(${recv}, ${idx})`)
             }
             break
           }
           case 'normalize':
             // The runtime's `pyreonNormalize` maps the form's name to `java.text.Normalizer`'s; no argument is NFC.
             if (e.args.length <= 1) {
-              const rest = argExprs.map((a) => `, ${a}`).join('')
+              const rest = e.args.map((a, i) => `, ${kotlinTextOr(a, argExprs[i]!, '"NFC"')}`).join('')
 
-              return objDot === '?.' ? `${obj}?.let { pyreonNormalize(it${rest}) }` : `pyreonNormalize(${obj}${rest})`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonNormalize(${recv}${rest})`)
             }
             break
           case 'toLocaleLowerCase':
@@ -6098,21 +6114,21 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             if (e.args.length > 2) warnPushFit(e.callee.object, e.args.slice(2), _kotlinExprInferCtx)
             const rest = kotlinSpliceArgs(e, e.args.map((a) => emitKotlinExpr(a, indent)))
 
-            return objDot === '?.' ? `${obj}?.let { pyreonToSpliced(it, ${rest}) }` : `pyreonToSpliced(${obj}, ${rest})`
+            return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonToSpliced(${recv}, ${rest})`)
           }
           case 'with': {
             // A copy with one element replaced (`pyreonWith`). Arrays only: `with` is an ordinary method name.
             if (e.args.length !== 2 || recvKind !== 'array') break
             warnPushFit(e.callee.object, e.args.slice(1), _kotlinExprInferCtx)
-            const rest = `${kotlinAsLong(e.args[0]!, argExprs[0]!)}, ${emitKotlinExpr(e.args[1]!, indent)}`
+            const rest = `${kotlinIndexArg(e.args[0]!, argExprs[0]!)}, ${emitKotlinExpr(e.args[1]!, indent)}`
 
-            return objDot === '?.' ? `${obj}?.let { pyreonWith(it, ${rest}) }` : `pyreonWith(${obj}, ${rest})`
+            return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonWith(${recv}, ${rest})`)
           }
           case 'reduceRight':
             // `fold` / `reduce` over the elements last to first (Kotlin's own `reduceRight` swaps the lambda's
             // parameters, so it is not the web's).
-            if (e.args.length === 2) return `${obj}${objDot}asReversed().fold(${argExprs[1]!}, ${argExprs[0]!})`
-            if (e.args.length === 1) return `${obj}${objDot}asReversed().reduce(${argExprs[0]!})`
+            if (e.args.length === 2) return `${obj}${objDot}asReversed()${objDot}fold(${argExprs[1]!}, ${argExprs[0]!})`
+            if (e.args.length === 1) return `${obj}${objDot}asReversed()${objDot}reduce(${argExprs[0]!})`
             break
           case 'substring':
             // Kotlin's `String.substring` throws for a bound past the end, a negative bound and `start > end`,
@@ -12717,26 +12733,34 @@ function kotlinFieldInPlace(c: InPlaceCall, args: readonly string[], discarded: 
 
     return `run { val taken = ${taken}; ${obj} = ${next.stmt}; taken }`
   }
-  // `splice` gives the removed elements, read before the field is assigned the spliced list.
-  if (prop === 'splice') return `run { val taken = pyreonSpliceRemoved(${obj}, ${kotlinSpliceArgs(c.e, args.slice(0, 2))}); ${obj} = ${next.stmt}; taken }`
+  // `splice` gives the removed elements, read before the field is assigned the spliced list. Both read the start and the
+  // count, so one that does something when it is read (`q.shift()`) is read once, in front of them.
+  if (prop === 'splice') {
+    const once = c.e.args.slice(0, 2).every(isPlainIndex) ? [] : args.slice(0, 2).map((arg, i) => `pyreonAt${i} = ${kotlinIndexArg(c.e.args[i]!, arg)}`)
+    const bounds = once.length === 0 ? kotlinSpliceBounds(c.e, args) : once.map((_, i) => `pyreonAt${i}`).join(', ')
+    const list = `pyreonToSpliced(${obj}, ${bounds}${kotlinSpliceItems(args)})`
+
+    return `run { ${once.map((one) => `val ${one}; `).join('')}val pyreonTaken = pyreonSpliceRemoved(${obj}, ${bounds}); ${obj} = ${list}; pyreonTaken }`
+  }
 
   return `run { ${obj} = ${next.stmt}; ${next.value!} }`
 }
 
 /** The `start, deleteCount?, items` arguments of the runtime's `pyreonSplice` / `pyreonToSpliced`. */
-function kotlinSpliceArgs(e: Extract<ExprIR, { kind: 'call' }>, args: readonly string[]): string {
-  if (args.length === 0) return '0L, 0L'
-  const start = kotlinAsLong(e.args[0]!, args[0]!)
-  if (args.length === 1) return start
-  const count = kotlinAsLong(e.args[1]!, args[1]!)
+const kotlinSpliceArgs = (e: Extract<ExprIR, { kind: 'call' }>, args: readonly string[]): string => `${kotlinSpliceBounds(e, args)}${kotlinSpliceItems(args)}`
 
-  return args.length === 2 ? `${start}, ${count}` : `${start}, ${count}, listOf(${args.slice(2).join(', ')})`
-}
+const kotlinSpliceBounds = (e: Extract<ExprIR, { kind: 'call' }>, args: readonly string[]): string =>
+  args.length === 0 ? '0L, 0L' : args.slice(0, 2).map((arg, i) => kotlinIndexArg(e.args[i]!, arg)).join(', ')
+
+const kotlinSpliceItems = (args: readonly string[]): string => (args.length > 2 ? `, listOf(${args.slice(2).join(', ')})` : '')
+
+/** A number or a name: reading it again does nothing and gives the same. */
+const isPlainIndex = (e: ExprIR): boolean => e.kind === 'literal' || e.kind === 'identifier' || (e.kind === 'unary' && e.argument.kind === 'literal')
 
 /** `xs.fill(v, start, end?)`: the filled copy (`pyreonFilled`), or undefined for another argument count. */
 function kotlinRangedFill(c: InPlaceCall, args: readonly string[]): string | undefined {
   if (args.length !== 2 && args.length !== 3) return undefined
-  const bounds = c.e.args.slice(1).map((a, i) => kotlinAsLong(a, args[i + 1]!))
+  const bounds = c.e.args.slice(1).map((a, i) => kotlinIndexArg(a, args[i + 1]!, i === 1 ? 'no bound' : 'zero'))
 
   return `pyreonFilled(${[c.obj, args[0]!, ...bounds].join(', ')})`
 }
@@ -12744,7 +12768,7 @@ function kotlinRangedFill(c: InPlaceCall, args: readonly string[]): string | und
 /** `xs.copyWithin(target, start?, end?)`: the changed copy (`pyreonCopiedWithin`). */
 function kotlinCopiedWithin(c: InPlaceCall, args: readonly string[]): string | undefined {
   if (args.length < 1 || args.length > 3) return undefined
-  const idx = c.e.args.map((a, i) => kotlinAsLong(a, args[i]!))
+  const idx = c.e.args.map((a, i) => kotlinIndexArg(a, args[i]!, i === 2 ? 'no bound' : 'zero'))
   if (idx.length === 1) idx.push('0L')
 
   return `pyreonCopiedWithin(${[c.obj, ...idx].join(', ')})`

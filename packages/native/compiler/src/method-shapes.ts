@@ -137,6 +137,17 @@ export function concatAppendedText(args: readonly ExprIR[]): ExprIR {
 /** Whether `method` hands its callback what it has so far and an element. */
 export const isFold = (method: string): boolean => method === 'reduce' || method === 'reduceRight'
 
+/** `xs.reduce((sum, x, i) => …)`: a fold of both platforms hands on no index. */
+export function foldIndexWarning(method: string, callback: ExprIR | undefined): string | undefined {
+  if (!isFold(method) || callback?.kind !== 'arrow' || callback.params.length < 3) return undefined
+  const loop = method === 'reduce' ? 'for (let i = 0; i < xs.length; i++)' : 'for (let i = xs.length - 1; i >= 0; i--)'
+
+  return (
+    `\`.${method}(…)\` with a callback that takes the index (\`${callback.params[2]!}\`) has no form on iOS or Android, where a fold gets what it has so far ` +
+    `and the element. Write a loop: \`${loop} { … }\`.`
+  )
+}
+
 export type MethodReceiver = 'array' | 'string' | 'number'
 
 function receiverNoun(r: MethodReceiver): string {
@@ -152,6 +163,13 @@ export function methodReceiverKind(t: TypeIR): MethodReceiver | undefined {
   const base = t.kind === 'union' ? t.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : t
   if (base?.kind === 'array' || base?.kind === 'string' || base?.kind === 'number') return base.kind
   return undefined
+}
+
+/** Whether the type of the receiver declares `method` itself (`interface Tools { with: (n: number) => string }`). */
+export function isOwnMethod(receiver: TypeIR, method: string, structs: InferenceCtx['structs']): boolean {
+  const type = unwrapOptionalType(receiver)
+
+  return type.kind === 'typeRef' && structs.get(type.name)?.has(method) === true
 }
 
 /** The methods that are written another way only on a receiver that is known to have them: elsewhere the name may be the app's own. */

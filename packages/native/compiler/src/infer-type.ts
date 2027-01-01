@@ -1735,7 +1735,7 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   walk(stmts)
 }
 
-function isNilLiteral(e: ExprIR): boolean {
+export function isNilLiteral(e: ExprIR): boolean {
   return e.kind === 'literal' && e.value === null
 }
 
@@ -2490,8 +2490,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `private var remaining: Any { ... }`.
       if (expr.callee.kind === 'member') {
         const objType = inferType(expr.callee.object, ctx)
-        // `list?.map(…)`: what the call gives on the value, or nothing.
-        if (expr.callee.optional === true && typeIsOptional(objType)) {
+        // `list?.map(…)`, `user?.name.trim()`: what the call gives on the value, or nothing.
+        if (typeIsOptional(objType) && (expr.callee.optional === true || exprHasOptionalLink(expr.callee.object))) {
           const present: ExprIR = { kind: 'unary', op: 'non-null', argument: expr.callee.object }
           const result = inferType({ ...expr, callee: { ...expr.callee, object: present, optional: false } }, ctx)
 
