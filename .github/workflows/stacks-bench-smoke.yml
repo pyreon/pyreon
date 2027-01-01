@@ -69,7 +69,7 @@ jobs:
           bun-version-file: .bun-version
       # Every arm is served by Node and installed by its npm. 24 is the lowest
       # major every arm's `engines` accepts (lib/run.ts MIN_NODE).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       # The harness's own dependencies (autocannon is unused here; Playwright
