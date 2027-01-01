@@ -38,6 +38,34 @@ describe('cpseStyled SSR input shape', () => {
 })
 
 describe('cpseStyled input-shape edges', () => {
+  it('gives another class where the rules differ, not only where the keys do', () => {
+    const Box = cpseStyled('div')
+    const classOf = (theme: Record<string, unknown>) =>
+      (Box({ styles: theme } as never) as unknown as CpseVNode).props.class
+
+    expect(classOf({ padding: 8, paddingTop: undefined })).toBe(classOf({ padding: 4 }))
+    expect(classOf({ padding: 8, paddingTop: 4 })).not.toBe(classOf({ padding: 8, paddingTop: undefined }))
+    // written as it is, so it is part of the rule
+    expect(classOf({ color: 'var(--a)' })).not.toBe(classOf({ color: 'var(--b)' }))
+    // the later key wins
+    expect(classOf({ paddingLeft: 1, paddingInlineStart: 2 })).not.toBe(classOf({ paddingInlineStart: 2, paddingLeft: 1 }))
+    expect(classOf({ padding: [8, 4], paddingTop: [null, 1] })).not.toBe(classOf({ padding: [8, 4], paddingTop: [null, null] }))
+    // the same names with other widths
+    const at = (sm: number) =>
+      (Box({ styles: { gap: [1, 2] }, breakpoints: { xs: 0, sm } } as never) as unknown as CpseVNode).props.class
+    expect(at(500)).not.toBe(at(600))
+  })
+
+  it('takes `extendCss` as text and as a function', () => {
+    const Box = cpseStyled('div')
+    const a = Box({ styles: { extendCss: 'color: red;' } }) as unknown as CpseVNode
+    const b = Box({
+      styles: { extendCss: (css: (s: TemplateStringsArray) => string) => css`color: red;` },
+    } as never) as unknown as CpseVNode
+    expect(a.props.class).toBeTruthy()
+    expect(b.props.class).toBeTruthy()
+  })
+
   it('a FUNCTION styles prop (dynamic accessor) resolves like the static form', () => {
     const Box = cpseStyled('div')
     const stat = Box({ styles: { padding: 36 } }) as unknown as CpseVNode

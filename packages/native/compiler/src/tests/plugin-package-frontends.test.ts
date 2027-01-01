@@ -46,7 +46,7 @@ describe.each(targets)('package frontend seams (%s)', (target) => {
   it('does not retain a factory binding across files or compiler instances', () => {
     const compiler = createCompiler({ plugins: [factoryPlugin] })
     compiler.transform('const Crate = box(); function App() { return <Crate>first</Crate> }', { target })
-    const source = 'function App() { return <Crate>second</Crate> }'
+    const source = "import { Crate } from './crate'; function App() { return <Crate>second</Crate> }"
     expect(compiler.transform(source, { target })).toEqual(
       createCompiler().transform(source, { target }),
     )
@@ -103,8 +103,8 @@ describe.each(targets)('package frontend seams (%s)', (target) => {
       apiVersion: 2,
       modules: ['@acme/paint'],
       scanModule(scan) {
-        const tone = scan.constant({ type: 'Identifier', name: 'night' })
-        const missing = scan.constant({ type: 'Identifier', name: 'missing' })
+        const list = scan.body.find((node) => node.type === 'VariableDeclaration') as unknown as { declarations: { init: { elements: Parameters<typeof scan.constant>[0][] } }[] }
+        const [tone, missing] = list.declarations[0]!.init.elements.map((node) => scan.constant(node))
         expect(tone).toEqual({ module: '@acme/tones', name: 'dark', value: 'violet' })
         expect(missing).toEqual({ module: '@acme/tones', name: 'unknown', value: undefined })
         const state = scan.fileState('paint', () => ({ color: '' }))
@@ -124,6 +124,7 @@ describe.each(targets)('package frontend seams (%s)', (target) => {
     }
     const source = `import { dark as night, unknown as missing } from '@acme/tones'
       import { usePaint } from '@acme/paint'
+      const used = [night, missing]
       function App() { const color = usePaint(); return <Text>{color()}</Text> }`
     const first = createCompiler({ plugins: [consumer, values] }).transform(source, { target })
     expect(first.code).toContain('violet')

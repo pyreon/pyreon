@@ -6,22 +6,27 @@
 // lowers to `PyreonLinking` on iOS (`UIApplication.shared.open`) and Android
 // (`Intent.ACTION_VIEW`), and runs `window.open` on the web.
 //
-// STRING-METHOD API (like useShare / useHaptics) so the call lowers to
-// native with zero argument transformation. No permission, no async result —
-// the OS takes over once the URL is handed off.
+// No permission, no async result — the OS takes over once the URL is handed
+// off.
 
 import { isClient } from '@pyreon/reactivity'
 
 /**
- * Schemes `openUrl` will hand to the platform. `javascript:` and `data:` are
- * refused: `window.open('javascript:…')` runs script (in the opener's origin
- * on some engines), and `data:` URLs are the classic phishing vehicle — and
- * `openUrl` is exactly the call that receives URLs from content, CMS fields
- * and API responses.
+ * Schemes `openUrl` hands to the platform without being told to. `openUrl` is
+ * exactly the call that receives URLs from content, CMS fields and API
+ * responses, so any other scheme is named by the app, per call (`schemes`).
  */
-const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:', 'sms:'])
+const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto', 'tel', 'sms'])
 
-function isAllowedUrl(url: string): boolean {
+/**
+ * Schemes that no call opens, also when it names them:
+ * `window.open('javascript:…')` runs script (in the opener's origin on some
+ * engines), `data:` URLs are the classic phishing vehicle, and `file:`,
+ * `content:` and `intent:` reach into the device.
+ */
+const REFUSED_SCHEMES = new Set(['javascript', 'data', 'file', 'content', 'intent'])
+
+function isAllowedUrl(url: string, schemes: readonly string[] | undefined): boolean {
   /* v8 ignore next — only reached from openUrl, which already returned on the
      server; the guard states the SSR contract at the `window` access site. */
   if (!isClient) return false
@@ -30,19 +35,33 @@ function isAllowedUrl(url: string): boolean {
     // page's own http(s) scheme. The URL parser also normalises case and
     // strips the leading whitespace/control chars browsers ignore, which a
     // string prefix check would miss (`'  JaVaScRiPt:…'`).
-    return ALLOWED_SCHEMES.has(new URL(url, window.location.href).protocol)
+    const scheme = new URL(url, window.location.href).protocol.slice(0, -1)
+    if (REFUSED_SCHEMES.has(scheme)) return false
+
+    return ALLOWED_SCHEMES.has(scheme) || schemes?.some((s) => s.toLowerCase() === scheme) === true
   } catch {
     return false
   }
 }
 
+/** What one `openUrl` call allows (the same name as the runtime type on iOS and Android). */
+export interface PyreonOpenUrlOptions {
+  /**
+   * Schemes this call opens besides the default ones, without the colon:
+   * `['myapp']` for `myapp://orders/42`. The case does not matter.
+   * `javascript`, `data`, `file`, `content` and `intent` stay refused.
+   */
+  schemes?: readonly string[] | undefined
+}
+
 export interface UseLinkingResult {
   /**
    * Open a URL in the platform browser (or the app registered for its scheme).
-   * Only `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs (and relative
-   * paths) are opened; anything else is refused with a dev warning.
+   * `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs (and relative paths)
+   * are opened, and the schemes the call names in `schemes`; anything else is
+   * refused with a dev warning.
    */
-  openUrl: (url: string) => void
+  openUrl: (url: string, options?: PyreonOpenUrlOptions) => void
 }
 
 /**
@@ -53,16 +72,19 @@ export interface UseLinkingResult {
  * const linking = useLinking()
  *
  * <button onClick={() => linking.openUrl("https://pyreon.dev")}>Open docs</button>
+ *
+ * // Another app, through its own scheme:
+ * linking.openUrl("myapp://orders/42", { schemes: ["myapp"] })
  * ```
  */
 export function useLinking(): UseLinkingResult {
   return {
-    openUrl: (url) => {
+    openUrl: (url, options) => {
       if (!isClient || typeof window.open !== 'function') return
-      if (!isAllowedUrl(url)) {
+      if (!isAllowedUrl(url, options?.schemes)) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
-            `[Pyreon] useLinking: refused to open "${url.slice(0, 80)}" — only http(s), mailto, tel and sms URLs are allowed.`,
+            `[Pyreon] useLinking: refused to open "${url.slice(0, 80)}" — it opens http(s), mailto, tel and sms URLs, and a scheme the call names (\`openUrl(url, { schemes: ['myapp'] })\`), but never javascript, data, file, content or intent.`,
           )
         }
         return
