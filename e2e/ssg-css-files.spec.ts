@@ -13,7 +13,8 @@ import { waitForHydration } from './hydration-barrier'
  * origin (`http://127.0.0.1:5247`, the page is on `http://localhost:5247`).
  *
  * `/` has the theme `day` and `/night` the theme `night`. A global style sets
- * `--px-color-brand` on both, and wins over the theme.
+ * `--px-color-brand` on both, and wins over the theme. `/night` links a
+ * stylesheet of its own as well.
  */
 
 const BRAND = 'rgb(0, 0, 255)'
@@ -34,12 +35,14 @@ const look = (page: Page) =>
 interface Options {
   /** The `Content-Security-Policy` of the page. */
   policy?: string
+  /** The nonce of the request, on the mark for the rules of the browser. A file has none, so it is written here, as a server does. */
+  nonce?: string
   /** What happens to the file with the variables. */
   variables?: 'missing' | 'unreachable'
 }
 
 /** Opens a page, and returns the messages about a style that the browser refuses. */
-const open = async (page: Page, path: string, { policy, variables }: Options = {}): Promise<string[]> => {
+const open = async (page: Page, path: string, { policy, nonce, variables }: Options = {}): Promise<string[]> => {
   const refused: string[] = []
   page.on('console', (message) => {
     if (message.text().includes('Content Security Policy')) refused.push(message.text())
@@ -56,6 +59,11 @@ const open = async (page: Page, path: string, { policy, variables }: Options = {
     if (request.isNavigationRequest()) {
       file = /<link rel="stylesheet" data-pyreon-vars href="[^"]*(\/assets\/[^"]+)"/.exec(await response.text())?.[1]
       if (policy) Object.assign(headers, { 'content-security-policy': policy })
+      if (nonce) {
+        const body = (await response.text()).replace('</head>', `<meta name="pyreon-styler" content="rules" nonce="${nonce}"></head>`)
+
+        return route.fulfill({ response, headers, body })
+      }
     }
 
     return route.fulfill({ response, headers })
@@ -93,6 +101,17 @@ test.describe('before a script runs, under style-src without inline styles', () 
   })
 })
 
+// `/plain` links its own stylesheet and the file with the global style, and has nothing to hydrate.
+test('a page with all its rules in files has no inline style, so the policy refuses nothing', async ({ page }) => {
+  const refused = await open(page, '/plain', { policy: strict() })
+  await expect(page.getByTestId('note')).toHaveCSS('color', 'rgb(0, 0, 200)')
+  // The rules of the browser go between the two.
+  await expect(page.locator('link[rel="stylesheet"] + meta[name="pyreon-styler"] ~ link[rel="stylesheet"]')).toHaveCount(1)
+  await page.waitForLoadState('networkidle')
+  expect(await page.locator('style, [style]').count()).toBe(0)
+  expect(refused).toEqual([])
+})
+
 /** The theme that the page starts with, then the other one, then the first again. */
 const changeTheme = async (page: Page) => {
   await waitForHydration(page)
@@ -122,11 +141,15 @@ for (const variables of ['missing', 'unreachable'] as const) {
 /** Allows a `<style>` without content, which a script then fills with `insertRule`. */
 const EMPTY_STYLE = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
 
-for (const hash of [false, true]) {
+for (const [name, added, nonce] of [
+  ['no source for them', '', undefined],
+  ['the hash of an empty text', EMPTY_STYLE, undefined],
+  ['a nonce', "'nonce-n0nce'", 'n0nce'],
+] as const) {
   // What `docs/src/content/docs/ssg.md` says about such a policy.
-  test(`under style-src without inline styles, ${hash ? 'with' : 'without'} the hash of an empty text`, async ({ page }) => {
-    await open(page, '/', { policy: hash ? `${strict()} ${EMPTY_STYLE}` : strict() })
-    if (hash || !isElsewhere()) {
+  test(`under style-src without inline styles, with ${name}`, async ({ page }) => {
+    await open(page, '/', { policy: `${strict()} ${added}`, nonce })
+    if (added || !isElsewhere()) {
       await changeTheme(page)
     } else {
       // The file cannot be changed and a `<style>` not added: the variables of the server stay.
@@ -141,7 +164,7 @@ for (const hash of [false, true]) {
     const late = page.getByTestId('late')
     await expect(late).toBeVisible()
     const color = () => late.evaluate((element) => getComputedStyle(element).color)
-    if (hash) {
+    if (added) {
       expect(await color()).toBe(DAY.text)
       await page.getByTestId('switch').click()
       await expect(page.getByTestId('theme')).toHaveText('night')

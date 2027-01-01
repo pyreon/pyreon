@@ -88,8 +88,10 @@ public class WebSocketSender(
  * Reactive realtime-socket container — the Compose half of `useWebSocket`.
  * Exposes [lastMessage] / [messages] / [isConnected] / [error] as Compose
  * `MutableState` (read `.value`).
+ *
+ * @param maxMessages how many frames [messages] keeps; null keeps every one.
  */
-public class PyreonWebSocket {
+public class PyreonWebSocket(private val maxMessages: Double? = null) {
     /** The most recent inbound frame, or null before the first message. */
     public val lastMessage: MutableState<String?> = mutableStateOf(null)
 
@@ -118,10 +120,12 @@ public class PyreonWebSocket {
         error.value = null
     }
 
-    /** Record an inbound frame: set [lastMessage], append to [messages]. */
+    /** Record an inbound frame: set [lastMessage], append to [messages] and keep the newest [maxMessages]. */
     public fun received(text: String) {
         lastMessage.value = text
-        messages.value = messages.value + text
+        val next = messages.value + text
+        messages.value =
+            if (maxMessages != null && next.size > maxMessages) next.drop((next.size - maxMessages.coerceAtLeast(0.0)).toInt()) else next
     }
 
     /** Record a failure: set [error], flip [isConnected] false. Leaves

@@ -6,6 +6,7 @@ export const noSignalLeak: Rule = {
     id: 'pyreon/no-signal-leak',
     category: 'reactivity',
     description: 'Warn about unused signal declarations (potential leaks).',
+    about: ['signal'],
     severity: 'warn',
     fixable: false,
   },
@@ -73,6 +74,7 @@ export const noSignalLeak: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }
