@@ -8636,9 +8636,9 @@ public func renderVisualStrip(_ s: VisualStrip, _ at: PyreonChartPt, _ range: Do
       var x = at.x
       var y = at.y
       var i = 0
-      while i < Double(s.pieces.count) {
-        let p = s.pieces[Int(i)]
-        let on = i >= Double(selected.count) || selected[Int(i)]
+      while i < s.pieces.count {
+        let p = s.pieces[i]
+        let on = i >= selected.count || selected[i]
         out.append(PyreonDrawCmd(kind: "rect", rect: PyreonChartRect(x: x, y: y, w: s.itemSize, h: s.itemSize), fill: on ? p.color : s.outColor))
         out.append(PyreonDrawCmd(kind: "text", fill: on ? s.labelColor : s.outColor, text: p.label, at: PyreonChartPt(x: x + s.itemSize + STRIP_GAP, y: y + s.itemSize / 2.0), size: fs, align: "start", baseline: "middle"))
         if s.vertical {
@@ -8646,7 +8646,7 @@ public func renderVisualStrip(_ s: VisualStrip, _ at: PyreonChartPt, _ range: Do
         } else {
           x = x + s.itemSize + STRIP_GAP + pieceTextWidth(s, p.label) + STRIP_GAP * 2.0
         }
-        i += 1
+        i = pyreonAdd(i, 1)
       }
       return out
     }

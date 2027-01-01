@@ -5608,7 +5608,7 @@ fun renderVisualStrip(s: VisualStrip, at: PyreonChartPt, range: Domain, selected
         } else {
           x = x + s.itemSize + STRIP_GAP + pieceTextWidth(s, p.label) + STRIP_GAP * 2.0
         }
-        i += 1
+        i = pyreonAdd(i, 1L)
       }
       return out
     }

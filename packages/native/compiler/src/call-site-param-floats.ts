@@ -1,5 +1,5 @@
 import { forEachExpr } from './expr-walk'
-import { inferReturnType, inferType, walkedItemType, type InferenceCtx } from './infer-type'
+import { bindLocal, inferReturnType, inferType, walkedItemType, type InferenceCtx } from './infer-type'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -140,8 +140,7 @@ function walkStatement(s: StatementIR, visit: (n: ExprIR) => void, ctx: Inferenc
   switch (s.kind) {
     case 'let': {
       expr(s.expr)
-      const t: TypeIR = s.declaredType ?? inferType(s.expr, ctx)
-      if (t.kind !== 'unknown') ctx.locals.set(s.name, t)
+      bindLocal(ctx, s.name, s.declaredType ?? inferType(s.expr, ctx))
       return
     }
     case 'declare':
@@ -173,7 +172,7 @@ function walkStatement(s: StatementIR, visit: (n: ExprIR) => void, ctx: Inferenc
       const it = walkedItemType(s.iterable, ctx)
       const saved = ctx.locals
       ctx.locals = new Map(saved)
-      if (it !== undefined && it.kind !== 'unknown') ctx.locals.set(s.item, it)
+      bindLocal(ctx, s.item, it)
       try {
         walkStatements(s.body, visit, ctx)
       } finally {

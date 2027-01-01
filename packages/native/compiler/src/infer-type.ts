@@ -767,9 +767,9 @@ function findFirstReturnExpr(
 }
 
 /**
- * Every `return` of a body, in source order, each visited with the body's `let`s above it bound in `ctx.locals` (so
- * its expression infers through them). A bare `return` is visited with `undefined`. `visit` answers true to stop.
- * Returns true when it was stopped.
+ * Every `return` of a body, in source order, each visited with the `let`s above it, of its own block and the blocks
+ * around it, bound in `ctx.locals` (so its expression infers through them). A bare `return` is visited with `undefined`.
+ * `visit` answers true to stop. Returns true when it was stopped: the locals are then those of that `return`.
  */
 function forEachReturn(
   stmts: readonly StatementIR[],
@@ -782,7 +782,15 @@ function forEachReturn(
       continue
     }
     if (s.kind === 'return' && visit(s.expr)) return true
-    if (childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))) return true
+    for (const body of childReturnLists(s)) {
+      const { locals, objectLocals } = ctx
+      ctx.locals = new Map(locals)
+      ctx.objectLocals = new Map(objectLocals)
+      if (s.kind === 'for-of') bindLocal(ctx, s.item, walkedItemType(s.iterable, ctx))
+      if (forEachReturn(body, ctx, visit)) return true
+      ctx.locals = locals
+      ctx.objectLocals = objectLocals
+    }
   }
 
   return false
@@ -815,7 +823,7 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
   while (initExpr.kind === 'paren') initExpr = initExpr.inner
   if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
     ctx.objectLocals.set(s.name, initExpr)
-  }
+  } else ctx.objectLocals.delete(s.name)
 }
 
 /**
@@ -1416,8 +1424,9 @@ export function optionalMemberTernary(
  * PROVABLY infers fractional, so an integer accumulator is untouched.
  */
 export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): void {
-  // Candidate seeds: `let x = <integer literal>` at any depth.
-  const candidates = new Map<string, Extract<StatementIR, { kind: 'let' }>>()
+  // Candidate seeds: `let x = <integer literal>` at any depth. Two blocks may have one of the same name.
+  type Let = Extract<StatementIR, { kind: 'let' }>
+  const candidates = new Set<Let>()
   const collectSeeds = (list: StatementIR[]): void => {
     for (const s of list) {
       if (
@@ -1427,7 +1436,7 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
         Number.isInteger(s.expr.value) &&
         s.expr.float !== true
       ) {
-        candidates.set(s.name, s)
+        candidates.add(s)
       }
       forEachNestedBody(s, collectSeeds)
     }
@@ -1439,15 +1448,22 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
   // `seedHandlerLocals` does not do — for-of ITEM bindings from the iterated
   // expression's element type. Without that, `acc += it.price` infers unknown
   // and the accumulator is never widened, which is the whole shape.
-  const scan = (list: StatementIR[], ctx: InferenceCtx): void => {
+  // `lets`: the declaration that each name means where the list stands.
+  const scan = (list: StatementIR[], ctx: InferenceCtx, lets: Map<string, Let>): void => {
     for (const s of list) {
       if (s.kind === 'let') {
         ctx.locals.set(s.name, inferType(s.expr, ctx))
+        lets.set(s.name, s)
+        continue
+      }
+      if (s.kind === 'declare') {
+        ctx.locals.set(s.name, s.declaredType)
+        lets.delete(s.name)
         continue
       }
       if (s.kind === 'assign' && s.target.kind === 'identifier') {
-        const seed = candidates.get(s.target.name)
-        if (seed !== undefined) {
+        const seed = lets.get(s.target.name)
+        if (seed !== undefined && candidates.has(seed)) {
           const written = inferType(s.value, ctx)
           // Re-narrow: `candidates` holds the `let` STATEMENT, whose `expr` is
           // the wide ExprIR union, and `float` lives only on the literal
@@ -1455,22 +1471,75 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
           if (written.kind === 'number' && written.float === true && seed.expr.kind === 'literal') {
             seed.expr = { ...seed.expr, float: true }
             ctx.locals.set(s.target.name, { kind: 'number', float: true })
-            candidates.delete(s.target.name)
+            candidates.delete(seed)
           }
         }
         continue
       }
-      if (s.kind === 'for-of') {
-        const it = walkedItemType(s.iterable, ctx)
+      forEachNestedBody(s, (b) => {
         const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-        if (it !== undefined) inner.locals.set(s.item, it)
-        scan(s.body, inner)
-        continue
-      }
-      forEachNestedBody(s, (b) => scan(b, { ...ctx, locals: new Map(ctx.locals) }))
+        const innerLets = new Map(lets)
+        for (const [name, t] of namesOfStatement(s, ctx)) {
+          bindLocal(inner, name, t)
+          innerLets.delete(name)
+        }
+        scan(b, inner, innerLets)
+      })
     }
   }
-  scan(stmts, { ...outer, locals: new Map(outer.locals) })
+  scan(stmts, { ...outer, locals: new Map(outer.locals) }, new Map())
+}
+
+/** Names with the types that are known of them. */
+export type LocalNames = readonly (readonly [name: string, type: TypeIR | undefined])[]
+
+/** The names that a statement itself binds in the lists in it, with their types: the item or the counter of a loop. */
+export function namesOfStatement(s: StatementIR, ctx: InferenceCtx): LocalNames {
+  if (s.kind === 'for-of') return [[s.item, walkedItemType(s.iterable, ctx)]]
+
+  return s.kind === 'for-range' ? [[s.item, { kind: 'number' }]] : []
+}
+
+// ---- A name belongs to the list of statements that declares it -----------------------------------------------------------
+// `ctx.locals` holds one type for a name. The body of a function gives its own locals their types before anything in it is
+// emitted (`seedHandlerLocals`); a list inside it starts with `enterList`, and types its own as they are declared (`bindLet`).
+
+/** The `let`s that a body has given their types before its statements are emitted. */
+const seededLets = new WeakSet<StatementIR>()
+
+/** Give `name` the type `t` in this scope. When `t` is not known, the name still hides what an outer one is. */
+export function bindLocal(ctx: InferenceCtx, name: string, t: TypeIR | undefined): void {
+  if (t !== undefined && t.kind !== 'unknown') ctx.locals.set(name, t)
+  else if (ctx.locals.has(name)) ctx.locals.set(name, { kind: 'unknown' })
+}
+
+/**
+ * Give `ctx` the locals of the list `stmts` inside its present ones: `names`, which the statement around the list binds for it,
+ * and nothing yet for a name that the list declares itself. The caller puts the locals back.
+ */
+export function enterList(stmts: readonly StatementIR[], ctx: InferenceCtx, names: LocalNames = []): void {
+  ctx.locals = new Map(ctx.locals)
+  for (const [name, t] of names) bindLocal(ctx, name, t)
+  for (const s of stmts) if (s.kind === 'let' && !seededLets.has(s)) bindLocal(ctx, s.name, undefined)
+}
+
+/** The parameters of a function with the types that are written. `given` names those that the call around it has typed already. */
+export function paramsOf(fn: Extract<ExprIR, { kind: 'arrow' }>, given: ReadonlySet<string>): LocalNames {
+  return fn.params.flatMap((name, i) => {
+    const t = fn.paramTypes?.[i]
+    const isWritten = t !== undefined && t.kind !== 'unknown'
+
+    return isWritten || !given.has(name) ? [[name, isWritten ? t : undefined] as const] : []
+  })
+}
+
+/** Give a `let` its type once it is emitted. The body's own have theirs, with more than what the value alone says. */
+export function bindLet(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+  if ((ctx.locals.get(s.name)?.kind ?? 'unknown') !== 'unknown') return
+  const t = localBindingType(s, inferType(s.expr, ctx), ctx)
+  // Any known type, not only an optional one: every type-gated lowering of a nested local
+  // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
+  if (t.kind !== 'unknown') ctx.locals.set(s.name, t)
 }
 
 /** Run `visit` on every nested statement list of a control-flow statement. */
@@ -1612,6 +1681,7 @@ export function seedHandlerLocals(
   ctx.locals = new Map(saved)
   const twice = namesDeclaredTwice(stmts)
   for (const s of stmts) {
+    if (s.kind === 'let') seededLets.add(s)
     if (s.kind === 'let' && twice.has(s.name)) {
       const t = inferType(s.expr, ctx)
       const own: TypeIR = { ...localBindingType(s, t, ctx) }
@@ -1715,19 +1785,14 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
     try {
       for (const s of list) {
         bind(s)
-        if (s.kind === 'for-of') {
-          const item = walkedItemType(s.iterable, ctx)
-          const saved = ctx.locals
-          ctx.locals = new Map(saved)
-          if (item !== undefined) ctx.locals.set(s.item, item)
-          try {
-            walk(s.body)
-          } finally {
-            ctx.locals = saved
-          }
-          continue
+        const saved = ctx.locals
+        ctx.locals = new Map(saved)
+        try {
+          for (const [name, t] of namesOfStatement(s, ctx)) bindLocal(ctx, name, t)
+          for (const child of childStatementLists(s)) walk(child)
+        } finally {
+          ctx.locals = saved
         }
-        for (const child of childStatementLists(s)) walk(child)
       }
     } finally {
       ctx.locals = outer
