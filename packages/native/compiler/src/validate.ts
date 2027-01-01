@@ -212,11 +212,14 @@ function validateSwiftUncached(source: string): ValidationResult {
  * Linux box. Probed by type-checking a trivial `import SwiftUI` file.
  * Successful probes and deterministic absence are cached in-process;
  * interrupted probes retry on the next call. Only successes persist to disk.
+ * `PYREON_SKIP_NATIVE_VALIDATE=1` turns it off, so a test that asks here before
+ * it runs `swiftc` itself starts no compiler either.
  */
 let _swiftUIAvailable: boolean | undefined
 let _swiftUIProbeFailure: ValidationResult | undefined
 
 export function isSwiftUIAvailable(): boolean {
+  if (process.env.PYREON_SKIP_NATIVE_VALIDATE === '1') return false
   if (_swiftUIAvailable !== undefined) return _swiftUIAvailable
   if (!isSwiftcAvailable()) return false
   // Disk-cached under a `variant` so it cannot collide with the plain

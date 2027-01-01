@@ -1,5 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { ColorModeProvider, h, Suspense, systemColorMode, useColorMode } from '@pyreon/core'
+import { ColorModeProvider, h, Suspense, useColorMode } from '@pyreon/core'
 import { computed, effect, signal } from '@pyreon/reactivity'
 import { describe, expect, test } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
@@ -8,8 +8,7 @@ import { renderToStream, renderToString, runWithRequestContext } from '../index'
  * An `effect()` / `computed()` a component creates during SSR has no owner of
  * its own — the server never mounts, so no component scope exists. Before the
  * fix nothing disposed it: each one reading a signal that outlives the request
- * (module state, a cache, `systemColorMode()`) added one subscriber per
- * request, forever, and its closure pinned whatever it captured (props,
+ * (module state, a cache) added one subscriber per request, forever, and its closure pinned whatever it captured (props,
  * children, request data). The request now owns such nodes and disposes them
  * when the render (or the request context, or the stream) ends.
  */
@@ -61,18 +60,25 @@ describe('SSR reactive ownership', () => {
     expect(subs(g)).toBe(base)
   })
 
-  test('<ColorModeProvider mode="system"> no longer subscribes per request', async () => {
-    const sys = systemColorMode()
-    const base = subs(sys)
+  test('<ColorModeProvider> with a signal of the app does not stay subscribed per request', async () => {
+    const mode = signal<'light' | 'dark'>('dark')
+    const base = subs(mode)
+    let during = 0
     // A consumer reads the mode, which evaluates the provider's computed over
-    // the module-level system signal.
-    const Themed = (): VNodeChild => h('div', { class: `is-${useColorMode()()}` }, 'page')
+    // the signal, which lives longer than the request.
+    const Themed = (): VNodeChild => {
+      const text = `is-${useColorMode()()}`
+      during = subs(mode)
+
+      return h('div', { class: text }, 'page')
+    }
     for (let i = 0; i < 50; i++) {
       expect(
-        await renderToString(h(ColorModeProvider, { mode: 'system' }, h(Themed, null))),
-      ).toContain('is-light')
+        await renderToString(h(ColorModeProvider, { mode: () => mode() }, h(Themed, null))),
+      ).toContain('is-dark')
+      expect(during).toBe(base + 1)
     }
-    expect(subs(sys)).toBe(base)
+    expect(subs(mode)).toBe(base)
   })
 
   test('runWithRequestContext owns effects until its callback settles', async () => {

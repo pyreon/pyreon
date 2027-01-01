@@ -793,7 +793,7 @@ configureStoreIsolation(setStoreRegistryProvider)
 
 import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 
-decodeKeyFromMarker("a%2Db") // "a-b"
+decodeKeyFromMarker("a%2D%2Db") // "a--b"
 ```
 
 > **One render on the server**: Signals are read once, while the page renders: a `{count()}` expression gives the value of that moment and becomes live after hydration. An `effect()` in a component body runs on the server too, `onMount` does not. Put work for the browser into `onMount`.
@@ -3703,7 +3703,7 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")
 >
 > **Singleton sheet by default**: All injection goes through the `sheet` singleton (FNV-1a dedup, SSR). `createSheet()` / `new StyleSheet()` are only for isolated realms (shadow DOM, iframes, test isolation) — mixing sheets for one document breaks dedup.
 >
-> **CSP nonce for strict style-src**: Under a strict `style-src 'nonce-…'` policy (no `'unsafe-inline'`), the SSR-inlined critical `<style>` needs a nonce or the browser blocks it on first paint (client CSSOM `insertRule` is CSP-exempt regardless). Pass the per-request nonce to `sheet.getStyleTag(nonce)`, or set `createSheet({ nonce })` as a default — both stamp the SSR `<style>` and the client `<style>` element.
+> **CSP nonce for strict style-src**: Under a strict `style-src 'nonce-…'` policy (no `'unsafe-inline'`), the SSR-inlined critical `<style>` needs a nonce or the browser blocks it on first paint (client CSSOM `insertRule` is CSP-exempt regardless). Pass the per-request nonce to `sheet.getStyleTag(nonce)`, or set `createSheet({ nonce })` as a default — both stamp the SSR `<style>` and the client `<style>` element. Without a nonce (`style-src 'self'`) the browser refuses the client element. Since 0.63 the styler then writes into the linked CSS file of a static page, or into a sheet in `document.adoptedStyleSheets`, which comes after every other sheet of the page.
 
 ## @pyreon/unistyle — Responsive CSS Utilities
 
@@ -3745,7 +3745,7 @@ const width = `calc(${vars.spacing.small} * ${vars.ratio.medium})` // proportion
 
 > **Single source for responsive semantics**: Every visual package (`elements`, `rocketstyle`, `coolgrid`, `kinetic`) reads breakpoints / spacing / unit conventions from this package. Override defaults via `enrichTheme()` once at the app root rather than per-component.
 >
-> **CSS property naming**: Keys are the CSS names in camel case. The sides of a border, and the corners of a radius, have two names: the group first (`borderWidthTop`, `borderRadiusTopLeft`) or the CSS order (`borderTopWidth`, `borderTopLeftRadius`). Use one of them in a component: where both are set, the CSS name wins.
+> **CSS property naming**: Keys are the CSS names in camel case, and the side stands where CSS puts it: `borderTopWidth`, `borderTopLeftRadius`. The short forms follow: `borderXWidth` for left and right, `borderTopRadius` for the two corners on top. Since 0.63; `pyreon upgrade` renames the older `borderWidthTop`, `borderRadiusTopLeft` and `borderWidthX`.
 >
 > **No provider here — use PyreonUI**: Unistyle has no provider component. `<PyreonUI theme={theme}>` from `@pyreon/ui-core` enriches the theme through unistyle (registered at module load) and provides it to styler, ui-core and the mode context. The `context` export is a re-export of `@pyreon/ui-core`'s internal context.
 >

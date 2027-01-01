@@ -2,7 +2,7 @@
 // The lathe bookshelf data module, written the way a HAND author writes a
 // schema: the value and its type share a name (`const Book = s.object(…)`
 // beside `type Book = {…}`). TypeScript keeps the two in separate namespaces;
-// Swift and Kotlin do not — see value-type-namespaces.ts.
+// Swift and Kotlin do not — see type-names.ts.
 import { createHttp } from '@pyreon/http'
 import { standardSchema } from '@pyreon/http/schema'
 import { useQuery } from '@pyreon/query'

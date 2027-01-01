@@ -1,5 +1,42 @@
 # @pyreon/calendar
 
+## 0.63.0
+
+### Patch Changes
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/ambient@0.63.0
+  - @pyreon/format@0.63.0
+  - @pyreon/time@0.63.0
+  - @pyreon/schedule@0.63.0
+
+## 0.62.0
+
+### Patch Changes
+
+- [#5831](https://github.com/pyreon/pyreon/pull/5831) [`56a79ba`](https://github.com/pyreon/pyreon/commit/56a79ba74d81c5ad7bc9466d43724eb923313ae3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The default look of the calendar on a phone and at the first hour:
+
+  - On a touch screen, the buttons of the toolbar and the events in the "+N more" list are 44 pixels high.
+  - In a month narrower than 560 pixels, "+N more" is 24 pixels high. It was lower than its own text. A week there is 16 pixels higher for it. `--pyreon-calendar-more-size` changes the height of that line.
+  - In the time grid, the first hour stands under its line, not on it, and that line is drawn once.
+
+- [#5820](https://github.com/pyreon/pyreon/pull/5820) [`23ad2a7`](https://github.com/pyreon/pyreon/commit/23ad2a7a5bca3a987801cbc9bf70ced84e0872d8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The views of the calendar follow their events:
+
+  - An event that stays on the page shows its new title, colour, end, place and `editable` as soon as it changes, in every view and in the "+N more" list. When one more event comes beside it, it makes room.
+  - The names of the days, the names of the resources and the days outside the month follow a change of the language, of the `resources` and of the month.
+  - A short event ends where the next one starts, in the time grid and in the timeline, so it no longer covers it. `TimedBlock` and `TimelineBlock` have `room` for that: how much space there is until the next one.
+  - One cell of the grid can always be reached with Tab: also after the calendar went to other dates, and in a time grid that starts at `dayStart`.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/ambient@0.62.0
+  - @pyreon/format@0.62.0
+  - @pyreon/schedule@0.62.0
+  - @pyreon/time@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

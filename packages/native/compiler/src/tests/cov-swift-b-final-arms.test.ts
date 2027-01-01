@@ -229,7 +229,7 @@ describe('database insert — the shape warning', () => {
       `import { Stack, Text } from '@pyreon/primitives'
 import { useDatabase } from '@pyreon/hooks'
 export function App() {
-  const db = useDatabase('notes')
+  const db = useDatabase()
   const go = () => { db.insert('n', { title: 'x' }) }
   return (<Stack><Text onPress={go}>x</Text></Stack>)
 }`,
@@ -242,7 +242,7 @@ export function App() {
       `import { Stack, Text } from '@pyreon/primitives'
 import { useDatabase } from '@pyreon/hooks'
 export function App() {
-  const db = useDatabase('notes')
+  const db = useDatabase()
   const go = () => { db.insert('n', {}) }
   return (<Stack><Text onPress={go}>x</Text></Stack>)
 }`,

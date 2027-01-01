@@ -1077,15 +1077,18 @@ fn params_bind(params: &FormalParameters, name: &str) -> bool {
     names.contains(name)
 }
 
-fn declares_name_deep_block(body: &FunctionBody, name: &str) -> bool {
+fn declares_name_deep_in(stmts: &[Statement], name: &str) -> bool {
     let mut v = DeclaresName { name, found: false };
-    for s in &body.statements {
+    for s in stmts {
         v.visit_statement(s);
         if v.found {
             return true;
         }
     }
     false
+}
+fn declares_name_deep_block(body: &FunctionBody, name: &str) -> bool {
+    declares_name_deep_in(&body.statements, name)
 }
 fn declares_name_deep_expr(expr: &Expression, name: &str) -> bool {
     let mut v = DeclaresName { name, found: false };
@@ -3917,27 +3920,24 @@ fn plain_pass(
     for stmt in &program.body {
         collect_declared_names(stmt, &mut module_scope_names);
     }
-    let mut emit = Emit {
-        state: "signal".to_string(),
-        derived: "computed".to_string(),
-        effect: "effect".to_string(),
-        store: "createStore".to_string(),
+    // A binding of the app with the same name, in any scope, forces an alias: the
+    // call `signal('green')` in `const signal = signal('green')` is that binding.
+    // `is_maker`: the file's import of the name is the function itself, or is stripped.
+    let named = |name: &str, alias: &str, is_maker: bool| -> String {
+        let taken = (module_scope_names.contains(name) && !is_maker) || declares_name_deep_in(&program.body, name);
+        if taken { alias.to_string() } else { name.to_string() }
     };
-    if module_scope_names.contains("signal") && !reactivity_imported.contains("signal") {
-        emit.state = "__plainSignal".to_string();
-    }
-    if module_scope_names.contains("computed") && !reactivity_imported.contains("computed") {
-        emit.derived = "__plainComputed".to_string();
-    }
-    if module_scope_names.contains("createStore") && !reactivity_imported.contains("createStore") {
-        emit.store = "__plainStore".to_string();
-    }
-    if module_scope_names.contains("effect")
-        && !markers.contains_key("effect")
-        && !reactivity_imported.contains("effect")
-    {
-        emit.effect = "__plainEffect".to_string();
-    }
+    let emit = Emit {
+        state: named("signal", "__plainSignal", reactivity_imported.contains("signal")),
+        derived: named("computed", "__plainComputed", reactivity_imported.contains("computed")),
+        // `effect` imported from the plain source is stripped, freeing the name.
+        effect: named(
+            "effect",
+            "__plainEffect",
+            markers.contains_key("effect") || reactivity_imported.contains("effect"),
+        ),
+        store: named("createStore", "__plainStore", reactivity_imported.contains("createStore")),
+    };
 
     let mut root_scope: FxHashMap<String, Bind> = FxHashMap::default();
     for name in known_signals.unwrap_or_default() {

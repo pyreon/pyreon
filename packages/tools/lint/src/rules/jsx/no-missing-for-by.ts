@@ -21,6 +21,7 @@ export const noMissingForBy: Rule = {
     category: 'jsx',
     description:
       'Require a `by` prop on `<For>` — without it, keyed reconciliation is defeated and every update remounts the whole list.',
+    about: ['For'],
     severity: 'error',
     fixable: false,
   },
@@ -37,6 +38,7 @@ export const noMissingForBy: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

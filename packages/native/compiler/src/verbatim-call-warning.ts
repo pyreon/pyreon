@@ -16,7 +16,7 @@
  * identifier, but it is spliced into a `RegExp`, so it is escaped completely (backslash included) rather than for the
  * one character (`$`) an identifier can contain.
  */
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
 }
 
@@ -27,22 +27,26 @@ function escapeRegExp(text: string): string {
  */
 export const THIRD_PARTY_SCHEMA_LIBRARIES: ReadonlySet<string> = new Set(['zod', 'valibot', 'arktype'])
 
-/** A function imported from a Pyreon package, by local name (see `collectAliasImports`). */
+/** A function imported from a Pyreon package, by the name it has in the parsed file (see `collectAliasImports`). */
 export type PyreonFunctionImports = ReadonlyMap<string, { readonly source: string; readonly imported: string }>
 
 /**
- * Strip string literals and comments so a name inside embedded HTML / JS text does not count as a call.
+ * `code` with a space for each character of a comment and of a string literal's text, so that a name inside embedded
+ * HTML / JS text does not count as a call. Every other character stays at its place.
  *
  * An INTERPOLATION inside a string is code, not text, and is kept: Swift's `"\(f(x))"` and Kotlin's `"${f(x)}"` are
  * where a JS template literal lands, and an unlowered call there (`` `<b>${escapeJsonForScript(s)}</b>` ``) survives
  * verbatim exactly like one outside a string. Stripping the whole literal hid it, and the build failed with no warning.
  */
-function stripLiteralsAndComments(code: string): string {
+export function codeOnly(code: string): string {
   return scanCode(code, 0, undefined).out
 }
 
+/** A space for each character, but for the ends of lines. */
+const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
+
 /**
- * Scan `code` from `start` as CODE, dropping comments and string text. With a `close` character, stop at the first
+ * Scan `code` from `start` as CODE, blanking comments and string text. With a `close` character, stop at the first
  * unbalanced `close` (the end of an interpolation) and return the index just past it.
  */
 function scanCode(code: string, start: number, close: ')' | '}' | undefined): { out: string; end: number } {
@@ -53,17 +57,17 @@ function scanCode(code: string, start: number, close: ')' | '}' | undefined): { 
   while (i < code.length) {
     const c = code[i]!
     const n = code[i + 1]
-    if (close !== undefined && c === close && depth === 0) return { out, end: i + 1 }
+    if (close !== undefined && c === close && depth === 0) return { out: `${out} `, end: i + 1 }
     if (open !== undefined && c === open) depth++
     else if (close !== undefined && c === close) depth--
     const afterComment = c === '/' ? skipComment(code, i, n) : undefined
     if (afterComment !== undefined) {
+      out += blank(code.slice(i, afterComment))
       i = afterComment
     } else if (c === '"') {
       const triple = code.startsWith('"""', i)
       const s = scanString(code, i + (triple ? 3 : 1), triple)
-      // The literal's text is dropped; its interpolations stay, separated so they cannot glue onto a neighbour.
-      out += ` ${s.out} `
+      out += `${triple ? '   ' : ' '}${s.out}`
       i = s.end
     } else {
       out += c
@@ -87,7 +91,7 @@ function skipComment(code: string, i: number, next: string | undefined): number 
   let j = i + 2
   while (j < code.length && !(code[j] === '*' && code[j + 1] === '/')) j++
 
-  return j + 2
+  return Math.min(j + 2, code.length)
 }
 
 /** Scan a string body from `start` to its closing quote, returning only the code of its interpolations. */
@@ -95,16 +99,18 @@ function scanString(code: string, start: number, triple: boolean): { out: string
   let out = ''
   let i = start
   while (i < code.length) {
-    if (triple ? code.startsWith('"""', i) : code[i] === '"') return { out, end: i + (triple ? 3 : 1) }
+    if (triple ? code.startsWith('"""', i) : code[i] === '"') return { out: `${out}${triple ? '   ' : ' '}`, end: i + (triple ? 3 : 1) }
     const c = code[i]!
     const n = code[i + 1]
     // Swift `\(…)` and Kotlin `${…}`: the expression inside is code.
     if ((c === '\\' && n === '(') || (c === '$' && n === '{')) {
       const inner = scanCode(code, i + 2, c === '\\' ? ')' : '}')
-      out += ` ${inner.out} `
+      out += `  ${inner.out}`
       i = inner.end
     } else {
-      i += c === '\\' ? 2 : 1
+      const next = Math.min(i + (c === '\\' ? 2 : 1), code.length)
+      out += blank(code.slice(i, next))
+      i = next
     }
   }
 
@@ -113,7 +119,7 @@ function scanString(code: string, start: number, triple: boolean): { out: string
 
 /** Whether the emitted `code` still spells the imported `local` (as a call or a value) with nothing native declaring it. */
 export function survivesInOutput(local: string, code: string): boolean {
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const name = escapeRegExp(local)
   // Not a member (`x.name`), and not a label (`name:`, `name =`), which a native API's parameter can share.
   if (!new RegExp(`(?<![\\w.$])${name}(?![\\w$])(?!\\s*(?::|=(?!=)))`).test(body)) return false
@@ -123,16 +129,18 @@ export function survivesInOutput(local: string, code: string): boolean {
 
 /**
  * Warnings for functions imported from a `@pyreon/*` package whose call survives in the emitted `code`, skipping any
- * name an earlier warning already mentions (a plugin's own diagnostic is more specific than this one).
+ * name an earlier warning already mentions (a plugin's own diagnostic is more specific than this one). `writtenAs` is what
+ * the source calls the function that the output has as `name`: `snap` for `import { getSnapshot as snap }`.
  */
 export function verbatimPyreonCallWarnings(
   imports: PyreonFunctionImports,
   source: string,
   code: string,
   existingWarnings: readonly string[],
+  writtenAs: (name: string) => readonly string[] = (name) => [name],
 ): string[] {
   if (imports.size === 0) return []
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const out: string[] = []
   const reported = new Set<string>()
   // The source with its import lines removed: a name that only appears in an `import` is not a use.
@@ -144,13 +152,14 @@ export function verbatimPyreonCallWarnings(
     if (!/^[a-z]/.test(imp.imported) || !(imp.source.startsWith('@pyreon/') || schemaLibrary) || reported.has(imp.imported)) continue
     if (new RegExp(`(?<![\\w$])${escapeRegExp(imp.imported)}(?![\\w$])`).test(existingWarnings.join('\n'))) continue
     const name = escapeRegExp(local)
-    // A call of the LOCAL name as written, not a member call (`x.getSnapshot(` is some other object's method) and not
+    const written = `(?:${writtenAs(local).map(escapeRegExp).join('|')})`
+    // A call of the name, not a member call (`x.getSnapshot(` is some other object's method) and not
     // a declaration of a function that happens to share the name.
     const callInEmit = new RegExp(`(?<![\\w.$])${name}\\s*(?:<[^()]*>)?\\s*\\(`)
     // The SOURCE must use it too. A preset or helper passed as a VALUE (`.preset(scaleIn)`) is consumed by its
     // package's lowering, and the emitted text can still contain the same spelling as a native API (Compose's own
     // `scaleIn(`), which is not the import surviving. The source call may carry type arguments: `createRef<T>()`.
-    const callInSource = new RegExp(`(?<![\\w.$])${name}\\s*(?:<[^()]*>)?\\s*\\(`)
+    const callInSource = new RegExp(`(?<![\\w.$])${written}\\s*(?:<[^()]*>)?\\s*\\(`)
     // A bare REFERENCE (`isClient ? a : b`) is the other way an unlowered export survives: not a call, but the same
     // identifier, with the same "cannot find in scope" waiting on the device. It must not be a label (`name:`), a
     // member (`x.name`), or a call (handled above).
@@ -160,7 +169,7 @@ export function verbatimPyreonCallWarnings(
     const surviveAsCall = callInEmit.test(body) && callInSource.test(sourceBody)
     // In the output the survivor is a bare identifier even when the source CALLED it (`createRef<T>()` is emitted as
     // `createRef`), so the source side accepts any use of the name: a call, a generic call, or a value.
-    const usedInSource = new RegExp(`(?<![\\w.$])${name}(?![\\w$])`).test(sourceBody)
+    const usedInSource = new RegExp(`(?<![\\w.$])${written}(?![\\w$])`).test(sourceBody)
     const surviveAsValue = bare.test(body) && usedInSource
     if (!surviveAsCall && !surviveAsValue) continue
     // A native declaration of the same name (a function the emitter wrote, a binding the user wrote) is not a leftover.
@@ -203,7 +212,7 @@ export function verbatimPyreonTypeWarnings(
   existingWarnings: readonly string[],
 ): string[] {
   if (typeImports === undefined || typeImports.size === 0) return []
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const out: string[] = []
   const reported = new Set<string>()
   for (const [local, imp] of typeImports) {
@@ -378,8 +387,8 @@ export function platformLeftovers(
   target: string,
   existingWarnings: readonly string[],
 ): PlatformLeftover[] {
-  const body = stripLiteralsAndComments(code)
-  const sourceBody = stripLiteralsAndComments(source.replace(/^\s*import\b[^\n]*$/gm, ''))
+  const body = codeOnly(code)
+  const sourceBody = codeOnly(source.replace(/^\s*import\b[^\n]*$/gm, ''))
   const known = existingWarnings.join('\n')
   const mentioned = (name: string) => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(known)
   const out: PlatformLeftover[] = []

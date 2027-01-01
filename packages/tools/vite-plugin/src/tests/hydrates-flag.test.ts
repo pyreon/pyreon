@@ -12,6 +12,7 @@ import { build, type InlineConfig, type Plugin, type Rolldown } from 'vite'
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { HYDRATES_FLAG, mayHydrate } from '../hydrates-flag'
 import pyreon from '../index'
+import { packageNameOf } from '../pyreon-package-file'
 
 const WORKSPACE = resolve(import.meta.dirname, '../../../..')
 const PUBLISHED = ['core/core', 'core/reactivity', 'core/runtime-dom', 'core/server', 'core/router', 'core/head', 'core/runtime-server', 'core/sized-map', 'fundamentals/query']
@@ -188,6 +189,23 @@ describe('an app with a server of Pyreon in its project carries it', () => {
   })
 })
 
+describe('a copy of Pyreon in the file of another package', () => {
+  // A widget that takes over a page itself: built as a library, with all of Pyreon in one file.
+  const WIDGET = "import { hydrateRoot } from '@pyreon/runtime-dom'\nimport { App } from './app'\nexport const start = (root) => hydrateRoot(root, <App />)\n"
+
+  it.each([true, false])('keeps it (minified: %s)', async (minify) => {
+    const [widget] = await chunksOf({ files: { 'src/main.tsx': WIDGET }, vite: { build: { minify, lib: { entry: 'src/main.tsx', formats: ['es'], fileName: 'widget' } } } })
+    const files = {
+      'node_modules/widget/package.json': '{ "name": "widget", "type": "module", "main": "index.js" }',
+      'node_modules/widget/index.js': widget!.code,
+      'src/main.tsx': `${MOUNT}import { start } from 'widget'\nstart(document.querySelector('aside'))\n`,
+    }
+
+    expect(widget!.code).toContain('__PYREON_HYDRATES__')
+    expect(await codeOf({ files })).toContain(QUEUE)
+  })
+})
+
 describe('in doubt it stays in', () => {
   const builds: Record<string, Project> = {
     'no minifier, which would take it out': { vite: { build: { minify: false } } },
@@ -221,6 +239,11 @@ describe('in doubt it stays in', () => {
     // A copy of Pyreon that was bundled before, with names of its own.
     expect(mayHydrate(chunks({ '/app/vendor/pyreon.js': { renderedExports: ['a', 'mount'] } }))).toBe(true)
   })
+})
+
+it('a module without a file belongs to no package, wherever the build runs', () => {
+  expect(packageNameOf(import.meta.filename)).toBe('@pyreon/vite-plugin')
+  expect(packageNameOf('\0virtual:start')).toBe('')
 })
 
 describe('where the app is not known the name stays, and all works as before', () => {

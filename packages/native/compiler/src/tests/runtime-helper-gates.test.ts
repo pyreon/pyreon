@@ -29,11 +29,11 @@ function declared(dir: string, ext: string, pattern: RegExp): Set<string> {
   return out
 }
 
-/** Every `.ts` source under `dir`, tests excluded. */
+/** Every `.ts` source under `dir`, tests excluded, and the list of all names that the runtimes declare, which emits none. */
 function sources(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.ts') && !f.includes('tests/') && !f.endsWith('.test.ts'))
+    .filter((f) => f.endsWith('.ts') && !f.includes('tests/') && !f.endsWith('.test.ts') && f !== 'runtime-names.ts')
     .map((f) => join(dir, f))
 }
 

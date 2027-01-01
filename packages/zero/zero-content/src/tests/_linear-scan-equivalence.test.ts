@@ -19,7 +19,7 @@ import {
 } from '../_shared/linear-scan'
 import { parseCodeFenceMeta } from '../pipeline/code-meta'
 import { parseFrontmatter } from '../pipeline/frontmatter'
-import { normalizeDirectiveFences } from '../pipeline/parse'
+import { normalizeDirectiveFences } from '../pipeline/grammar'
 import { parseLabel } from '../pipeline/remark-plugins/codegroup'
 import { stripMarkdown } from '../search/index-builder'
 
@@ -34,6 +34,7 @@ const OLD = {
       seen.push(body)
       return `<${seen.length}>`
     })
+
     return { out, seen }
   },
   label: (s: string) => s.match(/\[([^\]]+)\]/)?.[1] ?? null,
@@ -46,6 +47,7 @@ const OLD = {
         return '#'
       },
     )
+
     return { out, seen }
   },
   commentOnly: (s: string) => s.replace(/^\s*#[^\n]+/gm, '').trim() === '',
@@ -69,6 +71,7 @@ const NEW = {
       seen.push(body)
       return `<${seen.length}>`
     })
+
     return { out, seen }
   },
   label: (s: string) => firstDelimited(s, '[', ']', 1),
@@ -78,6 +81,7 @@ const NEW = {
       seen.push(`${key}=${value}`)
       return '#'
     })
+
     return { out, seen }
   },
   commentOnly: NEW_COMMENT_ONLY,
@@ -92,6 +96,7 @@ function rng(seed: number): () => number {
     let t = s
     t = Math.imul(t ^ (t >>> 15), t | 1)
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
@@ -121,6 +126,7 @@ function realDocs(): string[] {
     }
   }
   walk(dir)
+
   return out
 }
 
@@ -156,6 +162,7 @@ describe('linear content scanners are exactly the regexes they replace', () => {
       out = OLD.link(out)
       out = out.replace(/^#{1,6}\s+.*$/gm, '')
       out = out.replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1')
+
       return out.replace(/\s+/g, ' ').trim()
     }
     for (const s of [...docs, ...inputs.slice(0, 500)]) expect(stripMarkdown(s)).toBe(oldStrip(s))
@@ -189,6 +196,7 @@ describe('content parsing stays linear on adversarial input', () => {
       const used = process.cpuUsage(start)
       best = Math.min(best, (used.user + used.system) / 1000)
     }
+
     return best
   }
 
