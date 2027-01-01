@@ -721,6 +721,8 @@ describe('remaining package-owned hook plugins', () => {
       '@pyreon/hooks',
       '@pyreon/hotkeys',
       '@pyreon/primitives',
+      // @pyreon/core passes its exports on (`signal`).
+      '@pyreon/reactivity',
       '@pyreon/router',
     ])
     const compiler = createCompiler({ discovered: found.map((entry) => entry.plugin) })
@@ -779,7 +781,9 @@ describe('package-owned singleton plugins', () => {
       }
       setApp(dependencies, fixture.source)
       const found = await discoverPlugins(app, join(app, 'src'))
-      expect(found.map((entry) => entry.plugin.name).sort()).toEqual(dependencies.sort())
+      // @pyreon/store passes exports of @pyreon/validation on.
+      const passedOn = fixture.owner === 'store' ? ['@pyreon/validation'] : []
+      expect(found.map((entry) => entry.plugin.name).sort()).toEqual([...dependencies, ...passedOn].sort())
       const compiler = createCompiler({ discovered: found.map((entry) => entry.plugin) })
       for (const target of ['swift', 'kotlin'] as const) {
         const bare = createCompiler().transform(fixture.source, { target })
@@ -820,8 +824,9 @@ describe('package-owned form plugin', () => {
       }`
     setApp(['@pyreon/form'], source)
     const found = await discoverPlugins(app, join(app, 'src'))
-    expect(found.map((entry) => entry.plugin.name)).toEqual(['@pyreon/form'])
-    expect(found[0]!.plugin.stubs).toBeDefined()
+    // @pyreon/form passes exports of @pyreon/validation on.
+    expect(found.map((entry) => entry.plugin.name).sort()).toEqual(['@pyreon/form', '@pyreon/validation'])
+    expect(found.find((entry) => entry.plugin.name === '@pyreon/form')!.plugin.stubs).toBeDefined()
     const compiler = createCompiler({ discovered: found.map((entry) => entry.plugin) })
     for (const target of ['swift', 'kotlin'] as const) {
       expect(createCompiler().transform(source, { target }).code).not.toContain('= PyreonForm(')
@@ -926,7 +931,8 @@ describe('package-owned state and styling frontends', () => {
     )
     const found = await discoverPlugins(app, join(app, 'src'))
     expect(found.map((entry) => entry.plugin.name).sort()).toEqual(
-      packages.map(([, name]) => `@pyreon/${name}`).sort(),
+      // @pyreon/rocketstyle passes exports of @pyreon/ui-core on.
+      [...packages.map(([, name]) => `@pyreon/${name}`), '@pyreon/ui-core'].sort(),
     )
     const compiler = createCompiler({ discovered: found.map((entry) => entry.plugin) })
     for (const target of ['swift', 'kotlin'] as const) {

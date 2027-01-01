@@ -86,8 +86,9 @@ describe.each(['swift', 'kotlin'] as const)('per-datum fill on %s', (target) => 
     expect(r.code).toContain('.tone')
   })
   it('names what a shade leaves on the web: the legend and the (shade) rows', () => {
-    const named = transform(FILL, { target }).warnings.filter((w) => w.includes('ramp legend'))
-    expect(named).toHaveLength(1)
+    const { warnings } = transform(FILL, { target })
+    expect(warnings.filter((w) => w.includes('ramp legend'))).toHaveLength(1)
+    expect(warnings.filter((w) => w.includes('NO native lowering'))).toEqual([])
   })
   it('a shade with no ramp names the theme-ramp difference', () => {
     const r = transform(FILL.replace("{ ramp: ['#fde68a', '#b45309'], domain: { min: 0, max: 10 } }", '{}'), { target })

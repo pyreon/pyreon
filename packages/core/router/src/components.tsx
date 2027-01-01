@@ -49,6 +49,8 @@ export function provideRouter(router: Router): void {
   // isolated per component tree in CSR.
   provide(RouterContext, instance)
   instance._providers++
+  // For an app that reads the route without a view, when a navigation was refused before this. Else it has been asked for.
+  queueMicrotask(() => void instance._startInitialNavigation?.().catch(() => {}))
   onUnmount(() => {
     // Event listeners and caches go with the last provider: until then another
     // one still shows the page.
@@ -644,7 +646,7 @@ export { _RouterView as RouterView }
 //
 // Synthetic layout used by the layout-less-app 404 fallback. When the user
 // has a page-level `notFoundComponent` (`_404.tsx` at the route root without
-// a wrapping `_layout.tsx`), `findNotFoundFallback` in match.ts synthesizes
+// a wrapping `_layout.tsx`), `notFoundPage` in match.ts synthesizes
 // a chain `[DefaultChromeLayout, syntheticLeaf]` and the render pipeline
 // produces 404 HTML wrapped in `<main data-pyreon-default-chrome>` instead
 // of the bare component output.

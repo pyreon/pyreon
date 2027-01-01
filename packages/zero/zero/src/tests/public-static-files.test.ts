@@ -83,11 +83,11 @@ const HOSTS = {
       await readFile(join(outDir, VERCEL_ADAPTER_OUTPUT.outputDir, 'config.json'), 'utf-8'),
     ) as { routes: { src?: string; dest?: string; continue?: boolean }[] }
 
-    // Vercel anchors `src`; resolve the FIRST route that matches, like the platform does
+    // The FIRST route that matches decides, `src` as it is written
     // (a `continue` route, the security headers, adds to the answer and lets the next one match).
     return (path: string) => {
       for (const r of config.routes) {
-        const m = r.src === undefined || r.continue === true ? null : new RegExp(`^${r.src}$`).exec(path)
+        const m = r.src === undefined || r.continue === true ? null : new RegExp(r.src).exec(path)
         const dest = m && r.dest?.replace(/\$(\d+)/g, (_, i: string) => m[Number(i)] ?? '')
         if (m) return dest === path ? 'file' : dest === `/${VERCEL_ADAPTER_OUTPUT.functionName}` ? 'server' : dest
       }
@@ -149,7 +149,7 @@ describe('adapters route public files to the static layer', () => {
     it('serves every public file from the static layer, and nothing that only looks like one', async () => {
       const answers = await build()
       for (const path of PUBLIC) expect(answers(path), path).toBe('file')
-      for (const path of ['/', '/humans', '/humans.txt/x', '/robotsXtxt']) expect(answers(path), path).toBe('server')
+      for (const path of ['/', '/humans', '/humans.txt/x', '/x/humans.txt', '/robotsXtxt']) expect(answers(path), path).toBe('server')
     })
 
     it('leaves a name to the app when there is no such file, also one that crawlers and browsers ask for', async () => {
@@ -174,10 +174,12 @@ describe('adapters route public files to the static layer', () => {
 
   it.each(Object.entries(HOSTS))('%s: a name with a space, special letters or a percent sign is the file, as a request has it', async (_, build) => {
     const names = ['/größe.txt', '/two words.txt', '/100%.txt']
-    for (const name of names) await writeFile(join(client, name), '')
+    for (const name of [...names, '/a%20b.txt']) await writeFile(join(client, name), '')
     const answers = await build()
     expect(names.map((name) => answers(new URL(`https://example.com${name.replace('%', '%25')}`).pathname))).toEqual(['file', 'file', 'file'])
     expect(answers('/gr%C3%B6%C3%9Fer.txt')).toBe('server')
+    // The name of that file has a percent sign, not a space.
+    expect([answers('/a%2520b.txt'), answers('/a%20b.txt')]).toEqual(['file', 'server'])
   })
 
   it('cloudflare: the worker sends the prerendered pages that have no rule', async () => {

@@ -89,6 +89,40 @@ fun testOpenableUrls() {
     }
 }
 
+fun testSchemesOption() {
+    // "url|the schemes the call names|what happens". The same rows as the web hook's test and
+    // PyreonLinkingTests.swift (`linking-schemes-parity.test.ts` compares them).
+    val schemeRows = listOf(
+        "myapp://orders/42|myapp|opened",
+        "MyApp://orders/42|myapp|opened",
+        "myapp://orders/42|MYAPP|opened",
+        "myapp://orders/42|other,myapp|opened",
+        "https://pyreon.dev|myapp|opened",
+        "myapp://orders/42||refused",
+        "myapp://orders/42|other|refused",
+        "myapp://orders/42|myapp:|refused",
+        "javascript:void(0)|javascript|refused",
+        " JavaScript:void(0)|JavaScript|refused",
+        "data:text/html,x|data|refused",
+        "file:///x|file|refused",
+        "content://x/y|content|refused",
+        "intent:#Intent;end|intent|refused",
+    )
+    for (row in schemeRows) {
+        val (url, names, result) = row.split("|")
+        val schemes = if (names.isEmpty()) emptyList() else names.split(",")
+        val ctx = RecordingContext()
+        val opened = PyreonLinking(ctx).openUrl(url, PyreonOpenUrlOptions(schemes = schemes))
+        check(opened == (result == "opened")) { row }
+        check(ctx.started.size == (if (opened) 1 else 0)) { "$row starts what it reports" }
+    }
+    // The option left out, and given as nothing: the default schemes.
+    check(PyreonLinking(RecordingContext()).openUrl("https://pyreon.dev", PyreonOpenUrlOptions())) { "no schemes given" }
+    check(PyreonLinking(RecordingContext()).openUrl("https://pyreon.dev", PyreonOpenUrlOptions(schemes = null))) { "null given" }
+    // Android matches an app's intent filter by exact case, so the scheme goes out in lower case.
+    check(PyreonLinking.openable("MyApp://Orders/42", listOf("MYAPP")) == "myapp://Orders/42") { "the scheme in lower case" }
+}
+
 fun testOpenUrlReportsSuccess() {
     // Reported rather than swallowed: a caller that wants to fall back needs to
     // know, and a bare catch leaves the button looking broken with no way to
@@ -102,6 +136,7 @@ fun main() {
     testLinkingConstructorShape()
     testOpenUrlReportsAUrlTheDeviceCannotOpen()
     testOpenableUrls()
+    testSchemesOption()
     testOpenUrlReportsSuccess()
     println("[PyreonLinkingTest] all smoke tests passed")
 }

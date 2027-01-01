@@ -144,3 +144,60 @@ describe('SuspenseBoundary.register(), off the server', () => {
     expect(boundary.pending()).toBe(0)
   })
 })
+
+describe('SuspenseBoundary.hold(): hooks wait until the content is on the page', () => {
+  /** A boundary with another one around it. */
+  function nested(): [outer: SuspenseBoundary, inner: SuspenseBoundary] {
+    const scope = effectScope()
+
+    return runWithContextOwner(scope, () => {
+      Suspense({ fallback: 'outer' })
+      const outer = useContext(SuspenseBoundaryContext) as SuspenseBoundary
+      Suspense({ fallback: 'inner' })
+
+      return [outer, useContext(SuspenseBoundaryContext) as SuspenseBoundary]
+    })
+  }
+
+  const never = (): Promise<void> => new Promise(() => {})
+
+  test('nothing loads: it need not wait', () => {
+    const [, inner] = nested()
+    expect(inner.hold(() => {})).toBe(false)
+  })
+
+  test('from the first load until the content is back, in their order, and once', () => {
+    const boundary = renderWithBoundary({ fallback: 'loading' })
+    const ran: string[] = []
+    boundary.register(never())
+    expect(boundary.hold(() => ran.push('a'))).toBe(true)
+    boundary.hide(true)
+    expect(boundary.hold(() => ran.push('b'))).toBe(true)
+    expect(ran).toEqual([])
+    boundary.hide(false)
+    expect(ran).toEqual(['a', 'b'])
+    boundary.hide(false)
+    expect(ran).toEqual(['a', 'b'])
+  })
+
+  test('while the content is hidden it waits, also when no hook waited before', () => {
+    const boundary = renderWithBoundary({ fallback: 'loading' })
+    const ran: string[] = []
+    boundary.hide(true)
+    expect(boundary.hold(() => ran.push('a'))).toBe(true)
+    boundary.hide(false)
+    expect(ran).toEqual(['a'])
+    expect(boundary.hold(() => {})).toBe(false)
+  })
+
+  test('a load of the boundary around it holds the hooks of the inner one', () => {
+    const [outer, inner] = nested()
+    const ran: string[] = []
+    outer.register(never())
+    expect(inner.hold(() => ran.push('inner'))).toBe(true)
+    inner.hide(false)
+    expect(ran).toEqual([])
+    outer.hide(false)
+    expect(ran).toEqual(['inner'])
+  })
+})

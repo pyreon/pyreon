@@ -15,6 +15,7 @@ export const noEffectAssignment: Rule = {
     id: 'pyreon/no-effect-assignment',
     category: 'reactivity',
     description: 'Warn when an effect only contains a single .update() call.',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
   },
@@ -41,6 +42,7 @@ export const noEffectAssignment: Rule = {
               'Effect contains a single `.update()` — consider using `computed()` for derived values.',
             span: getSpan(node),
           })
+
           return
         }
 
@@ -60,6 +62,7 @@ export const noEffectAssignment: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

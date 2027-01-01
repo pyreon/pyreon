@@ -7,7 +7,7 @@
  *  - Static text       → existing text node reused
  *  - Accessors         → the range between `<!--$-->` and `<!--/$-->` adopted, then kept live
  *  - Components        → component fn called, output VNode matched against DOM subtree
- *  - For lists         → the rows between `<!--pyreon-for-->` markers adopted by key, all or none
+ *  - For lists         → the rows between `<!--pyreon-for-->` markers adopted by key, those of a keyed `.map()` too
  *  - Fragment          → transparent, children matched directly
  *  - Portal            → always mounts into its target
  *
@@ -56,11 +56,12 @@ import {
   _devOwner,
   _swapPendingOwner,
   _closeOwnerFrame,
-  _disposeAll,
+  _errorHandler,
   _leaveOwnerFrame,
   _of,
   _openOwnerFrame,
   _ownEnd,
+  type PagePart,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { heldBy } from './held'
@@ -104,10 +105,12 @@ import {
   _abandon,
   _detachAsUnit,
   _setPendingForAdoption,
+  clearBetween,
   detachNode,
   type ListKey,
   mountKeyedList,
   mountReactive,
+  moveNode,
   rowEnd,
   runRowCallback,
   withRowScope,
@@ -745,14 +748,11 @@ function mountOverEmpty(child: () => VNodeChild, parent: Node, anchor: Node | nu
  * and `onReorder` never fired. The list silently refused to reorder, with no
  * error anywhere.
  *
- * So a keyed array declines adoption and mounts fresh — one server-DOM
+ * So a keyed array needs its rows in the reconciler from the start. The server
+ * writes the keys of an accessor's rows (`_ssrRows` in runtime-server), and
+ * each row is taken over by its key (`KeyedRows`). HTML without them (rows with
+ * no key or an unusual one, an older server) mounts fresh: one server-DOM
  * discard, in the one shape where adopting costs more than it saves.
- * Everything else (a route component, a single subtree, an unkeyed `.map()`)
- * still adopts, which is what this PR is for.
- *
- * The complete fix is to build the keyed map during the adopting walk so keyed
- * rows can be adopted AND reconciled. That is a larger change to
- * `mountKeyedList`'s entry contract; this is the correct subset of it.
  */
 function needsKeyedReconcile(value: unknown): boolean {
   if (!Array.isArray(value)) return false
@@ -761,6 +761,56 @@ function needsKeyedReconcile(value: unknown): boolean {
   }
 
   return false
+}
+
+/** The rows of a keyed accessor, which the server wrote as those of a `<For>` (`_ssrRows` there): `props` is the accessor. */
+interface KeyedRows {
+  type: typeof ForSymbol
+  props: () => VNode[]
+}
+
+const mountRows = (vnode: VNode | KeyedRows, parent: Node, anchor: Node | null): Cleanup =>
+  typeof vnode.props === 'function' ? mountKeyedList(vnode.props, parent, anchor, mountOwned) : mountChild(vnode as VNode, parent, anchor)
+
+/**
+ * Rows written straight into a `<table>`: the parser put them in a `<tbody>` of its own, and the end of the range with
+ * them. The tree has none, so it leaves. `open`: the marker of a range that has no end beside it.
+ */
+function unwrapRows(open: ChildNode): boolean {
+  let body = open.nextSibling
+  while (body && !isNamed(body, 'tbody')) body = body.nextSibling
+  if (!body) return false
+  while (body.firstChild) moveNode(open.parentNode!, body.firstChild, body)
+  body.remove()
+
+  return true
+}
+
+const isNothing = (value: VNodeChild): boolean => value == null || typeof value === 'boolean'
+
+/** A compiled template is an element that does not tell its name. */
+const isElementOrNothing = (value: VNodeChild): boolean =>
+  isNothing(value) || _isNativeItem(value) || typeof (value as Partial<VNode>).type === 'string'
+
+/**
+ * Each value that shows something has a key, so the server wrote the keys (`_ssrRows` there). Beside a row without one, the
+ * marks are those of a `<For>` among the values.
+ */
+const isEachKeyed = (value: VNodeChild): boolean =>
+  needsKeyedReconcile(value) && (value as VNodeChild[]).every((v) => isNothing(v) || (_isVNodeLike(v) && v.key != null))
+
+/** Take over the rows of a keyed accessor (`isEachKeyed`). `null`: the server wrote no keys. */
+function adoptKeyedRows(
+  child: () => VNodeChild,
+  first: ChildNode | null,
+  parent: Node,
+  end: ChildNode | null,
+  path: string,
+): [Cleanup, ChildNode | null] | null {
+  if (!first || !opens(first, 'pyreon-for')) return null
+  const rows: KeyedRows = { type: ForSymbol, props: child as () => VNode[] }
+
+  return hydrateVNode(rows as unknown as VNode, first, parent, end, path)
 }
 
 /**
@@ -806,20 +856,33 @@ function adoptReactiveRange(
   child: () => VNodeChild,
   initial: VNodeChild,
   parent: Node,
-  rangeFirst: ChildNode,
+  rangeFirst: ChildNode | null,
   end: ChildNode | null,
   path: string,
+  isRoot?: boolean,
 ): Cleanup {
-  // Keyed arrays decline adoption (see `needsKeyedReconcile`) and go to the KEYED reconciler, as `mountChild`'s own dispatcher
-  // decides: `mountReactive` would mount the rows with no cache per key, and every later render would build them again.
+  // Keyed arrays go to the KEYED reconciler, as `mountChild`'s own dispatcher decides: `mountReactive` would mount the rows with
+  // no cache per key, and every later render would build them again (see `needsKeyedReconcile`).
   if (needsKeyedReconcile(initial)) {
+    const rows = isEachKeyed(initial) ? adoptKeyedRows(child, rangeFirst, parent, end, path) : null
+    if (rows) return closeRegion(...rows, parent, end, path)
     // Taken note of FIRST: the mount puts its marker and content into this same parent.
     const stale: ChildNode[] = []
-    for (let n: ChildNode | null = rangeFirst; n && n !== end; n = n.nextSibling) stale.push(n)
+    for (let n = rangeFirst; n && n !== end; n = n.nextSibling) stale.push(n)
     const keyed = mountKeyedList(child as () => VNode[], parent, end, mountOwned)
     for (const n of stale) n.remove()
 
     return keyed
+  }
+
+  // The server saw a key in each row, and here they have none (`<li {...row}>`: a compiled template does not know it). They are
+  // walked by position, like other rows without a key, so the marks leave. Only where each value is an element: else they can be
+  // those of a `<For>` among the values.
+  if (Array.isArray(initial) && rangeFirst && opens(rangeFirst, 'pyreon-for') && initial.every(isElementOrNothing)) {
+    const open = rangeFirst
+    lastOf(open)?.remove()
+    rangeFirst = open.nextSibling
+    open.remove()
   }
 
   // `mountReactive`'s own boundary, which it puts last in the region. No marker at the START (#4764): what is adopted has the
@@ -829,7 +892,7 @@ function adoptReactiveRange(
     if (boundary !== null) return mountOwned(value, p, a)
     boundary = a as ChildNode
 
-    return hydrateRegion(value, rangeFirst, p, end, path, boundary)
+    return hydrateRegion(value, rangeFirst, p, end, path, boundary, isRoot)
   })
   if (boundary === null) {
     // The first value is nothing, so nothing was mounted: the server's content goes now, not on the first change.
@@ -922,18 +985,15 @@ function hydrateReactiveChild(
       ? (domNode as Comment)
       : null
   let end = open && findRangeClose(open)
+  if (open && !end) {
+    unwrapRows(open)
+    end = findRangeClose(open)
+  }
   const first = open?.nextSibling
   const isEmpty = isUnsent(first)
-  if (isEmpty && !end) {
-    // Rows written straight into a <table>: the parser put them in a <tbody>
-    // of its own, and the end of the range with them. The tree has none.
-    const added = first.nextSibling as Element | null
-    added?.replaceWith(...added.childNodes)
-    end = findRangeClose(open!)
-  }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary) adoptServerFallback(boundary, open)
-  if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
+  if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor as ChildNode | null, path)
   const shown = (): unknown => boundary?.error.peek()
   const before = shown()
   // Its run after the error comes before the walk is back here. It shows nothing yet: the fallback is mounted once, below.
@@ -1019,15 +1079,15 @@ function hydrateReactiveChild(
 
 /**
  * Hydrate a reactive accessor that has no range of its own: HTML of an older
- * `@pyreon/runtime-server`, or a function that is the whole page. Its container
- * is its range then, and the first range in there belongs to something inside.
+ * `@pyreon/runtime-server`, or a function that is the whole page (`path` is `null`). Its
+ * container is its range then, and the first range in there belongs to something inside.
  */
 function hydrateUnmarked(
   source: () => VNodeChild,
   domNode: ChildNode | null,
   parent: Node,
-  anchor: Node | null,
-  path: string,
+  anchor: ChildNode | null,
+  path: string | null,
 ): [Cleanup, ChildNode | null] {
   return primeAccessor(source, parent, (child, initial) => {
     if (initial == null || typeof initial === 'boolean') {
@@ -1036,7 +1096,9 @@ function hydrateUnmarked(
       return [cleanup, domNode]
     }
 
-    if (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') {
+    if (path === null) return [adoptReactiveRange(child, initial, parent, domNode, anchor, 'root', true), null]
+
+    if (typeof initial === 'string' || typeof initial === 'number') {
       return hydrateReactiveText(
         child as () => string | number | boolean | null | undefined,
         domNode,
@@ -1052,7 +1114,9 @@ function hydrateUnmarked(
     // content without an accessor here (#4448 — `props.children` on one side,
     // `<Provider>{props.children}</Provider>` on the other). See
     // `adoptUnmarkedRange`.
-    return adoptUnmarkedRange(child, domNode, parent, anchor, path)
+    const rows = isEachKeyed(initial) ? adoptKeyedRows(child, domNode, parent, anchor, path) : null
+
+    return rows ?? adoptUnmarkedRange(child, domNode, parent, anchor, path)
   })
 }
 
@@ -1073,8 +1137,8 @@ function hydrateUnmarked(
  * under a client-only provider on pyreon.dev) and, for a multi-node value, left
  * the rest of the server nodes to the end of the region.
  *
- * A KEYED array still mounts fresh, as on the marked path (`needsKeyedReconcile`):
- * adoption builds no per-key cache. With no markers its server extent is the
+ * A KEYED array whose keys the server did not write still mounts fresh, as on the
+ * marked path (`needsKeyedReconcile`). With no markers its server extent is the
  * walk's to find, so the walk runs first and its nodes are what the fresh
  * mount replaces.
  */
@@ -1204,6 +1268,32 @@ function hydrateReactiveText(
   return [dispose, domNode]
 }
 
+/** The key that the server wrote for a row. */
+function keyText(raw: string): string {
+  try {
+    return raw.includes('%') ? decodeURIComponent(raw) : raw
+  } catch {
+    return raw // Not written by the server: no key of the list is the same.
+  }
+}
+
+/** The place of each row of the server in the browser's list (`keys`), found by the text of its key. */
+function placesOf(keys: ListKey[], raws: string[], path: string): (row: number) => number | undefined {
+  const texts = raws.map(keyText)
+  // One that shows nothing has no key, and the server left it out.
+  const shown = keys.filter((key) => typeof key !== 'symbol')
+  const other = texts.findIndex((text, row) => text !== String(shown[row]))
+  const differs = (browser: string, server: string): void => warnHydrationMismatch('tag', browser, server, path)
+  if (shown.length === texts.length) {
+    // The usual case: the same rows in the same order.
+    if (other < 0 && shown.length === keys.length) return (row) => row
+    if (other >= 0) differs(`row ${String(shown[other])}`, `row ${texts[other]}`)
+  } else differs(`${shown.length} rows`, `${texts.length} rows`)
+  const places = new Map(keys.map((key, at) => [String(key), at]))
+
+  return (row) => places.get(texts[row] as string)
+}
+
 /** Hydrate a VNode (fragment, For, Portal, component, element). */
 function hydrateVNode(
   vnode: VNode,
@@ -1228,15 +1318,15 @@ function hydrateVNode(
     // <!--k:KEY--> marker (it may span any number of nodes). The previous
     // format — a marker before every row, plain closing marker — is the L = 0
     // case and still parses. Keyed ADOPTION: the block below rebuilds the row
-    // table from both forms, verifies every key against the client items (all-or-nothing),
-    // and hands mountFor a `hydrateExisting` that arms each SSR row for
+    // table from both forms, finds the client's item of each row by its key (`placesOf`),
+    // and hands mountFor an `adoptRows` that arms each SSR row for
     // compiled-`_tpl` adoption (plan replay for rows 2..N) or walks h()-rows
-    // interpretively. Any verification failure falls back to swap semantics
+    // interpretively. When no row can be found it falls back to swap semantics
     // (mount fresh rows, remove the SSR block) — same final DOM, no
     // duplication. Pre-adoption this ALWAYS swapped; before that it mounted
     // fresh rows while LEAVING the SSR rows (every hydrated <For> duplicated
     // its list).
-    if (domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === 'pyreon-for') {
+    if (domNode && opens(domNode, 'pyreon-for')) {
       // ONE depth-aware pass finds the matching end marker AND parses the
       // block's TOP-LEVEL rows off the <!--k:KEY--> markers (a nested <For>'s
       // k: markers belong to ITS block, not this one). A row that rendered
@@ -1252,17 +1342,13 @@ function hydrateVNode(
       // traversals. Measured on a 1000-row keyed table: 6000 → 2000.
       //
       // PARALLEL arrays instead of per-row {key,marker,first,last} objects, and
-      // the marker data kept RAW ('k:' prefix retained) — a 1000-row block
-      // previously allocated 1000 row objects + 1000 `.slice(2)` key strings
-      // before a single row was verified; the raw form compares alloc-free via
-      // `startsWith(keyStr, 2)` in the verify loop below.
+      // the keys kept as they were written: `placesOf` reads them.
       let end: ChildNode | null = null
       let parseOk = true
       // Row tables, parallel arrays. Rows [0, leadCount) are the block's
       // LEADING BARE rows (one element each, no per-row marker — their keys
       // travel on the closing marker, see runtime-server `isElementVNode`);
-      // their raw key has no `k:` prefix and their "marker" is the row element
-      // itself. Rows from leadCount on are marker-delimited exactly as before.
+      // their "marker" is the row element itself. Rows from leadCount on are marker-delimited exactly as before.
       const rowKeysRaw: string[] = []
       const rowMarkers: ChildNode[] = []
       const rowFirsts: ChildNode[] = []
@@ -1278,12 +1364,19 @@ function hydrateVNode(
         let openKey = ''
         let openMarker: Comment | null = null
         let openFirst: ChildNode | null = null
+        const closeRow = (): void => {
+          if (!openMarker) return
+          rowKeysRaw.push(openKey)
+          rowMarkers.push(openMarker)
+          rowFirsts.push(openFirst as ChildNode)
+          rowLasts.push(prev as ChildNode)
+        }
         while (cur) {
           const next: ChildNode | null = cur.nextSibling
           const type = cur.nodeType
           if (type === 8 /* comment */) {
             const d = (cur as Comment).data
-            if (d === '/pyreon-for' || d.startsWith('/pyreon-for:')) {
+            if (d.startsWith('/pyreon-for')) {
               if (depth === 0) {
                 end = cur
                 break
@@ -1305,13 +1398,8 @@ function hydrateVNode(
               d.charCodeAt(1) === 58 /* : */
             ) {
               lead = false
-              if (openMarker) {
-                rowKeysRaw.push(openKey)
-                rowMarkers.push(openMarker)
-                rowFirsts.push(openFirst as ChildNode)
-                rowLasts.push(prev as ChildNode)
-              }
-              openKey = d
+              closeRow()
+              openKey = d.slice(2)
               openMarker = cur as Comment
               openFirst = next
             } else if (lead && depth === 0) {
@@ -1329,13 +1417,8 @@ function hydrateVNode(
           prev = cur
           cur = next
         }
-        if (end && parseOk && openMarker) {
-          // `prev` is the node before `end` — the final row's last node.
-          rowKeysRaw.push(openKey)
-          rowMarkers.push(openMarker)
-          rowFirsts.push(openFirst as unknown as ChildNode)
-          rowLasts.push(prev as unknown as ChildNode)
-        }
+        // `prev` is the node before `end` — the final row's last node.
+        if (end && parseOk) closeRow()
         if (end) {
           // The leading rows' keys ride on the closing marker; their count must
           // match the bare elements found, or the block is not this shape.
@@ -1355,9 +1438,9 @@ function hydrateVNode(
         const after = end.nextSibling
 
         // Hand the parsed block to mountFor via the one-shot slot. mountFor
-        // adopts on a 1:1 key match (hydrating each row's vnode against its
-        // existing DOM range) and clears-the-block + fresh-renders on ANY
-        // mismatch — the previous swap semantics, now internal.
+        // adopts the rows by their keys (hydrating each row's vnode against its
+        // existing DOM range), and clears the block and renders afresh when there
+        // is none to adopt.
         // Lazy per-<For> row plan: built from the FIRST row vnode that reaches
         // the replay hook; null = unsupported shape → interpretive walk for all
         // rows (previous behavior). `planTried` distinguishes "not built yet"
@@ -1366,52 +1449,29 @@ function hydrateVNode(
         // only dispatches to adoptRows, so CSR bundles tree-shake all of it.
         let rowPlan: RowPlan | null = null
         let planTried = false
-        const rowsAdoptable = parseOk
+        let isHalf = false
         const before = _b.u
         _setPendingForAdoption({
           startMarker: domNode as Comment,
           tailMarker: end as Comment,
           adoptRows: (items, getKey, renderItem, rowParent, cache) => expecting(before, () => {
-            const rowCount = items.length
-            // Other rows than the server's: the block is swapped for them.
-            const listPath = `${path} > For`
-            const others = (expected: unknown, actual: unknown): null => {
-              warnHydrationMismatch('tag', expected, actual, listPath)
-
-              return null
-            }
-            if (!rowsAdoptable) return null
-            if (rowCount !== rowKeysRaw.length) return others(`${rowCount} rows`, `${rowKeysRaw.length} rows`)
-            const keys = new Array<ListKey>(rowCount)
-            // Phase 1 — verify every key BEFORE any mutation (all-or-nothing).
-            for (let i = 0; i < rowCount; i++) {
-              const key = getKey(items[i] as never)
-              // 'k:KEY' for marker rows, bare 'KEY' for leading rows; possibly
-              // URL-escaped either way.
-              const raw = rowKeysRaw[i] as string
-              const off = i < leadCount ? 0 : 2
-              if (raw.indexOf('%') < 0) {
-                // No escapes — compare against the raw form in place
-                // (equivalent to `String(key) === raw.slice(off)` without the
-                // per-row slice allocation).
-                const keyStr = typeof key === 'string' ? key : String(key)
-                if (raw.length !== keyStr.length + off || !raw.startsWith(keyStr, off)) return others(`row ${keyStr}`, `row ${raw.slice(off)}`)
-              } else {
-                let markerKey: string
-                try {
-                  markerKey = decodeURIComponent(raw.slice(off))
-                } catch {
-                  return null // malformed marker — bail, never throw mid-hydration
-                }
-                if (String(key) !== markerKey) return others(`row ${String(key)}`, `row ${markerKey}`)
-              }
-              keys[i] = key
-            }
-            for (let i = 0; i < rowCount; i++) {
+            if (!parseOk) return null
+            const keys = items.map((item) => getKey(item as never))
+            const placeOf = placesOf(keys, rowKeysRaw, `${path} > For`)
+            const found: ListKey[] = []
+            isHalf = true
+            for (let i = 0; i < rowKeysRaw.length; i++) {
               const rowMarker = rowMarkers[i] as ChildNode
+              const rowAfter: Node = rowMarkers[i + 1] ?? (end as Comment)
+              const at = placeOf(i) ?? -1
+              const key = keys[at] as ListKey
+              if (at < 0 || cache.has(key)) {
+                clearBetween(rowMarker, rowAfter)
+                rowMarker.remove()
+                continue
+              }
               const rowFirst = rowFirsts[i] as ChildNode
               const rowLast = rowLasts[i] as ChildNode
-              const rowAfter: Node = i + 1 < rowCount ? (rowMarkers[i + 1] as ChildNode) : (end as Comment)
               // COMPILED rows: arm the one-shot _tpl target BEFORE the row renders —
               // the _tpl call inside binds against the SSR row when the
               // structure verifies. h()-rows ignore it; cleared either way.
@@ -1424,7 +1484,7 @@ function hydrateVNode(
               // Owned exactly like a client-mounted row: the callback and the walk are one build under the row's
               // collector, and the scope it fills stops with the row.
               const { result: cleanup, scope } = runRowCallback(() => {
-                const rowVNode = renderItem(items[i] as never)
+                const rowVNode = renderItem(items[at] as never)
                 // Not in a fragment, whose first element took the node: the walk hydrates that row.
                 const isOneNode = rowLast === rowFirst
                 const tplAdopted = _tplAdoptDidConsume() && isOneNode && (rowVNode as Partial<NativeItem> | null)?.el === rowFirst
@@ -1467,16 +1527,21 @@ function hydrateVNode(
                 const lastLive = (rowAfter as ChildNode).previousSibling
                 endNode = lastLive && lastLive !== rowMarker ? rowEnd(lastLive) : null
               }
-              cache.set(keys[i] as ListKey, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos: i, end: endNode, seen: 0 })
+              const pos = found.push(key) - 1
+              cache.set(key, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos, end: endNode, seen: 0 })
             }
+            isHalf = false
 
-            return keys
+            return found
           }),
         })
-        const cleanup = mountChild(vnode, parent, end)
+        const cleanup = mountRows(vnode, parent, end)
+        // A row failed: the list knows the rows before it. Its next run clears the block, its end does not.
+        if (isHalf) keep(domNode.nextSibling, end as Comment)
 
         return [cleanup, after ? firstReal(after) : null]
       }
+      if (unwrapRows(domNode)) return hydrateVNode(vnode, domNode, parent, anchor, path)
     }
     const inRange = hydrateInUnownedRange(vnode, domNode, parent, path)
     if (inRange !== null) return inRange
@@ -1484,7 +1549,7 @@ function hydrateVNode(
     // there, as an element of another name is; what no sibling takes of it leaves with the region.
     const expected = 'For'
     warnHydrationMismatch('tag', expected, domNode?.nodeType === 1 ? (domNode as Element).localName : (domNode?.nodeType ?? 'null'), path)
-    const cleanup = mountChild(vnode, parent, domNode ?? anchor)
+    const cleanup = mountRows(vnode, parent, domNode ?? anchor)
     refuse(domNode)
 
     return [cleanup, domNode]
@@ -1903,7 +1968,7 @@ function hydrateNative(
  * have one. The walk corrects node by node and never leaves the region (`hydrateChildren`); only this removes what is left over.
  *
  * `boundary`: the marker of an accessor (`mountReactive`), which ends the region from now on and stands in front of `end`.
- * `isRoot`: an async component that is the whole page, in a range of its own (`newAsyncRange`), has the root's region (`atRoot`).
+ * `isRoot`: the container of `hydrateRoot`, and the range (`newAsyncRange`) of an async component that is the whole page (`atRoot`).
  */
 function hydrateRegion(
   value: VNodeChild | VNodeChild[],
@@ -1922,7 +1987,9 @@ function hydrateRegion(
   missing = ''
   kept = later = null
   atRoot = isRoot
-  const mark = _of.l.length
+  // Only a function child needs it, when it fails. Every other region (an element, a row) does without the read.
+  const before = boundary && first?.previousSibling
+  const frame = _openOwnerFrame()
   try {
     const start = firstReal(first)
     const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
@@ -1932,16 +1999,24 @@ function hydrateRegion(
       if (boundary.nextSibling !== stop) parent.insertBefore(boundary, stop)
     }
 
-    const isUntouched = isRoot && rest === start && rest !== refused
+    // Not when the walk reported it, or a component left it standing.
+    const isUntouched = isRoot && rest === start && rest !== refused && rest !== standing
+    const close = closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+    _leaveOwnerFrame(frame)
 
-    return closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+    return close
   } catch (err) {
-    // Only for a function child: its update would tell the boundary, and what is bound already would have no owner. Else the
-    // component around it catches the error, and tells who failed.
-    if (!boundary || !dispatchToErrorBoundary(err)) throw err
-    _disposeAll(_of.l.splice(mark))
+    // The component around it catches the error, and tells who failed.
+    if (!boundary) {
+      _leaveOwnerFrame(frame)
+      throw err
+    }
+    // A function child has an update of its own: the server's nodes stay until it shows something else, or ends.
+    if (!dispatchToErrorBoundary(err)) _errorHandler(err, _b.o as PagePart)
+    _abandon(parent, frame)
+    keep(before ? before.nextSibling : parent.firstChild, boundary)
 
-    return noop
+    return closeRegion(noop, null, parent, boundary, path)
   } finally {
     // The component around it catches what throws in it, and the walk goes on behind that one.
     loose = wasLoose
@@ -2732,7 +2807,6 @@ function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => 
   const outerKept = kept
   const wasRoot = atRoot
   const prevHydrationActive = setHydrating(true, false)
-  atRoot = true
   // The context owner is ambient walk state too: restored with the flags, so
   // a throw that escapes the walk never leaves it pointing into the tree.
   const prevOwner = getContextOwner()
@@ -2745,13 +2819,12 @@ function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => 
   const prevInto = _enter(_rootAt(container))
   try {
     const stop = contentEnd(container)
-    const [cleanup, residual] =
-      typeof vnode === 'function'
-        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root')
-        : hydrateChild(vnode, firstChild, container, stop)
     // The container is the root's region. Only here content stays that nothing was rendered over: a tree that renders
     // nothing says nothing about the container, which can hold more than this page.
-    const end = residual === firstChild && residual !== refused ? cleanup : closeRegion(cleanup, residual, container, stop, 'root')
+    const end =
+      typeof vnode === 'function'
+        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, null)[0]
+        : hydrateRegion(vnode, firstChild, container, stop, 'root', undefined, true)
 
     return heldBy(container, () => {
       end()

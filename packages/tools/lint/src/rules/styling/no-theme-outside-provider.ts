@@ -17,6 +17,7 @@ export const noThemeOutsideProvider: Rule = {
     // an error under `strict`/`lib`) flags correct code. Available via
     // `best-practices` / explicit config for teams that co-locate providers.
     optIn: true,
+    about: ['useTheme'],
     severity: 'warn',
     fixable: false,
   },
@@ -33,6 +34,7 @@ export const noThemeOutsideProvider: Rule = {
       if (node?.id?.type !== 'Identifier') return false
       const init = node.init
       if (init?.type !== 'ArrowFunctionExpression' && init?.type !== 'FunctionExpression') return false
+
       return HOOK_NAME.test(node.id.name)
     }
 
@@ -78,6 +80,7 @@ export const noThemeOutsideProvider: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

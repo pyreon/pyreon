@@ -146,8 +146,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     }
     expect((await get('/100%25.txt')).body).toBe('app GET /100%25.txt')
     expect((await get('/assets/app.js')).headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-    // `denoAdapter` renders prerendered routes through the handler.
-    if (kind !== 'deno') expect((await get('/docs')).body).toBe('file docs/index.html')
+    expect((await get('/docs')).body).toBe('file docs/index.html')
   })
 
   it.skipIf(missing)('answers every other spelling of a path from the app, never with a file', async () => {
@@ -202,7 +201,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
   })
 
   it.skipIf(missing)('answers HEAD for a file with the headers of GET and no body', async () => {
-    for (const target of ['/assets/app.js', '/CNAME', ...(kind === 'deno' ? [] : ['/docs'])]) {
+    for (const target of ['/assets/app.js', '/CNAME', '/docs']) {
       const [got, head] = [await get(target), await send(runner!.port, `HEAD ${target}`)]
       // Bun names a file of unknown type in a header of its own (1.4: not for HEAD).
       for (const name of ['date', 'content-disposition']) {

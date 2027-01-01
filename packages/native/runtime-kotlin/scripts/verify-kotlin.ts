@@ -1802,6 +1802,7 @@ open class Location(provider: String) {
   var latitude: Double = 0.0
   var longitude: Double = 0.0
   var accuracy: Float = 0f
+  var elapsedRealtimeNanos: Long = 0L
   fun hasAccuracy(): Boolean = false
 }
 
@@ -1814,6 +1815,7 @@ interface LocationListener {
 
 class LocationManager {
   fun isProviderEnabled(provider: String): Boolean = false
+  fun getLastKnownLocation(provider: String): Location? = null
   fun requestLocationUpdates(
     provider: String,
     minTimeMs: Long,
@@ -1837,6 +1839,18 @@ class Looper private constructor() {
     private val main = Looper()
     fun getMainLooper(): Looper = main
   }
+}
+
+// For the timeout, whose scheduler is PyreonRateLimit.kt's: inline, as in ANDROID_OS_RATELIMIT_HANDLER_STUBS.
+class Handler(looper: Looper) {
+  fun post(r: Runnable): Boolean {
+    r.run()
+    return true
+  }
+}
+
+object SystemClock {
+  fun elapsedRealtimeNanos(): Long = System.nanoTime()
 }
 `
 
