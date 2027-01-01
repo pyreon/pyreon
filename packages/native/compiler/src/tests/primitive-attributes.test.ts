@@ -180,7 +180,7 @@ describe('what every primitive takes reaches both platforms', () => {
 
   it('a modal says it on the content, which is there while the modal is open', () => {
     const [ios, android] = emitted('<Modal open={b()} onClose={() => b.set(false)} aria-label="Settings" data-testid="m"><Text>a</Text></Modal>')
-    expect(ios).toMatch(/\.sheet\(isPresented: \$b\) \{\n\s+VStack \{\n\s+Text\("a"\)\n\s+\}\.accessibilityElement\(children: \.contain\)\.accessibilityIdentifier\("m"\)\.accessibilityLabel\("Settings"\)\n/)
+    expect(ios).toMatch(/\.sheet\(isPresented: [^{]*\{ b \}[^]*?\)\) \{\n\s+VStack \{\n\s+Text\("a"\)\n\s+\}\.accessibilityElement\(children: \.contain\)\.accessibilityIdentifier\("m"\)\.accessibilityLabel\("Settings"\)\n/)
     expect(android).toMatch(/Dialog\(onDismissRequest = .*\) \{\n\s+Box\(modifier = Modifier\.testTag\("m"\)\.semantics \{ this\.contentDescription = "Settings" \}\) \{/)
   })
 })
@@ -321,8 +321,8 @@ describe('aria-hidden and role follow what can change', () => {
   it('what they emit compiles, beside a prop with the name of the platform', () => {
     const source = `import { signal } from '@pyreon/reactivity'
 import { Link, Modal, Stack, Text, Transition, TransitionGroup } from '@pyreon/primitives'
-type Role = 'button' | 'heading'
-export function Card(props: { role?: Role; contentDescription: string; off?: boolean; hide: 'true' | 'false' }) {
+type CardRole = 'button' | 'heading'
+export function Card(props: { role?: CardRole; contentDescription: string; off?: boolean; hide: 'true' | 'false' }) {
   const b = signal(false)
   return (
     <Stack aria-label={props.contentDescription} role={props.role} aria-hidden={props.off}>

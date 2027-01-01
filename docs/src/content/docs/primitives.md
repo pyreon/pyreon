@@ -75,7 +75,7 @@ Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts the
 | other `data-*`, `id`, `class` | on the element | nothing | nothing |
 | other `aria-*`, other roles | on the element | nothing, with a warning | nothing, with a warning |
 
-Since 0.63 `aria-label`, `aria-hidden` and `role` work on all three targets, and
+Since 0.64 `aria-label`, `aria-hidden` and `role` work on all three targets, and
 `role` also replaces the one that `<Press>` and `<Toggle>` set on the web.
 Write whichever spelling you like: where an element has both, the one of the web
 wins on every target. All three can be a signal read. On a `<Modal>` they are
