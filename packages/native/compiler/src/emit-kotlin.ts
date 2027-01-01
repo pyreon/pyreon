@@ -204,7 +204,7 @@ import {
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
-  typeContainsFunction,
+  hasNoCodec,
   typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
@@ -1211,7 +1211,11 @@ function emitKotlinCallee(callee: ExprIR, indent: number): string {
   const own = memberFunctionKotlin(fn)
   if (own !== undefined) return own
 
-  return isFunDeclRefKotlin(fn) ? kotlinModuleCallableRef(fn) : emitKotlinExpr(callee, indent)
+  if (isFunDeclRefKotlin(fn)) return kotlinModuleCallableRef(fn)
+  const text = emitKotlinExpr(callee, indent)
+
+  // An anonymous function can be called where it stands only in parentheses; a lambda needs none.
+  return text.startsWith('fun(') ? `(${text})` : text
 }
 
 /** Whether a value names a `fun`, directly or as a branch of `?:` / `??`. */
@@ -1847,7 +1851,7 @@ function emitKotlinStruct(s: StructIR): string {
   // (`P(qty = 3)`) — and kotlinx.serialization decodes a missing JSON key
   // to the default for defaulted properties. Mirrors emit-swift's
   // `var label: String? = nil`.
-  const serializable = !s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
+  const serializable = !s.fields.some((f) => hasNoCodec(f.type, _declaredStructs))
   // Two properties with one JVM getter (`a` / `A` → `getA`) cannot both be declared: name the keys (twin of the
   // Swift struct's redeclaration warning) rather than leave kotlinc's "platform declaration clash".
   for (const group of memberCollisions(s.fields.map((f) => f.name), kotlinGetterKey)) {
@@ -1888,8 +1892,8 @@ function emitKotlinStruct(s: StructIR): string {
   // serialization plugin hard-errors on the REAL Compose build
   // ("Serializer has not been found for type '() -> Unit'"); the kotlinc
   // validate stubs MASK it (no plugin runs there), so this was a
-  // device-gate-only failure. Emit the plain data class instead.
-  // Function-free structs keep @Serializable byte-identically.
+  // device-gate-only failure. Emit the plain data class instead. The same
+  // for `Any`, a value of more than one type.
   const ser = serializable ? '@Serializable\n' : ''
 
   return `${ser}data class ${kotlinIdent(s.name)}(${params})`
@@ -2396,7 +2400,7 @@ function emitKotlinDataClass(synth: {
   name: string
   fields: { name: string; type: TypeIR }[]
 }): string {
-  const serializable = !synth.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
+  const serializable = !synth.fields.some((f) => hasNoCodec(f.type, _declaredStructs))
   const params = synth.fields
     // `kotlinMember`, not the bare name: a quoted object key (`'my-key'`,
     // `'class'`) reaches this synth path unescaped, and the named data

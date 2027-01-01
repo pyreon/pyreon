@@ -1037,32 +1037,33 @@ function unifyObjectTypes(types: readonly Extract<TypeIR, { kind: 'object' }>[])
  * coerces null→false, non-null→true).
  */
 /**
- * Where a type holds a function, anywhere a serializer would visit it: the path to the first one (`cols[].format`), an
- * empty path when the type is itself a function, `undefined` when it holds none. It looks through a union's branches, an
- * array's elements, a map's values, an inline object's fields and the declared struct a name stands for.
+ * Where a type holds one that `isIt` says, anywhere a serializer would visit it: the path to the first one
+ * (`cols[].format`), an empty path when the type is itself one, `undefined` when it holds none. It looks through a union's
+ * branches, an array's elements, a map's values, an inline object's fields and the declared struct a name stands for.
  */
-export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Set<string> = new Set()): string | undefined {
+function pathIn(t: TypeIR, structs: readonly StructIR[], isIt: (type: TypeIR) => boolean, seen: Set<string>): string | undefined {
+  const inside = (type: TypeIR): string | undefined => pathIn(type, structs, isIt, seen)
   const fieldPath = (fields: readonly { readonly name: string; readonly type: TypeIR }[]): string | undefined => {
     for (const f of fields) {
-      const path = functionPathIn(f.type, structs, seen)
+      const path = inside(f.type)
       if (path !== undefined) return `${f.name}${path === '' || path.startsWith('[') ? '' : '.'}${path}`
     }
 
     return undefined
   }
   const elementPath = (element: TypeIR): string | undefined => {
-    const path = functionPathIn(element, structs, seen)
+    const path = inside(element)
     if (path === undefined) return undefined
 
     return `[]${path === '' || path.startsWith('[') ? '' : '.'}${path}`
   }
-  if (t.kind === 'function') return ''
+  if (isIt(t)) return ''
   if (t.kind === 'array' || t.kind === 'set') return elementPath(t.element)
   if (t.kind === 'map') return elementPath(t.value)
   if (t.kind === 'object') return fieldPath(t.fields)
   if (t.kind === 'union') {
     for (const b of t.branches) {
-      const path = functionPathIn(b, structs, seen)
+      const path = inside(b)
       if (path !== undefined) return path
     }
 
@@ -1075,13 +1076,18 @@ export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Se
   return fieldPath(structs.find((s) => s.name === t.name)?.fields ?? [])
 }
 
+/** Where a type holds a function, see `pathIn`. */
+export const functionPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined => pathIn(t, structs, (type) => type.kind === 'function', new Set())
+
+/** Where a type holds a value that has no single type (`string | number`, `unknown`), which is `Any` on both targets, see `pathIn`. */
+export const anyPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined =>
+  pathIn(t, structs, (type) => type.kind === 'unknown' || (type.kind === 'union' && type.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined').length > 1), new Set())
+
 /**
  * Whether a struct field of this type keeps the struct out of Swift's `Codable` and kotlinx's `@Serializable`: neither can
- * be derived for a function.
+ * be derived for a function, nor for `Any`.
  */
-export function typeContainsFunction(t: TypeIR, structs: readonly StructIR[]): boolean {
-  return functionPathIn(t, structs) !== undefined
-}
+export const hasNoCodec = (t: TypeIR, structs: readonly StructIR[]): boolean => functionPathIn(t, structs) !== undefined || anyPathIn(t, structs) !== undefined
 
 /**
  * Whether `e` evaluates to a FUNCTION (possibly optional), so a binding it initialises or is assigned is CALLED by

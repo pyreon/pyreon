@@ -176,19 +176,32 @@ const RUNTIME_KOTLIN = join(__dirname, '../../../runtime-kotlin/src/main/kotlin/
 
 /**
  * The lines of an emit above the component, plus the component's `rows` and `t` declarations rewritten by `local`, and
- * the statement of a SwiftUI `body` that gives the table its options.
+ * the SwiftUI statement that gives the table its rows, or all its options.
  */
 function pieces(code: string, component: RegExp, local: (line: string) => string): { head: string; rows: string; table: string; follow: string } {
   const lines = code.split('\n')
   const at = lines.findIndex((l) => component.test(l))
-  const decl = (name: string): string => local(lines.find((l, i) => i > at && new RegExp(`\\b${name}\\b.*=`).test(l))!.trim())
+  const decl = (name: string): string => local(whole(lines.slice(lines.findIndex((l, i) => i > at && new RegExp(`\\b${name}\\b.*=`).test(l))).join('\n').trim()))
+  const follow = ['let _ = t.follow(', 't.setData {'].map((start) => code.indexOf(start)).find((i) => i !== -1)
 
   return {
     head: lines.slice(0, at).filter((l) => !l.startsWith('import ')).join('\n'),
     rows: decl('rows'),
     table: decl('t'),
-    follow: lines.find((l) => l.trim().startsWith('let _ = t.follow('))?.trim() ?? '',
+    follow: follow === undefined ? '' : whole(code.slice(follow)),
   }
+}
+
+/** The statement that `code` starts with: to the end of its line, or of the line that closes its last bracket. */
+function whole(code: string): string {
+  let depth = 0
+  for (const [i, c] of [...code].entries()) {
+    if ('([{'.includes(c)) depth++
+    else if (')]}'.includes(c)) depth--
+    if (depth < 0 || (depth === 0 && c === '\n')) return code.slice(0, i).trim()
+  }
+
+  return code
 }
 
 /** A prop's value in the native language. */
@@ -228,7 +241,7 @@ if #available(macOS 14.0, *) {
 ${props.join('\n')}
 ${rows}
 ${table}
-func run() { ${follow === '' ? 't.setData { rows }' : follow} }
+func run() { ${follow} }
 run()
 func line() -> String { t.rows().map { String($0.id) }.joined(separator: ",") + "|\\(t.filteredCount())|\\(t.pageCount())" }
 print(line())
@@ -272,10 +285,13 @@ function kotlin(sc: Scenario): string[] {
 t.toggleSelected(t.rowId(first, 0))
 println("\${t.rowId(first, 0)}|\${t.selectedIds().joinToString(",")}|\${t.isSelected(t.rowId(first, 0))}")`
       : ''
-    // The stubs' `pyreonNumberString` returns "" (it exists to type-check). A cell's text is what the SHIPPED one
-    // prints, so that file is compiled beside this one in its own package, and the explicit import outranks the stub.
-    const main = `import com.pyreon.runtime.pyreonDateText
+    // The stubs' functions give a fixed value (they exist to type-check). A cell shows what the SHIPPED ones give, so
+    // their files are compiled beside this one in their own package, and an explicit import outranks the stub.
+    const main = `import com.pyreon.runtime.pyreonAdd
+import com.pyreon.runtime.pyreonDateFrom
+import com.pyreon.runtime.pyreonDateText
 import com.pyreon.runtime.pyreonNumberString
+import com.pyreon.runtime.pyreonOptionalText
 ${KOTLIN_COMPOSE_STUBS}
 ${kotlinSource(join(TABLE, 'kotlin/com/pyreon/runtime/PyreonTableState.kt'))}
 ${head.replace(/^@Serializable\n/gm, '')}
@@ -422,20 +438,20 @@ describe('createTableState cells — a string union is its string, not the nativ
 })
 
 /** A scenario over one table of `ITEMS`, whose options are written as `options` and read `pre` and `props`. */
-function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean } = {}): Scenario {
-  const { pre = '', props, params = '', selection = false } = more
+function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean; use?: string } = {}): Scenario {
+  const { pre = '', props, params = '', selection = false, use = '' } = more
 
   return {
     src: `
 import { signal } from '@pyreon/reactivity'
 import { createTableState, type TableColumn } from '@pyreon/table'
-import { Stack, Text, For } from '@pyreon/primitives'
+import { Button, Stack, Text, For } from '@pyreon/primitives'
 type Item = { id: number; name: string; code: string; score: number; at: Date; size: string | number; note?: string }
 ${pre}
 export function T(${params}) {
   const rows = signal<Item[]>(${ITEMS})
   const t = createTableState(${options})
-  return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
+  return (<Stack>${use}<For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
 }
 `,
     rows: ITEMS,
@@ -513,7 +529,10 @@ function columnsFor(isAdmin: boolean): TableColumn<Item>[] {
       props: { first: 'x', last: 'y' },
     },
   ),
-  'no columns: an id is the field of that name': scenario(`{ data: rows }`, [['sort', 'score'], ['sort', 'name'], ['sort', 'name'], ['sort', 'missing'], ['filter', 'ada']]),
+  'no columns: an id is the field of that name': scenario(`{ data: rows }`, [['sort', 'score'], ['sort', 'name'], ['sort', 'name'], ['sort', 'missing'], ['filter', 'ada']], {
+    // The table knows the fields of a row by name only when the component asks for a column that the source does not give.
+    use: `<Button onPress={() => t.toggleSort('score')}>Sort</Button>`,
+  }),
   'a filter that asks the columns': scenario(
     `{
     data: () => rows(),

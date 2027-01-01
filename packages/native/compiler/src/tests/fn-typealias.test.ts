@@ -5,7 +5,7 @@
 // native compile (the fat-struct union was the first). Substitution rather
 // than a `typealias` emit, deliberately: the emitters' existing machinery
 // then does everything — the optional form parenthesizes, and
-// `typeContainsFunction` sees a REAL function kind and drops Codable /
+// `hasNoCodec` sees a REAL function kind and drops Codable /
 // @Serializable from structs carrying one, which a name-preserving emit
 // could not do without teaching that check to chase aliases.
 
@@ -52,7 +52,7 @@ describe('function-type alias substitution', () => {
   it('drops Codable / @Serializable from a struct carrying one — closures cannot decode', () => {
     // The engine's LayoutCfg produced "does not conform to protocol
     // 'Decodable'" for exactly this shape: the field was an unresolved NAME,
-    // so typeContainsFunction could not see the function behind it.
+    // so hasNoCodec could not see the function behind it.
     expect(swift).toContain('struct LayoutCfg {')
     expect(swift).not.toContain('struct LayoutCfg: Codable')
     expect(kotlin).not.toMatch(/@Serializable\ndata class LayoutCfg/)

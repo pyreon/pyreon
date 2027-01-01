@@ -221,7 +221,7 @@ interface ParseCtx {
    * string`), name → parsed function TypeIR. Consumed by SUBSTITUTION: a
    * zero-arg typeRef naming one resolves to the function type inline, so the
    * emitters' existing machinery does everything — `swiftUnionType`
-   * parenthesizes the optional form, and `typeContainsFunction` sees a real
+   * parenthesizes the optional form, and `hasNoCodec` sees a real
    * function kind and drops Codable / @Serializable from structs carrying
    * one, which a name-preserving `typealias` emit could not do without
    * teaching that check to chase aliases.

@@ -217,7 +217,7 @@ import {
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
-  typeContainsFunction,
+  hasNoCodec,
   typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
@@ -2280,15 +2280,10 @@ function emitSwiftEnum(e: EnumIR): string {
  * working — `{ var c = t; c.field = value; return c }()` mutates the
  * field, which requires the field to be `var`.
  *
- * **Codable conformance** is always emitted. For primitive-field
- * structs (Int / String / Bool / etc.) Swift auto-synthesizes
- * `Encodable` + `Decodable`. For structs with non-Codable fields
- * (function types, raw `Any`, etc.), `swiftc -typecheck` raises a
- * clear error pointing at the offending field — the compiler can't
- * know upfront which fields are Codable (named typeRefs could resolve
- * to anything in the consumer's compile environment), so the emit
- * delegates to swiftc. Phase 2 follow-up could add a field-type
- * filter to selectively drop Codable conformance.
+ * **Codable conformance** is emitted unless a field is known to have no
+ * codec (`hasNoCodec`: a function, a value of more than one type). A
+ * typeRef can name anything in the consumer's compile environment, so
+ * for those `swiftc` is the judge.
  *
  * Codable is foundational for:
  *   - `@AppStorage` Codable-Data bridge (next Phase 2 PR)
@@ -2302,8 +2297,8 @@ function emitSwiftStruct(s: StructIR): string {
   // swiftc error ("does not conform to protocol 'Decodable'"). Emit the
   // plain struct instead: it still works as a value type everywhere
   // except JSON decode — which a type carrying functions can't do in ANY
-  // language. Function-free structs keep Codable byte-identically.
-  const codable = s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs)) ? '' : ': Codable'
+  // language. The same for `Any`, a value of more than one type.
+  const codable = s.fields.some((f) => hasNoCodec(f.type, _declaredStructs)) ? '' : ': Codable'
   // Two keys one Swift property spells (`'x-m'` and `xM`) cannot both be declared, and a struct is a public shape —
   // renaming one would change what code reads. Say which keys, rather than leave swiftc's "invalid redeclaration".
   for (const group of memberCollisions(s.fields.map((f) => f.name), swiftMemberKey)) {

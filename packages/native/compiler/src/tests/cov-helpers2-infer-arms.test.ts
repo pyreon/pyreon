@@ -684,7 +684,7 @@ ${body}
   })
 })
 
-// ── typeIsOptional / unwrapOptionalType / typeContainsFunction ────────────
+// ── typeIsOptional / unwrapOptionalType / hasNoCodec ────────────
 
 describe('optionality helpers', () => {
   it('an OPTIONAL declared field annotates as optional and unwraps on read', () => {
