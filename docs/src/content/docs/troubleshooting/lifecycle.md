@@ -460,6 +460,12 @@ Both emitters dispatch member calls through a `switch (prop)` with no `default:`
 
 ---
 
+### Native runtime: reading a long `String(format:)` back by position
+
+Foundation writes at most 510 characters for one format and cuts the rest off without an error, so `%.800e` loses its exponent and `text.split(separator: "e")[1]` stops the app. It type-checks, and every short number works. Ask for no more digits than the caller reads (`%.400e` for `toPrecision`, whose count is at most 100), and check the parts before reading them by position. A formatter's test runs the Swift code over the smallest, the largest and ordinary numbers for every count; a type check proves nothing here. Reference: `packages/native/runtime-swift/Sources/PyreonRuntime/PyreonNumber.swift`; `native-number-format-parity.test.ts`.
+
+---
+
 ### PMTC: an IR sentinel read as a value.
 
 A multi-statement arrow keeps its statements in `stmts` and an empty-literal `body` sentinel; every accessor position unwrapped a zero-parameter arrow to `body`, so a block-bodied accessor (`each={() => { const kept = …; return kept }}`, `when`, a text child) lowered to `""` on both targets with no warning (#4950). A sentinel field must never reach an emitter as data: read the real field, or name the shape. Fix: `block-accessor-lift.ts` lifts a component-scope block accessor (every path returning a non-JSX value) into a synthetic `computed`; every reader of a zero-parameter arrow's value — in the compiler AND in every package plugin — goes through ONE helper, `accessorBody` (exported from `plugin-api`; a plugin passes its context's `warnOnce`), which names whatever is left. Five compiler readers had each taken `.body` themselves, and fixing one left four silent; the review then found five more in the charts and flow plugins (`"".enumerated()`, `svgPath: ""`). `native-block-accessor-readers.test.ts` parses the compiler's and every `native-plugin` source and fails on any `.body` (or `{ body }`) read of a value narrowed to `kind === 'arrow'` with zero params, outside the helper. A block arrow on a user component's prop the component declares as a VALUE is named on both targets (`blockOnValuePropWarning`). Related: a Kotlin `derivedStateOf` that reads a prop or a plain `value` binding must be `remember`ed keyed on them, or it keeps the first composition's values. Lock: `native-block-accessor.test.ts`, `native-block-accessor-readers.test.ts`.
