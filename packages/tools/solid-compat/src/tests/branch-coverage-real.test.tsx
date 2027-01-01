@@ -17,6 +17,7 @@ import {
   createStore,
   mergeProps,
   produce,
+  render,
   splitProps,
   useContext,
 } from '../index'
@@ -109,11 +110,13 @@ describe('createContext / useContext — fallback paths', () => {
     expect(useContext(Ctx)).toBe('initial')
   })
 
-  it('Provider with no children returns null (line 565 fallback)', () => {
+  it('a Provider without children shows nothing', () => {
     const Ctx = createContext('default')
-    // Call Provider directly without children to hit the kids?? null fallback.
-    const result = Ctx.Provider({ value: 'set', children: undefined })
-    expect(result).toBeNull()
+    const page = document.createElement('div')
+    const stop = render(() => <p><Ctx.Provider value="set" children={undefined} /></p>, page)
+    expect(page.querySelector('p')!.childElementCount).toBe(0)
+    expect(page.textContent).toBe('')
+    stop()
   })
 })
 

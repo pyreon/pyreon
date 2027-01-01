@@ -71,7 +71,7 @@ The surface covers React 19's public API: `useReducer`, `useRef`, `useId`, `useS
 
 | behaviour | React | `@pyreon/react-compat` |
 | --- | --- | --- |
-| a child when its **parent** renders again | keeps its state, DOM nodes, focus and typed text | the same, except inside `Element` and `Text` of `@pyreon/elements` and components built on them |
+| a child when its **parent** renders again | keeps its state, DOM nodes, focus and typed text | the same |
 | class components | full lifecycle | the same, with small differences in `getSnapshotBeforeUpdate` and `componentDidCatch` |
 | `useTransition`, `useDeferredValue`, `startTransition` | put off work | run at once; `useTransition` is pending while an async function runs |
 | `useEffect` | after the browser painted | in a microtask, before the browser paints |
@@ -197,7 +197,6 @@ Two React habits to retire at this point. The [reactivity rules](/docs/reactivit
 ## Plan around these
 
 - **One switch for the whole app.** `compat: 'react'` applies to all your files, so converted components run without compiler help until compat is off.
-- **`Element` and `Text` of `@pyreon/elements` start their content over** when the component that shows them renders again, and so does a component built on one of them. Put fields and components with state into a plain element.
 - **No concurrent rendering.** Code that relies on `useTransition` deferring work needs a different approach.
 - **Library support is case by case.** The list above is what was tried. If a library that uses only React's public API breaks, open an issue with a minimal reproduction and we'll dig in.
 - **The layer has a size.** A counter in React mode is 24.2 KB gzipped with 0.60.
