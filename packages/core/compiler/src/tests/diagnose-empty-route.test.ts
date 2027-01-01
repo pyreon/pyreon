@@ -10,6 +10,15 @@ describe('diagnose: a route that shows nothing', () => {
     expect(d?.fixCode).toContain('redirect')
   })
 
+  it('names the layout that has no page at its own address, and the file that gives it one', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] "/app" is not found: the layout at "/app" has no page for its own address. ' +
+        'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. An empty one is enough.',
+    )
+    expect(d?.cause).toContain('"/app" is the own address of a layout')
+    expect(d?.fix).toContain('`index.tsx`')
+  })
+
   it('does not match another message about a route', () => {
     expect(diagnoseError('The route "/about" has no title')?.cause ?? '').not.toContain('nothing to show')
   })

@@ -53,14 +53,29 @@ describe('Swift: a signal seeded from a prop', () => {
     )
   })
 
+  it('keeps a function prop, which the init takes as an escaping one', () => {
+    const field = `import { Button, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function Field(props: { value: string; onSave: (text: string) => void; onClose?: () => void }) {
+  const text = signal(props.value)
+  return <Button onPress={() => { props.onSave(text()); props.onClose?.() }}>{text()}</Button>
+}
+export function App() { return <Field value="a" onSave={(text) => console.log(text)} /> }
+`
+    const { code, warnings } = transform(field, { target: 'swift' })
+    expect(warnings).toEqual([])
+    expect(code).toContain('init(value: String, onSave: @escaping (String) -> Void, onClose: (() -> Void)? = nil) {')
+    if (isSwiftcAvailable()) expect(validateSwiftWithStubs(code)).toMatchObject({ ok: true })
+  })
+
   it('seeds a sibling chained from it in the same init', () => {
     expect(out.code).toContain('@State private var doubled: Int\n')
     expect(out.code).toContain('_doubled = State(initialValue: pyreonMul((start), 2))')
   })
 
   it('leaves a literal-seeded signal as a plain stored initializer', () => {
-    expect(out.code).toContain('@State private var fixed: Int = 0')
-    expect(out.code).not.toContain('_fixed = State(')
+    expect(out.code).toContain('@State private var fixed_: Int = 0')
+    expect(out.code).not.toContain('_fixed_ = State(')
   })
 
   it('keeps the call site unchanged — the init reproduces the memberwise one', () => {

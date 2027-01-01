@@ -33,7 +33,7 @@ export interface ModuleScan {
   isImportedReference(node: AstNode, module: string, imported: string): boolean
   /** The statically-known string an argument denotes — a literal, or a module-scope `const` holding one — else `null`. */
   staticString(node: AstNode | null | undefined): string | null
-  /** A named import owned by a constant provider, including unresolved vocabulary entries. */
+  /** A named import owned by a constant provider, including unresolved vocabulary entries. `node` is one of the file: an import has its package's name there, also when the author gave it another. */
   constant(
     node: AstNode,
   ):
@@ -124,10 +124,10 @@ export interface JsxRewriteContext {
 
 /**
  * Rewrite a JSX element the parser just built — for a tag that names a LOCAL binding the plugin recorded when it scanned the
- * file (`const Box = kinetic('div').preset('fade')`), which no import guard can claim. `el.tag` is the name as the file writes
- * it: `Shell` for `import { UserScope as Shell } from '@pyreon/core'`. Returns the element that replaces
- * it (a fragment: its children alone, in the same place), or `undefined` to leave it. Called for every element once a plugin
- * registers one, so the first check must be cheap.
+ * file (`const Box = kinetic('div').preset('fade')`), which no import guard can claim. `el.tag` is the name that `scanModule`
+ * saw: `UserScope` also for `import { UserScope as Shell } from '@pyreon/core'`. `bindingOf(el)` has the author's. Returns the
+ * element that replaces it (a fragment: its children alone, in the same place), or `undefined` to leave it. Called for every
+ * element once a plugin registers one, so the first check must be cheap.
  */
 export type JsxElementRewrite = (
   el: JsxElementIR,

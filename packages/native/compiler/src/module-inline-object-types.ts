@@ -19,6 +19,7 @@
  * suffix (`ConfigType2`); unlike the struct-field lifter this pass runs once, so no other pass has to predict it.
  */
 import { exprContainsJsx, structShapeKey } from './expr-utils'
+import { authorsNames } from './own-names'
 import type { DeclIR, ExprIR, ModuleDeclIR, StructIR, TypeIR } from './types'
 
 type ObjectType = Extract<TypeIR, { kind: 'object' }>
@@ -52,7 +53,7 @@ const TYPE_KEYS = new Set([
 ])
 
 function pascal(name: string): string {
-  return name
+  return authorsNames(name)
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1))

@@ -50,11 +50,9 @@ function installedPackages(config: ProjectConfig): Set<string> {
   return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})])
 }
 
-/** What `doctor` is for: in a compat project the React-style code it reports is the code compat mode runs. */
+/** What `doctor` is for: in a compat project React's own patterns are right. */
 function doctorUse(compat: CompatMode | undefined): string {
-  return compat === undefined
-    ? 'project-wide check for React patterns, Pyreon misuse and config problems'
-    : 'project-wide check for Pyreon misuse and config problems (the framework-style code it also reports is what compat mode runs)'
+  return `project-wide check for ${compat === undefined ? 'React patterns, ' : ''}Pyreon misuse and config problems`
 }
 
 /** The compat framework of a `--compat` project, or undefined for a Pyreon one. */

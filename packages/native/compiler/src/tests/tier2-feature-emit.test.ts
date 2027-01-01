@@ -209,7 +209,7 @@ export function App() { return <Stack><Text>x</Text></Stack> }
  * `const Todo = defineFeature(...)` and `interface Todo` fails on EITHER form
  * (`invalid redeclaration of 'Todo'` / `conflicting declarations`, measured for
  * both). The compiler used to warn by name for that shape; it now renames the
- * VALUE (`Todo` → `TodoValue`, references included — value-type-namespaces.ts),
+ * VALUE (`Todo` → `TodoValue`, references included — type-names.ts),
  * so the pair compiles, and the spec below pins that.
  */
 const USED_SRC = `

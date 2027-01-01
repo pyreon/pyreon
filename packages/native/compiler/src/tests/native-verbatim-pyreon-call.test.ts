@@ -33,6 +33,14 @@ describe('a Pyreon function call nothing lowered', () => {
     const r = transform(app(`import { getSnapshot as snap } from '@pyreon/state-tree'`, `  const s = snap(null as never)`), { target: 'swift' })
     expect(r.warnings.join('\n')).toMatch(/getSnapshot\(\) \(from @pyreon\/state-tree\)/)
   })
+  it('so does a member of a namespace import, and an import that has the name of another one', () => {
+    const [ns, other] = [
+      app(`import * as Tree from '@pyreon/state-tree'`, `  const s = Tree.getSnapshot(null as never)`),
+      app(`import { getSnapshot, getSnapshot as snap } from '@pyreon/state-tree'`, `  const s = snap(null as never)`),
+    ].map((source) => transform(source, { target: 'kotlin' }).warnings.filter((w) => w.startsWith('getSnapshot() (from @pyreon/state-tree)')))
+    expect(ns).toHaveLength(1)
+    expect(other).toHaveLength(1)
+  })
   it('stays silent for a name the source only passes as a VALUE (a preset consumed by its package)', () => {
     const src = `import { kinetic } from '@pyreon/kinetic'
 import { scaleIn } from '@pyreon/kinetic-presets'

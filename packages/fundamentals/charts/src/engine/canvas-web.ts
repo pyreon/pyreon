@@ -422,3 +422,53 @@ export function prepareCanvas(
 
   return ctx
 }
+
+let following = false
+
+/**
+ * Tells every chart that what changes in this event follows a finger, the mouse
+ * or the wheel. Each drawing of it is one frame of a movement already, so it is
+ * shown at once, also in a chart that shares the window of the one that is moved.
+ * A step that is no movement (a preset, an entry of the legend) does not call this.
+ */
+export function followPointer(): void {
+  following = true
+  queueMicrotask(() => {
+    following = false
+  })
+}
+
+/** Whether the drawing made just now follows the pointer, see {@link followPointer}. */
+export const isFollowing = (): boolean => following
+
+/** The time of a transition from one drawing to the next. */
+export interface TweenClock {
+  /** A transition starts. `isRunning`: it takes over from one that is not at its end. */
+  start: (isRunning: boolean) => void
+  /** How far the transition is at `now`, 0 to 1. */
+  at: (now: number, duration: number, delay?: number) => number
+}
+
+/**
+ * A transition counts from its first frame. One that takes over from a running
+ * transition goes on from the last frame of that one: otherwise each is at 0 in
+ * a first frame of its own, and a chart whose data changes in every frame
+ * stands still until the changes stop.
+ */
+export function tweenClock(): TweenClock {
+  let begin = -1.0
+  let last = -1.0
+
+  return {
+    start: (isRunning) => {
+      begin = isRunning ? Math.max(begin, last) : -1.0
+      if (!isRunning) last = -1.0
+    },
+    at: (now, duration, delay = 0.0) => {
+      if (begin < 0.0) begin = now + delay
+      last = now
+
+      return now < begin ? 0.0 : Math.min(1.0, (now - begin) / duration)
+    },
+  }
+}
