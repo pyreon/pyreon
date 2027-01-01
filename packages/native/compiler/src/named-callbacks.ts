@@ -4,9 +4,9 @@
 // Swift and Kotlin that is not the type of the runtime. In such a place the name stands for the arrow that says the same.
 
 import { type Binding, bindingOf } from './binding'
-import { type ScopeBinding, scopeAt, walkScoped } from './scope-resolve'
+import { scopeAt, walkScoped } from './scope-resolve'
 import { cloneIr } from './source-location'
-import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
 
@@ -48,6 +48,14 @@ function namedIn(root: unknown, binding: Binding): object | undefined {
 
 /** Whether a name that the function reads is another one in the place it is written into. */
 type IsHidden = (name: string) => boolean
+
+/** A function or another declaration that a name stands for in a place. */
+interface Named extends Written {
+  readonly fn: DeclIR
+  /** Whether this file declares it. */
+  readonly isHere: boolean
+  readonly isHidden: IsHidden
+}
 
 /** The first name that `fn` reads and that `isHidden` in the place it is written into. */
 function hiddenName(fn: ExprIR | FunctionDecl, isHidden: IsHidden): string | undefined {
@@ -106,24 +114,34 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
     throw new Error(`[Pyreon] ${placeOf(at)}: The function \`${name}\` is called by a runtime of iOS and Android with a value of its own type, and ${why}. Write the arrow inline: \`(value) => …\`.`)
   }
 
+  /** What `e` names. `undefined` for a parameter, a loop variable or a prop: whoever gives the value knows what it is. */
+  const namedBy = (e: IdentifierIR, component: ComponentIR): Named | undefined => {
+    const binding = bindingOf(e)
+    const scope = scopeAt(component, e)
+    if (scope === undefined || (binding?.kind !== 'app' && binding?.kind !== 'local')) return undefined
+    const isDeclared = (d: DeclIR): boolean => 'name' in d && d.name === e.name
+    // A function of the component reads the same names as the place, but for those that something around the place binds.
+    if (binding.kind === 'local') {
+      const fn = scope(e.name).own === true ? component.decls.find(isDeclared) : undefined
+
+      return fn && { fn, list: component.decls, binding, isHere: true, isHidden: (name) => scope(name).kind === 'local' && scope(name).own !== true }
+    }
+    const isHere = binding.from === undefined
+    const fn = (isHere ? helperFns : imported).find(isDeclared)
+
+    return fn && { fn, list: helperFns, binding, isHere, isHidden: (name) => scope(name).kind === 'local' || component.props.some((prop) => prop.name === name) }
+  }
+
   const arrowOf = (e: ExprIR, component: ComponentIR): ExprIR => {
     if (e.kind === 'paren') return arrowOf(e.inner, component)
-    const binding = bindingOf(e)
-    if (e.kind !== 'identifier' || (binding?.kind !== 'app' && binding?.kind !== 'local')) return e
-    const scope = scopeAt(component, e)
-    // A parameter, a loop variable or a prop: whoever gives the value knows what it is.
-    if (scope === undefined || (binding.kind === 'local' && scope(e.name).own !== true)) return e
-    const isOfFile = binding.kind === 'app'
-    const isHere = !isOfFile || binding.from === undefined
-    const list = isOfFile ? helperFns : component.decls
-    const fn = (isHere ? list : imported).find((d) => 'name' in d && d.name === e.name)
-    if (fn?.kind === 'function' && fn.params.length === 0) return { kind: 'arrow', params: [], body: { kind: 'call', callee: e, args: [] } }
-    const arrow = fn?.kind === 'function' ? fn : fn?.kind === 'value' && fn.expr.kind === 'arrow' ? fn.expr : undefined
-    if (fn === undefined || arrow === undefined) return e
+    const named = e.kind === 'identifier' ? namedBy(e, component) : undefined
+    if (e.kind !== 'identifier' || named === undefined) return e
+    const { fn, list, binding, isHere, isHidden } = named
+    if (fn.kind === 'function' && fn.params.length === 0) return { kind: 'arrow', params: [], body: { kind: 'call', callee: e, args: [] } }
+    const arrow = fn.kind === 'value' ? fn.expr : fn
+    if (arrow.kind !== 'function' && arrow.kind !== 'arrow') return e
     if (!isHere) refuse(e, e.name, 'it is declared in another file, where its parameter has another type')
     if (fn.kind === 'function' && fn.params.some((p) => p.defaultValue !== undefined)) refuse(e, e.name, 'one of its parameters has a default value')
-    // A function of the component reads the same names as the place, but for those that something around the place binds.
-    const isHidden: IsHidden = (name) => (isOfFile ? scope(name).kind === 'local' || component.props.some((prop) => prop.name === name) : scope(name).kind === 'local' && scope(name).own !== true)
     const hidden = hiddenName(arrow, isHidden)
     if (hidden !== undefined) refuse(e, e.name, `it reads \`${hidden}\`, which is something else in this place`)
     written.set(fn, { list, binding })
