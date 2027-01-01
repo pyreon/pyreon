@@ -5,22 +5,22 @@ const Divider = el
   .theme((t) => ({
     borderColor: t.color.system.base[200],
     borderStyle: 'none',
-    borderWidthTop: 1,
-    borderStyleTop: t.borderStyle.base,
-    borderColorTop: t.color.system.base[200],
+    borderTopWidth: 1,
+    borderTopStyle: t.borderStyle.base,
+    borderTopColor: t.color.system.base[200],
     height: 0,
     width: '100%',
     margin: 0,
   }))
   .sizes(() => ({
-    small: { borderWidthTop: 1 },
-    medium: { borderWidthTop: 2 },
-    large: { borderWidthTop: 4 },
+    small: { borderTopWidth: 1 },
+    medium: { borderTopWidth: 2 },
+    large: { borderTopWidth: 4 },
   }))
   .variants((t) => ({
-    solid: { borderStyleTop: t.borderStyle.base },
-    dashed: { borderStyleTop: t.borderStyle.dashed },
-    dotted: { borderStyleTop: 'dotted' },
+    solid: { borderTopStyle: t.borderStyle.base },
+    dashed: { borderTopStyle: t.borderStyle.dashed },
+    dotted: { borderTopStyle: 'dotted' },
   }))
 
 export default Divider

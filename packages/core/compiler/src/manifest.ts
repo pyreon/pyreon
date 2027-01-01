@@ -262,7 +262,7 @@ if (d) console.log(d.cause, d.fix)`,
       name: 'detectPyreonPatterns',
       kind: 'function',
       signature:
-        "detectPyreonPatterns(code: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonDiagnostic[]",
+        "detectPyreonPatterns(code: string, filename?: string, options?: { isExcerpt?: boolean; isCompat?: boolean }): PyreonDiagnostic[]",
       summary:
         'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. A diagnostic is `fixable: true` exactly when `migratePyreonCode` changes it, which only findings of 3 codes can be (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`, listed in `AUTO_FIXABLE_PYREON_CODES`).',
       example: `import { detectPyreonPatterns } from "@pyreon/compiler/analyze"
@@ -273,7 +273,7 @@ const diags = detectPyreonPatterns(
 )
 console.log(diags[0]?.code) // "props-destructured-body"`,
       mistakes: [
-        'Reading `fixable` as sometimes-true — it is an enforced `false` invariant for every Pyreon code; wiring auto-fix UX off it applies nothing',
+        'Going by the CODE to offer a repair — go by `fixable` of the diagnostic: `migratePyreonCode` changes only what the file imports from Pyreon, so of two `signal-write-as-call` findings one can be fixable and the other not',
         'Expecting it to flag `const { x } = props.nested` or an `onMount`-scoped destructure — `props-destructured-body` is deliberately scoped to the canonical `= props` body-scope shape for zero false positives',
       ],
       seeAlso: ['hasPyreonPatterns', 'detectReactPatterns', 'analyzeReactivity'],

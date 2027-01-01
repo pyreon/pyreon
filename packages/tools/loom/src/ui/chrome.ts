@@ -52,7 +52,7 @@ export const Header = el
   .attrs({ tag: 'header', contentDirection: 'inline', contentAlignY: 'center', gap: 16 })
   .theme((t) => ({
     height: '48px', flex: 'none', padding: '0 14px',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
     background: t.surface,
     extendCss: upTo(BP.tight, 'column-gap:8px;padding:0 10px;'),
   }))
@@ -66,7 +66,7 @@ export const BrandWorkspace = txt
   .attrs({ tag: 'span' })
   .theme((t) => ({
     fontFamily: MONO, fontSize: '11px', color: t.faint, paddingLeft: '8px',
-    borderWidthLeft: '1px', borderStyleLeft: 'solid', borderColorLeft: t.border,
+    borderLeftWidth: '1px', borderLeftStyle: 'solid', borderLeftColor: t.border,
     extendCss:
       'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;' +
       upTo(BP.tight, 'display:none;'),
@@ -136,14 +136,14 @@ export const Sidebar = el
   .attrs({ tag: 'aside', contentDirection: 'rows', contentAlignX: 'block' })
   .theme((t) => ({
     width: '240px', flex: 'none', minHeight: '0',
-    borderWidthRight: '1px', borderStyleRight: 'solid', borderColorRight: t.border, background: t.bg,
+    borderRightWidth: '1px', borderRightStyle: 'solid', borderRightColor: t.border, background: t.bg,
     extendCss: DRAWER('left', BP.list),
   }))
 export const SideHead = el
   .attrs({ tag: 'div', block: true })
   .theme((t) => ({
     padding: '10px', flex: 'none',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
   }))
 export const FilterField = el
   .attrs({ tag: 'input' })
@@ -169,7 +169,7 @@ export const ViewBar = el
   .attrs({ tag: 'div', contentDirection: 'inline', contentAlignY: 'center', gap: 12 })
   .theme((t) => ({
     minHeight: '42px', flex: 'none', padding: '6px 14px',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border, background: t.bg,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border, background: t.bg,
     // flexWrap has no Element prop — the documented theme-level special case.
     flexWrap: 'wrap', extendCss: 'row-gap:6px;',
   }))
@@ -257,14 +257,14 @@ export const Panel = el
   .attrs({ tag: 'aside', contentDirection: 'rows', contentAlignX: 'block' })
   .theme((t) => ({
     width: '340px', flex: 'none', minHeight: '0', overflowY: 'auto',
-    borderWidthLeft: '1px', borderStyleLeft: 'solid', borderColorLeft: t.border, background: t.bg,
+    borderLeftWidth: '1px', borderLeftStyle: 'solid', borderLeftColor: t.border, background: t.bg,
     extendCss: upTo(BP.rail, 'width:290px;') + DRAWER('right', BP.panel),
   }))
 export const PanelHead = el
   .attrs({ tag: 'div', block: true })
   .theme((t) => ({
     padding: '16px', flex: 'none',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
   }))
 export const PanelName = txt
   .attrs({ tag: 'h2' })
@@ -276,14 +276,14 @@ export const Stats = el
   .attrs({ tag: 'div', block: true })
   .theme((t) => ({
     display: 'grid', flex: 'none',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
     extendCss: 'grid-template-columns:repeat(3,minmax(0,1fr));',
   }))
 export const Stat = el
   .attrs({ tag: 'div', contentDirection: 'rows', gap: 2 })
   .theme((t) => ({
     padding: '12px 16px', minWidth: '0',
-    borderWidthRight: '1px', borderStyleRight: 'solid', borderColorRight: t.border,
+    borderRightWidth: '1px', borderRightStyle: 'solid', borderRightColor: t.border,
     extendCss: '&:last-child{border-right:0;}',
   }))
 export const StatLabel = txt
@@ -301,7 +301,7 @@ export const Section = el
   .attrs({ tag: 'section', block: true, contentDirection: 'rows', contentAlignX: 'block' })
   .theme((t) => ({
     padding: '14px 16px', flex: 'none',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
     extendCss: '&:last-child{border-bottom:0;}',
   }))
 export const SectionHead = el
@@ -319,7 +319,7 @@ export const StatusBar = el
   .attrs({ tag: 'footer', contentDirection: 'inline', contentAlignY: 'center', gap: 18 })
   .theme((t) => ({
     height: '28px', flex: 'none', padding: '0 14px',
-    borderWidthTop: '1px', borderStyleTop: 'solid', borderColorTop: t.border,
+    borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: t.border,
     background: t.surface, fontFamily: MONO, fontSize: '11px', color: t.faint,
     extendCss: 'white-space:nowrap;overflow-x:auto;scrollbar-width:none;&::-webkit-scrollbar{display:none;}',
   }))
@@ -344,7 +344,7 @@ export const SearchDialogHead = el
   .attrs({ tag: 'div', contentDirection: 'inline', contentAlignY: 'center', gap: 8 })
   .theme((t) => ({
     padding: '4px 14px', flex: 'none', position: 'relative',
-    borderWidthBottom: '1px', borderStyleBottom: 'solid', borderColorBottom: t.border,
+    borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: t.border,
     // The focus cue lives on the head row (an accent underline), not as a
     // square outline on the borderless field that overlapped the esc hint.
     extendCss: `transition:box-shadow .12s;&:focus-within{box-shadow:inset 0 -2px 0 ${t.accent};}`,
@@ -405,7 +405,7 @@ export const SearchFoot = el
   .attrs({ tag: 'div', contentDirection: 'inline', contentAlignY: 'center', gap: 12 })
   .theme((t) => ({
     padding: '8px 14px', flex: 'none',
-    borderWidthTop: '1px', borderStyleTop: 'solid', borderColorTop: t.border,
+    borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: t.border,
     fontFamily: MONO, fontSize: '10px', color: t.faint,
     flexWrap: 'wrap',
   }))

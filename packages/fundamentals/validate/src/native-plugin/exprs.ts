@@ -1,7 +1,6 @@
 import {
   kotlinStr,
   swiftStr,
-  type ItemBindings,
   type ModuleItemEmitter,
 } from '@pyreon/native-compiler/plugin-api'
 export { validateResultExpr } from '@pyreon/validation/native-plugin'
@@ -20,16 +19,8 @@ function metaLiteral(
   if (typeof value === 'boolean') return [boolType, String(value)]
   if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) return ['Int', String(value)]
   const text = String(value)
-  return ['Double', /[.eE]/.test(text) ? text : `${text}.0`]
-}
 
-const fieldMetaBindings: ItemBindings = {
-  names: (item) => [item.name],
-  rename(item, renames) {
-    const fm = fieldMetaOf(item)
-    fm.bindingName = renames.get(fm.bindingName) ?? fm.bindingName
-    item.name = fm.bindingName
-  },
+  return ['Double', /[.eE]/.test(text) ? text : `${text}.0`]
 }
 
 /**
@@ -46,7 +37,6 @@ export const fieldMetaItem: ModuleItemEmitter = {
   // Metadata emits right after the models, ahead of the features and the schemas.
   after: 'models',
   legacyList: 'fieldMetas',
-  bindings: fieldMetaBindings,
   swift(item) {
     const fm = fieldMetaOf(item)
     const lines: string[] = []

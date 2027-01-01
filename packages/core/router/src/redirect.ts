@@ -13,9 +13,11 @@ interface RedirectInfo {
 }
 
 /**
- * Throw inside a route loader to redirect the navigation server-side
- * (during SSR returns a 302/307 `Location:` response) and client-side
- * (during CSR triggers `router.replace()` before the layout renders).
+ * Throw inside a route loader, a guard, route middleware or a route's own
+ * `redirect` function to redirect the navigation server-side (during SSR
+ * returns a 302/307 `Location:` response) and client-side (during CSR triggers
+ * `router.replace()` before the layout renders). In all but a loader it is the
+ * same as returning the path.
  *
  * The auth-gate use case: replaces the fragile `onMount + router.push()`
  * workaround. `onMount` doesn't fire reliably under nested-layout dev SSR +
@@ -26,8 +28,8 @@ interface RedirectInfo {
  *
  * @example
  * ```ts
- * // src/routes/app/_layout.tsx
- * export const loader = async ({ request }) => {
+ * // src/routes/account.server.ts: runs on the server, for the first page and for a click
+ * export const serverLoader = async ({ request }) => {
  *   const session = await getSession(request)
  *   if (!session) redirect('/login')
  *   return { user: session.user }
@@ -226,6 +228,23 @@ export function _redirectForRouter(target: string, base: string): string {
   const path = pathInBase(location, base)
 
   return path === null ? location : safeRedirectLocation(path)
+}
+
+/**
+ * What a guard in the browser answers when the server has to send `path` (the
+ * base in front) as a document: its whole address, which the router loads. A
+ * redirect goes to web addresses only, so an app shell (`tauri://localhost`)
+ * is sent there directly.
+ *
+ * @internal
+ */
+export function _asDocument(path: string): string | false {
+  // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- guards of the client entries, which run in the browser
+  const page = window.location
+  if (page.origin.startsWith('http')) return page.origin + path
+  page.assign(path)
+
+  return false
 }
 
 function withoutSlash(base: string): string {

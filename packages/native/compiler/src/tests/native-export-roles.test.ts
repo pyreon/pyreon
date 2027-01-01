@@ -59,7 +59,7 @@ export function App() {
       const compiler = createCompiler({ plugins: [...FIRST_PARTY_PLUGINS.filter((p) => p.name !== '@pyreon/router'), ...plugins] })
 
       expect(() => compiler.transform(app, { target, filename: '/app/App.tsx' })).toThrow(
-        '[Pyreon] /app/App.tsx:1:1: `createRouter(…)` cannot be lowered to iOS/Android: no loaded native plugin says what the router\'s functions do, so the compiler cannot read the app\'s guards. Declare the router\'s package in the app\'s package.json dependencies, at the version of the compiler,',
+        `[Pyreon] /app/App.tsx:1:1: \`${local}(…)\` cannot be lowered to iOS/Android: no loaded native plugin says what the router's functions do, so the compiler cannot read the app's guards. Declare the router's package in the app's package.json dependencies, at the version of the compiler,`,
       )
     })
   })

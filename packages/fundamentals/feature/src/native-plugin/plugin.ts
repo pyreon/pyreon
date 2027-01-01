@@ -465,17 +465,6 @@ const featureItem: ModuleItemEmitter = {
   after: 'declarations',
   // The item was a closed `features` array before it moved here; the hash that names synthesized structs reads it there.
   legacyList: 'features',
-  // The binding is a VALUE in the file's one namespace, so a same-named type renames it (`TodoValue`).
-  bindings: {
-    names: (item) => [item.name],
-    rename(item, renames) {
-      const to = renames.get(item.name)
-      if (to !== undefined) {
-        item.name = to
-        payloadOf(item).bindingName = to
-      }
-    },
-  },
   swift(item) {
     const f = payloadOf(item)
     const lines: string[] = []
@@ -512,8 +501,8 @@ const featureItem: ModuleItemEmitter = {
     // The binding the SOURCE names. Without it the declaration is unreachable: shared source writes `Todo.name`, the emit declares
     // `PyreonFeature_Todo`, and the compiler fails with "cannot find 'Todo' in scope" on a file the author never wrote. A VALUE
     // binding (`.self`, a metatype) rather than a `typealias`; it is NOT collision-proof — Swift and Kotlin share one namespace
-    // for types and values, so a same-named user type collides with either form, which the compiler's value/type
-    // disambiguation renames.
+    // for types and values, so a same-named user type collides with either form, which the compiler's names for
+    // types and constants keep apart (`type-names.ts`).
     lines.push(``)
     lines.push(`let ${f.bindingName} = PyreonFeature_${f.bindingName}.self`)
 

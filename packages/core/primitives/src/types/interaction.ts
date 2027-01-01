@@ -75,8 +75,8 @@ export interface LinkProps extends ChildrenProp, HtmlPassthroughProps {
   /**
    * Equivalent to `<a target="_blank" rel="noopener noreferrer">` on web.
    * NOT lowered on iOS/Android: the compiler warns and the link still
-   * pushes `to` onto the in-app router — use `useLinking().openUrl(url)`
-   * to open a website from native code.
+   * pushes `to` onto the in-app router. To open a website from native code,
+   * keep `const linking = useLinking()` and call `linking.openUrl(url)`.
    */
   external?: boolean
 }

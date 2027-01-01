@@ -450,8 +450,10 @@ describe('useHead — CSR', () => {
       useHead({ htmlAttrs: { lang: 'fr' } })
       return h('div', null)
     }
-    mount(h(HeadProvider, { context: ctx, children: h(Page, null) }), container)
+    const unmount = mount(h(HeadProvider, { context: ctx, children: h(Page, null) }), container)
     expect(document.documentElement.getAttribute('lang')).toBe('fr')
+    unmount()
+    expect(document.documentElement.getAttribute('lang')).toBeNull()
   })
 
   test('bodyAttrs sets attributes on <body>', () => {

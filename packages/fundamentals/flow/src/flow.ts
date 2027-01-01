@@ -1,5 +1,6 @@
-import type { Computed } from '@pyreon/reactivity'
+import type { Computed, Signal } from '@pyreon/reactivity'
 import { batch, computed, getCurrentScope, setCurrentScope, signal, untrack } from '@pyreon/reactivity'
+import { atEndOfUpdate, byId, forget, idSet, listById, withWrites } from './by-id'
 import { computeEdgeGeometry } from './edge-geometry'
 import { getEffectiveDimensions } from './edges'
 import { computeLayout } from './layout'
@@ -100,8 +101,31 @@ export function createFlow<TData = Record<string, unknown>>(
 
   // ── Core signals ─────────────────────────────────────────────────────────
 
-  const nodes = signal<FlowNode<TData>[]>([...initialNodes])
-  const edges = signal<FlowEdge[]>(edgesWithIds)
+  // What a write does for each id is told to the readers of that id only (by-id.ts):
+  // a drag writes the whole list at every step, and one node of it has moved.
+  const absPosCache = new Map<string, Computed<XYPosition>>()
+  const edgeGeometryCache = new Map<string, Computed<EdgeGeometry | null>>()
+  const idsLeft = atEndOfUpdate(() => {
+    // What follows others goes first, so nobody follows those any more.
+    forget(edgeGeometryCache, edgeItems.index)
+    forget(absPosCache, nodeItems.index)
+    for (const known of [nodeItems, measured, nodeSelection]) known.forget(nodeItems.index)
+    for (const known of [edgeItems, edgeSelection]) known.forget(edgeItems.index)
+  })
+  const nodeItems = listById<FlowNode<TData>>(
+    [...initialNodes],
+    (n) => n.id,
+    (a, b) => a.hidden === b.hidden && a.parentId === b.parentId,
+    idsLeft.ask,
+  )
+  const edgeItems = listById<FlowEdge>(
+    edgesWithIds,
+    (e) => e.id ?? '',
+    () => false,
+    idsLeft.ask,
+  )
+  const nodes = nodeItems.list
+  const edges = edgeItems.list
   const viewport = signal({ x: 0, y: 0, zoom: 1 })
   const containerSize = signal({ width: 800, height: 600 })
 
@@ -114,7 +138,9 @@ export function createFlow<TData = Record<string, unknown>>(
   // measured size wins over the fallback but NOT over an explicit `node.width` /
   // `node.height`; happy-dom / SSR have no layout so the map stays empty there
   // and the explicit-or-default path is used (unit tests are unaffected).
-  const measurements = signal(new Map<string, NodeMeasurement>())
+  const allMeasurements = signal(new Map<string, NodeMeasurement>())
+  const measurements: Signal<Map<string, NodeMeasurement>> = withWrites(allMeasurements, () => measured.allChanged())
+  const measured = byId((id) => measurements.peek().get(id))
 
   // The ONE effective-dimensions rule (explicit → measured → 150×40 default),
   // shared by every imperative geometry consumer below (fitView, snap lines,
@@ -130,8 +156,10 @@ export function createFlow<TData = Record<string, unknown>>(
   }
 
   // Track selected state separately for O(1) lookups
-  const selectedNodeIds = signal(new Set<string>())
-  const selectedEdgeIds = signal(new Set<string>())
+  const nodeSelection = idSet()
+  const edgeSelection = idSet()
+  const { ids: selectedNodeIds, has: isNodeSelected } = nodeSelection
+  const { ids: selectedEdgeIds, has: isEdgeSelected } = edgeSelection
 
   // ── Computed ─────────────────────────────────────────────────────────────
 
@@ -140,79 +168,10 @@ export function createFlow<TData = Record<string, unknown>>(
   const selectedNodes = computed(() => [...selectedNodeIds()])
   const selectedEdges = computed(() => [...selectedEdgeIds()])
 
-  // O(1), per-id-GATED reactive selection membership. The per-node / per-edge
-  // `isSelected` thunks in flow-component.tsx read these instead of
-  // `selectedNodes().includes(id)` — an O(N) array scan per thunk, which made
-  // every selection change O(N²) across N mounted nodes. The Set-`has` read
-  // alone was not enough: the selection Set is ONE signal, so a bare `has`
-  // still re-ran all N nodes' class/style thunks (and their style WRITES) on
-  // every selection change. Routing the read through a per-id
-  // `computed(() => set.has(id), { equals: Object.is })` — the same gate shape
-  // as `_nodeById` below — re-notifies ONLY the ids whose membership actually
-  // flipped: a selection click re-runs O(changed) thunks, not O(N). (Measured
-  // at 300 mounted nodes: ~10ms and ~37k array-`includes` calls per selection
-  // change before; sub-ms after.) Cache lifecycle mirrors `nodeByIdCache`
-  // (defined below): lazily created, swept when the id leaves the graph,
-  // disposed in `dispose()`.
-  const isNodeSelected = (id: string): boolean => _nodeSelected(id)()
-  const isEdgeSelected = (id: string): boolean => _edgeSelected(id)()
-
-  // Identity lookup maps — O(1) node/edge access by id. Rebuilt ONCE per
-  // nodes()/edges() change instead of an O(N) `.find()` per accessor call.
-  // The imperative geometry consumers (and the virtualization filters) read
-  // these directly; the per-node/per-edge REACTIVE thunks in
-  // flow-component.tsx go through the equality-gated `_nodeById`/`_edgeById`
-  // computeds below instead, so a drag frame's whole-array write does NOT
-  // fan out to every thunk (a default computed notifies UNCONDITIONALLY).
-  // The rebuild doubles as the per-id cache SWEEP point — an id that left the
-  // map has its cached computed disposed here (see `sweepCache`).
-  const nodeMap = computed(() => {
-    const m = new Map<string, FlowNode<TData>>()
-    for (const n of nodes()) m.set(n.id, n)
-    sweepCache(nodeByIdCache, m)
-    sweepCache(absPosCache, m)
-    sweepCache(nodeSelectedCache, m)
-    sweepCache(measurementCache, m)
-    return m
-  })
-  const edgeMap = computed(() => {
-    const m = new Map<string, FlowEdge>()
-    for (const e of edges()) m.set(e.id ?? '', e)
-    sweepCache(edgeByIdCache, m)
-    sweepCache(edgeGeometryCache, m)
-    sweepCache(edgeSelectedCache, m)
-    return m
-  })
-
-  // ── Per-id computeds (single-node-drag fan-out fix) ──────────────────────
-  //
-  // A drag frame writes the WHOLE nodes() array once per pointermove, and
-  // `nodeMap` — a DEFAULT computed — notifies unconditionally, so every
-  // per-node class/style/data thunk and every edge-geometry read that
-  // subscribed to it re-ran on every frame even when its node didn't move:
-  // O(N) thunk re-runs + O(E) full `computeEdgeGeometry` calls per frame.
-  //
-  // These per-id computeds are the equality gate: `{ equals: Object.is }`
-  // re-notifies a consumer ONLY when the node/edge OBJECT IDENTITY changed —
-  // and every write path (the drag `nds.map`, `updateNode`, `filter`
-  // removals) preserves the identity of untouched nodes/edges — so a
-  // single-node drag frame re-runs the moved node's thunks plus the geometry
-  // of its touching edges: O(1 + deg) instead of O(N + E). Each per-id
-  // computed still refreshes its own `nodeMap().get(id)` (an O(1) Map.get)
-  // in the tier-1 drain; only the propagation is gated.
-  //
-  // Cache lifecycle (the 3 questions): (1) eviction trigger — the
-  // `nodeMap`/`edgeMap` rebuild sweeps any id that left the map (above);
-  // `dispose()` clears the rest. (2) cleanup contract — identity-based
-  // dispose+delete per id. (3) exercised by `tests/drag-fanout.test.tsx`
-  // (removal sweep + instance dispose + remount specs).
-  const nodeByIdCache = new Map<string, Computed<FlowNode<TData> | undefined>>()
-  const absPosCache = new Map<string, Computed<XYPosition>>()
-  const edgeByIdCache = new Map<string, Computed<FlowEdge | undefined>>()
-  const edgeGeometryCache = new Map<string, Computed<EdgeGeometry | null>>()
-  const nodeSelectedCache = new Map<string, Computed<boolean>>()
-  const edgeSelectedCache = new Map<string, Computed<boolean>>()
-  const measurementCache = new Map<string, Computed<NodeMeasurement | undefined>>()
+  // Every node and edge by its id. The canvas follows single nodes and edges with
+  // `_nodeById` and `_edgeById`: these two are new maps after every write.
+  const nodeMap = computed(() => new Map(nodes().map((n) => [n.id, n])))
+  const edgeMap = computed(() => new Map(edges().map((e) => [e.id ?? '', e])))
 
   // Create a cache-owned computed DETACHED from the current EffectScope.
   // `computed()` registers its dispose on `getCurrentScope()` — correct for
@@ -224,7 +183,7 @@ export function createFlow<TData = Record<string, unknown>>(
   // (`recompute` early-returns on `_disposed`). `mountComponent` restores the
   // PREVIOUS scope after setup (not null), so thunk-time creation inside a
   // parent's mount can see a live scope; the detach makes the instance-owned
-  // lifecycle hold regardless. The instance owns disposal (sweep + `dispose()`).
+  // lifecycle hold regardless. The instance owns disposal (`idsLeft` + `dispose()`).
   function detachedComputed<V>(create: () => Computed<V>): Computed<V> {
     const prev = getCurrentScope()
     setCurrentScope(null)
@@ -235,24 +194,8 @@ export function createFlow<TData = Record<string, unknown>>(
     }
   }
 
-  function sweepCache<V>(cache: Map<string, Computed<V>>, live: Map<string, unknown>): void {
-    if (cache.size === 0) return
-    for (const [id, c] of cache) {
-      if (!live.has(id)) {
-        c.dispose()
-        cache.delete(id)
-      }
-    }
-  }
-
-  const _nodeById = (id: string): Computed<FlowNode<TData> | undefined> => {
-    let c = nodeByIdCache.get(id)
-    if (!c) {
-      c = detachedComputed(() => computed(() => nodeMap().get(id), { equals: Object.is }))
-      nodeByIdCache.set(id, c)
-    }
-    return c
-  }
+  const _nodeById = nodeItems.of
+  const _edgeById = edgeItems.of
 
   /**
    * Reactive ABSOLUTE position: the node's own `position` plus every
@@ -291,68 +234,12 @@ export function createFlow<TData = Record<string, unknown>>(
     return c
   }
 
-  const _edgeById = (id: string): Computed<FlowEdge | undefined> => {
-    let c = edgeByIdCache.get(id)
-    if (!c) {
-      c = detachedComputed(() => computed(() => edgeMap().get(id), { equals: Object.is }))
-      edgeByIdCache.set(id, c)
-    }
-    return c
-  }
-
-  // Per-id selection-membership computeds — the selection twin of
-  // `_nodeById`/`_edgeById`. `{ equals: Object.is }` on the boolean means a
-  // selection write re-notifies ONLY the ids whose membership flipped; the
-  // eager refresh per write is one O(1) `Set.has` per live id. Same detached
-  // creation + sweep + dispose lifecycle as the caches above. An id that is
-  // not (or no longer) a node still answers correctly — its entry is created
-  // on demand and swept on the next nodeMap/edgeMap rebuild once absent.
-  const _nodeSelected = (id: string): Computed<boolean> => {
-    let c = nodeSelectedCache.get(id)
-    if (!c) {
-      c = detachedComputed(() =>
-        computed(() => selectedNodeIds().has(id), { equals: Object.is }),
-      )
-      nodeSelectedCache.set(id, c)
-    }
-    return c
-  }
-
-  const _edgeSelected = (id: string): Computed<boolean> => {
-    let c = edgeSelectedCache.get(id)
-    if (!c) {
-      c = detachedComputed(() =>
-        computed(() => selectedEdgeIds().has(id), { equals: Object.is }),
-      )
-      edgeSelectedCache.set(id, c)
-    }
-    return c
-  }
-
-  // Per-id measurement gate — the measurement twin of `_nodeById`. The
-  // `measurements` Map is mutated in place and `trigger()`ed, so a bare
-  // `measurements()` read in an edge's geometry re-derived EVERY edge whenever
-  // ANY node was measured (a 1,000-node first paint ran E full geometry passes
-  // per ResizeObserver delivery). `_setNodeMeasurement` stores a FRESH object
-  // per changed id and leaves every other entry's identity alone, so an
-  // `Object.is` gate re-notifies only the edges touching the measured node.
-  // Same detached creation + nodeMap sweep + dispose lifecycle as above.
-  const _measurementById = (id: string): Computed<NodeMeasurement | undefined> => {
-    let c = measurementCache.get(id)
-    if (!c) {
-      c = detachedComputed(() => computed(() => measurements().get(id), { equals: Object.is }))
-      measurementCache.set(id, c)
-    }
-    return c
-  }
-
   // Per-edge memoized geometry — ONE `computeEdgeGeometry` per change, shared
   // by every consuming thunk (path `d`, both markers, label, or a custom
   // edge's 6 accessor props; previously each consumer re-derived the whole
-  // packet). Reads the two per-ENDPOINT `_nodeById` computeds — NOT
-  // `nodeMap` — so another node's drag never recomputes this edge. A plain
-  // (lazy) computed: no useful structural equality exists for a fresh packet,
-  // and its deps are already equality-gated upstream.
+  // packet). It follows its two ENDPOINTS and not `nodeMap`, so another node's
+  // drag never recomputes this edge. A plain (lazy) computed: no useful
+  // structural equality exists for a fresh packet.
   const _edgeGeometry = (id: string): Computed<EdgeGeometry | null> => {
     let c = edgeGeometryCache.get(id)
     if (!c) {
@@ -370,11 +257,11 @@ export function createFlow<TData = Record<string, unknown>>(
           const t = targetNode.parentId
             ? { ...targetNode, position: _absPositionById(targetNode.id)() }
             : targetNode
-          // Read the two ENDPOINT measurements reactively (through the per-id
-          // gate) so the edge re-derives its path the moment one of ITS nodes'
-          // real rendered size lands — and only then.
-          const sm = _measurementById(e.source)()
-          const tm = _measurementById(e.target)()
+          // Follow the measured sizes of the two ENDPOINTS, so the edge re-derives
+          // its path the moment one of ITS nodes' real rendered size lands — and
+          // only then.
+          const sm = measured.of(e.source)()
+          const tm = measured.of(e.target)()
           return computeEdgeGeometry(e, s, t, {
             get: (nid) => (nid === e.source ? sm : nid === e.target ? tm : undefined),
           })
@@ -521,14 +408,14 @@ export function createFlow<TData = Record<string, unknown>>(
   function getNode(id: string): FlowNode<TData> | undefined {
     // O(1) through the id map (it was an O(N) `find`, and `getNode` sits on
     // every drag frame via updateNodePosition / snap / collisions).
-    return untrack(() => nodeMap()).get(id)
+    return nodeItems.peek(id)
   }
 
   function addNode(node: FlowNode<TData>): void {
     // A duplicate id would corrupt `nodeMap` (last write wins) and `<For by>`
     // keying (two rows, one key) with no error anywhere downstream — refuse it
     // the way `addEdge` already does, and say so in dev.
-    if (untrack(() => nodeMap()).has(node.id)) {
+    if (nodeItems.peek(node.id)) {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
           `[Pyreon] flow.addNode: a node with id "${node.id}" already exists — ignored. Use updateNode(id, …) to change it, or pick a unique id.`,
@@ -685,7 +572,7 @@ export function createFlow<TData = Record<string, unknown>>(
   function getEdge(id: string): FlowEdge | undefined {
     // O(1) through the id map (was an O(E) `find` on every reconnect /
     // pointerup / keyboard path).
-    return untrack(() => edgeMap()).get(id)
+    return edgeItems.peek(id)
   }
 
   function addEdge(edge: FlowEdge): void {
@@ -1316,8 +1203,8 @@ export function createFlow<TData = Record<string, unknown>>(
   // History snapshots are SHALLOW array copies, not `structuredClone`. Every
   // write path in this package is immutable by discipline — drag / updateNode /
   // layout / collision resolution replace CHANGED node/edge objects via spread
-  // and rebuild arrays via map/filter (the same invariant the per-id
-  // `{ equals: Object.is }` computeds depend on for change detection) — so an
+  // and rebuild arrays via map/filter (the same invariant by-id.ts depends on
+  // to see which items changed) — so an
   // object captured in a snapshot can never be mutated afterwards by this
   // package. Deep-cloning the whole graph ran INSIDE pointerdown (pushHistory
   // is the first thing a node grab does): ~1.1ms per grab at 1000 nodes
@@ -1325,7 +1212,7 @@ export function createFlow<TData = Record<string, unknown>>(
   // THREW `DataCloneError` on any non-cloneable `data` value (a function-valued
   // callback in node data broke undo entirely). A consumer that mutates
   // node/edge objects IN PLACE is outside the update discipline — such
-  // mutations already don't render (the equality gates never see them), and
+  // mutations already don't render (nothing says that they happened), and
   // undo could not meaningfully restore them before either (the pre-mutation
   // deep copy predated the mutation only by accident of timing).
   const historySnapshot = (): { nodes: FlowNode<TData>[]; edges: FlowEdge[] } => ({
@@ -2006,6 +1893,7 @@ export function createFlow<TData = Record<string, unknown>>(
     for (const u of unsubSelection) u()
     unsubViewport()
     for (const u of unsubVersion) u()
+    idsLeft.stop()
     edgesChangeListeners.clear()
     selectionListeners.clear()
     viewportListeners.clear()
@@ -2051,18 +1939,8 @@ export function createFlow<TData = Record<string, unknown>>(
     // map sweeps only cover ids that leave a LIVE graph.
     for (const c of edgeGeometryCache.values()) c.dispose()
     edgeGeometryCache.clear()
-    for (const c of edgeByIdCache.values()) c.dispose()
-    edgeByIdCache.clear()
-    for (const c of nodeByIdCache.values()) c.dispose()
-    nodeByIdCache.clear()
     for (const c of absPosCache.values()) c.dispose()
     absPosCache.clear()
-    for (const c of nodeSelectedCache.values()) c.dispose()
-    nodeSelectedCache.clear()
-    for (const c of edgeSelectedCache.values()) c.dispose()
-    edgeSelectedCache.clear()
-    for (const c of measurementCache.values()) c.dispose()
-    measurementCache.clear()
   }
 
   // ── Initial fitView ──────────────────────────────────────────────────────
@@ -2098,6 +1976,12 @@ export function createFlow<TData = Record<string, unknown>>(
     return true
   }
 
+  const tellMeasured = (id: string): void =>
+    batch(() => {
+      allMeasurements.trigger()
+      measured.changed(id)
+    })
+
   const _setNodeMeasurement = (
     id: string,
     width: number,
@@ -2120,7 +2004,7 @@ export function createFlow<TData = Record<string, unknown>>(
     // to any reader (they all `get(id)` inside a tracking scope), so mutate
     // and `trigger()` — O(1) per measurement, the same notifications as before.
     cur.set(id, { width, height, ...(handles ? { handles } : {}) })
-    measurements.trigger()
+    tellMeasured(id)
   }
 
   // Drop a node's measurement on unmount so a removed id can't strand a stale
@@ -2129,7 +2013,7 @@ export function createFlow<TData = Record<string, unknown>>(
     const cur = measurements.peek()
     if (!cur.has(id)) return
     cur.delete(id)
-    measurements.trigger()
+    tellMeasured(id)
   }
 
   return {
@@ -2146,6 +2030,7 @@ export function createFlow<TData = Record<string, unknown>>(
     selectedEdges,
     nodeMap,
     edgeMap,
+    _nodeRows: nodeItems.rows,
     _nodeById,
     _edgeById,
     _edgeGeometry,

@@ -44,7 +44,7 @@ import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
 import { collectConstStringLists, indexedConstListCases } from './const-type'
 import { applyEdits, type Edit, writtenName } from './source-trace'
-import { createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
+import { AS_WRITTEN, createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail, type SourceView } from './module-index'
 import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
 import { parseModule } from './module-language'
 
@@ -146,9 +146,9 @@ export interface InlineHooksOptions {
    */
   readonly readModule?: ReadModule | undefined
   /**
-   * Read a module a TYPE is copied from (an imported type, a render callback's parameter types). Defaults to the
-   * resolution's view of the index (the Swift compile reads siblings with the reserved-name rename, so a copied `Box`
-   * is the `Box_` this file's own rename already spells), else `readModule`.
+   * Read a module a hook or a TYPE is copied from (an imported type, a render callback's parameter types). Defaults to
+   * the resolution's view of the index, in which each type has the name native code has for it, as in this file, else
+   * `readModule`.
    */
   readonly readTypeModule?: ReadModule | undefined
   /** Every file this build compiles (absolute paths), when no `resolution` (whose index carries it) is given. */
@@ -209,9 +209,13 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
     for (const w of remainingImportedHookCalls(code, filename, warnings, index, options.resolution)) warnings.push(w)
   }
   if (!changed && warnings.length === 0) return null
+  const written = view === undefined ? warnings : warnings.map((w) => inAuthorsWords(w, view))
 
-  return externalTypes.size > 0 ? { code, warnings, externalTypes: [...externalTypes] } : { code, warnings }
+  return externalTypes.size > 0 ? { code, warnings: written, externalTypes: [...externalTypes] } : { code, warnings: written }
 }
+
+/** `message` with the author's name for what another file of the app declares, which was read with its native name. */
+const inAuthorsWords = (message: string, view: SourceView): string => message.replace(/`([\w$]+)`/g, (_, name: string) => `\`${view.written(name)}\``)
 
 /** One compiled file as its own compile inlines it: the resulting source, and the outside types it copies in. */
 export interface InlinedSibling {
@@ -331,7 +335,7 @@ function importedFunctionVerdict(
   if (index.readModule(caller) === undefined) return 'this file is not on disk, so its imports cannot be read'
   const mod = index.resolve(caller, spec)
   if (mod === undefined) return isRelative(spec) ? `'${spec}' was not found` : 'unresolved-alias'
-  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t, written: (name: string) => name }
+  const view = resolution?.view ?? AS_WRITTEN
   const found = index.resolveExport(mod.path, exportName, view)
   if ('reason' in found) return `'${spec}' ${found.reason}`
   // Imported under another name: module-index.ts names it (a declaration has one name natively).
@@ -373,7 +377,7 @@ function inlineOnce(
   // Module state imported from another file has no native form; it is named once, at the import.
   const warnings: string[] = [...importedModuleState(program, filename, readModule).values()]
   const unresolved = new Map<string, string>()
-  for (const [local, def] of collectImportedHooks(program, filename, readModule, unresolved)) hooks.set(local, def)
+  for (const [local, def] of collectImportedHooks(program, filename, readTypeModule, unresolved)) hooks.set(local, def)
   const callerTop = moduleTopBindings(program, source)
   const additions = new Map<string, string>()
   /** Of an import line in `additions`: the path as the hook's own file has it. */
@@ -422,7 +426,9 @@ function inlineOnce(
             continue
           }
         }
-        edits.push({ start: s.start, end: s.end, text: result.text, names: result.names })
+        // The call's own `;` ends what takes its place: more of the component may follow on the same line.
+        const ended = source[s.end - 1] !== ';' || /;\s*$|^$/.test(result.text) ? '' : ';'
+        edits.push({ start: s.start, end: s.end, text: `${result.text}${ended}`, names: result.names })
       }
     }
   }
@@ -919,7 +925,7 @@ function moduleTopBindings(program: Node, source: string, path = ''): Map<string
  * Copy the types this file imports from a sibling module (`import type { Me } from './types'`, or a type named in a
  * value import) into the file, with the types they name in turn, and return the local names whose import specifier is
  * then spent. Natively there is no other file to resolve a type from, so without this a struct the file uses simply
- * does not exist. An aliased type import is left alone, and a different same-named declaration here is refused.
+ * does not exist. No type comes in under another name here (`type-names.ts`).
  */
 function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): Set<string> {
   const { readModule, warnings, modules } = copy
@@ -941,12 +947,6 @@ function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): 
       // The module that DECLARES the type, through re-exports (`export type { X } from './x'`, `export * from './x'`).
       const home = findExportedType(mod.path, name, readModule, modules)
       if (home === undefined) continue
-      if (sp.local.name !== name) {
-        warnings.push(
-          `The type \`${name}\` is imported from '${imp.source.value}' as \`${sp.local.name}\`; native code has one name per type across the app's files, so an aliased type import is not resolved. Import it as \`${name}\`.`,
-        )
-        continue
-      }
       const conflict = copyTypes(typeClosure(name, home, readModule, modules), copy)
       if (conflict) {
         warnings.push(`The type \`${name}\` imported from '${imp.source.value}' cannot be copied in for native: ${conflict}.`)
@@ -1259,7 +1259,8 @@ function loadModule(
 /**
  * The module that DECLARES the type `name` as the module at `path` sees it: `path` itself when it declares it, else the
  * module its (non-aliased) import of `name` leads to, through re-exports. `undefined` when neither. Natively one name is
- * one type across the app (an aliased type import is refused), so a type is identified by its name and this module.
+ * one type across the app (`type-names.ts` writes an aliased type import with the type's name), so a type is identified
+ * by its name and this module.
  */
 export function typeHome(path: string, name: string, readModule: (p: string) => string | undefined, modules: Map<string, ModuleTypes | null> = new Map()): string | undefined {
   const mod = loadModule(path, readModule, modules)
@@ -1432,7 +1433,8 @@ function mergeRequirements(
   return undefined
 }
 
-function rebase(spec: string, fromFile: string, toFile: string): string {
+/** The relative path `spec` of `fromFile` as `toFile` writes it. */
+export function rebase(spec: string, fromFile: string, toFile: string): string {
   if (!isRelative(spec) || fromFile === '' || fromFile === toFile) return spec
   const target = resolve(dirname(fromFile), spec).replace(/\.(c|m)?[jt]sx?$/, '')
   let rel = relative(dirname(toFile), target).split('\\').join('/')

@@ -476,8 +476,8 @@ export function _rpd<T>(
   t[REACTIVE_PROP] = true
   // `direct`/`peek` are METHODS on the signal (they read `this`), so they are
   // re-targeted, not copied — a copied reference would run against the thunk.
-  const direct = sig.direct as ((fn: () => void) => () => void) | undefined
-  if (direct !== undefined) t.direct = (fn: () => void) => direct.call(sig, fn)
+  const direct = sig.direct as ((fn: () => void, isBinding?: true) => () => void) | undefined
+  if (direct !== undefined) t.direct = (fn: () => void, isBinding?: true) => direct.call(sig, fn, isBinding)
   const peek = sig.peek as (() => T) | undefined
   if (peek !== undefined) t.peek = () => peek.call(sig)
   Object.defineProperty(t, '_v', { get: () => sig._v, configurable: true })
@@ -528,9 +528,12 @@ export function _fuse(...parts: unknown[]): string | unknown[] {
  *
  * The value is read where the compile put it, as the plain child was, so
  * nothing about evaluation order changes. Emitted by the compiler only.
+ *
+ * A list comes as the one item of another: it stays a plain value in the browser,
+ * so its keys are not written, as those of an accessor's list are (`_ssrRows`).
  */
 export function _slot(v: unknown): () => unknown {
-  return typeof v === 'function' ? (v as () => unknown) : () => v
+  return typeof v === 'function' ? (v as () => unknown) : () => (Array.isArray(v) ? [v] : v)
 }
 
 function hasOwnGetter(source: object): boolean {
