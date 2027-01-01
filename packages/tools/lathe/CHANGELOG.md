@@ -1,5 +1,41 @@
 # @pyreon/lathe
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5878](https://github.com/pyreon/pyreon/pull/5878) [`ee5805d`](https://github.com/pyreon/pyreon/commit/ee5805d96cf943b56f2f7916c89957e8691dac58) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Models that lead back to each other no longer multiply in native modules. An inline object in a union, list or map model that leads back to the model, or is large and used more than once, becomes a model named after what tells it apart (`Filter: oneOf [{ and: Filter[] }, …]` gives `FilterAnd`), in every output. With `validator: 'zod'`, a native schema that would hold more than 10,000 types with the models it refers to nested in it names those models instead, and the new note `native-large-schema` lists what does. Below that limit a `zod` schema stays nested, as before, so the module can still be much larger than the spec: six unions that all lead to each other, each the response and the request body of an operation, give 49 MB. A union, list or map model of a native module that would still be written out with more than 100,000 types stops `lathe generate` with its name.
+
+  The notes `native-large-schema` and `native-free-form-json` name only what a native module holds, so a run without the `client` and `queries` plugins has neither.
+
+  Upgrade: manual — run `lathe generate` again. Objects inside a recursive union can now have a name of their own, with the same fields.
+
+- [#5890](https://github.com/pyreon/pyreon/pull/5890) [`6b2ead6`](https://github.com/pyreon/pyreon/commit/6b2ead69112ca63d7e689b991e0e89e86219751e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `allOf` that adds nothing to one `$ref` is read as that reference: `allOf: [{ $ref: Expr }]`, also with a description, `nullable: true` or, when `Expr` is an object, a bare `type: object` next to it, is typed `Expr` and keeps the name in every output. Fields of models that lead back to each other are fully typed. A merge that leads back to itself, or is large and used more than once, becomes a model named after its place (`NotArg`), and so does a large schema that several `$ref`s point to outside `components/schemas`. A model that leads back to its union no longer doubles the output and the reading time. Where fields merge models in ever new sets, the later declaration counts after 1,000 such shapes, and a note says so.
+
+  A value has to satisfy every part of an `allOf`. A field that a child model declares again keeps the limits of both declarations, written out or by `$ref`; the later one used to replace the first. A limit applies next to an `allOf` or a `$ref` as it does inside an `allOf`, with or without a `type` (`maxLength: 3`, `maximum: 5`, `minItems: 2`). An `enum` keeps the values that the other parts accept, and a list keeps the type of its items. A base field `name: string` that a child declares again with `nullable: true` stays `string`: the base refuses `null`. Where no value satisfies every part, one of them is kept with whatever fits it, and an `unsupported-schema` note names the place; where only `null` does, the type is `null`. Two models that are only names for each other no longer stop `lathe generate` from ending when an `allOf` reads them.
+
+  Unions are read as before: an `allOf` distributes over a `oneOf`, and of a field declared more than once, once as a union, the later declaration counts.
+
+  Upgrade: manual — run `lathe generate` again. Clients then check the limits above, so an answer that breaks them is refused, and new `unsupported-schema` notes name places where the spec contradicts itself. Fields that were inline objects can now name their model, with the same fields. For Swift and Kotlin, `status: { allOf: [{ $ref: Status }] }` of `Order` is now the enum `Status`, and `OrderStatus` is gone: app code that names it has to change. Where a child model may answer `null` for a field, write `nullable: true` in the base model as well. A bare `type: object` in an `allOf` with a `$ref` to an object no longer types it as open to other keys; write `additionalProperties: true` there if it is open.
+
+### Patch Changes
+
+- [#5860](https://github.com/pyreon/pyreon/pull/5860) [`1dfbb5e`](https://github.com/pyreon/pyreon/commit/1dfbb5efd1272552605966c7ebc58b14d9125fad) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `target: 'multiplatform'`, a web app accepts free-form JSON in an answer (no schema, a bare `type: object`, `additionalProperties: true`). Before, the generated `.native.tsx` module allowed only a string there, so `<ListOrdersData>` never showed such an answer, and a direct call of the endpoint failed. The same is repaired for a field that is always `null`.
+
+  For iOS and Android, the compiler now names such a field of a model and leaves it out of the check of the answer. Before, it asked for a string there.
+
+  Upgrade: run `lathe generate` again.
+
+- Updated dependencies [[`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/store@0.63.0
+  - @pyreon/validate@0.63.0
+  - @pyreon/validation@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/http@0.63.0
+  - @pyreon/query@0.63.0
+  - @pyreon/config@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes

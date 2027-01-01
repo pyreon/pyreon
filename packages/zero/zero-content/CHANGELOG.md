@@ -1,5 +1,34 @@
 # @pyreon/zero-content
 
+## 0.63.0
+
+### Patch Changes
+
+- [#5898](https://github.com/pyreon/pyreon/pull/5898) [`83bc499`](https://github.com/pyreon/pyreon/commit/83bc49904d2e745550f3e809ebc1e528747eae39) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The body of an RSS item (`seo.rss` with `content: 'full'`) has the same text as the page. It was read with other Markdown rules:
+
+  - `10:30` and `test:e2e` lost what comes after the colon.
+  - Two numbers with a tilde, as in `~86% … (~+28%)`, struck out the text between them.
+  - `::: tip` with a space, `import` lines and `{/* comments */}` were shown as text.
+  - The title of a callout in braces, `:::tip{title="…"}`, was lost.
+  - The braces of a formula were lost. A formula and a diagram are a code block with their source now.
+  - HTML tags were dropped, so the cells of a `<table>` or the items of a `<ul>` ran together. A tag stays, with attributes such as `href`, `src`, `alt` and `title`.
+  - A link or an image has an address of the site, or one with `http(s)`, `mailto` or `tel`. Any other address is left out.
+
+  On a page:
+
+  - A link and an image by name work: `[text][id]` or `![alt][id]` with `[id]: /url` below. They left a note about an unhandled node in the text.
+  - A block with a name that is not known, such as `:::success`, shows its title and what is inside it instead of such a note, and the build names it once.
+  - `:::caution` and `:::important`, which other tools have, are callouts: they look like `:::warning` and `:::info`.
+
+- Updated dependencies [[`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c), [`aef4ab8`](https://github.com/pyreon/pyreon/commit/aef4ab89de9ad6c10f6334d64dbf512a2ce2ea61), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`19d4445`](https://github.com/pyreon/pyreon/commit/19d444524f54a34e039d04abddda40a7f2283d9b), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`92554f0`](https://github.com/pyreon/pyreon/commit/92554f0a6d177660f4a2abd7367cd1c101458705), [`aef4ab8`](https://github.com/pyreon/pyreon/commit/aef4ab89de9ad6c10f6334d64dbf512a2ce2ea61), [`b816c7d`](https://github.com/pyreon/pyreon/commit/b816c7da4615fe768d59b569f6672b3761f9fb5b), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`7423533`](https://github.com/pyreon/pyreon/commit/7423533c7f921f24b0e5c462756516bf92766ba0), [`e0985d2`](https://github.com/pyreon/pyreon/commit/e0985d21673f3492154735b07f17b1e2567771b8), [`ac14fa8`](https://github.com/pyreon/pyreon/commit/ac14fa8cb79bba51e544d9cf15e7349065f9cc86)]:
+  - @pyreon/router@0.63.0
+  - @pyreon/zero@0.63.0
+  - @pyreon/runtime-dom@0.63.0
+  - @pyreon/core@0.63.0
+  - @pyreon/validation@0.63.0
+  - @pyreon/head@0.63.0
+  - @pyreon/reactivity@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes
