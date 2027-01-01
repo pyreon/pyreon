@@ -1708,7 +1708,7 @@ every warning; treat any warning as "this construct is outside v1."
 | anonymous object types in props | synthesize named structs (`UserPage`+`params` → `UserPageParam`); declared structs win on structural match |
 | generics beyond the recognized hooks' `<T>` slots | NOT supported |
 
-**Statements (function/computed bodies)**: since 0.63 every statement below gives
+**Statements (function/computed bodies)**: since 0.64 every statement below gives
 the value it gives on the web, or the build stops with its line and what to write
 instead. None is left out.
 
