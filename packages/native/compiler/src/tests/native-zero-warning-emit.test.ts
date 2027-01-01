@@ -35,9 +35,9 @@ describe('1. a loop variable the body never reads', () => {
   const SRC = `export function f(n: number): number { let c = 0; for (let i = 0; i < n; i++) c = c + 2; for (const _p of [1, 2]) c = c + 1; for (let k = 0; k < n; k++) c = c + k; return c }`
   it('binds `_` on Swift, keeps a read counter', () => {
     const sw = swift(SRC)
-    expect(sw).toContain('for _ in 0..<n {')
+    expect(sw).toContain('for _ in 0..<Swift.max(0, n) {')
     expect(sw).toContain('for _ in [1, 2] {')
-    expect(sw).toContain('for k in 0..<n {')
+    expect(sw).toContain('for k in 0..<Swift.max(0, n) {')
   })
 })
 
