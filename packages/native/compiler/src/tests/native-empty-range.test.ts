@@ -28,6 +28,8 @@ export function c_start_once(): string { let c = 0; for (let i = take(); i < 3; 
 
 /** A bound of a loop, or a length, that is a fraction, below zero, or not a number. */
 const BROKEN = `
+type Track = { length: number }
+type Box = { size: number }
 function half(n: number): string { let out = ''; for (let i = 1; i <= n / 2; i++) out += String(i); return out + ';' }
 function belowHalf(n: number): string { let out = ''; for (let i = 0; i < n / 2; i++) out += String(i); return out + ';' }
 function root(n: number): string { let out = ''; for (let i = 1; i <= Math.sqrt(n); i++) out += String(i); return out + ';' }
@@ -43,6 +45,8 @@ function numbers(total: number, size: number): string { return Array.from({ leng
 function halves(n: number): string { return Array.from({ length: n / 2 }, (_, i) => 'h' + i).join('-') + ';' }
 function stars(rating: number): string { return '*'.repeat(Math.round(rating)) + '.'.repeat(5 - Math.round(rating)) + ';' }
 function pad(s: string, n: number): string { return s.padStart(n, '0') + ';' + s.padEnd(n) + ';' }
+function padTrack(track: Track): string { return 'ab'.padEnd(track.length, '-') + ';' }
+function padBox(box: Box): string { return 'ab'.padStart(box.size, '.') + ';' + Array.from({ length: box.size }, (_, i) => 'b' + i).join('') + ';' }
 function padHalf(s: string, n: number): string { return s.padStart(n / 2, '0') + ';' + s.padEnd(n / 2) + ';' }
 export function c_up_to_half(): string { return half(5) + half(4) + half(1) + half(0) + half(-3) }
 export function c_below_half(): string { return belowHalf(5) + belowHalf(4) + belowHalf(0) + belowHalf(-3) }
@@ -56,6 +60,7 @@ export function c_page_numbers(): string { return numbers(5, 2) + numbers(0, 2) 
 export function c_half_a_list(): string { return halves(5) + halves(1) + halves(0) + halves(-4) }
 export function c_stars(): string { return stars(3.4) + stars(0) + stars(5) }
 export function c_pad(): string { return pad('ab', 4) + pad('ab', 1) + pad('ab', 0) + pad('ab', 'ab'.length - 5) + padHalf('ab', 7) + padHalf('ab', -7) }
+export function c_fields(): string { return padTrack({ length: 4 }) + padTrack({ length: -1 }) + padBox({ size: 3 }) + padBox({ size: -2 }) }
 `
 
 const FILLED = `
@@ -103,6 +108,7 @@ describe('a count loop with its end below its start', () => {
   for (const [name, corpus] of Object.entries({ whole: CORPUS, broken: BROKEN, filled: FILLED })) {
     const web = Object.fromEntries(caseNames(corpus).map((n, i) => [n, runWeb(corpus)[i]]))
     const named = (out: string[]): Record<string, string | undefined> => Object.fromEntries(caseNames(corpus).map((n, i) => [n, out[i]]))
+    it(`no case throws on the web: ${name}`, () => expect(Object.values(web).filter((out) => out?.startsWith('<THROW'))).toEqual([]))
     it.skipIf(corpus === FILLED)(`no case warns: ${name}`, () => {
       expect(emitCorpus(corpus, 'swift').warnings).toEqual([])
       expect(emitCorpus(corpus, 'kotlin').warnings).toEqual([])

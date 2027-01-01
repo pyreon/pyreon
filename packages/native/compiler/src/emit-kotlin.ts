@@ -768,7 +768,11 @@ const kotlinRangeBound = (expr: ExprIR, indent: number): RangeBound => {
 function kotlinLength(e: ExprIR, indent: number): string {
   const written = intLiteralValue(e)
   if (written !== undefined) return String(Math.max(0, written))
-  const isCount = e.kind === 'member' && (e.property === 'length' || e.property === 'size')
+  // A field that is called `length` or `size` can hold any number; the count of a list, a text, a map or a set cannot.
+  const isCount =
+    e.kind === 'member' &&
+    (e.property === 'length' || e.property === 'size') &&
+    ['array', 'string', 'map', 'set'].includes(unwrapOptionalType(inferType(e.object, _kotlinExprInferCtx)).kind)
 
   return isCount ? kotlinIntArg(e, indent) : `pyreonLength(${emitKotlinExpr(e, indent)})`
 }
