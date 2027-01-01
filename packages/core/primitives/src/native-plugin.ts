@@ -43,6 +43,7 @@ interface FileTypes {
 }
 
 const KEY = '@pyreon/primitives:native-module-types'
+
 const fileTypes = (ctx: Pick<ModuleScan, 'fileState'>): FileTypes =>
   ctx.fileState<FileTypes>(KEY, () => ({ arguments: new Map(), declared: new Map() }))
 
