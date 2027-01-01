@@ -35,4 +35,4 @@ function Notes() {
 export const NotesPage = () => <Suspense fallback={<em>loading</em>}><Notes /></Suspense>
 
 export const SERVED =
-  '<!--$--><!--$pas2--><!--$--><section><ul><!--pyreon-for--><li>milk</li><li>bread</li><!--/pyreon-for:0 1--></ul><input aria-label="search" /><input aria-label="note" value="" /><button type="button">Add <!--$-->2<!--/$--></button></section><!--/$--><!--$pae--><!--/$-->'
+  '<!--$--><!--$--><!--$pas1--><!--$--><section><ul><!--pyreon-for--><li>milk</li><li>bread</li><!--/pyreon-for:0 1--></ul><input aria-label="search" /><input aria-label="note" value="" /><button type="button">Add <!--$-->2<!--/$--></button></section><!--/$--><!--$pae--><!--/$--><!--/$-->'
