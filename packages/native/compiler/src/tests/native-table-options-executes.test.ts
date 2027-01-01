@@ -699,6 +699,7 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     expect(code).toContain('t.sortDirection == "asc"')
   })
 
+  const EXACT = 'const exact = (r: { name: string }, q: string) => r.name === q'
   const refused: [string, string, RegExp, Holder?][] = [
     ['options that nobody knows', 'load()', /its options are not an object that the source gives/, { pre: 'declare function load(): any' }],
     ['no data', `{ columns: [{ id: 'name' }] }`, /it has no `data`/],
@@ -709,6 +710,11 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     ['columns that nobody knows', `{ data: () => rows(), columns: load() }`, /`columns` is not a list that the source gives/, { pre: 'declare function load(): any' }],
     ['an accessor that is no function', `{ data: () => rows(), columns: [{ id: 'name', accessor: 'name' }] }`, /`accessor` is not a function/],
     ['an accessor with two parameters', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row, x: number) => x }] }`, /`accessor` is called with one value, and this function takes 2/],
+    ['a filterFn that a condition chooses', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: props.category ? exact : undefined }`, /a condition chooses `filterFn`\. Give it one function and write the condition inside: `filterFn: \(row, query\) => /, { pre: EXACT }],
+    ['a filterFn in options that a condition adds', `{ data: () => rows(), columns: [{ id: 'name' }], ...(props.category ? { filterFn: exact } : {}) }`, /a condition chooses `filterFn`/, { pre: EXACT }],
+    ['a rowId in options that a condition adds', `{ data: () => rows(), columns: [{ id: 'name' }], ...(props.category && { rowId: (r: Row) => r.name }) }`, /a condition chooses `rowId`/],
+    ['one of two accessors', `{ data: () => rows(), columns: [{ id: 'name', accessor: props.category ? (r: Row) => r.id : (r: Row) => r.name }] }`, /a condition chooses `accessor`/],
+    ['one of two sources of rows', `{ data: props.category ? () => rows() : () => props.items, columns: [{ id: 'name' }] }`, /a condition chooses `data`/],
     ['a constant that a function changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]`, body: `const more = () => { COLUMNS.push({ id: 'id' }) }` }],
   ]
 

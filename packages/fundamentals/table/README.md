@@ -377,7 +377,7 @@ directly.
 
 A cell is what the web compares: a number, the time of a `Date`, nothing, or the text of anything else (a string union is its string, an array its elements joined by a comma, an object `[object Object]`). An id that no column has reads the row's field of that name. In the third parameter of `filterFn` a column is `{ id, accessor }`, and natively its `accessor` gives the text of the value.
 
-What the source does not say stops the build with an error that names the option: columns from a function of a package, a key that is only known at run time, an unknown option. So does a module-scope value with the name of one of the component's props, because natively the prop would be read instead. The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+What the source does not say stops the build with an error that names the option: columns from a function of a package, a key that is only known at run time, an unknown option, a function that a condition chooses (write the condition inside it). So does a module-scope value with the name of one of the component's props, because natively the prop would be read instead. The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

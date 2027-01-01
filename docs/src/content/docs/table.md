@@ -1683,7 +1683,7 @@ Since 0.64 the options can be written as you would write them for the web:
 
 In the third parameter of `filterFn`, a column is `{ id, accessor }`, and natively its `accessor` gives the text of the value.
 
-The build stops, and names the option, when the source does not say what an option is: columns that a function from a package returns, a key that is only known at run time, an option that `createTableState` does not have.
+The build stops, and names the option, when the source does not say what an option is: columns that a function from a package returns, a key that is only known at run time, an option that `createTableState` does not have. It also stops for a function that a condition chooses (`filterFn: isExact ? exact : undefined`): write one function with the condition inside.
 
 <BenchCallout id="table" />
 

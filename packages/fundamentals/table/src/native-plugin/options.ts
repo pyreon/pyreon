@@ -67,7 +67,7 @@ const isAbsent = (e: ExprIR): boolean => isNothing(e) || (e.kind === 'literal' &
 
 /** The value of `option` in the options, which can be a choice between two objects. */
 function pick(options: ExprIR, option: Option): ExprIR | undefined {
-  if (options.kind === 'object') return options.fields.find((f) => f.name === option)?.value
+  if (options.kind === 'object') return options.fields.findLast((f) => f.name === option)?.value
   if (options.kind !== 'ternary') return undefined
   const then = pick(options.then, option)
   const otherwise = pick(options.otherwise, option)
@@ -86,10 +86,24 @@ const optionNames = (options: ExprIR): readonly string[] =>
 const isObject = (options: ExprIR): boolean =>
   options.kind === 'object' ? options.spreads === undefined : options.kind === 'ternary' && isObject(options.then) && isObject(options.otherwise)
 
+/** What a condition inside each option looks like. */
+const CONDITION_INSIDE = {
+  accessor: '(row) => (isShort ? row.code : row.name)',
+  rowId: '(row) => (isShort ? row.code : row.name)',
+  filterFn: '(row, query) => (isExact ? row.name === query : row.name.includes(query))',
+  data: '() => (isShort ? few() : all())',
+} as const
+
+/** Stops the build for a function that a condition around it chooses: the engine keeps one function for the option. */
+function checkOneFunction(known: ExprIR, at: ExprIR, name: keyof typeof CONDITION_INSIDE, { refuse }: Source): void {
+  if (known.kind === 'ternary' || (known.kind === 'logical' && known.op === '&&')) refuse(at, `a condition chooses \`${name}\`. Give it one function and write the condition inside: \`${name}: ${CONDITION_INSIDE[name]}\``)
+}
+
 /** `value` as a function that the engine calls with up to `max` values. */
-function functionOption(value: ExprIR, name: string, max: number, source: Source, bound: readonly string[] = []): TableOption | undefined {
+function functionOption(value: ExprIR, name: 'accessor' | 'rowId' | 'filterFn', max: number, source: Source, bound: readonly string[] = []): TableOption | undefined {
   const given = source.read(value, bound)
   if (isNothing(given)) return undefined
+  checkOneFunction(given, value, name, source)
   // Its third parameter has a type of the runtime, which a function of the file cannot name.
   const written = max > 2 && given.kind !== 'arrow' ? source.arrow(value) : given
   const known = written.kind === 'arrow' && (given.kind === 'arrow' || written.params.length > 2) ? written : given
@@ -163,8 +177,10 @@ function plainColumns(parts: readonly ColumnPart[]): readonly TableColumnPayload
 }
 
 /** The rows, as the expression that the engine reads each time. */
-function dataBody(data: ExprIR, { read, refuse }: Source): ExprIR {
+function dataBody(data: ExprIR, source: Source): ExprIR {
+  const { read, refuse } = source
   const known = read(data)
+  checkOneFunction(known, data, 'data', source)
   if (known.kind === 'array' || known.kind === 'object' || known.kind === 'literal') return refuse(data, '`data` is a value: write a function that gives the rows, `data: () => rows()`')
   if (known.kind !== 'arrow') return { kind: 'call', callee: data, args: [] }
 
