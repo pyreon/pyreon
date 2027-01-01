@@ -14,7 +14,8 @@
     "Lifecycle: `onMounted`, `onUnmounted`, `onBeforeUpdate`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onServerPrefetch`; `nextTick`.",
     "`provide` / `inject`, `hasInjectionContext`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
     "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `getCurrentInstance`, `useAttrs`, `useSlots`, `createApp(component, props)`.",
-    "Built-ins: `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`."
+    "Built-ins: `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`.",
+    "Since 0.64, `setup()` runs once, and an update keeps the elements and the child components with their state."
   ],
   "doesNotCover": [
     "The `.vue` single-file component compiler, and with it `<script setup>`.",
