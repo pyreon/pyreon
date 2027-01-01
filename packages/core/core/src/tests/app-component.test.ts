@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _appComponent, _renderAppComponent, _setAppComponent } from '../app-component'
+import { effect, signal } from '@pyreon/reactivity'
+import { _appComponent, _childInLayer, _isAppChild, _renderAppComponent, _runBody, _setAppComponent } from '../app-component'
 import { nativeCompat } from '../compat-marker'
 import { h } from '../h'
-import type { VNode } from '../types'
+import type { ComponentFn, VNode } from '../types'
 
 const Own = (props: { n?: number }): VNode => h('p', null, String(props.n))
 const wrapped = () => null
@@ -52,6 +53,62 @@ describe('_renderAppComponent', () => {
     const out = _renderAppComponent(Own, props) as VNode
     expect(out.type).toBe(wrapped)
     expect(out.props).toBe(props)
+  })
+})
+
+describe('_childInLayer', () => {
+  const read = () => 'value'
+  const show = (value: unknown) => h('p', null, String(value))
+
+  it('is nothing in an app without a layer', () => {
+    expect(_childInLayer(read, show)).toBeNull()
+  })
+
+  it('is the body of a component that the layer runs, and shows what the function gives', () => {
+    const asked = vi.fn((component: unknown) => (_isAppChild(component) ? wrapped : component))
+    _setAppComponent('test', asked)
+    const out = _childInLayer(read, show) as VNode
+    expect(out.type).toBe(wrapped)
+    expect((asked.mock.calls[0]![0] as ComponentFn)(out.props)).toEqual(h('p', null, 'value'))
+  })
+
+  it('is another component for another function, and the same one for a function that is made again', () => {
+    _setAppComponent('test', (component) => component)
+    const typeOf = (one: () => unknown) => (_childInLayer(one, show) as VNode).type
+    const inJsx = (n: number) => () => n
+    expect(typeOf(() => 'a')).not.toBe(typeOf(() => 'b'))
+    expect(typeOf(inJsx(1))).toBe(typeOf(inJsx(2)))
+  })
+
+  it('keeps the 1,000 functions that were asked for last, in an app that evaluates one text after the other', () => {
+    _setAppComponent('test', (component) => component)
+    const typeOf = (text: string) => (_childInLayer(new Function(`return ${text}`) as () => unknown, show) as VNode).type
+    const [a, b] = [typeOf('"a"'), typeOf('"b"')]
+    for (let i = 0; i < 998; i++) typeOf(String(i))
+    expect(typeOf('"a"')).toBe(a)
+    // One more than 1,000: `b` is the one that nobody has asked for since.
+    typeOf('"new"')
+    expect(typeOf('"a"')).toBe(a)
+    expect(typeOf('"b"')).not.toBe(b)
+  })
+})
+
+describe('_runBody', () => {
+  /** How often the body runs for two values of a signal that it reads. */
+  const runs = (component: unknown): number => {
+    const turn = signal(0)
+    const body = vi.fn(() => turn())
+    const { dispose } = effect(() => void _runBody(component, body))
+    turn.set(1)
+    dispose()
+
+    return body.mock.calls.length
+  }
+
+  it('does not follow the signals of a component of the app, but those of a function among the children', () => {
+    _setAppComponent('test', (component) => component)
+    expect(runs(Own)).toBe(1)
+    expect(runs((_childInLayer(() => null, () => null) as VNode).type)).toBe(2)
   })
 })
 
