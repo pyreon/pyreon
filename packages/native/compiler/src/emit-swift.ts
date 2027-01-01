@@ -13920,6 +13920,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
 // oxlint-disable-next-line max-lines-per-function -- one line per binding, and the test that reads it wants them in one list
 function resetSwiftEmitState(): void {
   _judged = false
+  _namesGivenTypes = NO_NAMES
   _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()
