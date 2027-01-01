@@ -210,8 +210,10 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (name, load) => {
     ])('%s', async (source, before, after) => {
       const Base = (await CLASSES[name]!()) as unknown as new () => ClassBody
       let last: ClassBody | undefined
+
       class Panel extends Base {
         state = { text: 'a' }
+
         render() {
           last = this
 
