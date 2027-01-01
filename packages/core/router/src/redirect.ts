@@ -228,6 +228,23 @@ export function _redirectForRouter(target: string, base: string): string {
   return path === null ? location : safeRedirectLocation(path)
 }
 
+/**
+ * What a guard in the browser answers when the server has to send `path` (the
+ * base in front) as a document: its whole address, which the router loads. A
+ * redirect goes to web addresses only, so an app shell (`tauri://localhost`)
+ * is sent there directly.
+ *
+ * @internal
+ */
+export function _asDocument(path: string): string | false {
+  // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- guards of the client entries, which run in the browser
+  const page = window.location
+  if (page.origin.startsWith('http')) return page.origin + path
+  page.assign(path)
+
+  return false
+}
+
 function withoutSlash(base: string): string {
   return base.endsWith('/') ? base.slice(0, -1) : base
 }

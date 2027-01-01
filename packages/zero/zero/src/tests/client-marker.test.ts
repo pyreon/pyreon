@@ -41,34 +41,26 @@ const route = (
 
 describe('islandsOnlyNavigation', () => {
   it('turns a navigation to an islands-only route into a full page load', () => {
-    const loads: string[] = []
-    const guard = islandsOnlyNavigation('', (href) => loads.push(href))
-    expect(guard(route('/docs/intro', { hydrate: 'islands' }), route('/'))).toBe(false)
-    expect(loads).toEqual(['/docs/intro'])
+    const guard = islandsOnlyNavigation('')
+    expect(guard(route('/docs/intro', { hydrate: 'islands' }), route('/'))).toBe(`${location.origin}/docs/intro`)
   })
 
   it('keeps the base, the query and the hash', () => {
-    const loads: string[] = []
-    const guard = islandsOnlyNavigation('/blog', (href) => loads.push(href))
-    guard(
+    const guard = islandsOnlyNavigation('/blog')
+    expect(guard(
       route('/post', { hydrate: 'islands' }, { query: { a: '1', b: 'x y' }, hash: 'top' }),
       route('/'),
-    )
-    expect(loads).toEqual(['/blog/post?a=1&b=x%20y#top'])
+    )).toBe(`${location.origin}/blog/post?a=1&b=x%20y#top`)
   })
 
   it('lets every other navigation through', () => {
-    const loads: string[] = []
-    const guard = islandsOnlyNavigation('', (href) => loads.push(href))
+    const guard = islandsOnlyNavigation('')
     expect(guard(route('/app'), route('/'))).toBeUndefined()
     expect(guard(route('/app', { hydrate: 'app' }), route('/'))).toBeUndefined()
-    expect(loads).toEqual([])
   })
 
   it('never reloads the route the app is already on (a cold start re-running its loaders)', () => {
-    const loads: string[] = []
-    const guard = islandsOnlyNavigation('', (href) => loads.push(href))
+    const guard = islandsOnlyNavigation('')
     expect(guard(route('/docs', { hydrate: 'islands' }), route('/docs'))).toBeUndefined()
-    expect(loads).toEqual([])
   })
 })

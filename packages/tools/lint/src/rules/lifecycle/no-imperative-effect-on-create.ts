@@ -89,6 +89,7 @@ function isIIFE(node: any): boolean {
   if (!node || node.type !== 'CallExpression') return false
   let callee = node.callee
   if (callee?.type === 'ParenthesizedExpression') callee = callee.expression
+
   return (
     callee?.type === 'ArrowFunctionExpression' || callee?.type === 'FunctionExpression'
   )
@@ -203,6 +204,7 @@ export function findImperativePattern(
       if (found) return found
     }
   }
+
   return null
 }
 
@@ -226,6 +228,7 @@ export const noImperativeEffectOnCreate: Rule = {
     category: 'lifecycle',
     description:
       'Flag `effect()` calls at component body level whose callback does imperative work (DOM access, async/IO, addEventListener, setTimeout) — that work belongs in `onMount`, not in a per-instance reactive effect.',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
     schema: { exemptPaths: 'string[]' },
@@ -274,6 +277,7 @@ export const noImperativeEffectOnCreate: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

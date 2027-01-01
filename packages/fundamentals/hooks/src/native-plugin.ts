@@ -1,4 +1,5 @@
 import { statefulStubs } from './native-plugin/stateful-stubs'
+import { optionStubs } from './native-plugin/option-stubs'
 import {
   recognizeStateful,
   recognizeLatest,
@@ -56,12 +57,12 @@ import {
  */
 import type { CompilerPlugin, EmitPreparation } from '@pyreon/native-compiler/plugin-api'
 import { containerPlugin } from './native-plugin/containers'
+import { seedFromProps } from './native-plugin/hook-options'
 import { mapViewLowering } from './native-plugin/map-view'
 import { readNatively } from './native-plugin/web-accessors'
 import { fetchDecl, fetchReceiver, FETCH_TYPE, recognizeFetch } from './native-plugin/fetch'
 import { recognizeFileFromUri, scanFileFromUri, UPLOAD_FILE_TYPE, uploadFileExpr } from './native-plugin/upload-file'
 
-const num = { kind: 'number' as const }
 const bool = { kind: 'boolean' as const }
 const str = { kind: 'string' as const }
 /** A runtime type by name (`PyreonPaymentActions`). */
@@ -130,7 +131,10 @@ const warnPaymentsStoreOnAndroid: EmitPreparation = (input, ctx) => {
 const nativePlugin = {
   name: '@pyreon/hooks',
   apiVersion: 2,
-  stubs: statefulStubs,
+  stubs: {
+    swift: (source) => statefulStubs.swift!(source) + optionStubs.swift!(source),
+    kotlin: (source) => statefulStubs.kotlin!(source) + optionStubs.kotlin!(source),
+  },
   modules: ['@pyreon/hooks'],
   // `<MapView map={map}>` — the renderer for a `useMap()` state (see `map-view.ts`).
   elements: [mapViewLowering],
@@ -200,6 +204,7 @@ const nativePlugin = {
   },
   transformIR: (module, ctx) => {
     readNatively(module)
+    seedFromProps(module)
     refineCounters(module, ctx)
   },
   services: {
@@ -301,24 +306,6 @@ const nativePlugin = {
     },
     // ── Containers with satellite behaviour (see the vocabulary above) ─────────
 
-    // Clipboard. Reads are method calls (`cb.copy("hi")`) + two members the web
-    // reads as accessors (`copied`, `text`) — plain properties natively.
-    // Compose's clipboard needs a Context AND a composition-bound coroutine
-    // scope: `rememberCoroutineScope()` cancels the 2s `copied` reset when the
-    // composable leaves composition (a bare self-owned `Dispatchers.IO` scope
-    // leaked under repeated remount). Local reads cannot live inside
-    // `remember { }`, so both are hoisted to sibling vals.
-    useClipboard: {
-      legacyKind: 'clipboard',
-      swift: 'PyreonClipboard()',
-      kotlin: [
-        'val {id}Ctx = LocalContext.current',
-        'val {id}Scope = rememberCoroutineScope()',
-        'val {id} = remember { PyreonClipboard({id}Ctx, {id}Scope) }',
-      ],
-      accessorReads: ['copied', 'text'],
-      destructure: true,
-    },
     // Discovery-only BLE; GATT stays platform-specific. The scanner is injected
     // so the runtime's logic stays testable without a radio.
     useBluetooth: {
@@ -490,19 +477,6 @@ const nativePlugin = {
       kotlinState: ['lastCrash', 'hadCrash'],
       lifecycle: 'start',
       destructure: true,
-    },
-    // Location. Permission-gated, so `start()` stays an explicit user action; but a
-    // watch the app started ends with the screen, as the web hook's cleanup ends it
-    // (`lifecycle: 'stop'` on iOS; Android's factory disposes it). Android's factory
-    // installs the platform LocationManager source (an app-chosen registry source wins).
-    useGeolocation: {
-      legacyKind: 'geolocation',
-      swift: 'PyreonGeolocation()',
-      kotlin: ['val {id} = rememberPyreonGeolocation()'],
-      lifecycle: 'stop',
-      kotlinState: ['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'],
-      destructure: true,
-      optionalFields: { latitude: num, longitude: num, accuracy: num, error: OPTIONAL_ERROR },
     },
     // Named deferred work (BG-1). Android's factory schedules through WorkManager and unregisters the screen's
     // handlers when it leaves (the work itself survives); iOS runs tasks in-process and cancels them on disappear
