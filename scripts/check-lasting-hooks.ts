@@ -52,6 +52,8 @@ const OWN_COMPONENTS = 'only the components of Pyreon call it, and their body ru
 /** They make something, and lose nothing when the next run makes it again. */
 const STARTS_OVER: Readonly<Record<string, string>> = {
   'ambient useNow': 'its tickers are shared, and a new reader has the time of the one before',
+  'calendar useOccurrences': OWN_COMPONENTS,
+  'calendar useOneCalendar': OWN_COMPONENTS,
   'calendar usePointer': OWN_COMPONENTS,
   'hooks useClickOutside': 'a listener without a memory: each run binds the newest handler',
   'hooks useKeyboard': 'a listener without a memory: each run binds the newest handler',
@@ -66,6 +68,7 @@ const STARTS_OVER: Readonly<Record<string, string>> = {
   'url-state useUrlState': 'its state is the address, and what is not written yet is with the router',
   'zero useInstallPrompt': 'what the browser has offered is held for the page, and counted',
   'zero useIntersectionObserver': OWN_COMPONENTS,
+  'zero-content useDrawn': OWN_COMPONENTS,
 }
 
 const DECLARATION = /^export (?:async )?(?:function|const) (use[A-Z]\w*)/gm

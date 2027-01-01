@@ -11,6 +11,7 @@
  * - `plugins` — minus the project's own `pyreon()` and `zero()`: Atlas runs
  *   its own copies, and a second `pyreon()` compiles every JSX file twice
  *   while a second `zero()` would route the project's `src/routes`;
+ * - `compat` — the option of that `pyreon()`, for Atlas's own copy;
  * - `resolve` — except `alias`, which the scan already resolved (with
  *   `atlas.config.ts`'s on top) and passes in, so the scan and the workbench
  *   agree on what an import means;
@@ -26,6 +27,7 @@
  * workbench still serves every component that does not need it.
  */
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { compatOf, flattenPlugins } from '../discover/project-alias'
 
 /** One Vite plugin, as far as this module needs to know. */
 interface PluginLike {
@@ -34,6 +36,8 @@ interface PluginLike {
 
 export interface ProjectViteConfig {
   plugins: unknown[]
+  /** The `compat` option of the project's own `pyreon()`. */
+  compat?: string
   resolve: Record<string, unknown>
   css: Record<string, unknown>
   define?: Record<string, unknown>
@@ -54,13 +58,6 @@ type LoadConfigFromFile = (
 export function isAtlasOwnedPlugin(plugin: unknown): boolean {
   const name = (plugin as PluginLike | null)?.name
   return name === 'pyreon' || (typeof name === 'string' && name.startsWith('pyreon-zero'))
-}
-
-/** Vite accepts nested arrays, promises and falsy entries in `plugins`. */
-async function flattenPlugins(value: unknown): Promise<unknown[]> {
-  const settled = await value
-  if (Array.isArray(settled)) return (await Promise.all(settled.map(flattenPlugins))).flat()
-  return settled ? [settled] : []
 }
 
 export async function loadProjectViteConfig(
@@ -84,20 +81,22 @@ export async function loadProjectViteConfig(
     return {
       ...empty,
       warning:
-        `could not load this project's vite config, so its plugins do not apply to the workbench ` +
+        `could not load this project's vite config, so its plugins and pyreon({ compat }) do not apply to the workbench ` +
         `(${error instanceof Error ? error.message : String(error)}).`,
     }
   }
   if (!loaded) return empty
 
   const config = loaded.config
-  const plugins = (await flattenPlugins(config.plugins)).filter((p) => !isAtlasOwnedPlugin(p))
+  const all = await flattenPlugins(config.plugins)
+  const compat = compatOf(all)
   const { alias: _alias, ...resolveRest } = (config.resolve ?? {}) as Record<string, unknown>
   const css = { ...((config.css ?? {}) as Record<string, unknown>) }
   if (typeof css.postcss === 'string' && !isAbsolute(css.postcss)) css.postcss = resolve(root, css.postcss)
 
   return {
-    plugins,
+    plugins: all.filter((p) => !isAtlasOwnedPlugin(p)),
+    ...(compat ? { compat } : {}),
     resolve: resolveRest,
     css,
     ...(config.define ? { define: config.define as Record<string, unknown> } : {}),

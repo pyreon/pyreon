@@ -82,18 +82,25 @@ const PAGES: [path: string, own: string[], islands: string[]][] = [
   ['/404', [], ['footer', 'map']],
 ]
 
+/** The two that declare it, or all by a rule. */
+const isIslandsOnly = (path: string, zero: ZeroUserConfig): boolean => path === '/article' || path === '/404' || zero.routeRules?.['/**'] !== undefined
+
 /** What an islands-only page needs besides: the layout around `/article` loads `Side` with `lazy()`, the page loads `Quote`. */
 const lazyOf = (path: string, zero: ZeroUserConfig): string[] => {
   if (path === '/article') return ['side', 'quote']
 
-  return zero.routeRules?.['/**'] ? ['side'] : []
+  return isIslandsOnly(path, zero) ? ['side'] : []
 }
 
-/** Expects that `html`, the page of a row of `PAGES`, links what it needs, each once: outermost first, its islands last. */
-function expectStyles(dist: string, html: string, [path, ofPage, islands]: (typeof PAGES)[number], zero: ZeroUserConfig): void {
+/**
+ * Expects that `html`, the page of a row of `PAGES`, links what it needs, each once: outermost first, its islands last.
+ * And that it starts no app in the browser when it is islands-only.
+ */
+function expectPage(dist: string, html: string, [path, ofPage, islands]: (typeof PAGES)[number], zero: ZeroUserConfig): void {
   const own = [...ofPage, ...lazyOf(path, zero)]
   const styles = stylesOf(dist, html)
 
+  expect(html.includes('<meta name="pyreon-hydrate" content="islands">'), path).toBe(isIslandsOnly(path, zero))
   expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
   expect(styles.slice(4, 4 + own.length), path).toEqual(own)
   expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
@@ -116,7 +123,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 ])('%s', (_name, zero) => {
   it('links the stylesheets of the page, outermost first, then those of its islands, each once', { timeout: TIMEOUT_MS }, async () => {
     const { dist, page } = await buildApp(zero)
-    for (const row of PAGES) expectStyles(dist, await page(row[0]), row, zero)
+    for (const row of PAGES) expectPage(dist, await page(row[0]), row, zero)
     // The pages' images and the files that their stylesheets name are there as well.
     const [picture] = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/')) ?? []
     expect(existsSync(join(dist, picture!))).toBe(true)
@@ -157,14 +164,16 @@ process.stdout.write(JSON.stringify(answers), () => process.exit(0))`,
       const [path] = row
       const file = join(dist, path, 'index.html')
       expect(existsSync(file), path).toBe(!ofServer.includes(path))
-      expectStyles(dist, answers[path]!, row, zero)
-      if (existsSync(file)) expectStyles(dist, readFileSync(file, 'utf8'), row, zero)
+      expectPage(dist, answers[path]!, row, zero)
+      if (existsSync(file)) expectPage(dist, readFileSync(file, 'utf8'), row, zero)
     }
   })
 })
 
 describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
   const ROOT = join(import.meta.dirname, 'fixture-page-files')
+  /** `/report/1` has middleware too: the build writes the page when the app says that it needs none. */
+  const STATIC = { mode: 'ssg' as const, ssg: { withoutMiddleware: ['/report/*'] } }
   /** At the end the stylesheet of a page that loads its text with `lazy()`, and one that a page links itself (`?url`), with its picture. */
   const SHOWN = ['component', 'helper', 'meta', 'error', 'loader', 'post', 'post.css', 'sheet.css', 'background']
   /** Whose files are in the output: the export that uses them, or the stylesheet that they are. */
@@ -176,7 +185,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     })
 
   it.each<[name: string, zero: ZeroConfig]>([
-    ['static files', { mode: 'ssg', ...ISLANDS_ONLY }],
+    ['static files', { ...STATIC, ...ISLANDS_ONLY }],
     ['server', { mode: 'ssr', ...ISLANDS_ONLY }],
     ['server for an edge runtime', { mode: 'ssr', adapter: 'deno', ...ISLANDS_ONLY }],
     ['server that keeps its pages', { mode: 'isr', isr: { revalidate: 60 }, ...ISLANDS_ONLY }],
@@ -203,7 +212,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
       plugins: [{ name: 'adds', enforce: 'pre', transform: (code, id) => (id.endsWith('/report/[id].tsx') ? `import ${JSON.stringify(join(files, 'names.css'))}\n${code}` : null) }],
       build: { cssMinify: 'lightningcss' },
     }
-    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, adds, ROOT)
+    const { dist } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, adds, ROOT)
     const titles = readdirSync(join(dist, 'assets')).flatMap((file) => (file.endsWith('.svg') && !file.startsWith('of-') ? readFileSync(join(dist, 'assets', file), 'utf8') : []))
     expect(titles.map((text) => /<title>(.*)<\/title>/.exec(text)![1]).sort()).toEqual([...pictures].sort())
   })
@@ -221,7 +230,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
         },
       ],
     }
-    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, plain, ROOT)
+    const { dist } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, plain, ROOT)
     expect(readdirSync(join(dist, 'assets')).filter((file) => file.endsWith('background.svg'))).toEqual(['of-background.svg'])
   })
 
@@ -241,7 +250,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
       ],
       build: { sourcemap: true },
     }
-    const { dist, page } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, late, ROOT)
+    const { dist, page } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, late, ROOT)
     const [, src] = /<img src="([^"]*)"/.exec(await page('/post/first'))!
     expect(src).toMatch(/of-late-/)
     expect(readFileSync(join(dist, src!), 'utf8')).toBe(source)
@@ -254,7 +263,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
 
   // The browser opens these pages itself: it runs their loader and their guard.
   it.each<[name: string, zero: ZeroConfig]>([
-    ['static files', { mode: 'ssg' }],
+    ['static files', STATIC],
     ['server', { mode: 'ssr' }],
   ])('%s', async (_name, zero) => {
     const { dist } = await buildApp(zero, {}, ROOT)

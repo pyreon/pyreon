@@ -188,8 +188,12 @@ function parentsFirst<T>(list: FlowNode<T>[]): FlowNode<T>[] {
     .map((x) => x.n)
 }
 
+/** What the lists are made from: a node that only moved changes them when what is out of sight is left out. */
+const shownFrom = <T,>(instance: FlowInstance<T>): FlowNode<T>[] =>
+  instance.config.onlyRenderVisibleElements ? instance.nodes() : instance._nodeRows()
+
 function visibleNodeList<T>(instance: FlowInstance<T>): FlowNode<T>[] {
-  const raw = parentsFirst(instance.nodes())
+  const raw = parentsFirst(shownFrom(instance))
   // `hidden` nodes stay in the graph but never reach the DOM. The filter
   // only allocates when at least one node is hidden, so the common graph
   // keeps handing `<For>` the same array reference.
@@ -216,11 +220,12 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set()
 
 function visibleEdgeListUnordered<T>(instance: FlowInstance<T>): FlowEdge[] {
   const raw = instance.edges()
-  const nm = instance.nodeMap()
+  const nodes = shownFrom(instance)
+  const { getNode } = instance
   // An edge is hidden by its own flag OR by either endpoint being hidden.
-  const anyHidden = raw.some((e) => e.hidden) || instance.nodes().some((n) => n.hidden)
+  const anyHidden = raw.some((e) => e.hidden) || nodes.some((n) => n.hidden)
   const all = anyHidden
-    ? raw.filter((e) => !e.hidden && !nm.get(e.source)?.hidden && !nm.get(e.target)?.hidden)
+    ? raw.filter((e) => !e.hidden && !getNode(e.source)?.hidden && !getNode(e.target)?.hidden)
     : raw
   if (!instance.config.onlyRenderVisibleElements) return all
   const v = instance.viewport()
@@ -229,8 +234,8 @@ function visibleEdgeListUnordered<T>(instance: FlowInstance<T>): FlowEdge[] {
   const measured = instance.measurements()
 
   return all.filter((e) => {
-    const s = nm.get(e.source)
-    const t = nm.get(e.target)
+    const s = getNode(e.source)
+    const t = getNode(e.target)
     return (
       (!!s && nodeInViewport(instance, s, v, width, height, measured))
       || (!!t && nodeInViewport(instance, t, v, width, height, measured))
@@ -519,7 +524,7 @@ function EdgeLayer(props: {
 
   // <For> keys edges by id and runs the children function ONCE per
   // id. Per-edge accessors read the instance's per-edge geometry computed
-  // (`_edgeGeometry` — deps: the two per-ENDPOINT `_nodeById` computeds), so
+  // (`_edgeGeometry`, which follows its two ENDPOINT nodes), so
   // a node drag re-evaluates path coordinates for the TOUCHING edges only,
   // without re-mounting anything.
   //
@@ -529,9 +534,9 @@ function EdgeLayer(props: {
   // Custom edge components re-mounted at 60×/sec during drags —
   // strictly worse than the NodeLayer remount bug because SVG
   // element creation is heavier than DOM div creation. (And before the
-  // per-id computeds, the per-edge accessors read the shared `nodeMap` —
+  // nodes were followed one by one, the per-edge accessors read the shared `nodeMap` —
   // which notifies unconditionally — so every edge still RECOMPUTED its
-  // geometry on every drag frame; see flow.ts "Per-id computeds".)
+  // geometry on every drag frame; see by-id.ts.)
   return () => (
     <svg
       role="group"
@@ -565,9 +570,8 @@ function EdgeLayer(props: {
           // prop-derived var scan bails on `NodeFlags.Let`).
           // oxlint-disable prefer-const
           let liveEdge: () => FlowEdge = () => {
-            // Per-id computed (flow.ts `_edgeById`, `{ equals: Object.is }`) —
-            // notifies this edge's thunks ONLY when ITS edge object changes,
-            // not on every `edges()` write. O(1) map lookup inside.
+            // Tells this edge's thunks ONLY when ITS edge object changes, not on
+            // every `edges()` write (by-id.ts).
             return instance._edgeById(edgeId)() ?? initialEdge
           }
 
@@ -575,12 +579,11 @@ function EdgeLayer(props: {
             // Per-edge MEMOIZED geometry (flow.ts `_edgeGeometry`): one
             // `computeEdgeGeometry` per change shared by every consuming
             // thunk (previously each of the 2 built-in / 6 custom-edge
-            // readers re-derived the whole packet), and its deps are the two
-            // per-ENDPOINT `_nodeById` computeds — so another node's drag
-            // frame no longer recomputes this edge at all (O(1 + deg) per
-            // frame instead of O(E)). It reads `measurements()` internally,
-            // so the first-frame snap from the 150×40 fallback to the
-            // measured box still flows through.
+            // readers re-derived the whole packet), and it follows its two
+            // ENDPOINT nodes, so another node's drag frame does not recompute
+            // this edge at all. It follows their measured sizes too, so the
+            // first-frame snap from the 150×40 fallback to the measured box
+            // still flows through.
             return instance._edgeGeometry(edgeId)()
           }
 
@@ -886,11 +889,9 @@ function NodeLayer(props: {
   // change, every selection toggle, every data mutation).
   //
   // Inside the children function, all per-node state (position,
-  // data, class, selection, drag) is read via accessors that read the
-  // instance's per-id `_nodeById` computed from inside their own scope.
-  // The accessors track reactively — and the per-id computed's
-  // `Object.is` equality gate means they re-run ONLY when THIS node's
-  // object changes — so individual style/class/text thunks patch in
+  // data, class, selection, drag) is read via accessors that follow THIS
+  // node (`_nodeById`) from inside their own scope: they re-run only when
+  // its object changes, so individual style/class/text thunks patch in
   // place, while the wrapper div and the user's custom NodeComponent
   // both mount exactly once per id and never re-mount across the
   // lifetime of the graph.
@@ -912,12 +913,9 @@ function NodeLayer(props: {
         // updateNode call that removes the node and the For loop
         // catching up.
         const node = (): FlowNode => {
-          // Per-id computed (flow.ts `_nodeById`, `{ equals: Object.is }`) —
-          // re-notifies this node's class/style/data thunks ONLY when ITS
-          // node object identity changes. Every write path preserves the
-          // identity of untouched nodes, so a single-node drag frame re-runs
-          // O(1) thunks instead of all N (the shared `nodeMap` computed
-          // notifies unconditionally on every `nodes()` write).
+          // Tells this node's class/style/data thunks ONLY when ITS object
+          // changes (by-id.ts). Every write path preserves the identity of
+          // untouched nodes, so a single-node drag frame re-runs O(1) thunks.
           return instance._nodeById(id)() ?? initialNode
         }
 

@@ -14,6 +14,7 @@ import {
   quarterOf,
   startOf,
   toInstant,
+  toPlainDate,
   toPlainDateTime,
   useCountdown,
   useToday,
@@ -221,7 +222,9 @@ function PlannerCard() {
   // The clocks: shared tickers, started on the client only.
   const nowSecond = useNow({ every: 'second' })
   const today = useToday('Asia/Tokyo')
-  const countdown = useCountdown('2027-01-01T00:00', { zone: 'Europe/Prague' })
+  // Always the next New Year: a fixed one would stand at zero once it has come.
+  const newYear = computed(() => startOf(add(toPlainDate(nowSecond(), 'Europe/Prague'), { years: 1 }), 'year'))
+  const countdown = useCountdown(newYear, { zone: 'Europe/Prague' })
   onMount(() => ready.set(true))
   const dash = '–'
   const left = () => {

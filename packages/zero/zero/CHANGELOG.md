@@ -1,5 +1,363 @@
 # @pyreon/zero
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The address of a folder that has a `_layout.tsx` and no `index.tsx` is not found: status 404 and the not-found page, on the server, in the browser, in a static build and in development. Until now it showed the empty layout with status 200, and with a layout at `[lang]/_layout.tsx` so did every unknown address of one part. An address that only such a layout had goes to another route now that matches it, for example `[page].tsx`, or the `index.tsx` of another route group. In development the console names the missing file once.
+
+  The not-found page of a folder that has only a `_layout.tsx` and a `_404.tsx` stands in that layout now, as in any other folder.
+
+  A route table you write by hand works as before: a record with a `component` and `children` is a page at its own address. New is `layout: true` on a record, which says that the component is only the frame of its children.
+
+  `createServer({ notFoundComponent })`, for an app without a `_404.tsx`, asks the router which addresses are pages. It answered 404 for a page below a layout, such as `docs/start.tsx`, and at an address without its optional parameter.
+
+  The dashboard template of `create-zero` sends `/app` to its overview.
+
+  Upgrade: manual — a folder with a layout needs an `index.tsx` for its own address; an empty one is enough. In a route table by hand nothing changes.
+
+- [#5873](https://github.com/pyreon/pyreon/pull/5873) [`aef4ab8`](https://github.com/pyreon/pyreon/commit/aef4ab89de9ad6c10f6334d64dbf512a2ce2ea61) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One order for the keys of `routeRules`, for `renderMode`, `hydrate` and `frame`: an exact key wins over a pattern. Between patterns, the one with more segments that are named or `*` wins; `**` does not count. With `'/'` and `'/**'` the home page has the rule of `'/'`, and with `'/docs'` and `'/docs/**'` the page `/docs` has the rule of `'/docs'`.
+
+  Two patterns can share pages while each has some of its own, as `'/embed/*'` and `'/**/admin/**'` do. When they have a different `frame`, the build and `zero dev` stop and name the key to add for those pages. For `renderMode` and `hydrate` they print a warning that names the key that decides.
+
+  Upgrade: manual — Look for pages that two keys of `routeRules` are for. An exact key such as `'/docs'` decides now, also beside `'/docs/**'`, and of two patterns `'/*'` wins over `'/*/**'`. Where the other key should decide, write the exact address of the page or remove the key. When the build names two keys with a different `frame`, add the key that it prints, such as `'/embed/admin': { frame: 'deny' }`.
+
+- [#5892](https://github.com/pyreon/pyreon/pull/5892) [`19d4445`](https://github.com/pyreon/pyreon/commit/19d444524f54a34e039d04abddda40a7f2283d9b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A key of `routeRules` has names, `*` for any one segment and `**` for any number. A key with a route parameter (`'/shop/:id'`, `'/shop/[id]'`) or a `*` inside a name (`'/docs-*'`) stops the build, `zero dev` and the server, and the message has the key to write.
+
+  A key has the same meaning in the build and on the server. The key for `routes/(admin)/users.tsx` is its address, `'/users'`. One with the folder in it, `'/(admin)/users'`, stops the build and `zero dev` when it sets `frame`, and otherwise there is a warning. Both have the key to write.
+
+  Write a name as you read it: `'/café'`, `'/a b'` and `'/@acme'` are compared in one form with the address that a browser sends, on the server and in the header files for the hosts. The same goes for the patterns of `rateLimitMiddleware`, `cacheMiddleware` and `loggerMiddleware`. An `exclude` rule of `rateLimitMiddleware` that does not decode, as `'/50%'`, excludes nothing: `'/50%25'` is that name. In `_headers` and `netlify.toml`, a stopped build prints a line for each form of a name.
+
+  Two keys for the same pages, as `'/docs'` and `'/docs/'` or `'/café'` and `'/caf%C3%A9'`, stop the build and `zero dev` when they have a different `frame`. For `renderMode` and `hydrate` there is a warning.
+
+  A pattern of `ssg.withoutMiddleware` is made and read like a key of `routeRules`.
+
+  Upgrade: manual — In `routeRules`, write `'/shop/*'` for `'/shop/:id'` and `'/shop/[id]'`, `'/files/**'` for `'/files/[...path]'`, and `'/users'` for `'/(admin)/users'`. The build names each key and what to write. Of two keys for the same pages, keep one. When a build stops with lines for `_headers` or `netlify.toml`, add each line it prints. In `exclude` of `rateLimitMiddleware`, write a `%` of a name as `%25`.
+
+- [#5901](https://github.com/pyreon/pyreon/pull/5901) [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An address without a page shows the not-found page of the nearest layout also when the path of that layout has a parameter. With `routes/[lang]/_404.tsx`, or a `notFoundComponent` on the route `/:lang`, `/de/unknown` had no page at all, or that of the root. Now it has the page of the language: `useParams()` has `lang: 'de'` in its layouts, and their guards, loaders and `meta` count as for any page.
+
+  The address goes down the routes as for a page, a written part before a parameter. So nothing below `/shop` gets the page of `[lang]`. A route written by hand has its not-found page below each `alias`, too.
+
+  Upgrade: manual — only for an app with such a not-found page. There an address that begins with an unknown part, such as `/unknown/page`, shows it too, with that part as the parameter. To show the page of the site for values you do not know, throw `notFound()` in the guard of the layout: a guard gets the not-found page above it.
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `hydrate` and `meta` exports of a `_404.tsx` count as those of a page: `export const hydrate = 'islands'` keeps the not-found page as static HTML with its islands, and `route.meta` has its `meta`. A `hydrate` of a layout above it counts too. In a route table that is `notFoundMeta`, beside `notFoundComponent`.
+
+  - A link in the app to such a page loads its document.
+  - `dist/404.html` of such a page starts no app, except in an app with a dynamic `'spa'` route, whose addresses the host answers with the same file.
+  - In an app with `mode: 'spa'` the build refuses `hydrate = 'islands'` on it, as on every page there.
+
+  For your own server, `lazy.always` of `clientStyles` is gone: `notFoundMeta: { hydrate: 'islands' }` says it for the not-found page.
+
+  Upgrade: manual — remove `export const hydrate = 'islands'` from a `_404.tsx` that needs the app: one with a handler outside an island, or one that shows pages of a dynamic route that were not prerendered.
+
+- [#5888](https://github.com/pyreon/pyreon/pull/5888) [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the server's mode while the page hydrates and the mode of the browser before the next paint, so on a dark system the first render agrees with the HTML: elements stay, with their focus and what was typed in them. The same holds for a part that hydrates later, for example an island. On a system with the mode of the server nothing runs twice, and a page that is only mounted in the browser has the mode of the browser from the start.
+
+  On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
+
+  Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+  A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // once, when the component is created
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // follows
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+  In a zero app `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too; it was `light` there. An app without dark styles calls `colorMode.set('light')` when it starts.
+
+- [#5879](https://github.com/pyreon/pyreon/pull/5879) [`92554f0`](https://github.com/pyreon/pyreon/commit/92554f0a6d177660f4a2abd7367cd1c101458705) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A prerendered page (`renderMode: 'ssg'` in an app with a server) comes from its file on every host. `vercelAdapter()`, `netlifyAdapter({ edge: true })` and `denoAdapter()` send the file now, as the servers for Node and Bun, Cloudflare and Netlify's Node function do. The loader of the page runs in the build and not at each request, so it may read what only the build has.
+
+  - What a form posts to the page goes to the server.
+  - With `ssg.format: 'file'`, the servers for Node and Bun send the file too (`/about.html` for `/about`), and a slash at the end of the address makes no difference. Nor does it in `ssg.paths`: `/about/` is the page `/about`, also in a `sitemap.xml` with `useSsgPaths`. For addresses with the slash there, set `trailingSlash: 'always'` of the sitemap.
+  - An address with an encoded slash or an empty part (`/a%2Fb`, `//`) is for the server.
+  - On Vercel the file has the same security headers as an answer of the server.
+
+  Middleware runs for a request, and a prerendered page is sent from its file. So the build stops at a prerendered page with a `middleware` in its own file or in a `_layout` above it, with every adapter, and names both. It also stops at an address in `ssg.paths` that has such a `_layout` and no page. The new option `ssg.withoutMiddleware` takes the pages that need none: `zero({ ssg: { withoutMiddleware: ['/docs/**'] } })`.
+
+  Upgrade: manual — when the build stops at a prerendered page with middleware, export `renderMode = 'ssr'` from the page, or name the page in `ssg.withoutMiddleware`.
+
+### Patch Changes
+
+- [#5885](https://github.com/pyreon/pyreon/pull/5885) [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page whose name has an accent, a space or a sign answers every way to write its address, on the server, after a reload and after a click: `routes/café.tsx` is `/café` and `/caf%C3%A9`, and `/docs/@acme` is also `/docs/%40acme`. Links, `useIsActive()`, `matchPath()`, tabs, the not-found page of a layout and the middleware of a route compare the same way. An API route has one address, the one a URL writes: `routes/api/café.ts` is `/api/caf%C3%A9`.
+
+  A slash or a percent sign that belongs to a name is written `%2F` or `%25` in the path of a route. Params are as before.
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In `zero dev` the not-found page gets the request and the `locals` of the middleware in every `mode`: a loader of its layout can read a header, the page has the query, and a `redirect()` of that loader is the answer.
+
+  Upgrade: none
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `ssg: { cssMode: 'asset' }` the not-found page links the CSS of its components from a file, as every other page does, and has no inline `<style>` from the styler.
+
+  Upgrade: none
+
+- [#5873](https://github.com/pyreon/pyreon/pull/5873) [`aef4ab8`](https://github.com/pyreon/pyreon/commit/aef4ab89de9ad6c10f6334d64dbf512a2ce2ea61) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In the lines that a build prints for `_headers`, the narrower address comes after the wider one, and addresses that two lines share get a line of their own.
+
+  Upgrade: none
+
+- [#5850](https://github.com/pyreon/pyreon/pull/5850) [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A first page that a guard or route middleware refuses is never blank. `false` means "stay where you are", and on the first page there is no such place:
+
+  - In a client-only app `<RouterView>` shows the route's `errorComponent`, or a short message.
+  - On a page of the server, the server's HTML stays as it is, with links and forms that work, until a navigation has a page to show. Nothing of the refused page runs in the browser. When the server refused the page as well, the app starts and shows the error state in the empty place.
+
+  A click before the first page has been decided, one that a guard refuses or that fails, changes nothing about that page: its guards are asked again, and it shows. The server's page, and what was typed into it, stay as they are meanwhile.
+
+  It is the same when a redirect leads to a page that is refused. Development names the page once in the console and says to return a path instead, such as `'/login'`. A step that sends the browser elsewhere returns the address (`return 'https://login.example.com'`), and nothing shows on the way; one that calls `location.assign()` and returns `false` has refused the page.
+
+  Upgrade: manual — only for an app that takes its last `<RouterProvider>` off the page and shows the same router again later: when a `push()` beside it fails, because its guard throws, `onError` hears of it as before, and the page the router was on loads. It was the error page of the target.
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `404.html` of a static build is the not-found page in every app. Beside a page that has every address at its place, such as `routes/[slug].tsx` or `routes/[...all].tsx`, the build wrote that page into it, for an address that nobody opened. Now it asks for the not-found page itself, so no guard of a page is called for it, and `useRoute()` has the path `/404.html` in the layouts (`/de/404.html` for a language). The page stands in the layouts that let it: where the `guard` of a layout refuses or redirects, the file has the page without layouts.
+
+  When every `_404.tsx` stands in a folder below, the file has no content, and the build says so.
+
+  Upgrade: none.
+
+- [#5883](https://github.com/pyreon/pyreon/pull/5883) [`e0985d2`](https://github.com/pyreon/pyreon/commit/e0985d21673f3492154735b07f17b1e2567771b8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The styler works under `style-src 'self'` without a nonce. The browser refuses the empty `<style>` that the styler creates there, so a page that only the browser renders had no styles, and a component that was not on a prerendered page had none. The styler now writes its rules into the linked CSS file of a static page (`ssg: { cssMode: 'asset' }`), and otherwise into a sheet in `document.adoptedStyleSheets`. The order of the layers and a global style that sets a theme variable work as before.
+
+  Three things differ in a sheet of `document.adoptedStyleSheets`. A rule without a layer comes after your own CSS files. The theme variables are in a layer, so a `:root { --px-… }` in your own CSS file wins over them. And `@import` in `createGlobalStyle` does not work: use a `<link>`.
+
+- [#5894](https://github.com/pyreon/pyreon/pull/5894) [`ac14fa8`](https://github.com/pyreon/pyreon/commit/ac14fa8cb79bba51e544d9cf15e7349065f9cc86) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `path` of a route (`to.path`, `from.path`, `useRoute().path`, `path` in a loader) is the address as you read it, in one form for every way to write it: `/café` for `/caf%C3%A9` and `/about` for `/%61bout`. So a guard that compares it reads the names that decide which page is shown. A space and signs such as `/`, `?`, `%`, `<` and `"` in a name stay escapes (`/a%20b`, and `%2F` for a slash), so it can still be used in a link. Params are as before. With `trailingSlash: 'strip'`, the default, any number of slashes at the end is taken off.
+
+  `reportWebVitals()` gives the first page the path of its route, without the `base` and in the same form as the pages after it.
+
+  Upgrade: manual — where you compare the path of a route with an escaped name, write the name: `to.path === '/café'` in place of `'/caf%C3%A9'`. For an HTTP header write `new URL(path, 'http://localhost').pathname`.
+
+- Updated dependencies [[`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c), [`48c3c8a`](https://github.com/pyreon/pyreon/commit/48c3c8ac8b189af1f17fcc439b97bc24554d6920), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`b816c7d`](https://github.com/pyreon/pyreon/commit/b816c7da4615fe768d59b569f6672b3761f9fb5b), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`7423533`](https://github.com/pyreon/pyreon/commit/7423533c7f921f24b0e5c462756516bf92766ba0), [`dac8acc`](https://github.com/pyreon/pyreon/commit/dac8acc6d0adb1391eb27cf55a2ec7aaaf3e66a2), [`ac14fa8`](https://github.com/pyreon/pyreon/commit/ac14fa8cb79bba51e544d9cf15e7349065f9cc86)]:
+  - @pyreon/router@0.63.0
+  - @pyreon/compiler@0.63.0
+  - @pyreon/server@0.63.0
+  - @pyreon/vite-plugin@0.63.0
+  - @pyreon/runtime-server@0.63.0
+  - @pyreon/runtime-dom@0.63.0
+  - @pyreon/core@0.63.0
+  - @pyreon/validation@0.63.0
+  - @pyreon/head@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/i18n@0.63.0
+  - @pyreon/sized-map@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5785](https://github.com/pyreon/pyreon/pull/5785) [`1ad98e5`](https://github.com/pyreon/pyreon/commit/1ad98e59b90ef84872e85a659bf70e5971e57a03) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `mode: 'auto'` and the favicon by convention (`src/favicon.svg`, `src/favicon.png`) look for their files below Vite's `root`. `vite build apps/web` in the root of a monorepo writes the same app as `vite build` inside `apps/web`. The plugin of `@pyreon/vite-plugin` finds the installed `@pyreon/*` packages for a relative `root` too, so the app gets one copy of each of them from every folder.
+
+  `mode: 'auto'` builds a server also when every page is static, if something in `src/` needs one: an API route, a server action or a server island. The line that announces the mode names the file. With `adapter: 'static'` the pages alone decide, as before.
+
+  Upgrade: manual — An app with `mode: 'auto'`, static pages only, and an API route, a server action or a server island was built as files and is now built with a server, so its output has a server to start or to deploy. To keep the static output, write `mode: 'ssg'`.
+
+- [#5725](https://github.com/pyreon/pyreon/pull/5725) [`0816330`](https://github.com/pyreon/pyreon/commit/0816330e18bdfeb6663ecb5d73407ee2ddbd8ec7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The build says why the code for signing a user out stays in an app, when it stays only because the build cannot tell whether the app has users. One line in the build log names the file and the reason, for example a script beside the app that loads what it is told to.
+
+  `users: false` in the options of `pyreon()` or `zero()` says that nobody signs out, and the build leaves the code out. The finished files are checked as before: if `resetScope` or `<UserScope>` is in one of them, the build stops and names the file. Without the option nothing changes: what the build cannot tell keeps the code.
+
+  Upgrade: none
+
+- [#5787](https://github.com/pyreon/pyreon/pull/5787) [`c4493f1`](https://github.com/pyreon/pyreon/commit/c4493f18aa219b4b42f90bcba89ed6479461c266) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On your machine, server code reads the app's `.env` files from `process.env`: loaders, API routes, actions, middleware and prerendered pages, with `zero dev`, `zero build` and `zero preview`, and with `vite` itself. The files are Vite's (`.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local`, in `envDir`), a variable of your shell wins, and the dev server has a changed value after the restart it does by itself. A deployed server has what its host sets, a test has what it sets, and no value without a public prefix gets into the files of a build.
+
+  `publicEnv()` reads the files in Vite's `envDir`. The server's part of a build uses the `mode`, `envDir` and `envPrefix` of the app, so `publicEnv()` and `import.meta.env` have the same values in the page as in the browser.
+
+  A new project with the Supabase or email integration has no `loadEnv` block in its `vite.config.ts`.
+
+  Upgrade: manual — look at what `.env`, `.env.local` and `.env.production` set, because a prerendered page of `zero build` has these values now. If your `vite.config.ts` has the block `Object.assign(process.env, loadEnv(…))`, remove it with its import: with the block, a changed value needs a new start of the dev server.
+
+- [#5784](https://github.com/pyreon/pyreon/pull/5784) [`329b48e`](https://github.com/pyreon/pyreon/commit/329b48efb20b2adbf0bf04712d7d26f9dc1c7b74) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `import display from './display-bold.woff2?font'` gives the descriptor (`family`, `src`, `weight`, `style`, `display`, `type`, `fontFace`), and its `@font-face` rule is part of the app's CSS, in the build and in dev. Every address starts with the app's `base`, also with a CDN or `./` as the base. The font file is always written as a file, and a font in the `public` folder keeps its address (`import inter from '/fonts/inter-400.woff2?font'`). Two imports of one file with different overrides give two rules.
+
+  `usePreloadFont` takes the descriptor: `usePreloadFont(display)` uses its address and its type.
+
+  Upgrade: manual — Code that reads the import itself as an address (`url(${display})`) has to read `display.src`: as text, the descriptor is the name of the font family. A `@font-face` rule that the app wrote for this file can go.
+
+- [#5768](https://github.com/pyreon/pyreon/pull/5768) [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - fix: in an app that comes from React or Preact, a form, a query and every other `use…` of Pyreon lasts as long as its component
+
+  The body of a component runs again there with every state change, and a hook of Pyreon that it calls used to start over each time. A form lost what was typed, a table its sorting, a drag ended. **A body that read `useQuery()`, such as `data()` or `isFetching()`, asked the server again and again, without end.** If your app has one, update.
+
+  Now what such a hook makes lasts, as with the hooks of React:
+
+  - **`useQuery`, `useInfiniteQuery`, `useQueries`, `useMutation`, `useStream`** ask once for each key, and show what they got.
+  - **`useForm`, `useFieldArray`, `useTable`, `useFlow`, `useVirtualizer`, `useUploader`**, the hooks of `@pyreon/dnd` and those of a feature keep their state.
+  - **`useHotkey`** knows the first key of `g d` when the second one comes, and `once` is once. **`useCommand`** stays in its place in the list. **`useScript`** loads its script once, `useImage` keeps an image that is there, and a file dialog may stay open.
+  - **`useUpdateEffect`** no longer cancels a delayed save at the next render, and **`useEditorSignal`** no longer writes over a text that is not finished.
+  - The options are those of the last run: another `queryKey` asks for that one, and `onSubmit` sees the state on the screen. What a hook starts with counts once, such as `initialValues`.
+
+  The same holds in the layers for Vue, Solid and Svelte. A component of Pyreon itself runs once, as before.
+
+  Upgrade: manual — only in an app with a compat layer: a form whose `initialValues` come from state that changes keeps the first ones. Give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself: another `id` is another form. A bare `signal()` in such a body still starts over with each run; keep state in `useState()`.
+
+- [#5799](https://github.com/pyreon/pyreon/pull/5799) [`5c96e09`](https://github.com/pyreon/pyreon/commit/5c96e0977f5e0592bd09b017d8ec397596c257f0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `index.html` or a custom `template` may leave out Pyreon's comments. A comment that is missing gets its place, by one rule for `createHandler` in string and streaming mode, `processTemplate`, `compileTemplate`, zero's static build, its built server and dev:
+
+  - `<!--pyreon-head-->`: before `</head>`.
+  - `<!--pyreon-app-->`: inside the element with `id="app"`, in place of what it holds.
+  - `<!--pyreon-scripts-->`: before `</body>`.
+
+  A template with no place for the page or for the head tags is an error that names the comment to add. In a zero app it stops the build, and dev shows it.
+
+  Several zero dev servers in one process each read the `index.html` of their own project.
+
+  Upgrade: manual — only for a template that differs from the default: an app whose `index.html` has neither `<!--pyreon-app-->` nor an element with `id="app"` adds `<div id="app"><!--pyreon-app--></div>`. One with neither `<!--pyreon-head-->` nor a `<head>` or `<body>` tag adds `<head></head>`. A comment inside the `<html>` or `<body>` tag moves behind the tag; the attributes come from `useHead({ htmlAttrs, bodyAttrs })`. Without `<!--pyreon-app-->`, a loading text inside `#app` is replaced on every page that is not `mode: 'spa'`, also on a route with `renderMode = 'spa'`.
+
+- [#5814](https://github.com/pyreon/pyreon/pull/5814) [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The HTML of a page links the stylesheets of the islands that it shows, so an island has its styles from the first paint and without JavaScript, also one with `hydrate: 'never'`. Islands that the code of the page only imports are not among them. The stylesheet of a `lazy()` component is linked where its script may never load: anywhere on a page with `hydrate = 'islands'`, in its layouts too, and in an island that waits for an interaction or a media query, or never starts. The build finds `island()` and `lazy()` also under another name (`import { lazy as onDemand }`), and gives an island its name there.
+
+  In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded, or has failed to.
+
+  They come after the stylesheets of the page, where the browser added them until now, so the same rule wins as before.
+
+  For your own server, `clientStyles` of `createHandler` and `renderPage` takes `islands`: the stylesheets of each island, by its name, and `lazy`: what `lazy()` loads in the layouts and the routes. `renderToStream` takes `beforePart`, which writes markup, as it is, in front of each part that the stream waited for.
+
+  Upgrade: none
+
+- [#5809](https://github.com/pyreon/pyreon/pull/5809) [`71f749c`](https://github.com/pyreon/pyreon/commit/71f749c03772432731d9061405ba2b2bba4ee166) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The HTML of a page links every stylesheet that its layouts and its route import, with what they import, and no other page's. A page is styled from the first paint and without JavaScript: prerendered, server-rendered (string, streaming), from the ISR cache, and also an error page or the not-found page. Pages that `codeSplitting.groups` puts into one file link its stylesheet. In 0.61 a page links the stylesheet of the client entry; the stylesheets that its route imports come with the route's script.
+
+  The order is the one in which the browser added the files until now, on a first load and after a click in the app alike: the client entry, the layouts, the page, and what a file imports before its own rules. So the same rule wins as before. The app finds the links when it starts and asks for no stylesheet twice. `ssg: { earlyHints: true }` names the stylesheets of a page as well.
+
+  An app whose every page is islands-only has the images, the fonts and the stylesheets that its pages use in the build output. The service worker of `zero({ pwa })` keeps them when the browser visits the page, and the stylesheets of a prerendered page from the start, with the page.
+
+  The rules that `@pyreon/styler` adds in the browser go in front of the page's stylesheets, as on a page that has rules from the server. On a page without any, `<meta name="pyreon-styler">` marks that place, so a prerendered page and one that is sent in one piece have no empty `<style>`, which `style-src 'self'` would refuse. With a nonce the mark carries it, and the styler gives it to the elements that it adds. In 0.61 those rules went to the end of the head there. So where one of them and a rule of the client entry's stylesheet weigh the same, the stylesheet wins now, as on every other page.
+
+  For your own server, `createHandler` and `renderPage` of `@pyreon/server` take `clientStyles`: the stylesheets of the built client, by the `hmrId` of a route. `renderPage` names those of the page in `result.stylesheets`, and `processTemplate` puts the link tags in `styles` at the end of the head.
+
+  Upgrade: none
+
+### Patch Changes
+
+- [#5782](https://github.com/pyreon/pyreon/pull/5782) [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The type you give to these functions can be an `interface`, not only a `type`: `useForm<User>()` and the rest of `@pyreon/form`, `defineFeature<User>()`, the schema adapters of `@pyreon/validation`, `defineStore`, `syncedStore`, `useUrlState(defaults)`, `serverIsland<Props>()`, `getSession<Visitor>()`, `useSession` and `requireUser`.
+
+- [#5760](https://github.com/pyreon/pyreon/pull/5760) [`f78b208`](https://github.com/pyreon/pyreon/commit/f78b2085e9c5dd8e92a6a591135d6f7f11d0b97d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An app that sets `base` only in its Vite config keeps its page in the browser. `base` in `vite.config.ts`, `vite build --base /app/` and `build({ base })` give the browser the same base as `zero({ base })` does: the page stays after the start, a `<Link>` leads below the base, and a reload shows the same page.
+
+  Upgrade: none
+
+- [#5767](https://github.com/pyreon/pyreon/pull/5767) [`aa3717a`](https://github.com/pyreon/pyreon/commit/aa3717a5052172de33b5a8545189295ba6130ecf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The question about typed routes and `--help` of `@pyreon/create-zero` name the prop of `<Link>` as it is, `to`.
+
+  Upgrade: none
+
+- [#5779](https://github.com/pyreon/pyreon/pull/5779) [`bfd3dc4`](https://github.com/pyreon/pyreon/commit/bfd3dc4d79c60bdfa59666796b580d71821c212f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - "X is not installed" is said only when X is not installed. Before, every failure to load an optional package gave this message and an install command that did not help. Now the real error is shown, for example for a `sharp` whose binary is for another platform, a `docx` chunk that is gone after a deployment, or a package that Vite needs. When the package is missing, the original error is in `cause`.
+
+  In `zero`, a picture that `sharp` cannot draw was reported as "sharp not installed" too. A damaged favicon source or a wrong background of an OG image is now named together with the reason. The build goes on as before.
+
+  Upgrade: none
+
+- [#5737](https://github.com/pyreon/pyreon/pull/5737) [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The icon links of `<Meta favicon={{ source, darkSource }}>` get the same `media` wherever `<ColorModeToggle>` stands on the page. With the toggle after `<Meta>` and no chosen theme, the icon followed the system only as long as the toggle was on the page.
+
+  Upgrade: none
+
+- [#5784](https://github.com/pyreon/pyreon/pull/5784) [`329b48e`](https://github.com/pyreon/pyreon/commit/329b48efb20b2adbf0bf04712d7d26f9dc1c7b74) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route of an app with `mode: 'ssg'`, `'ssr'` or `'isr'` can import a file of the `public` folder: `import logo from '/logo.svg'` gives its address in the browser and on the server. An address of such a file in a stylesheet (`url(/logo.svg)`) is the same in both builds.
+
+  Upgrade: none.
+
+- [#5806](https://github.com/pyreon/pyreon/pull/5806) [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A navigation runs its steps in one order: `beforeLeave` of the records it leaves, the global guards, then each matched record, parent first: its `middleware`, then its `beforeEnter`. The first step that refuses ends it, and nothing after it runs. The order is the same for `push()`, Back and Forward, the first page, the server and the data request, and iOS and Android have it too. So no step of a route runs before the app's own guards let the visitor through, and no step of a child before its parent did.
+
+  `beforeLeave` is asked only for a record that is left: the new page does not match it, matches it with another value of a path param of its own, or builds its view anew. A layout stays as long as its key stays: with a loader the key holds all params of the address, or what `loaderKey` returns. So a new query or hash asks only a record whose `loaderKey` reads the query. A record is asked for another value of its own param even when its key stays.
+
+  Who is on the screen and goes away is asked, once in a navigation. A not-found page or an `errorComponent` that comes instead of the new page asks who goes for it before it shows, and after a no the address, the page and its data stay. As long as no page has been shown, nobody is asked, and a route whose error is on the screen is not there to be asked.
+
+  A guard's `notFound()` gives the app's not-found page inside the layouts of the records that let the visitor through, also when the refused route has children with steps of their own.
+
+  Upgrade: manual — read your global guards (`beforeEach` of `createRouter` and `router.beforeEach()`): they run before the `middleware` and `beforeEnter` of every route now. `pyreon upgrade` lists each of them, each `beforeEnter` of a route above one with a `middleware`, each `beforeLeave` of a route with `children`, each `onBeforeRouteLeave`, and each component with two `<RouterView>`. A router whose options come from a package or a function is listed too: read its global guards yourself.
+
+  **A global guard that reads what a route's step writes** finds it empty on the first navigation. One that refuses only when it finds something then lets the visitor through:
+
+  ```ts
+  // before: the route's middleware had filled the session store
+  const routes = [{ path: '/app', component: App, middleware: loadSession, children }]
+  createRouter({ routes, beforeEach: [(to) => (session()?.isSuspended ? '/suspended' : true)] })
+
+  // after: load it in a global guard in front of it
+  createRouter({
+    routes: [{ path: '/app', component: App, children }],
+    beforeEach: [loadSession, (to) => (session()?.isSuspended ? '/suspended' : true)],
+  })
+
+  // or check it behind the step that loads it, in the same record
+  const routes = [
+    { path: '/app', component: App, middleware: [loadSession, refuseSuspended], children },
+  ]
+  ```
+
+  In a global guard `loadSession` gets `(to, from)` instead of a context, and returns nothing to go on (`NavigationGuardResult` now allows that for a declared function too). This is about any shared state, not only about `ctx`: a store, a signal, a module variable.
+
+  **A parent's `beforeEnter` runs before its child's `middleware`.** If it checks what the child loads, move the check into the child, behind the step that loads it:
+
+  ```ts
+  // before: the child had loaded the team when its parent asked about it
+  const routes = [
+    {
+      path: '/t',
+      beforeEnter: () => !team()?.isLocked,
+      children: [{ path: ':id', middleware: loadTeam }],
+    },
+  ]
+
+  // after
+  const routes = [
+    { path: '/t', children: [{ path: ':id', middleware: [loadTeam, () => !team()?.isLocked] }] },
+  ]
+  ```
+
+  **A global guard also runs for a navigation that the route then refuses.** One that counts visits or marks a page as seen belongs in `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
+
+  ```ts
+  createRouter({ routes, afterEach: [(to) => countVisit(to.path)] })
+  ```
+
+  **A layout that wants to be asked for every page inside it** puts the check into a global guard. Its `beforeLeave` is asked when the layout is left:
+
+  ```ts
+  createRouter({
+    routes,
+    beforeEach: [
+      (to, from) => (from.path.startsWith('/edit') && isDirty() ? confirmLeave() : true),
+    ],
+  })
+  ```
+
+  **A `<RouterView>` takes its place from the views around it**, as on iOS and Android: it shows the child of the route in whose component it is, whenever it mounts and wherever it is in that component. Two of them in one component show the same page. An app that puts a list and the page of one entry beside each other gives the second view to the component of the list (`pyreon upgrade` lists each component with two views):
+
+  ```tsx
+  // routes: { path: '/mail', component: List, children: [{ path: ':id', component: Message }] }
+
+  // before: the second view showed the child of the page in the first one
+  const App = () => (
+    <div class="columns">
+      <RouterView />
+      <RouterView />
+    </div>
+  )
+
+  // after: the page of the child is in the component of its parent
+  const App = () => <RouterView />
+  const List = () => (
+    <div class="columns">
+      <MailList />
+      <RouterView />
+    </div>
+  )
+  ```
+
+  Also different:
+
+  - `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: in a layout it is called when the layout is left, not for another page inside it that keeps the layout. In a component of a compat layer a navigation asks it once, also when the component renders again meanwhile.
+  - The page the router starts with can be left once a `<RouterView>` has shown it, or the server has sent it. Without a view the page of a navigation counts as shown, so a test without one goes there first: `await router.push('/form')`, then the navigation that `beforeLeave` is asked about.
+  - When a global guard and a step of a route both refuse, the global guard's answer counts.
+  - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
+  - The first load of an app is the first page at an address with a fragment (`/a#x`), too: when it fails, it shows its error page and is reported once. A click on the link of the page that is shown is a later navigation, also when it is the first one.
+  - When the code of a page is gone after a deploy and the document has the address of that page already, with or without a slash at its end, the document is reloaded at most once a minute. After that the failure goes to `onError`. Another address is loaded each time, as before.
+
+- Updated dependencies [[`120e5fb`](https://github.com/pyreon/pyreon/commit/120e5fb3b4b293177b2cd7a8b46d247308d4cd73), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`1ad98e5`](https://github.com/pyreon/pyreon/commit/1ad98e59b90ef84872e85a659bf70e5971e57a03), [`0816330`](https://github.com/pyreon/pyreon/commit/0816330e18bdfeb6663ecb5d73407ee2ddbd8ec7), [`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`26d4e07`](https://github.com/pyreon/pyreon/commit/26d4e072797d9ca296c123d953263a5c2b232aab), [`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`f8f4366`](https://github.com/pyreon/pyreon/commit/f8f4366386330b05ff33ea04dfd9c2846a5cc18a), [`c4493f1`](https://github.com/pyreon/pyreon/commit/c4493f18aa219b4b42f90bcba89ed6479461c266), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e33ee8e`](https://github.com/pyreon/pyreon/commit/e33ee8e64b4febaca5fd66fd93c886f8a59029e4), [`5c96e09`](https://github.com/pyreon/pyreon/commit/5c96e0977f5e0592bd09b017d8ec397596c257f0), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`dc09b82`](https://github.com/pyreon/pyreon/commit/dc09b8203aecc8885d8ab7904221718d419450b4), [`062c5d1`](https://github.com/pyreon/pyreon/commit/062c5d1bc3b1691e2650ff8160a869a044b6c619), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`254f8a4`](https://github.com/pyreon/pyreon/commit/254f8a4eebb6b32e52ae4f016c12bfc53199fa66), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`4dd2803`](https://github.com/pyreon/pyreon/commit/4dd28032163decf4e8c86be91669c2462a758059), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`38bd69e`](https://github.com/pyreon/pyreon/commit/38bd69e720eb857974be511b6666a5bb07c17fca), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46), [`71f749c`](https://github.com/pyreon/pyreon/commit/71f749c03772432731d9061405ba2b2bba4ee166), [`4851295`](https://github.com/pyreon/pyreon/commit/485129550602116c0503a8e76ab6a0ed4cb7b34b), [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029), [`eaf9d6e`](https://github.com/pyreon/pyreon/commit/eaf9d6e49054b32ceb35c058e403c740d721f44f), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`5db83fa`](https://github.com/pyreon/pyreon/commit/5db83fa674487e186f99a22d02eefc91fea2ebd4), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`869d143`](https://github.com/pyreon/pyreon/commit/869d143c6fcc33008809ea79393450cc532e090d), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/router@0.62.0
+  - @pyreon/validation@0.62.0
+  - @pyreon/server@0.62.0
+  - @pyreon/vite-plugin@0.62.0
+  - @pyreon/runtime-dom@0.62.0
+  - @pyreon/compiler@0.62.0
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/head@0.62.0
+  - @pyreon/runtime-server@0.62.0
+  - @pyreon/i18n@0.62.0
+  - @pyreon/sized-map@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

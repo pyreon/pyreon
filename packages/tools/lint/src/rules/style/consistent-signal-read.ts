@@ -25,7 +25,8 @@ import { collectSignalBindings } from '../../utils/signal-bindings'
  * compiled output there). That includes a bare signal inside a function nested
  * in JSX (an event handler, a `ref`, a render callback): the compiler reads it
  * there on every element path, so both forms compile to the same code. The
- * one read left to the author is the whole value of a component prop (below).
+ * one read left to the author is the whole value of a component prop, `each` and
+ * `when` among them (below).
  *
  * `form: 'bare'` asks for `{count}` only where the bare form is type-safe and
  * compiles identically: as the WHOLE expression of a JSX child or of an
@@ -204,17 +205,18 @@ function checkCalled(site: Site, report: Report): void {
   }
   const onAttr = zone.owner.type === 'JSXAttribute'
   if (onAttr && isHandlerOrRef(attrName(zone.owner))) return
-  // The whole value of a component prop: on native targets PMTC reads
-  // `<Field value={draft}>` as a two-way binding (`$draft`), and the called
-  // form emits a different (get/set) binding. Report it, but leave the edit to
-  // the author. Control-flow props lower the same either way.
+  // The whole value of a component prop is reported, and the edit is the author's.
+  // A package that ships its JSX without the Pyreon compiler has to pass the signal:
+  // there `<For each={rows()}>` takes the rows once. A linter cannot tell such a
+  // package from an app. And on native targets PMTC reads `<Field value={draft}>`
+  // as a two-way binding (`$draft`), which the called form emits differently.
   if (onAttr && zone.container.expression === site.outer) {
     const opening = openingOf(site)
-    if (!isIntrinsicElement(opening) && !isControlFlow(opening)) {
-      report({
-        message: `Read the signal as \`${name}()\`. Not auto-fixed: on iOS and Android a bare signal on a component prop can be a two-way binding (\`<Field value={draft}>\`), which the called form emits differently.`,
-        span,
-      })
+    if (!isIntrinsicElement(opening)) {
+      const why = isControlFlow(opening)
+        ? `in a package that ships its JSX without the Pyreon compiler, \`${attrName(zone.owner)}={${name}()}\` is read once, and the bare signal is right`
+        : 'on iOS and Android a bare signal on a component prop can be a two-way binding (`<Field value={draft}>`), which the called form emits differently'
+      report({ message: `Read the signal as \`${name}()\`. Not auto-fixed: ${why}.`, span })
 
       return
     }

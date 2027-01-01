@@ -16,7 +16,7 @@ import { batch, computed, effect, isClient, isServer, signal, untrack } from '@p
 import { getFrameSerializer } from './frame-seam'
 import { canKeyMorph, keyedGeometry, keyedGeoCmds, keyedMorphGeometry, maskForMorph, morphMatches } from './keyed-morph'
 import type { KeyedGeo } from './keyed-morph'
-import { canvasSizeAttrs, drawWithCanvas, paint, prepareCanvas, sharedCanvasMeasure } from './canvas-web'
+import { canvasSizeAttrs, drawWithCanvas, followPointer, isFollowing, paint, prepareCanvas, sharedCanvasMeasure, tweenClock } from './canvas-web'
 import { placeLegend } from './legend'
 import type { LegendPager } from './legend'
 import { renderTitle } from './title'
@@ -598,6 +598,11 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     // Areas are drawn in pixels over the rows on screen; a new window moves the rows out from under them.
     if (brushAreas.peek().length > 0) clearBrushAreas()
   }
+  /** The window follows the pointer or the wheel. */
+  const moveZoom = (next: ZoomWindow): void => {
+    followPointer()
+    setZoom(next)
+  }
   /** Report the area brush's datums, per series, in GLOBAL rows. */
   const reportBrushSelected = (): void => {
     const cb = props.onBrushSelected
@@ -694,6 +699,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   let tweenFrom: Double[][] | null = null
   let tweenT = 1.0
   let tweenFrame = 0.0
+  const tweenTime = tweenClock()
   const keyboardOn = props.keyboard !== false
   const legendKeysOn = (): boolean => props.showLegend === true && props.legendToggle !== false
   const startTween = (): void => {
@@ -703,11 +709,10 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       return
     }
     const duration = props.updateDuration ?? theme().updateMs
-    let start = -1.0
+    tweenTime.start(tweenFrame !== 0.0)
     cancelFrame(tweenFrame)
     const tick = (now: number): void => {
-      if (start < 0.0) start = now
-      tweenT = Math.min(1.0, (now - start) / duration)
+      tweenT = tweenTime.at(now, duration)
       if (tweenT >= 1.0) tweenFrom = null
       draw()
       if (tweenT < 1.0) tweenFrame = requestAnimationFrame(tick)
@@ -728,7 +733,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     tweenFrom = null
     morphFrom = null
   }
-  const updateEnabled = (): boolean => props.updateAnimation !== false && !prefersReducedMotion() && entrance >= 1.0 && (props.updateDuration ?? theme().updateMs) > 0.0
+  const updateEnabled = (): boolean => props.updateAnimation !== false && !isFollowing() && !prefersReducedMotion() && entrance >= 1.0 && (props.updateDuration ?? theme().updateMs) > 0.0
   /** The spec actually painted: mid-tween values when a data update is animating. */
   const tweened = (spec: ChartSpec): ChartSpec => {
     const cur = spec.series.map((x) => x.values)
@@ -787,6 +792,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   let coreTweenTo: DrawCmd[] | null = null
   let coreTweenT = 1.0
   let coreTweenFrame = 0.0
+  const coreTweenTime = tweenClock()
   const startCoreTween = (): void => {
     if (typeof requestAnimationFrame !== 'function') {
       coreTweenT = 1.0
@@ -796,11 +802,10 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       return
     }
     const duration = props.updateDuration ?? theme().updateMs
-    let start = -1.0
+    coreTweenTime.start(coreTweenFrame !== 0.0)
     cancelFrame(coreTweenFrame)
     const tick = (now: number): void => {
-      if (start < 0.0) start = now
-      coreTweenT = Math.min(1.0, (now - start) / duration)
+      coreTweenT = coreTweenTime.at(now, duration)
       if (coreTweenT >= 1.0) {
         coreTweenFrom = null
         coreTweenTo = null
@@ -826,6 +831,8 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       coreTweenT = 1.0
       coreTweenFrom = null
       coreTweenTo = null
+      // Shown as it is: the next morph starts from this picture.
+      lastCoreCmds = cmds
 
       return cmds
     }
@@ -1645,7 +1652,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     const frac = plot.w <= 0.0 ? 0.5 : (xFlip(plot, px) - plot.x) / plot.w
     const win = zoomWin() ?? { start: 0.0, end: 1.0 }
     const next = zoomWindow(win, ev.deltaY > 0 ? 1.25 : 0.8, frac)
-    setZoom(next)
+    moveZoom(next)
   }
 
   // Touch: every pointer currently down on the canvas, for the pinch. Two
@@ -1784,7 +1791,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       if (plot !== null && d > 0.0 && pinch.dist > 0.0) {
         // Fingers apart = zoom in = a narrower window.
         const next = zoomWindow(pinch.win, pinch.dist / d, pinchCenterFrac(plot))
-        setZoom(next)
+        moveZoom(next)
       }
       ev.preventDefault()
 
@@ -1815,7 +1822,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       if (dragMode === 'nav') {
         if (navDrag !== null && navRect !== null && navRect.w > 0.0 && features.zoom !== undefined) {
           const next = features.zoom.navigatorDrag(navDrag.kind, navDrag.startWin, (x - dragStartX) / navRect.w)
-          setZoom(next)
+          moveZoom(next)
         }
         dragLastX = x
         return
@@ -1826,7 +1833,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
           const win = zoomWin() ?? { start: 0.0, end: 1.0 }
           // Dragging right moves the window LEFT — the data follows the hand.
           const next = panWindow(win, ((dragLastX - x) / plot.w) * (props.xInverse === true ? -1.0 : 1.0))
-          setZoom(next)
+          moveZoom(next)
         }
       } else {
         brushDrag = { a: dragStartX, b: x }

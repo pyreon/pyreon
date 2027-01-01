@@ -1,5 +1,120 @@
 # @pyreon/hooks
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5865](https://github.com/pyreon/pyreon/pull/5865) [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The options of `useGeolocation`, `useMap`, `useWebSocket` and `useClipboard` work on iOS and Android.
+
+  ```tsx
+  const geo = useGeolocation({ enableHighAccuracy: true, timeout: 5_000, maximumAge: 60_000 })
+  const socket = useWebSocket('wss://example.com/feed', { maxMessages: 200 })
+  const map = useMap({ camera: { latitude: 50, longitude: 14, zoom: 9 } })
+  const { copy, copied } = useClipboard({ timeoutMs: 800 })
+  ```
+
+  A value is written in the call, is a constant of the file, or is a prop. `autoConnect` of `useWebSocket` can be a prop too. Later, `map.setCamera({ ...map.camera(), zoom: 3 })` changes one value of the camera.
+
+  The options of these hooks and of `useFetch`, `useCounter`, `useKeyboard` and `useSecureStorage` can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`.
+
+  **This changes requests that iOS and Android send.** A `method`, `headers` or `body` that `useFetch` takes from a constant of the file is now sent as you wrote it. Until 0.62, `useFetch(url, POST)` and `{ method: VERB }` were sent as a `GET`, headers from a constant were left out, both with a warning, and what a spread added was left out without one.
+
+  An option that you leave out keeps the behaviour of the platform: `useGeolocation()` has no timeout on iOS and Android and does not check how old a position is. `start()` clears the `error` of the time before, as in a browser.
+
+  If a native build cannot keep an option, it stops and names the hook and the option:
+
+  - a name that the hook does not have, or a spread of anything but a constant of the file;
+  - a signal, and a camera or markers that are not written out;
+  - in `useFetch`, a `method`, `headers` or a whole options object that is only known while the app runs, a header value or a `body` that is no string, and a method other than `GET`, `POST`, `PUT`, `PATCH` and `DELETE`. Before, the request was sent without it, with a warning;
+  - in `useSecureStorage`, an `accessibility` that is only known while the app runs. Before, the secret was stored with the default class, with a warning;
+  - `perUser` of `useDatabase`, unless it is `false`;
+  - a constant of the file that uses a name which the component has for something else.
+
+  Two things still only give a warning: `useKeyboard` leaves out a shortcut with `event: 'keyup'` or a `target`, and `useFetch` ignores what only a browser has, like `credentials`.
+
+  Upgrade: manual. Check the requests of `useFetch` that take their `method` or `headers` from a constant: iOS and Android send them now. If the native build stops at an option, write it in the call, as a constant or as a prop.
+
+### Patch Changes
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/storage@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5768](https://github.com/pyreon/pyreon/pull/5768) [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - fix: in an app that comes from React or Preact, a form, a query and every other `use…` of Pyreon lasts as long as its component
+
+  The body of a component runs again there with every state change, and a hook of Pyreon that it calls used to start over each time. A form lost what was typed, a table its sorting, a drag ended. **A body that read `useQuery()`, such as `data()` or `isFetching()`, asked the server again and again, without end.** If your app has one, update.
+
+  Now what such a hook makes lasts, as with the hooks of React:
+
+  - **`useQuery`, `useInfiniteQuery`, `useQueries`, `useMutation`, `useStream`** ask once for each key, and show what they got.
+  - **`useForm`, `useFieldArray`, `useTable`, `useFlow`, `useVirtualizer`, `useUploader`**, the hooks of `@pyreon/dnd` and those of a feature keep their state.
+  - **`useHotkey`** knows the first key of `g d` when the second one comes, and `once` is once. **`useCommand`** stays in its place in the list. **`useScript`** loads its script once, `useImage` keeps an image that is there, and a file dialog may stay open.
+  - **`useUpdateEffect`** no longer cancels a delayed save at the next render, and **`useEditorSignal`** no longer writes over a text that is not finished.
+  - The options are those of the last run: another `queryKey` asks for that one, and `onSubmit` sees the state on the screen. What a hook starts with counts once, such as `initialValues`.
+
+  The same holds in the layers for Vue, Solid and Svelte. A component of Pyreon itself runs once, as before.
+
+  Upgrade: manual — only in an app with a compat layer: a form whose `initialValues` come from state that changes keeps the first ones. Give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself: another `id` is another form. A bare `signal()` in such a body still starts over with each run; keep state in `useState()`.
+
+### Patch Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- [#5737](https://github.com/pyreon/pyreon/pull/5737) [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. Before, it ran when the elements of the component existed, often before a parent had put them into the page. There an element cannot take the focus, and its size is 0. Now both work directly:
+
+  ```tsx
+  onMount(() => {
+    input.current?.focus()
+    width.set(box.current!.getBoundingClientRect().width)
+  })
+  ```
+
+  This holds for `mount()` and `hydrateRoot()`, for content that appears later (a condition, `<Show>`, a row of a list, a text that becomes an element), and for async and lazy components.
+
+  - Content that is removed before its hooks have run gets no `onMount`, and its `onUnmount` runs. Content whose setup throws gets no `onMount` either.
+  - In `<Suspense>`, the hooks of the content run once, when the content is shown, and not while the fallback is there.
+  - When you mount into an element that is not in the document yet, the hooks run when the content is in that element.
+  - A fallback of `<Suspense>` that loads something itself does not hold back content that is ready. A `<Suspense>` around it waits for what loads in the fallback.
+  - An `onUnmount` that unmounts the page runs once, also when an update was ending its content.
+
+  Upgrade: manual — all components of the new content are set up before the first hook runs. The body of a component that reads what a component before it, or inside it, sets in `onMount` does not see it any more:
+
+  ```tsx
+  const names: string[] = []
+
+  function Field(props: { name: string }) {
+    onMount(() => {
+      names.push(props.name)
+    })
+
+    return <input name={props.name} />
+  }
+
+  function Summary() {
+    return <p>{names.length} fields</p> // it was 2 below two fields, and it is 0 now
+  }
+  ```
+
+  Do it in the body of `Field` (`names.push(props.name)`), or keep the value in a signal and read it in the JSX. A `queueMicrotask` in `onMount` that waited for the page can go, but it does no harm.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/storage@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

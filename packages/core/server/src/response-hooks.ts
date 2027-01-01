@@ -1,3 +1,4 @@
+import { _logFailure } from '@pyreon/core/internal'
 import { _releaseResponseBody } from '@pyreon/runtime-server/internal'
 import type { MiddlewareContext } from './middleware'
 
@@ -134,16 +135,14 @@ export async function applyResponseHooks(req: Request, response: Response): Prom
       out = next
     } catch (err) {
       if (out.bodyUsed || out.body?.locked === true) {
-        // oxlint-disable-next-line no-console
-        console.error('[Pyreon] A response hook failed after reading the body; answering 500:', err)
+        _logFailure('[Pyreon] A response hook failed after reading the body; answering 500:', err)
 
         return new Response('Internal Server Error', {
           status: 500,
           headers: { 'Content-Type': 'text/plain' },
         })
       }
-      // oxlint-disable-next-line no-console
-      console.error('[Pyreon] A response hook failed; the response is sent untransformed:', err)
+      _logFailure('[Pyreon] A response hook failed; the response is sent untransformed:', err)
     }
   }
 

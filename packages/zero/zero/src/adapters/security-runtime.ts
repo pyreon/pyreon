@@ -32,20 +32,18 @@ function __pyreonGlob(glob, input) {
   return p === glob.length
 }
 function __pyreonFrameRule(path) {
-  const paths = [path]
-  if (path.endsWith(".html")) paths.push(path.slice(0, -5))
-  if (path.endsWith("/index.html")) paths.push(path.slice(0, -11))
-  const inputs = paths.map((p) => p.split("/").filter(Boolean))
+  const page = path.replace(/\\/index\\.html$/, "")
+  const inputs = (page.endsWith(".html") ? [page, page.slice(0, -5)] : [page]).map((p) => p.split("/").filter(Boolean))
   return __PYREON_SECURITY_RULES.find((rule) => inputs.some((input) => __pyreonGlob(rule[0], input))) ?? __PYREON_SECURITY_DEFAULT
 }
 function __pyreonFrameHeaders(pathname) {
   let path = pathname.replace(/\\/{2,}/g, "/").split("/").map((segment) => {
+    let text = segment
     try {
-      return decodeURIComponent(segment.replace(/%2f/gi, "%252F"))
-    } catch {
-      return segment
-    }
-  }).join("/")
+      text = decodeURIComponent(segment)
+    } catch {}
+    return text.replaceAll("%", "%25").replaceAll("/", "%2F")
+  }).join("/").replace(/\\/index\\.html$/, "") || "/"
   if (__PYREON_SECURITY_BASE !== "" && path === __PYREON_SECURITY_BASE) path = "/"
   else if (__PYREON_SECURITY_BASE !== "" && path.startsWith(__PYREON_SECURITY_BASE + "/")) path = path.slice(__PYREON_SECURITY_BASE.length)
   const rule = __pyreonFrameRule(path)

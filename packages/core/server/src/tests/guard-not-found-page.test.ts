@@ -2,10 +2,11 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { _provideTransfer, type TransferPart } from '@pyreon/reactivity/internal'
 import { createRouter, notFound, RouterView } from '@pyreon/router'
+import type { RouteRecord } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { renderPage } from '../render-page'
 import { createHandler } from '../handler'
-import { App, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
+import { App, denyOnlyInBrowser, ran, routes, SERVER, teamAlone, teamInBrowser, teamRoutes } from './guard-not-found-page.fixture'
 
 // #5114: a guard's `notFound()` renders the app's not-found page inside the
 // layouts above the denier, through the real handler. The HTML and blob
@@ -13,9 +14,10 @@ import { App, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-p
 async function answer(
   url: string,
   mode: 'string' | 'stream' = 'string',
+  of = routes,
 ): Promise<{ status: number; html: string; blob: unknown; cache: string | null }> {
   ran.length = 0
-  const res = await createHandler({ App, routes, mode })(new Request(`http://localhost${url}`))
+  const res = await createHandler({ App, routes: of, mode })(new Request(`http://localhost${url}`))
   const body = await res.text()
   const html = /<div id="app">([\s\S]*?)<\/div>\s*<script/.exec(body)?.[1] ?? ''
   const blob = /window\.__PYREON_LOADER_DATA__\s*=\s*(\{[\s\S]*?\});?<\/script>/.exec(body)?.[1]
@@ -32,6 +34,27 @@ describe("createHandler: a guard's notFound() page (#5114)", () => {
     expect(a.html).toBe(SERVER.dash.html)
     expect(a.blob).toEqual(SERVER.dash.blob)
     expect(ran).toEqual(['root-loader', 'root'])
+  })
+
+  test.each(['/board', '/unknown'])("a group with its own not-found page refuses %s: the root layout's page", async (url) => {
+    const a = await answer(url, 'string', teamRoutes)
+    expect(a.status).toBe(404)
+    expect(a.html).toBe(SERVER.board.html)
+    expect(a.blob).toEqual(SERVER.board.blob)
+    expect(ran).toEqual(['root-loader', 'root'])
+  })
+
+  test('a group that lets the visitor on the server: its own page, as pinned', async () => {
+    for (const of of [teamInBrowser, teamAlone]) {
+      const a = await answer('/unknown', 'string', of)
+      expect([a.status, a.html, a.blob]).toEqual([404, SERVER.unknown.html, SERVER.unknown.blob])
+    }
+  })
+
+  test('a group that says false: 403, also for an address without a page', async () => {
+    const [root] = teamRoutes as [RouteRecord]
+    const closed = [{ ...root, children: root.children!.map((team) => ({ ...team, beforeEnter: () => false })) }]
+    for (const url of ['/board', '/unknown']) expect((await answer(url, 'string', closed)).status).toBe(403)
   })
 
   test('/home renders as pinned (where the browser navigations start)', async () => {

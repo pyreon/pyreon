@@ -80,8 +80,8 @@ export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
     const alignFactor = align === 'start' ? 0 : align === 'end' ? 1 : 0.5
     const alignPct = align === 'start' ? '0%' : align === 'end' ? '-100%' : '-50%'
     // Reactive absolute position: own position plus every ancestor's (a
-    // sub-flow child holds a relative position), read through the per-id
-    // computeds so a parent drag re-places the toolbar with no extra write.
+    // sub-flow child holds a relative position), read node by
+    // node so a parent drag re-places the toolbar with no extra write.
     const absolute = (): { x: number; y: number } => {
       const own = instance._nodeById(nodeId)()
       if (!own) return { x: 0, y: 0 }
