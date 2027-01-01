@@ -60,6 +60,11 @@ const resolveOnly = (options: DoctorOptions): GateName[] | undefined =>
   options.only && options.only.length > 0 ? options.only : undefined
 
 export const doctor = async (options: DoctorOptions): Promise<number> => {
+  // TypeScript refuses `json` only in options written in the call, not in a variable or a JavaScript file.
+  if ((options as { json?: unknown }).json === true && options.format === undefined) {
+    throw new Error("[Pyreon] `json` is not an option of doctor(): use `format: 'json'`.")
+  }
+
   const orchestratorOpts: OrchestratorOptions = {
     cwd: options.cwd,
     full: options.full,

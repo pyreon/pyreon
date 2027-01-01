@@ -95,12 +95,24 @@ describe('doctor() end-to-end', () => {
     expect(Array.isArray(parsed.gates)).toBe(true)
   })
 
-  it('`json: true` is no option any more: `format` alone says how the report is printed', async () => {
+  it('`json: true` without a `format` stops and names `format`', async () => {
+    const cwd = makeTmpDir()
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const before = { ...defaults(cwd), json: true, only: ['react-patterns' as const] }
+    await expect(doctor(before)).rejects.toThrow("use `format: 'json'`")
+    expect(write).not.toHaveBeenCalled()
+    write.mockRestore()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['`json: false`', { json: false }],
+    ['a `format` beside it', { json: true, format: 'text' as const }],
+  ])('%s prints the text report', async (_, extra) => {
     const cwd = makeTmpDir()
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const stdout = stdoutToConsoleLog()
-    const before = { ...defaults(cwd), json: true, only: ['react-patterns' as const] }
-    await doctor(before)
+    await doctor({ ...defaults(cwd), ...extra, only: ['react-patterns'] })
     const out = log.mock.calls.map((c) => c[0]).join('\n')
     log.mockRestore()
     stdout.mockRestore()

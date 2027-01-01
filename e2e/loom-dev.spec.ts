@@ -227,7 +227,6 @@ test('theme follows the OS, and a toggled choice survives a reload', async ({ pa
   await page.emulateMedia({ colorScheme: 'light' })
   await page.evaluate(() => {
     localStorage.removeItem('pyreon-theme')
-    localStorage.removeItem('loom:theme')
   })
   await page.reload()
   const shell = page.getByTestId('loom-shell')
