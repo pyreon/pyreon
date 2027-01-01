@@ -272,7 +272,7 @@ describe('objectLengthRangeForm — every refusal is a NAMED warning, not a mis-
       transform(app(`  const a = computed(() => Array.from({ length: n() }, (_, i) => { return i }))`), {
         target: 'swift',
       }).code,
-    ).toContain('(0..<n).map({ i in')
+    ).toContain('(0..<Swift.max(0, n)).map({ i in')
   })
 
   it('a MULTI-statement block body IS deferred (the guard that does fire)', () => {
