@@ -17,7 +17,9 @@
 //
 // FIX: when a vertical `<Scroll>` wraps a single `<For>` and carries no layout
 // of its own, the LazyColumn replaces the wrapper — it already scrolls, so the
-// author's intent is preserved.
+// author's intent is preserved. Other children beside the `<For>` become items
+// of that LazyColumn (#5919, `native-scroll-one-list.test.ts`), and a `<For>`
+// deeper in the content stops the build.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -71,102 +73,66 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
     expect(out).not.toContain('verticalScroll')
   })
 
-  it('KEEPS the wrapper for a MIXED child list (a header plus the list)', () => {
-    // With more than the lazy child, the outer scroller is doing real work.
-    const MIXED = LIST.replace(
-      '<Scroll>',
-      '<Scroll><Text>Header</Text>',
-    )
-    expect(kotlin(MIXED).code).toContain('verticalScroll(rememberScrollState())')
-  })
-
-  // The warning for the MIXED shape checked only DIRECT children. A `<For>`
-  // one container down nests the identical LazyColumn under the identical
+  // A `<For>` one container down nests its LazyColumn under the
   // `verticalScroll` and throws the identical measure-time exception — depth
   // is not something Compose consults. native-tasks' stats page (#3294) put a
   // `<For>` inside a `<Stack>` inside a `<Scroll>` and crashed the Android
-  // emulator with no compile-time diagnostic; the author's own workaround
-  // comment named this exact gap. The warning now recurses.
-  describe('the nested-lazy warning walks the WHOLE subtree', () => {
-    const WARN = 'measured with an infinity maximum height'
-    const warnings = (src: string) => (kotlin(src).warnings ?? []).join('\n')
+  // emulator with no compile-time diagnostic. It was a warning until #5919,
+  // and a build that ends well with a screen that crashes is no help.
+  describe('a nested lazy list stops the build, however deep', () => {
+    const CRASH = 'measured with an infinity maximum height'
 
-    it('a <For> inside a <Stack> inside the <Scroll> — the #3294 shape — WARNS', () => {
+    it('a <For> inside a <Stack> inside the <Scroll> — the #3294 shape — is REFUSED', () => {
       const NESTED = LIST.replace(
         '<Scroll>\n        <For',
         '<Scroll><Stack><Text>Header</Text>\n        <For',
       ).replace('</For>\n      </Scroll>', '</For></Stack>\n      </Scroll>')
       expect(NESTED).toContain('<Scroll><Stack>') // the replace actually fired
-      expect(warnings(NESTED)).toContain(WARN)
-      expect(warnings(NESTED)).toContain('A <For> (a LazyColumn) is rendered inside a <Scroll> that keeps its Column(Modifier.verticalScroll())')
+      expect(() => kotlin(NESTED)).toThrow('A <For> (a LazyColumn) is rendered inside a <Scroll> that keeps its Column(Modifier.verticalScroll())')
+      expect(() => kotlin(NESTED)).toThrow(CRASH)
+      expect(swift(NESTED).warnings).toEqual([])
     })
 
-    it('two containers deep still warns — depth is not a boundary', () => {
+    it('two containers deep is refused too — depth is not a boundary', () => {
       const DEEP = LIST.replace(
         '<Scroll>\n        <For',
         '<Scroll><Stack><Stack>\n        <For',
       ).replace('</For>\n      </Scroll>', '</For></Stack></Stack>\n      </Scroll>')
       expect(DEEP).toContain('<Stack><Stack>')
-      expect(warnings(DEEP)).toContain(WARN)
+      expect(() => kotlin(DEEP)).toThrow(CRASH)
     })
 
     it('a nested lazy-only <Scroll> is TRANSPARENT — it unwraps, so its LazyColumn lands under the OUTER scroller', () => {
       // <Scroll><Stack><Scroll><For/></Scroll></Stack></Scroll>. My first cut
       // called the inner Scroll a boundary and asserted NO warning here. That
-      // was the bug: the lazyOnly fast path emits the inner pair as a bare
-      // LazyColumn with no wrapper, so it sits directly under the outer
-      // verticalScroll and crashes exactly as a direct child would. Confirmed
-      // against the emit, not the source.
+      // was the bug: the inner pair is a bare LazyColumn with no wrapper, so it
+      // sits directly under the outer verticalScroll and crashes.
       const INNER_LAZY = LIST.replace(
         '<Scroll>\n        <For',
         '<Scroll><Stack><Scroll>\n        <For',
       ).replace('</For>\n      </Scroll>', '</For></Scroll></Stack>\n      </Scroll>')
       expect(INNER_LAZY).toContain('<Stack><Scroll>')
-      expect(kotlin(INNER_LAZY).code).not.toMatch(/verticalScroll[\s\S]*verticalScroll/) // inner emits NO wrapper
-      expect(warnings(INNER_LAZY)).toContain(WARN)
+      expect(() => kotlin(INNER_LAZY)).toThrow(CRASH)
     })
 
-    it('a nested MIXED <Scroll> is a real boundary — it keeps its own modifier and reports its own hazard once', () => {
-      // <Scroll><Stack><Scroll><Text/><For/></Scroll></Stack></Scroll>: the
-      // inner Scroll keeps verticalScroll (mixed children), so the nested
-      // LazyColumn is ITS hazard. The outer walk must not descend into it, or
-      // one crash gets two warnings.
+    it('a nested <Scroll> with a header and a list is that list, under the OUTER scroller', () => {
       const INNER_MIXED = LIST.replace(
         '<Scroll>\n        <For',
         '<Scroll><Stack><Scroll><Text>H</Text>\n        <For',
       ).replace('</For>\n      </Scroll>', '</For></Scroll></Stack>\n      </Scroll>')
       expect(INNER_MIXED).toContain('<Scroll><Text>H</Text>')
-      const ws = (kotlin(INNER_MIXED).warnings ?? []).filter((w) => w.includes(WARN))
-      // Two hazards, each named once: the inner Scroll's own LazyColumn, and the inner verticalScroll itself inside
-      // the outer one — a same-axis scroller measured unbounded, the same crash (#4970; the counter example bounds its
-      // nested <Scroll> with a fixed height for exactly this reason).
-      expect(ws.map((w) => w.slice(0, 22)).sort()).toEqual(['A <For> (a LazyColumn)', 'A vertical <Scroll> is'])
+      expect(() => kotlin(INNER_MIXED)).toThrow(CRASH)
     })
 
     it('CONTROL: a nested <Stack> with NO <For> anywhere stays silent', () => {
-      // A warning that fires on any nesting at all would be worse than the
-      // gap it closes — every padded page has a Stack under its Scroll.
+      // A refusal of any nesting at all would be worse than the gap it
+      // closes — every padded page has a Stack under its Scroll.
       const PLAIN = LIST.replace(
         '<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.label}</Text>}</For>',
         '<Stack><Text>one</Text><Text>two</Text></Stack>',
       )
       expect(PLAIN).not.toContain('<For')
-      expect(warnings(PLAIN)).not.toContain(WARN)
-    })
-
-    it('the DIRECT-child MIXED shape still warns (the original contract holds)', () => {
-      const MIXED = LIST.replace('<Scroll>', '<Scroll><Text>Header</Text>')
-      expect(warnings(MIXED)).toContain(WARN)
-    })
-
-    it.skipIf(!isKotlincAvailable())('the nested shape still emits COMPILABLE Kotlin — the warning is advisory, not a bail', () => {
-      // The author keeps their tree; the diagnostic just stops being silent.
-      const NESTED = LIST.replace(
-        '<Scroll>\n        <For',
-        '<Scroll><Stack><Text>Header</Text>\n        <For',
-      ).replace('</For>\n      </Scroll>', '</For></Stack>\n      </Scroll>')
-      const res = validateKotlin(kotlin(NESTED).code)
-      expect(res.ok, res.error ?? '').toBe(true)
+      expect(kotlin(PLAIN).warnings).toEqual([])
     })
   })
 

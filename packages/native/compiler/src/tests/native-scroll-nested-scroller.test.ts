@@ -11,7 +11,11 @@
 // facts in its summary — the axis of each scroller it renders, lazy or eager, bounded inside it or not — so the call
 // site is judged exactly like the inline twin. Content passed INTO a same-file component (`children`, a view slot, a
 // render prop) is emitted at the call site, so it is judged inside the frames that component puts around that slot. The table below asserts each layout both ways: the warning it gets
-// and, for the shapes Compose lays out fine, silence. The emit itself is unchanged; SwiftUI has no such rule.
+// and, for the shapes Compose lays out fine, silence. SwiftUI has no such rule.
+//
+// Since #5919 a `<For>` directly in the `<Scroll>` is one list with the other children
+// (`native-scroll-one-list.test.ts`), and a list anywhere else in the content of a `<Scroll>` stops the build. In a
+// `<For>` row it is a warning.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,10 +31,19 @@ type Row = { id: string }
 const rows: Row[] = [{ id: 'a' }]
 `
 
-// Every measure-time crash warning, whichever check wrote it.
-const nested = (ws: readonly string[]): string[] => ws.filter((w) => /infinity maximum (height|width)/.test(w))
-const kotlinWarnings = (src: string): string[] => nested(transform(HEADER + src, { target: 'kotlin', filename: 'S.tsx' }).warnings)
-const swiftWarnings = (src: string): string[] => nested(transform(HEADER + src, { target: 'swift', filename: 'S.tsx' }).warnings)
+// Every measure-time crash the compiler names, whichever check wrote it. A refusal is marked.
+const CRASH = /infinity maximum (height|width)/
+const crashes = (src: string, target: 'swift' | 'kotlin', filename = 'S.tsx'): string[] => {
+  try {
+    return transform(src, { target, filename }).warnings.filter((w) => CRASH.test(w))
+  } catch (cause) {
+    const message = (cause as Error).message
+    if (!CRASH.test(message)) throw cause
+
+    return [`REFUSED: ${message.slice(message.lastIndexOf('[Pyreon] ') + '[Pyreon] '.length)}`]
+  }
+}
+const kotlinCrashes = (src: string): string[] => crashes(HEADER + src, 'kotlin')
 
 const FOR = `<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`
 const CAROUSEL = `<Scroll axis="horizontal"><Text>a</Text><Text>b</Text></Scroll>`
@@ -44,7 +57,7 @@ export function S() {
   )
 }`
 
-/** `S` renders `body` inside a kept vertical <Scroll> (it has a header, so it keeps its verticalScroll). */
+/** `S` renders `child` inside a vertical <Scroll> that keeps its verticalScroll when `child` is no <For>. */
 const inScroll = (child: string, extra = ''): string => screen(`<Scroll><Text>header</Text>${child}</Scroll>`, extra)
 
 /** `S` renders `child` inside a <For> row (a LazyColumn item). */
@@ -89,17 +102,17 @@ const FRAMED = `function Framed(props: { children?: VNodeChild }) {
 }`
 
 const RV = 'const rowsView = (xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>'
-const HELPER_IN_SCROLL = /^rowsView\(…\), a view helper that renders a <For>, is rendered inside a <Scroll> that keeps/
+const HELPER_IN_SCROLL = /^REFUSED: rowsView\(…\), a view helper that renders a <For>, is rendered inside a <Scroll> that keeps/
 const HELPER_IN_ROW = /^rowsView\(…\), a view helper that renders a <For>, is rendered inside a <For> row/
 
-const VIA_PAGE = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Page> puts around its children/
+const VIA_PAGE = /^REFUSED: A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Page> puts around its children/
 
-const LIST_IN_SCROLL = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\)/
+const LIST_IN_SCROLL = /^REFUSED: A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\)/
 const LIST_IN_ROW = /^A <For> \(a LazyColumn\) is rendered inside a <For> row \(a LazyColumn item\)/
 const SCROLL_IN_SCROLL = /^A vertical <Scroll> is rendered inside a <Scroll> that keeps its Column/
 const HSCROLL_IN_HSCROLL = /^A horizontal <Scroll> is rendered inside a horizontal <Scroll>/
 
-// [layout, source, the warning it must get — or null: Compose lays it out, so nothing]
+// [layout, source, the warning or refusal it must get — or null: Compose lays it out, so nothing]
 const TABLE: [string, string, RegExp | null][] = [
   // ── true crashes, every position ──
   ['the issue: a <For> in a render-prop callback in <Scroll>', inScroll(`<Stack><RowsData>{(list: Row[] | undefined) => list === undefined ? <Text>none</Text> : <For each={list} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>}</RowsData></Stack>`, RENDER_PROP), LIST_IN_SCROLL],
@@ -116,8 +129,8 @@ const TABLE: [string, string, RegExp | null][] = [
   ['a <Scroll> sized by its own style in a kept <Scroll> (the scroll modifier leads the chain)', inScroll(`<Scroll style={{ height: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), SCROLL_IN_SCROLL],
   ['a vertical <Scroll> in a <For> row', inRow(INNER_SCROLL), /^A vertical <Scroll> is rendered inside a <For> row/],
   ['a horizontal <Scroll> in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`), HSCROLL_IN_HSCROLL],
-  ['a same-file component rendering a <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', FOR)), /^<Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps/],
-  ['a component rendering a component rendering a <For>, in <Scroll>', inScroll('<Panel />', `${comp('Rows', FOR)}\n${comp('Panel', '<Stack><Text>p</Text><Rows /></Stack>')}`), /^<Panel>, a component that renders a <For>,/],
+  ['a same-file component rendering a <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', FOR)), /^REFUSED: <Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps/],
+  ['a component rendering a component rendering a <For>, in <Scroll>', inScroll('<Panel />', `${comp('Rows', FOR)}\n${comp('Panel', '<Stack><Text>p</Text><Rows /></Stack>')}`), /^REFUSED: <Panel>, a component that renders a <For>,/],
   ['a component rendering a <For>, in a <For> row', inRow('<Rows />', comp('Rows', FOR)), /^<Rows>, a component that renders a <For>, is rendered inside a <For> row/],
   ['a component rendering a vertical <Scroll>, in <Scroll>', inScroll('<Inner />', comp('Inner', INNER_SCROLL)), /^<Inner>, a component that renders a vertical <Scroll>,/],
   ['a component rendering a carousel, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Carousel /></Scroll>`, comp('Carousel', CAROUSEL)), /^<Carousel>, a component that renders a horizontal <Scroll>, is rendered inside a horizontal <Scroll>/],
@@ -142,10 +155,11 @@ const TABLE: [string, string, RegExp | null][] = [
   ['  a <For> under a <Stack> bounded in every style branch', inScroll(`<Stack style={show() ? { height: 200 } : { maxHeight: 120 }}>${FOR}</Stack>`), null],
   ['  a lone-<For> <Scroll> sized by its own style (its wrapper is a plain Column) in <Scroll>', inScroll(`<Scroll style={{ height: 200 }}>${FOR}</Scroll>`), null],
   // `Column(Modifier.verticalScroll(…).height(300.dp))`: the height node sits INSIDE the scroll node, so it fixes the
-  // Column's height at 300 and the LazyColumn among its children gets a finite maximum (#4985 review, see scrollRole).
-  ['a <For> among the children of a <Scroll> sized by its own style', screen(`<Stack><Scroll style={{ height: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), null],
-  ['  the same <Scroll> sized by maxHeight', screen(`<Stack><Scroll style={{ maxHeight: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), null],
-  ['  sized only by width: the height is still unbounded', screen(`<Stack><Scroll style={{ width: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), LIST_IN_SCROLL],
+  // Column's height at 300 and a LazyColumn in its content gets a finite maximum (#4985 review, see scrollRole).
+  ['a <For> in the content of a <Scroll> sized by its own style', screen(`<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), null],
+  ['  the same <Scroll> sized by maxHeight', screen(`<Stack><Scroll style={{ maxHeight: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), null],
+  ['  sized only by width: one list with the header (#5919)', screen(`<Stack><Scroll style={{ width: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), null],
+  ['  the list deeper in it: the height is still unbounded', screen(`<Stack><Scroll style={{ width: 300 }}><Stack>${FOR}</Stack></Scroll></Stack>`), LIST_IN_SCROLL],
   ['a component rendering an eager <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', `<For pyreonEager each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`)), null],
   ['  inline twin: an eager <For> in <Scroll>', inScroll(`<For pyreonEager each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`), null],
   ['a component rendering an elements <List> (eager), in a <For> row', inRow('<Tags />', comp('Tags', `<List data={rows} component={Tag} by="id" />`) + `\nfunction Tag(props: { id: string }) { return <Text>{props.id}</Text> }`), null],
@@ -165,11 +179,11 @@ const TABLE: [string, string, RegExp | null][] = [
   ['a <For> passed into a wrapper that scrolls its children, at the root', screen(`<Stack><Page>${FOR}</Page></Stack>`, PAGE), VIA_PAGE],
   ['  the same wrapper given plain content', screen('<Stack><Page><Text>a</Text></Page></Stack>', PAGE), null],
   ['a <For> through a wrapper that forwards its children into the capping wrapper, in a <For> row', inRow(`<Outer>${FOR}</Outer>`, `${CLAMP}\nfunction Outer(props: { children?: VNodeChild }) { return <Stack><Clamp>{props.children}</Clamp></Stack> }`), null],
-  ['a <For> through a wrapper that forwards its children into the scrolling wrapper, at the root', screen(`<Stack><Shell>${FOR}</Shell></Stack>`, `${PAGE}\nfunction Shell(props: { children?: VNodeChild }) { return <Stack><Page>{props.children}</Page></Stack> }`), /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Shell> puts around its children/],
+  ['a <For> through a wrapper that forwards its children into the scrolling wrapper, at the root', screen(`<Stack><Shell>${FOR}</Shell></Stack>`, `${PAGE}\nfunction Shell(props: { children?: VNodeChild }) { return <Stack><Page>{props.children}</Page></Stack> }`), /^REFUSED: A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Shell> puts around its children/],
   ['a <For> in a view slot the component sizes, in a <For> row', inRow(`<Card header={${FOR}}><Text>body</Text></Card>`, CARD), null],
   ['  the same component given the <For> as its unsized children', inRow(`<Card header={<Text>h</Text>}>${FOR}</Card>`, CARD), LIST_IN_ROW],
   ['a <For> in a render prop the component caps, in a <For> row', inRow(`<Pane render={(xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>} />`, PANE), null],
-  ['a <For> in a render prop the component scrolls, at the root', screen(`<Stack><Feed render={(xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>} /></Stack>`, FEED), /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Feed> puts around its `render`/],
+  ['a <For> in a render prop the component scrolls, at the root', screen(`<Stack><Feed render={(xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>} /></Stack>`, FEED), /^REFUSED: A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Feed> puts around its `render`/],
   ['a <For> in a wrapper that caps its children in only ONE branch, in a <For> row', inRow(`<Maybe tight={true}>${FOR}</Maybe>`, MAYBE), LIST_IN_ROW],
   ['a <For> in a wrapper that caps its children in EVERY branch, in a <For> row', inRow(`<Either tight={true}>${FOR}</Either>`, EITHER), null],
   ['a <For> in a wrapper that caps its children through its own local view function, in a <For> row', inRow(`<Framed>${FOR}</Framed>`, FRAMED), null],
@@ -177,7 +191,7 @@ const TABLE: [string, string, RegExp | null][] = [
 
 describe('#4970: a scroller nested in an unbounded scroller of its axis is named wherever it sits (Kotlin)', () => {
   it.each(TABLE)('%s', (_label, src, expected) => {
-    const ws = kotlinWarnings(src)
+    const ws = kotlinCrashes(src)
     if (expected === null) {
       expect(ws).toEqual([])
     } else {
@@ -185,23 +199,27 @@ describe('#4970: a scroller nested in an unbounded scroller of its axis is named
       expect(ws[0]).toMatch(expected)
     }
     // SwiftUI has no such rule: nothing on iOS, either way.
-    expect(swiftWarnings(src)).toEqual([])
+    expect(crashes(HEADER + src, 'swift')).toEqual([])
   })
 
   it('the advice fits the shape: a lazy list in a <For> row is told to bound or de-lazy it, not to drop a <Scroll>', () => {
-    const [w] = kotlinWarnings(inRow(FOR))
+    const [w] = kotlinCrashes(inRow(FOR))
     expect(w).toContain('Give the inner list a fixed height (style={{ height: 240 }} or maxHeight on a <Stack> around it)')
     expect(w).toContain('<List> from @pyreon/elements')
     expect(w).not.toContain('<Scroll>')
-    const [s] = kotlinWarnings(inScroll(`{show() && ${FOR}}`))
-    expect(s).toContain('Give the list its own <Scroll>: one whose ONLY child is the <For> is the LazyColumn alone')
-    const [h] = kotlinWarnings(screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`))
+    const [s] = kotlinCrashes(inScroll(`{show() && ${FOR}}`))
+    expect(s).toContain('Write the <For> directly in the <Scroll>, beside its other children: they scroll as one list. A condition around it goes into the list (each={show() ? rows() : []}).')
+    const [h] = kotlinCrashes(screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`))
     expect(h).toContain('measured with an infinity maximum width')
     expect(h).toContain('style={{ width: 240 }} or maxWidth')
   })
 
   it('names each outer scroller once, however many scrollers it holds', () => {
-    expect(kotlinWarnings(inScroll(`{show() && ${FOR}}{show() && ${FOR}}<Rows />`, comp('Rows', FOR)))).toHaveLength(1)
+    expect(kotlinCrashes(inScroll(`${INNER_SCROLL}{show() && ${INNER_SCROLL}}<Inner />`, comp('Inner', INNER_SCROLL)))).toHaveLength(1)
+  })
+
+  it('a scroller that only warns does not keep a list after it from stopping the build', () => {
+    expect(kotlinCrashes(inScroll(`${INNER_SCROLL}{show() && ${FOR}}`))[0]).toMatch(LIST_IN_SCROLL)
   })
 })
 
@@ -220,7 +238,7 @@ export function RowsData(props: { children: (list: { id: string }[]) => VNodeChi
     try {
       writeFileSync(join(dir, 'Clamp.tsx'), CLAMP_FILE)
       writeFileSync(join(dir, 'App.tsx'), app)
-      return nested(transform(app, { target: 'kotlin', filename: join(dir, 'App.tsx') }).warnings)
+      return crashes(app, 'kotlin', join(dir, 'App.tsx'))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -243,7 +261,7 @@ export function App() {
   })
 
   it('the same-file twin is judged by its frames, and a scroller outside the imported component still is', () => {
-    expect(kotlinWarnings(inRow(`<Clamp>${FOR}</Clamp>`, CLAMP))).toEqual([])
+    expect(kotlinCrashes(inRow(`<Clamp>${FOR}</Clamp>`, CLAMP))).toEqual([])
     expect(project(app(`<For each={rows} by={(g) => g.id}>{(g) => <Stack><Clamp><Text>c</Text></Clamp>${FOR}</Stack>}</For>`))).toHaveLength(1)
   })
 

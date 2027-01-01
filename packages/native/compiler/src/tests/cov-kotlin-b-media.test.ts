@@ -208,10 +208,10 @@ export function App() {
     expect(code).toContain('Box(modifier = Modifier.clickable(onClick = { open = true })) {}')
   })
 
-  it('a <For> nested under a FRAGMENT inside a <Scroll> is still caught by the measure-time warning', () => {
-    // The scan has to descend through the fragment — a LazyColumn inside a
-    // vertically-scrolling Column is an IllegalStateException at measure time,
-    // which is a runtime crash no compile gate can see.
+  it('a <For> under a FRAGMENT inside a <Scroll> is part of its one list', () => {
+    // The fragment is opened — a LazyColumn inside a vertically-scrolling
+    // Column is an IllegalStateException at measure time, which is a runtime
+    // crash no compile gate can see.
     const r = kotlin(`import { signal } from '@pyreon/reactivity'
 import { Stack, Text, Scroll, For } from '@pyreon/primitives'
 export function App() {
@@ -221,7 +221,8 @@ export function App() {
     <><For each={rows()} by={(r: { id: number }) => r.id}>{(r: { id: number }) => <Text>{r.id}</Text>}</For></>
   </Scroll></Stack>)
 }`)
-    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
+    expect(r.code).toMatch(/LazyColumn \{\n\s+item \{\n\s+Text\(text = "header"\)\n\s+\}\n\s+items\(/)
+    expect(r.code).not.toContain('verticalScroll')
   })
 })
 
@@ -295,9 +296,7 @@ export function App() {
     expect(r.code).toContain('Text(text = "tap")')
   })
 
-  it('the lazy-list scan walks PAST a plain interpolation child to find the <For> underneath', () => {
-    // The scan has to skip a non-element expression child rather than stop at
-    // it; stopping would lose the measure-time warning for the <For> after it.
+  it('a plain interpolation beside the <For> of a <Scroll> is an item of its one list', () => {
     const r = kotlin(`import { signal } from '@pyreon/reactivity'
 import { Stack, Text, Scroll, For } from '@pyreon/primitives'
 interface Row { m: string }
@@ -309,6 +308,7 @@ export function App() {
     <For each={ROWS} by={(r: Row) => r.m}>{(r: Row) => <Text>{r.m}</Text>}</For>
   </Scroll></Stack>)
 }`)
-    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
+    expect(r.code).toMatch(/item \{\n\s+Text\(text = "a"\)\n\s+\}\n\s+item \{\n\s+Text\(text = [^\n]*n[^\n]*\)\n\s+\}\n\s+items\(ROWS, /)
+    expect(r.code).not.toContain('verticalScroll')
   })
 })

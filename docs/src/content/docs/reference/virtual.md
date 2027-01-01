@@ -11,7 +11,7 @@ Reactive TanStack Virtual adapter for Pyreon. Signal-driven virtualizer that ret
 
 **Tier:** Web-only — the browser package; the native story is stated below
 
-DOM virtualization (scroll containers, measured rows). Native lists are lazy by construction: render the rows with a `<For>` as the ONLY child of a `<Scroll>` (LazyVStack on iOS, LazyColumn on Android) and no virtualizer is needed. Do not nest that `<For>` among other children inside a `<Scroll>`: Compose rejects a lazy list inside a scrolling Column at measure time.
+DOM virtualization (scroll containers, measured rows). Native lists are lazy by construction: render the rows with a `<For>` directly in a `<Scroll>` (LazyVStack on iOS, LazyColumn on Android), beside a header or a footer if there is one, and no virtualizer is needed. Do not nest that `<For>` deeper inside the `<Scroll>`: Compose rejects a lazy list inside a scrolling Column at measure time.
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 

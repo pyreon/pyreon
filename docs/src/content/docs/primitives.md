@@ -242,7 +242,9 @@ export function LongList() {
 - **Android**: `Column(Modifier.verticalScroll(rememberScrollState()))` or
   `Row(Modifier.horizontalScroll(…))`.
 - For long, data-driven lists use `<For each by>`, which lowers to a lazy list
-  on native.
+  on native. Since 0.64 it may stand beside other children of the `<Scroll>`,
+  such as a header: on Android they become one `LazyColumn`. Write the `<For>`
+  directly in the `<Scroll>`; deeper in it, it stops the build for Android.
 
 ### Spacer
 

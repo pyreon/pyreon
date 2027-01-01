@@ -183,7 +183,7 @@ Stacked / overlay container. Web → `position:relative` single-cell grid (`alig
 (props: { axis?: 'vertical' | 'horizontal'; padding?: Space; children }) => VNode
 ```
 
-Scrollable region, vertical unless `axis="horizontal"`. Web → `overflow-y:auto` (or `overflow-x`); iOS → `ScrollView` with its content in a leading-aligned stack pinned to the leading edge (a top-aligned row when horizontal), as on the web and Android; Android → `Column(verticalScroll)` / `Row(horizontalScroll)`. ⚠ Do not put a weighted `<Spacer>` inside a Scroll on Android (weight inside a scroll is invalid Compose).
+Scrollable region, vertical unless `axis="horizontal"`. Web → `overflow-y:auto` (or `overflow-x`); iOS → `ScrollView` with its content in a leading-aligned stack pinned to the leading edge (a top-aligned row when horizontal), as on the web and Android; Android → `Column(verticalScroll)` / `Row(horizontalScroll)`, and since 0.64 one `LazyColumn` of all its children when a `<For>` is among them. ⚠ Do not put a weighted `<Spacer>` inside a Scroll on Android (weight inside a scroll is invalid Compose).
 
 **Example**
 
@@ -194,6 +194,7 @@ Scrollable region, vertical unless `axis="horizontal"`. Web → `overflow-y:auto
 **Common mistakes**
 
 - Nesting a `<Spacer>` (weight) inside `<Scroll>` — invalid on Android Compose
+- Putting a `<For>` deeper in a `<Scroll>`, such as in a `<Stack>` or a condition — it stops the build for Android. Write it directly in the `<Scroll>`, beside the other children
 
 **See also:** `Stack`
 

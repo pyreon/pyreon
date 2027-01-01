@@ -72,7 +72,7 @@ export function App() {
     expect(out.warnings).toEqual([])
   })
 
-  it('Kotlin: MIXED <Scroll> children with a <For> now emit the promised nested-lazy warning', () => {
+  it('Kotlin: a <Scroll> with a header and a <For> is one LazyColumn (#5919)', () => {
     const mixed = `export function App() {
   const rows = Array.from({ length: 5 }, (_, i) => ({ id: i, label: 'x' }))
   return (
@@ -85,6 +85,8 @@ export function App() {
   )
 }`
     const out = transform(mixed, { target: 'kotlin' })
-    expect(out.warnings.some((w) => w.includes('MEASURE time'))).toBe(true)
+    expect(out.code).toMatch(/LazyColumn \{\n\s+item \{\n\s+Text\(text = "Header"\)\n\s+\}\n\s+items\(rows, /)
+    expect(out.code).not.toContain('verticalScroll')
+    expect(out.warnings).toEqual([])
   })
 })
