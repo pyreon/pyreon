@@ -3,6 +3,7 @@
 "@pyreon/zero": minor
 "@pyreon/zero-content": patch
 "@pyreon/core": patch
+"@pyreon/compiler": patch
 "@pyreon/runtime-dom": patch
 "@pyreon/runtime-server": patch
 ---

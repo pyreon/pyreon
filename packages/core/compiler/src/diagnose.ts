@@ -3584,6 +3584,25 @@ export const collections = {
       related: 'https://pyreon.dev/docs/core#switch-match',
     }),
   },
+  {
+    // In development, from the renderers (core/src/other-copy.ts).
+    pattern: /Two copies of @pyreon\/core are loaded: one made this <([^>]*)>, and the other one renders the page/,
+    diagnose: (m) => ({
+      cause: `This \`<${m[1]}>\` comes from a second copy of \`@pyreon/core\`. Two copies do not share elements, signals or contexts, so the page cannot render it. On a server, Node has loaded a package that is built on Pyreon from \`node_modules\`, outside of your app, and the package loaded a \`@pyreon/core\` of its own.`,
+      fix: 'The message names the file of each copy. On a server, list the package under `dependencies` in the `package.json` of your app, where `@pyreon/vite-plugin` finds it, or name it in `ssr.noExternal` of the Vite config. When the two files are of different versions (`npm ls @pyreon/core`), install one version of all `@pyreon/*` packages.',
+      fixCode: "// vite.config.ts\nexport default defineConfig({\n  plugins: [pyreon()],\n  ssr: { noExternal: ['the-library'] },\n})",
+      related: 'https://pyreon.dev/docs/vite-plugin#build-commands',
+    }),
+  },
+  {
+    // In development, from the server renderer (runtime-server/src/index.ts).
+    pattern: /An element has the type (.*), which nothing renders/,
+    diagnose: (m) => ({
+      cause: `The type of an element, the first argument of \`h()\`, is ${m[1]}. The server renders the name of a tag or a component, and of symbols only those of Pyreon itself.`,
+      fix: 'Pass the name of a tag, or a component. In JSX, look at the value of the capitalised or dotted name that stands after the `<`.',
+      fixCode: "const Heading = isMain ? 'h1' : 'h2'\n\nreturn <Heading>{title}</Heading>",
+    }),
+  },
 ]
 
 /** Longer than any message of the catalog, and short enough for the patterns that read a line more than once. */
