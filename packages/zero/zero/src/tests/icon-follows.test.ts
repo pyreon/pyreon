@@ -137,6 +137,19 @@ it('children of an icon from raw markup stand behind the markup: mounted, from t
   }
 })
 
+it('children that a component hands on with its own props follow a signal, and the glyph stays', () => {
+  for (const component of [Icon, createIcon(markup('M1')), createNamedIcon(glyphs)]) {
+    const word = signal('one')
+    const handedOn = Object.defineProperty({ svg: markup('M1') }, 'children', { get: word, enumerable: true })
+    const host = drawn(component, handedOn)
+    const svg = host.querySelector('svg')
+    expect([host.textContent, svg?.outerHTML]).toEqual(['one', markup('M1')])
+    word.set('two')
+    expect(host.textContent).toBe('two')
+    expect(host.querySelector('svg')).toBe(svg)
+  }
+})
+
 it('an icon from raw markup that is given no children keeps the markup of the server', async () => {
   const view = () => h(createIcon(markup('M1')), { children: undefined, class: 'one' })
   const root = document.createElement('div')

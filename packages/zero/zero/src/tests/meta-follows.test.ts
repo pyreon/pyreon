@@ -7,6 +7,9 @@
 import { h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+import { createRouter, RouterProvider } from '@pyreon/router'
 import type { Samples } from '@pyreon/test-utils/follows'
 import { follows, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
@@ -17,8 +20,12 @@ const around = (content: VNodeChild): VNodeChild => {
   document.title = ''
   document.head.replaceChildren()
 
-  return h(HeadProvider, null, content)
+  const router = createRouter({ routes: [{ path: '/about', component: () => null }], url: '/about' })
+
+  return h(HeadProvider, null, h(RouterProvider, { router }, content))
 }
+
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** The place of a tag in `<head>` says nothing: one that is given later stands at the end. */
 const inAnyOrder = (page: string): string => page.split('\n').sort().join('\n')
@@ -73,7 +80,7 @@ const samples: Samples<MetaProps> = {
     values: ['https://example.com', 'https://example.org'],
     with: { i18n: { locales, defaultLocale: 'en' } },
   },
-  autoCanonical: 'read when the component is mounted: it decides whether the page asks for its route',
+  autoCanonical: { values: [false, true], with: { origin: 'https://example.com' } },
   favicon: [{ source: './one.svg' }, { source: './one.svg', darkSource: './two.svg' }],
   ogTemplate: ['one', 'two'],
   ogImageDir: { values: ['one', 'two'], ...template },
@@ -88,4 +95,25 @@ it('<Meta> follows every prop', async () => {
 it('<Meta> follows a prop beside a title that is a function', async () => {
   const { description, image, robots } = samples
   expect(await check({ description, image, robots }, { title: () => 'x' })).toEqual([])
+})
+
+it.each([
+  ['an `origin` that comes after mount', { autoCanonical: true }, 'origin', undefined, 'https://example.com'],
+  ['`autoCanonical` that is switched on after mount', { origin: 'https://example.com' }, 'autoCanonical', false, true],
+])('%s gives the page its canonical link', async (_, fixed, name, before, after) => {
+  const value = signal<unknown>(before)
+  const props = Object.defineProperty({ ...fixed }, name, { get: () => value(), enumerable: true })
+  const canonical = (): string | null | undefined => document.head.querySelector('link[rel="canonical"]')?.getAttribute('href')
+  const root = document.body.appendChild(document.createElement('div'))
+  const end = mount(around(h(Meta, props)), root)
+  await settled()
+  expect(canonical()).toBeUndefined()
+  value.set(after)
+  await settled()
+  expect(canonical()).toBe('https://example.com/about')
+  value.set(before)
+  await settled()
+  expect(canonical()).toBeUndefined()
+  end()
+  root.remove()
 })
