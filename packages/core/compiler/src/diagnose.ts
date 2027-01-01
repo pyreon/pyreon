@@ -1460,6 +1460,17 @@ export async function loader() { return { stats: await getStats() } }
     }),
   },
   {
+    // A `serverLoader` on a route record in the browser (`match.ts` in @pyreon/router). Before the next one, which
+    // takes a message with such words in the path.
+    pattern: /The `serverLoader` of "([^"]*)" does not run in the browser/,
+    diagnose: (m) => ({
+      cause: `The route \`${m[1]}\` has a \`serverLoader\` and no \`loader\`. Only a server runs a \`serverLoader\`. After a click the browser loads the data, and there it finds nothing to run.`,
+      fix: 'Write `loader`, which runs on the server for the first page and in the browser for a click; `request` is `undefined` in the browser. With zero, export `serverLoader` from a `.server.ts` file next to the page: a click then asks the server.',
+      fixCode:
+        "// a route record of your own\n{ path: '/orders', component: Orders, loader: ({ signal }) => fetchOrders(signal) }\n\n// zero: src/routes/orders.server.ts\nexport const serverLoader = ({ request }: LoaderContext) => ordersOf(request)",
+    }),
+  },
+  {
     // Phase 5 (server loaders) — useLoaderData() returning undefined for a
     // route whose data comes from a `.server.ts` serverLoader sibling, on
     // @pyreon/router versions where the RouterView render gates checked
@@ -2984,16 +2995,6 @@ const geometry = () => props.shape
       fix: 'Give the route a `component`. Leave it out only for a route that groups its `children`, or one that has a `redirect`.',
       fixCode:
         "const routes = [\n  { path: '/about', component: About },\n  { path: '/admin', children: [{ path: 'users', component: Users }] },\n  { path: '/old', redirect: '/about' },\n]",
-    }),
-  },
-  {
-    // A `serverLoader` on a route record in the browser (`match.ts` in @pyreon/router).
-    pattern: /The `serverLoader` of "([^"]*)" does not run in the browser/,
-    diagnose: (m) => ({
-      cause: `The route \`${m[1]}\` has a \`serverLoader\` and no \`loader\`. Only a server runs a \`serverLoader\`. After a click the browser loads the data, and there it finds nothing to run.`,
-      fix: 'Write `loader`, which runs on the server for the first page and in the browser for a click; `request` is `undefined` in the browser. With zero, export `serverLoader` from a `.server.ts` file next to the page: a click then asks the server.',
-      fixCode:
-        "// a route record of your own\n{ path: '/orders', component: Orders, loader: ({ signal }) => fetchOrders(signal) }\n\n// zero: src/routes/orders.server.ts\nexport const serverLoader = ({ request }: LoaderContext) => ordersOf(request)",
     }),
   },
   {

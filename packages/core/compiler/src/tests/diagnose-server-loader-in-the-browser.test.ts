@@ -3,12 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { diagnoseError } from '../diagnose'
 
 describe('diagnose: a `serverLoader` in the browser', () => {
-  it('names the route, and both ways to load its data', () => {
+  it.each(['/orders', '/data/missing'])('names the route %s, and both ways to load its data', (path) => {
     const d = diagnoseError(
-      '[Pyreon Router] The `serverLoader` of "/orders" does not run in the browser, so a click opens the page without it. ' +
+      `[Pyreon Router] The \`serverLoader\` of "${path}" does not run in the browser, so a click opens the page without it. ` +
         'Write `loader`. With zero, export `serverLoader` from a `.server.ts` file next to the page.',
     )
-    expect(d?.cause).toContain('`/orders`')
+    expect(d?.cause).toContain(`\`${path}\``)
     expect(d?.fix).toContain('Write `loader`')
     expect(d?.fixCode).toContain('orders.server.ts')
   })

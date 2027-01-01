@@ -32,6 +32,7 @@ describe('a `serverLoader` on a route record in the browser', () => {
     ['a `loader`', { loader: load }],
     ['both: the browser runs the `loader`', { loader: load, serverLoader: load }],
     ["zero's mark of a server loader", { hasServerLoader: true }],
+    ['a record of zero for the server, which has the mark and the function', { hasServerLoader: true, serverLoader: load }],
   ])('nothing is said about %s', (_, record) => {
     expect(saidOf(record)).toEqual([])
   })

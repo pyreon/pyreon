@@ -447,7 +447,7 @@ function reportMistakes(record: RouteRecord): void {
         'for a schema in a module of its own, `search: lazySearch(() => import(…))`.',
     )
   }
-  if (process.env.NODE_ENV !== 'production' && isClient && record.serverLoader && !record.loader) {
+  if (process.env.NODE_ENV !== 'production' && isClient && record.serverLoader && !record.loader && !record.hasServerLoader) {
     console.error(
       `[Pyreon Router] The \`serverLoader\` of "${record.path}" does not run in the browser, so a click opens the page without it. ` +
         'Write `loader`. With zero, export `serverLoader` from a `.server.ts` file next to the page.',

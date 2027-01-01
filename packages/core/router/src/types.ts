@@ -621,7 +621,7 @@ interface RouteFields<TPath extends string> {
    * BOTH — zero's scanner fails the build with the fix spelled out.
    *
    * On a record you write yourself, use `loader`: the browser does not run a
-   * `serverLoader`, and says so in development.
+   * `serverLoader`, and says so in development (since 0.64).
    */
   serverLoader?: RouteLoaderFn
   /**
