@@ -1,4 +1,4 @@
-import { dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
+import { dropTargetForElements } from '#drag/adapter/element-adapter'
 import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import { _lastingWith } from '@pyreon/reactivity/internal'

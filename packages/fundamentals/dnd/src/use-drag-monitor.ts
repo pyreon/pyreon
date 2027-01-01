@@ -1,4 +1,4 @@
-import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
+import { monitorForElements } from '#drag/adapter/element-adapter'
 import { batch, isServer, onCleanup, signal } from '@pyreon/reactivity'
 import { _lastingWith } from '@pyreon/reactivity/internal'
 import type { DragData } from './types'

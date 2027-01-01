@@ -25,6 +25,7 @@ export const noSignalCallWrite: Rule = {
     category: 'reactivity',
     description:
       'Disallow `sig(value)` write attempts on signal/computed bindings — `signal()` is the read-only callable. Use `sig.set(value)` or `sig.update(fn)`.',
+    about: ['signal', 'computed'],
     severity: 'error',
     fixable: true,
   },
@@ -71,6 +72,7 @@ export const noSignalCallWrite: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

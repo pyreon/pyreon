@@ -105,28 +105,21 @@ describe('parse.ts — useFetch request init', () => {
     expect(r.warnings.join('\n')).toContain('Declaration q: useFetch needs a statically-known url')
   })
 
-  it('warns when the init argument is not an object literal', () => {
-    const r = swift(body(`  const q = useFetch<Resp>('https://x', 'nope')`))
-    expect(r.warnings.join('\n')).toContain('useFetch init must be an object literal to lower to native; got Literal')
+  it('stops when the init argument is not an object literal', () => {
+    expect(() => swift(body(`  const q = useFetch<Resp>('https://x', 'nope')`))).toThrow('useFetch() `q`: write its options as an object')
   })
 
-  it('warns when method is not a string literal; a runtime body lowers (#3978)', () => {
-    expect(swift(body(`  declare const m: string\n  const q = useFetch<Resp>('https://x', { method: m })`)).warnings.join('\n')).toContain(
-      'useFetch method must be a string literal',
-    )
+  it('stops when method is not a string literal; a runtime body lowers (#3978)', () => {
+    expect(() => swift(body(`  declare const m: string\n  const q = useFetch<Resp>('https://x', { method: m })`))).toThrow('useFetch() `q`: the `method` must be a string')
     const r = swift(body(`  const q = useFetch<Resp>('https://x', { method: 'POST', body: JSON.stringify({a:1}) })`))
     expect(r.warnings.join('\n')).not.toContain('body must be')
     expect(r.code).toMatch(/body: Data\(\(PyreonJSON\.stringify\(/)
   })
 
-  it('warns when headers is not an object literal, and per non-literal header value', () => {
-    expect(swift(body(`  declare const h: any\n  const q = useFetch<Resp>('https://x', { headers: h })`)).warnings.join('\n')).toContain(
-      'useFetch headers must be an object literal of string literals',
-    )
-    // A runtime STRING value crosses now; a value that cannot be a header (here the number signal `n`) is still named.
-    expect(swift(body(`  const q = useFetch<Resp>('https://x', { headers: { A: n() } })`)).warnings.join('\n')).toContain(
-      'useFetch header "A" must be a string',
-    )
+  it('stops when headers is not an object literal, and at a header value that is no string', () => {
+    expect(() => swift(body(`  declare const h: any\n  const q = useFetch<Resp>('https://x', { headers: h })`))).toThrow('useFetch() `q`: write the `headers` as an object')
+    // A runtime STRING value crosses; a value that cannot be a header (here the number signal `n`) stops the build.
+    expect(() => swift(body(`  const q = useFetch<Resp>('https://x', { headers: { A: n() } })`))).toThrow('useFetch() `q`: header "A" must be a string')
   })
 
   it('accepts a STRING-literal header key and keeps the header', () => {
@@ -135,8 +128,8 @@ describe('parse.ts — useFetch request init', () => {
     )
   })
 
-  it('emits NO headers when every entry was skipped', () => {
-    const r = swift(body(`  const q = useFetch<Resp>('https://x', { headers: { A: n() } })`))
+  it('emits NO headers for an empty object', () => {
+    const r = swift(body(`  const q = useFetch<Resp>('https://x', { headers: {} })`))
     expect(r.code).not.toContain('headers: [')
   })
 
@@ -146,10 +139,10 @@ describe('parse.ts — useFetch request init', () => {
     )
   })
 
-  it('skips a COMPUTED init key and a non-string literal key, keeping the siblings', () => {
-    const computed = swift(body(`  declare const k: string\n  const q = useFetch<Resp>('https://x', { [k]: 1, method: 'POST' })`))
-    expect(computed.code).toContain('method: .post')
-    expect(computed.warnings.join('\n')).not.toContain('has no native equivalent')
+  it('stops at a COMPUTED init key, and names a non-string literal key, keeping the siblings', () => {
+    expect(() => swift(body(`  declare const k: string\n  const q = useFetch<Resp>('https://x', { [k]: 1, method: 'POST' })`))).toThrow(
+      'useFetch() `q`: write each option by name. The name `[k]` is only known while the app runs.',
+    )
     const numeric = swift(body(`  const q = useFetch<Resp>('https://x', { 1: 'x', method: 'PUT' })`))
     expect(numeric.code).toContain('method: .put')
   })

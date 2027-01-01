@@ -1,5 +1,62 @@
 # @pyreon/charts
 
+## 0.62.0
+
+### Minor Changes
+
+- [#5757](https://github.com/pyreon/pyreon/pull/5757) [`2e767af`](https://github.com/pyreon/pyreon/commit/2e767af81f48a8d26c0315c6ff0c08d7220d410b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Bars and areas start at zero, and `showValues` prints each value at the free end of its bar, on the web, iOS and Android.
+
+  - A bar chart with only negative values is no longer upside down. Each bar hangs from zero and is as long as its value. On an axis that you set by hand and that ends below zero, the bars hang from its upper end.
+  - An `<Area>` is filled between its line and zero, and no longer down to the lowest value of the axis. This moves every area on an axis with negative values.
+  - The value of a horizontal grouped bar stands past the end of its bar, and no longer on the bar before it. A gap in the data no longer prints "0".
+  - Grouped bars, stacked bars and stacked areas print their values on a log, `sqrt()` or `symlog()` axis. They printed the place on the axis, for example "2" for 1,000 on a log axis that begins at 10.
+  - On a reversed axis the value of a bar stands at the free end of the bar, and no longer at the zero line.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of areas with negative values, of bars with only negative values, and of bars with `showValues`.
+
+- [#5747](https://github.com/pyreon/pyreon/pull/5747) [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `<GraphChart>` with the force layout spreads over its chart, on the web, iOS and Android. Its nodes were bunched in the middle, on 2 to 10 % of a large chart; now they take about half of it or more, in a small chart as in a large one, and keep off the edge.
+
+  - Nodes push each other away more strongly by default. A `repulsion` that you pass has the same meaning as before.
+  - `gravity` no longer depends on the size of the chart in pixels: one value gives the same picture in a chart of 300 px and of 1200 px.
+
+  Upgrade: manual — only for a `<GraphChart>` whose `graph` has a `repulsion` or a `gravity`. If they are there to spread the nodes, remove them. To keep a picture that you tuned with `repulsion`, multiply `gravity` (`0.05` when you pass none) by the side of the chart in px and divide by 3000: in a chart of 600 px, `0.5` becomes `0.1`, and none becomes `0.01`.
+
+- [#5773](https://github.com/pyreon/pyreon/pull/5773) [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The names in a chart are no longer cut at its edge or drawn on top of each other, on the web, iOS and Android.
+
+  - Graph: with `showLabels: true` the name of a node stands on its right, and on its left where the right side has no room for it.
+  - Map: the names of points (`overlayOptions={{ showLabels: true }}`) do the same.
+  - Heatmap: column names that are wider than their columns slant by 45 degrees, and names that still have too little room are left out, as on the axis of a `<Chart>`.
+  - Slanted names, in every chart with an axis of names and in a heatmap: a name near the left edge keeps its beginning. The plot begins further to the right when a name needs that room, by half of its width at most. Charts in which no name was cut do not move.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of heatmaps, of charts with slanted names, and of graphs and maps with names.
+
+### Patch Changes
+
+- [#5736](https://github.com/pyreon/pyreon/pull/5736) [`3e29d5c`](https://github.com/pyreon/pyreon/commit/3e29d5cc4a480a164c37631b976bc6de4d151487) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Stacked and horizontal grouped bars stand in the right place while the chart appears, and no longer jump in the last frame. A stacked segment stays on the one below it from the first frame on, and a horizontal bar grows sideways from the zero line. A stack of negative values grows from zero too, on a reversed axis as well. The finished chart, plain bars and vertical grouped bars are as before.
+
+  Upgrade: none
+
+- [#5803](https://github.com/pyreon/pyreon/pull/5803) [`9497bf8`](https://github.com/pyreon/pyreon/commit/9497bf86db4bd224b1d5c43ce30e8a52d7caa37b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Chart>` follows everything it draws. A new `height`, `width`, `title`, `yTitle`, `legendPosition` or another option that only the drawing reads was not shown until the chart was drawn again for another reason, such as new data. Now the chart draws again at once.
+
+  - A signal that an accessor, a `curve` or a `format` reads changes the chart too: `<Bar y={(row) => row.price * rate()} />` follows `rate`, in the drawing, the navigator, the description and the table.
+  - A bar or area with a `pattern` image shows the image as soon as it has loaded.
+
+  Upgrade: none
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`b9c0d27`](https://github.com/pyreon/pyreon/commit/b9c0d270893c2922aa5ceb6fc5bcc9fab4f3ceb7), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/primitives@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

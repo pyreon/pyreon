@@ -15,10 +15,11 @@ const SOURCE = `export function Hello(props: { name: string }) {
 }
 `
 
-/** Runs `tsc` with the published `lib` preset on a file that exists in memory only. */
+/** Runs `tsc` with the published `lib` preset on a file that exists in memory only and holds `code`. */
 function writeDeclaration(
   jsx: ts.JsxEmit,
   runtime: string,
+  code = SOURCE,
 ): { text: string; messages: string[]; exported: string[] } {
   const preset = ts.parseJsonConfigFileContent(
     ts.readConfigFile(PRESET, ts.sys.readFile).config,
@@ -38,7 +39,7 @@ function writeDeclaration(
   host.fileExists = (file) => file === COMPONENT || fileExists(file)
   host.getSourceFile = (file, ...rest) =>
     file === COMPONENT
-      ? ts.createSourceFile(file, SOURCE, ts.ScriptTarget.Latest, true)
+      ? ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
       : getSourceFile(file, ...rest)
 
   const program = ts.createProgram([COMPONENT], options, host)
@@ -73,6 +74,29 @@ describe('declarations of a component without a written return type', () => {
       // The published type files of the two runtimes do not import each other,
       // so each one has to export the type itself.
       expect(exported).toContain('VNode')
+    },
+    60_000,
+  )
+})
+
+describe('declarations of a component that hands on the props of a tag', () => {
+  // TypeScript has to name the type of the props, and a type that the JSX runtime does not export has no name.
+  const handedOn = ['div', 'span', 'p', 'h1']
+    .map((tag) => `export const ${tag}Props = (props: JSX.IntrinsicElements['${tag}']) => props\n`)
+    .join('')
+  const importsTheCore = `import { splitProps } from '@pyreon/core'\nexport const split = splitProps\n`
+
+  it.each([
+    ['react-jsx', 'imports nothing from the core', ts.JsxEmit.ReactJSX, 'jsx-runtime', ''],
+    ['react-jsxdev', 'imports from the core', ts.JsxEmit.ReactJSXDev, 'jsx-dev-runtime', importsTheCore],
+  ])(
+    'jsx: %s names them in a library that %s',
+    (_name, _library, jsx, runtime, imports) => {
+      const { messages, exported } = writeDeclaration(jsx, runtime, imports + SOURCE + handedOn)
+
+      expect(messages).toEqual([])
+      // As for `VNode` above: only the published type files show that a runtime lacks the name.
+      expect(exported).toContain('HtmlAttributesOf')
     },
     60_000,
   )

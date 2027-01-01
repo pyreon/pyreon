@@ -17,6 +17,7 @@ export const noContextDestructure: Rule = {
       'Disallow destructuring useContext() — it breaks reactivity when context provides getters.',
     severity: 'warn',
     fixable: false,
+    notInCompat: ['react', 'preact'],
   },
   create(context) {
     const callbacks: VisitorCallbacks = {
@@ -40,6 +41,7 @@ export const noContextDestructure: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }

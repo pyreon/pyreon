@@ -2629,13 +2629,13 @@ class PyreonPayments {
   fun connectStore(productIds: List<String>) {}
 }
 
-class PyreonMapMarker(
+data class PyreonMapMarker(
   val id: String,
   val latitude: Double,
   val longitude: Double,
   val title: String? = null,
 )
-class PyreonMapCamera(val latitude: Double, val longitude: Double, val zoom: Double)
+data class PyreonMapCamera(val latitude: Double, val longitude: Double, val zoom: Double)
 class PyreonMapState {
   val camera = mutableStateOf(PyreonMapCamera(0.0, 0.0, 1.0))
   val markers = mutableStateOf<List<PyreonMapMarker>>(emptyList())
