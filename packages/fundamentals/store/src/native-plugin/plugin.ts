@@ -2,7 +2,7 @@ import { madeIdentifier, type CompilerPlugin, type ExtPayload, type ModuleItemEm
 import { recognizeStore } from './recognize'
 import { emitKotlinStore, emitSwiftStore } from './emit'
 import { fieldOf as storeFieldOf, storeReceivers } from './receivers'
-import { storeOf, storeScope } from './types'
+import { memberOf, storeOf, storeScope } from './types'
 import { storeStubs } from './stubs'
 
 /** What to do about a pattern no store part can be read by — the same wherever the store is declared. */
@@ -39,7 +39,7 @@ const storeItem: ModuleItemEmitter = {
     type(item, expr, infer) {
       // An action named as a value (`cart.store.buy`), typed by its signature.
       if (expr.kind === 'member') {
-        const action = storeFieldOf(expr, item.name) === undefined ? undefined : storeOf(item).methods?.find((m) => m.name === expr.property)
+        const action = storeFieldOf(expr, item.name) === undefined ? undefined : memberOf(storeOf(item).methods, expr.property)
         return action === undefined ? undefined : { kind: 'function', params: action.params.map((p) => ({ type: p.type })), returnType: action.returnType }
       }
       if (expr.kind !== 'call' || expr.args.length !== 0 || expr.callee.kind !== 'member') return undefined
@@ -48,12 +48,12 @@ const storeItem: ModuleItemEmitter = {
         member.object.object.kind !== 'call' || member.object.object.args.length !== 0 ||
         member.object.object.callee.kind !== 'identifier' || member.object.object.callee.name !== item.name) return undefined
       const store = storeOf(item)
-      const field = store.fields.find(candidate => candidate.name === member.property)
+      const field = memberOf(store.fields, member.property)
       if (field !== undefined) return field.type
-      const computed = store.computeds?.find(candidate => candidate.name === member.property)
+      const computed = memberOf(store.computeds, member.property)
       if (computed?.type !== undefined) return computed.type
       if (computed !== undefined) {
-        return infer({ kind: 'call', callee: madeIdentifier(member.property), args: [] }, storeScope(item))
+        return infer({ kind: 'call', callee: madeIdentifier(computed.name), args: [] }, storeScope(item))
       }
       return undefined
     },

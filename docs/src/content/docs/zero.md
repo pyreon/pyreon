@@ -139,7 +139,7 @@ export default {
 | ------------ | ----------------------------------------------------------------------------- | ------- | ------------------------------------------------------------ |
 | `mode`       | `"ssr" \| "ssg" \| "spa" \| "isr"`                                            | `"ssr"` | Global rendering mode. `zero()`'s own parameter also widens this to accept `"auto"` (EXPERIMENTAL — per-route inference, see [Per-route render modes](#per-route-render-modes-hybrid-rendering)); `ZeroConfig.mode` itself never carries `"auto"` |
 | `ssr.mode`   | `"stream" \| "string"`                                                        | `"string"` | SSR output mode. `"stream"` flushes the shell first and streams Suspense boundaries — opt in with `ssr: { mode: 'stream' }`. ISR routes always render buffered (the cache stores complete responses) regardless of this setting |
-| `ssg`        | `{ paths?, format?, modulePreload?, speculationRules?, viewTransitions?, cssMode?, earlyHints?, emit404?, emitRedirects?, redirectsAsHtml?, onPathError?, errorArtifact?, concurrency?, workers?, onProgress?, splitChunks? }` | `{}` | SSG options — see **[SSG](/docs/ssg)** |
+| `ssg`        | `{ paths?, format?, modulePreload?, speculationRules?, viewTransitions?, cssMode?, earlyHints?, emit404?, emitRedirects?, redirectsAsHtml?, onPathError?, errorArtifact?, concurrency?, workers?, onProgress?, splitChunks?, withoutMiddleware? }` | `{}` | SSG options — see **[SSG](/docs/ssg)** |
 | `isr`        | `ISRConfig` (`{ revalidate?, maxEntries?, revalidateTimeoutMs?, cacheKey?, expireOnTimeout?, store?, revalidateRequest?, tagsForRequest? }`) | —       | The page cache of `mode: "isr"` and of single routes with `renderMode = 'isr'`            |
 | `routeRules` | `Record<string, { renderMode?: RenderMode; hydrate?: 'islands' \| 'app'; frame?: FramePolicy }>`  | —       | Central glob-keyed per-path overrides (`'*'` = one segment, `'**'` = any depth) of the render mode and of [islands-only hydration](#islands-only-pages-export-const-hydrate-islands). Each applies only to routes without their own export (a `_layout` export counts) — precedence is route-file export > `routeRules` > app `mode`. See [Per-route render modes](#per-route-render-modes-hybrid-rendering) |
 | `security`   | `false \| { frame?, csp?, hsts?, headers? }`                                  | on      | Security headers of every answer and static file — see **[Security Headers](#security-headers)** |
@@ -254,6 +254,7 @@ Routes live in `src/routes/`. The file path maps directly to the URL:
 | ------------------------------- | ------------ |
 | `src/routes/index.tsx`          | `/`          |
 | `src/routes/about.tsx`          | `/about`     |
+| `src/routes/café.tsx`           | `/café`      |
 | `src/routes/users/[id].tsx`     | `/users/:id` |
 | `src/routes/blog/[...slug].tsx` | `/blog/*`    |
 
@@ -269,6 +270,8 @@ Parameter names may contain letters, digits, `_` and `-`: `[post-id].tsx` reads 
 | `_404.tsx`     | Not-found page (also `_not-found.tsx`) — drives runtime + SSG 404s      |
 
 A directory has each of them once, whatever the extension. `_layout.ts` beside `_layout.tsx`, or `_404.tsx` beside `_not-found.tsx`, stops the build and shows as an error in `zero dev`; the message names both files. Keep one of them.
+
+A `_layout.tsx` is a frame, not a page. The address of its folder is a page when the folder has an `index.tsx`; an empty one is enough. Without it the address is not found, as any other without a file, and in development the console names the missing file. Before 0.63 it showed the empty layout. The `index.tsx` can stand in a route group of the folder as well.
 
 :::warning{title="Don't double-mount the layout"}
 fs-router emits `_layout.tsx` as a **parent route**. Do **not** also pass it via `createApp({ layout })` / `startClient({ layout })` — that mounts the layout twice. `createApp` detects this collision and ignores the explicit `layout` with a dev warning, but the correct shape is to never pass it.
@@ -310,6 +313,8 @@ This is the canonical "different chrome per section, same URL space" shape: an
 authenticated `(app)` shell and a public `(marketing)` shell without `/app/` or
 `/marketing/` URL prefixes. Sibling groups are fully isolated — each group's
 specials apply only to its own subtree.
+
+An address without a page belongs to no group. So when a group has a `_404.tsx`, that page shows for every such address, in the layout of the group. What a loader does not find belongs to its page: since 0.63 its `notFound()` shows the nearest `_404.tsx` of the layouts that the page stands in, and never that of a layout that the page does not stand in. When the guard of the group refuses the visitor, [the `_404.tsx` above it shows](/docs/router#the-_404tsx-convention-no-route-matched) (since 0.63).
 
 ### Virtual Modules
 
@@ -488,6 +493,8 @@ export function layout() {
 - Keep the gate in a file of its own, and name what you re-export: `export { middleware } from './gate'` is taken out. `export * from './gate'` is loaded as it is, and `export { layout, middleware } from './shared'` still loads all of `./shared` for the `layout`, with the imports of the gate.
 - A file without a page component (a default export, or `layout`) is a helper and stays whole.
 
+**Which `middleware` runs where.** The `middleware` export of a route file runs on the server only. A `guard`, and `middleware` on a route record that you write by hand, run on the server and again in the browser for the first page: write them so that a second run changes nothing. See [the first page of a server-rendered app](/docs/router#the-first-page-of-a-server-rendered-app).
+
 `getStaticPaths`, `revalidate`, `loaderKey`, `gcTime` and `prefetchLoader` are documented in depth in the **[SSG reference](/docs/ssg)** (the first two) and **[router docs](/docs/router)** (the last three; `prefetchLoader` under [Prefetch Strategies](/docs/router#prefetch-strategies)).
 
 **`search`: one rule for the loader, the page and the address bar.** The router reads the address with it before middleware, guards, the loader and the component ([how it works](/docs/router#search)). The loader is cached under what it gives, a page of [ISR](#isr-incremental-static-regeneration-runtime) is stored under it, and a prerendered page is the one of the empty query. An address without a required key is answered like a path without a page: by the nearest `[...slug].tsx`, else by your 404 page. In development the console and the 404 page name the key. The name `search` is common, so only what `defineSearch` made counts. A plain function fails the route scan, a plain schema makes its page not found at every address, and both texts name `defineSearch`; any other export of that name, a signal for example, is ignored, with a warning in development. When `search` refuses the empty query, an `ssg` route has no page: the build reports the same text and writes no file.
@@ -665,10 +672,12 @@ Resolution is leaf-first along the matched chain: a page's own declaration beats
 
 | renderMode | Build | Runtime |
 | --- | --- | --- |
-| `'ssg'` | Prerendered to `dist/<path>/index.html` (loaders run at build; `getStaticPaths` expands dynamic routes) + listed in `_pyreon-ssg-paths.json` beside the server | Served **static-first** by the emitted node/bun servers and excluded from the Cloudflare worker via `_routes.json`; a missing file falls back to SSR — never a 404 |
+| `'ssg'` | Prerendered to `dist/<path>/index.html` (loaders run at build; `getStaticPaths` expands dynamic routes) + listed in `_pyreon-ssg-paths.json` beside the server | Sent from its file, on every host with an adapter: its loader does not run again. A missing file falls back to SSR — never a 404 |
 | `'spa'` | Nothing emitted | The server responds with the CSR shell (built template, placeholders blanked, GET-only); the client mounts + runs loaders |
 | `'isr'` | — | Routed through the shared SWR cache handler (`config.isr`, default `revalidate: 60`) |
 | `'ssr'` | — | Under an `'isr'` app mode this is the per-route **cache bypass** |
+
+**The file is for GET and HEAD.** What a form posts to a prerendered page goes to the server. Since 0.63 Vercel, Netlify's edge functions and Deno send the file too, and so do the Node and Bun servers with `ssg.format: 'file'`. A path that `getStaticPaths` did not return has no file: the server renders it. A slash at the end makes no difference, in the request and in `ssg.paths`. An address with an encoded slash (`/a%2Fb`) or an empty part (`//`) is for the server.
 
 **Reserved route names.** In a server app the build and the deploy adapter write their own output next to the prerendered pages. A prerendered route may not land under one of those names, because the server build or the adapter's staging would drop its HTML. These names are `server`, `server-edge`, `.zero-ssg-server` and `.vite`, plus the adapter's own:
 
@@ -680,17 +689,30 @@ Resolution is leaf-first along the matched chain: a page's own declaration beats
 
 The build fails with an error naming each such route. Rename the route, or render it with `renderMode: 'ssr'`. Under `ssg.format: 'file'`, `/server` writes `server.html`, which does not collide. Vercel stages outside `dist/` and reserves nothing.
 
-**Inside a static app (`mode: 'ssg'`):** `'spa'` routes emit the CSR shell instead of prerendered HTML; declaring `'ssr'` or `'isr'` is a **build error** (a static deploy has no server — the error names each offending route and the fix). Vercel/Netlify serve prerendered files static-first by platform convention; for subpath (`base`) deploys on Cloudflare the `_routes.json` excludes are root-relative — verify them when combining `base` with hybrid.
+**Inside a static app (`mode: 'ssg'`):** `'spa'` routes emit the CSR shell instead of prerendered HTML; declaring `'ssr'` or `'isr'` is a **build error** (a static deploy has no server — the error names each offending route and the fix). For subpath (`base`) deploys on Cloudflare the `_routes.json` excludes are root-relative — verify them when combining `base` with hybrid.
 
 When no route declares a divergent mode, the pipeline is byte-identical to the app-level mode — existing apps are unaffected.
 
 **`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result, announced at startup, and the build mode table shows every inferred decision — inference is never invisible. The app gets a server when a page needs one. Since 0.62 it also gets one when all pages are static but `src/` has something that only a server answers: an API route, a server action or a server island. The announcement names the file. With `adapter: 'static'` only the pages decide, because nothing can answer the rest. Since 0.62 the routes are read below Vite's `root`, so `vite build apps/web` in a monorepo and `vite build` inside `apps/web` give the same result. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
 
-**Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`. Such a page gets its headers from the host too: the build gives it the [security headers](#security-headers), with every adapter. The policy of `cspMiddleware()` is not on it, so write the policy of prerendered pages in `security.csp`. A `guard` runs during the build too, without a visitor. When it lets the page through, the page is written with its loader data, for everybody. When it returns `false` or a path, that answer is written for nobody. With a server there is no file, and the server asks the guard for each request. In a static app the file holds the app without the page: the guard runs in the browser, which then shows the page or goes where the guard sends it. Such a file is marked `noindex` and is not in the sitemap, and the build output names it. An islands-only page starts no app that could ask its guard, so it gets no file. For a redirect that is the same for everybody, throw `redirect()` in the loader. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the files whose code does not decide about them. App-wide middleware is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs that code, declare `'ssr'`, or `'isr'` for middleware (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there the fix is `mode: 'ssr'` for the app.
+**Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`.
+
+Since 0.63 the build stops at a prerendered page with a `middleware` in its own file or in a `_layout` above it, on every host, and names the page and the files. Say which one it is:
+
+- **The middleware has to run:** `export const renderMode = 'ssr'` in the page, or `'isr'` (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there it is `mode: 'ssr'` for the app.
+- **The page is for everybody and needs none:** name it in `ssg.withoutMiddleware`, by its path or its folder.
+
+```ts
+zero({ mode: 'auto', ssg: { withoutMiddleware: ['/help', '/docs/**'] } })
+```
+
+A pattern is made like a key of `routeRules`: names, `*` for one segment and `**` for any depth. With `i18n`, `/help` names the page in every language. A pattern for every page, such as `'/**'`, is refused, so the build asks again for a page that you add later. A page whose file is an empty shell (`'spa'` in a static app) does not stop the build: the file holds nothing of the page. An address in `ssg.paths` that has a `_layout` with middleware and no page (`/team` with only `team/[id].tsx`) stops it too: add `team/index.tsx`, or take the address out.
+
+A prerendered page gets its headers from the host too: the build gives it the [security headers](#security-headers), with every adapter. The policy of `cspMiddleware()` is not on it, so write the policy of prerendered pages in `security.csp`. A `guard` runs during the build too, without a visitor. When it lets the page through, the page is written with its loader data, for everybody. When it returns `false` or a path, that answer is written for nobody. With a server there is no file, and the server asks the guard for each request. In a static app the file holds the app without the page: the guard runs in the browser, which then shows the page or goes where the guard sends it. Such a file is marked `noindex` and is not in the sitemap, and the build output names it. An islands-only page starts no app that could ask its guard, so it gets no file. For a redirect that is the same for everybody, throw `redirect()` in the loader. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the guards that do not decide about them. The warning names app-wide middleware too, for the pages that `ssg.withoutMiddleware` does not name. It is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs its guard at each request, declare `'ssr'`.
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
-**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins:
+**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 this is the order: an exact key wins over a pattern. Between patterns, the one with more segments that are named or `*` wins; `**` does not count. With `'/'` and `'/**'`, the home page has the rule of `'/'`, and with `'/*'` and `'/*/**'`, the page `/about` has the rule of `'/*'`. To be sure about a page, write its exact address, which always wins:
 
 ```ts
 zero({
@@ -701,6 +723,10 @@ zero({
   },
 })
 ```
+
+Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides. The same goes for two keys for the same pages, as `'/docs'` and `'/docs/'`: keep one of them. Nothing is printed where that key has a name in every place in which the other one has a name, as `'/embed/admin/**'` beside `'/embed/*'`. A server that gets `routeRules` in the `config` of `createServer` checks `frame` when it starts, without the warnings.
+
+A key is made of names, `*` and `**`. Write a name as you read it, `'/café'` or `'/a b'`: a browser sends it encoded, and zero compares both in one form. Since 0.63, a key with a route parameter, `'/shop/:id'` or `'/shop/[id]'`, or with a `*` inside a name, `'/docs-*'`, stops the build and `zero dev`. They name the key to write, `'/shop/*'`. The key for `routes/(admin)/users.tsx` is its address, `'/users'`. One with the folder `(admin)` in it stops the build and `zero dev` when it sets `frame`, and otherwise there is a warning. Both name the keys to write.
 
 Precedence is always: route-file `export const renderMode` (closest to the code) > `routeRules` > app `mode`. Rule-sourced modes appear in the build mode table and count as declarations for the impossible-combo build errors (the error names the offending rule).
 
@@ -723,6 +749,11 @@ The page is then static HTML plus its islands:
 - **Browser.** The client hydrates the page's `<pyreon-island>` elements and starts nothing else: no router, no page tree, no route code. A page with no islands loads nothing beyond the entry. Anything interactive must be an island; a handler outside one never runs.
 - **Links.** An islands-only page has no router, so every link on it, `<Link>` included, is a full page load. A client-side navigation from an app page to an islands-only route is a full page load too, so the page always arrives as its server HTML.
 - **Head.** Head tags are rendered on the server. `@pyreon/head` does not run in the browser on these pages.
+
+**The not-found page.** Since 0.63 the `hydrate` and `meta` of a `_404.tsx` count as those of a page: its own export, or that of a layout above it. A `routeRules` entry names addresses and does not reach it. Two things follow for a static app whose `_404.tsx` is islands-only:
+
+- `dist/404.html` starts no app. An address of a dynamic route that was not prerendered shows the not-found page there.
+- In an app with a dynamic `'spa'` route, the host answers the addresses of that route with `dist/404.html` too. Zero then leaves the mark out of the file, and the app starts on it.
 
 The client entry passes the islands registry and, to keep the app off these pages entirely, loads the routes lazily with `startClientLazy`:
 
@@ -755,7 +786,7 @@ zero({
 })
 ```
 
-`hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
+`hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode; the not-found page has the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
 
 **When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code. The images, fonts and stylesheets that the pages use are in the build output. Import an image in the page itself: one that only a `.server.ts` loader imports, or that the page names with `new URL('./photo.jpg', import.meta.url)`, is not there. Keep what only the server uses in a file of its own: a file from which a page imports counts as a whole.
 
@@ -1108,12 +1139,14 @@ function Header() {
 | `resolvedColorMode`      | `() => "light" \| "dark"`                    | Resolved theme — reactive to OS color-scheme changes     |
 | `toggleColorMode`        | `() => void`                                 | Toggle between light and dark                            |
 | `setColorMode`           | `(t) => void`                                | Set theme explicitly                                     |
-| `initColorMode`          | `() => void`                                 | Initialize from storage/system on startup                |
+| `initColorMode`          | `() => void`                                 | Read the saved choice, keep `<html data-theme>` in step  |
 | `ColorModeToggle`        | Component                                    | Pre-built toggle button                                  |
 | `colorModeScript`        | `string`                                     | Inline `<script>` to apply theme before first paint      |
-| `setSSRColorModeDefault` | `(t) => void`                                | Set the theme used during SSR render                     |
+| `setSSRColorModeDefault` | `(t) => void`                                | Set the theme the server renders for `'system'`          |
 
 **Per request on the server.** `colorMode`, `setColorMode` and `setSSRColorModeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders through `colorMode()`, `resolvedColorMode()` or `useLocale()`. A value you derive at MODULE level (`const isDark = computed(() => resolvedColorMode() === 'dark')` at the top of a file) is one value for the process: on the server it keeps the first value it computed, whichever request that was. Derive per-request values inside components, or read `resolvedColorMode()` directly. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
+
+**The first render in the browser agrees with the server.** While the page hydrates, `resolvedColorMode()` and `useColorMode()` give the theme the server used for the request, and the visitor's own one before the next paint. A page that was not rendered light says so in its `<head>` (`<meta name="pyreon-color-mode" content="dark">`), so no script is needed for it. `resolvedColorMode()` follows the visitor's system also in an app that does not call `initColorMode()`. Set the theme in a layout, above everything that reads it. `useColorMode()` on the server follows the same theme. A page in the theme of one visitor must not be stored for others: ISR does not store a page that reads the request while it renders, and a CDN in front of your server has to follow its `Cache-Control` too. Since 0.63.
 
 The same holds for the i18n fallback locale: a server-side `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
 
@@ -1164,7 +1197,7 @@ zero({
 })
 ```
 
-- **`frame`** decides who may show a page in a frame: `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It writes `X-Frame-Options` and CSP `frame-ancestors` together, so the two never disagree. `X-Frame-Options` cannot name an origin, so a list sends `frame-ancestors` only. `routeRules[glob].frame` overrides it for matching paths, the most specific glob first. An answer that sets its own `X-Frame-Options` or `frame-ancestors` decides framing alone. So does one that gets it from `server.headers` or `preview.headers` of your Vite config, in dev and preview.
+- **`frame`** decides who may show a page in a frame: `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It writes `X-Frame-Options` and CSP `frame-ancestors` together, so the two never disagree. `X-Frame-Options` cannot name an origin, so a list sends `frame-ancestors` only. `routeRules[glob].frame` overrides it for matching paths, [the most specific key](#per-route-render-modes-hybrid-rendering) first: an exact key such as `'/docs'` wins over `'/docs/**'`. An answer that sets its own `X-Frame-Options` or `frame-ancestors` decides framing alone. So does one that gets it from `server.headers` or `preview.headers` of your Vite config, in dev and preview.
 - **`csp`** is `'baseline'` (the default), `false`, or `{ directives, reportOnly? }`. Directives merge over the baseline one by one; `false` removes one. A nonce is refused here, because this policy also goes on prerendered files, where a nonce would be the same for every visitor: use [`cspMiddleware`](#csp-nonce) on server-rendered pages. Its policy then replaces this one on those pages, and `frame` still applies.
 - **`hsts`** pins the host to https for a year. It is sent only by a production server, only for an https request, and never for `localhost`, an IP address, `*.local` or `*.test`. Behind a proxy that ends TLS the server sees http: set `ORIGIN=https://example.com` (or `TRUST_PROXY=1` behind a proxy that sets `X-Forwarded-Proto`). Static files served by a host without the server do not get it.
 - **`headers`** overrides (a string, the whole value) or removes (`false`) one of the other headers. `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` and `Cross-Origin-Resource-Policy` are not sent by default; set them here.
@@ -1190,7 +1223,7 @@ With either value on every page, a sign-in or payment popup breaks without an er
 
 Your own file wins, path by path: where your `_headers`, `netlify.toml` or `vercel.json` sets a header, that value is sent, and your other paths get the one from `security`. A policy of yours without `frame-ancestors` leaves framing to `frame`. One case is different: a `mode: 'spa'` build is one page for every path, so on a host other than Cloudflare Pages and Vercel zero cannot fill in a header your file sets for some paths only, and the build warns.
 
-A list of origins in `frame` can only be sent as `frame-ancestors`. If your file sets its own `Content-Security-Policy`, the list has to stand in that policy, so the build stops and prints the lines to add. It passes only when the list is on every page. For a policy with a condition (`has`, `missing`, a host name) or an expression in its path, zero cannot see which pages it is for: write `frame-ancestors` in that policy yourself, as the message says. If your file sets `X-Frame-Options`, the build stops as well: remove it there and use `frame`.
+A list of origins in `frame` can only be sent as `frame-ancestors`. If your file sets its own `Content-Security-Policy`, the list has to stand in that policy, so the build stops and prints the lines to add. It passes only when the list is on every page. For a policy with a condition (`has`, `missing`, a host name) or an expression in its path, zero cannot see which pages it is for: write `frame-ancestors` in that policy yourself, as the message says. If your file sets `X-Frame-Options`, the build stops as well: remove it there and use `frame`. Say who may frame a page in one place, your file or `frame`: when your file has the list of a key for a page and a more specific key has `frame: false` for it, the last line of your file decides.
 
 Vercel applies `vercel.json` when it builds the app. Whether it applies that file's headers to an output you built yourself (`vercel deploy --prebuilt`) is not documented, so set them with `zero({ security })` there.
 
@@ -1366,6 +1399,8 @@ export async function POST(ctx: ApiContext) {
 | `src/routes/api/posts.ts`       | `/api/posts`         |
 | `src/routes/api/posts/[id].ts`  | `/api/posts/:id`     |
 | `src/routes/api/[...path].ts`   | `/api/*` (catch-all) |
+
+An API route has one address, the text that middleware reads in `ctx.url.pathname`. For a name with an accent or a space it is the escaped one (since 0.63): `src/routes/api/café.ts` answers `/api/caf%C3%A9`.
 
 Wire them via the virtual module. They run before SSR and dispatch by URL + HTTP method; unsupported methods return `405` with an `Allow` header. API routes also work in dev (the plugin dispatches them in the dev server).
 
@@ -2224,7 +2259,7 @@ Do not wrap a rule that admits or refuses by path: it has to see every URL. The 
 
 An action always runs the gates of the page that declares it, but which params that page shows is the caller's claim, and a param the caller's page lacks shows as the pattern writes it (`/orgs/:id`): a rule on one value (`/teams/7`) does not decide who may act on team 7. Check that in the action, on its input.
 
-`rateLimitMiddleware` applies an `include` rule that matches either URL, and counts the request once. `exclude` on a page exempts that page and its data, not its actions, images or fragments. A form posted to a page (`?_action=<id>`) is counted by a rule on that page or on the page that declares the action, not by one on `/_zero/actions/*`. A redirect that a gate answers to a fragment request becomes a `403`, because the `fetch` behind the island would follow it.
+`rateLimitMiddleware` applies an `include` rule that matches either URL, and counts the request once. `exclude` on a page exempts that page and its data, not its actions, images or fragments. A rule can have a name as you read it or encoded, `'/@acme'` or `'/%40acme'`. Since 0.63, one that does not decode, as `'/50%'`, exempts nothing: write `'/50%25'`. A form posted to a page (`?_action=<id>`) is counted by a rule on that page or on the page that declares the action, not by one on `/_zero/actions/*`. A redirect that a gate answers to a fragment request becomes a `403`, because the `fetch` behind the island would follow it.
 
 Middleware that answers a page's HTML itself (its own page cache) is also asked for that page's OG image and fragments. Let it answer only when `requestUrl(ctx).pathname === ctx.url.pathname`.
 
@@ -2239,12 +2274,12 @@ How each way to write a path is read:
 | `/./about`, `/x/../about`, `/\about` | resolved when the URL is parsed | the resolved path |
 | `/users/%40me`, `users/[id].tsx` | `id` is `@me` | runs twice: `/users/%40me`, then `/users/@me`. The same for `! $ & ' ( ) * + , : ; = [ ]` and the vertical bar, which a URL may carry encoded or not. Write a path rule with the character itself: a visitor can always send that form, and a rule in the escaped form alone does not cover it |
 | `/docs/a%2Fb`, `docs/[...slug].tsx` | `slug` is `a/b` | runs twice: `/docs/a%2Fb`, then `/docs/a/b`. In any other segment `%2F` is data and is not split |
-| `/caf%C3%A9`, `/a%20b` (a character a URL has to encode) | decoded in a param | encoded, with upper-case digits |
+| `/caf%C3%A9`, `/a%20b` (a character a URL has to encode) | the decoded character | encoded, with upper-case digits |
 | `/about/` | the same page as `/about` | as sent, so middleware can add or remove the slash: compare a prefix, or both forms. `rateLimitMiddleware` rules cover both |
 | `/About` | another path: matching is case-sensitive | as sent |
 | `/about` in an app with `base: '/app'` | the page `/app/about` | runs twice: `/about`, then `/app/about`. An action sent that way runs it three times: the endpoint in both forms, then the page |
 
-"Runs twice" follows the rule above: from the first middleware that reads the path. The router compares a route's own path as text, so write it with the character itself (`/u/~x`, not `/u/%7Ex`).
+"Runs twice" follows the rule above: from the first middleware that reads the path. The path of a route itself can be written either way since 0.63: `/u/~x` and `/u/%7Ex` name the same page.
 
 To compare without `base` and the locale prefix, use `routingPathname(ctx.url, config)` from `@pyreon/zero/pipeline`.
 
@@ -2354,9 +2389,9 @@ The build reads the declaration without executing the file (it must be a plain s
 
 When an edge function is needed the SSR plugin builds a second server bundle at `dist/server-edge/` for a web-worker runtime: every dependency is bundled, `@pyreon/zero/server` resolves to the tooling-free `@pyreon/zero/edge`, and every Node builtin becomes a stub that throws `[Pyreon] node:X is not available on the edge runtime` when *called* — the bundle contains no `node:*` import at all. The platform wrapper imports only `node:async_hooks` (for request context) and inlines the built HTML template, since edge runtimes have no filesystem. A `src/entry-server.ts` works on the edge as long as it imports only what `@pyreon/zero/edge` exports (`createServer`, `createApp`, `createISRHandler`, `createMemoryStore`, `compose`, `getContext`, `render404Page`).
 
-Hashed assets are always excluded from edge functions. On Netlify, edge functions run before static files, so a prerendered page under an edge route's pattern is rendered by the function.
+Hashed assets are always excluded from edge functions. On Netlify, edge functions run before static files, so the build excludes the prerendered pages too, and writes a second edge function, `ssr-edge-post`, for what is posted to them. It does not exclude the pages of an app with a `base`: the publish folder has no file at their address.
 
-Files in `public/` (and anything a plugin writes beside them) are enumerated at build time and served as files on every platform: Netlify Edge excludes each one from the edge function by exact path, Vercel routes each one to `static/` ahead of the SSR catch-all, and Cloudflare excludes them in `_routes.json` (up to its 100-rule limit) with the worker handing any it still receives to `env.ASSETS`. HTML files are not in that list — their routing follows the render mode.
+Files in `public/` (and anything a plugin writes beside them) are enumerated at build time and served as files on every platform: Netlify Edge excludes each one from the edge function by exact path, Vercel routes each one to `static/` ahead of the SSR catch-all, and Cloudflare excludes them in `_routes.json` (up to its 100-rule limit) with the worker handing any it still receives to `env.ASSETS`. HTML files are not in that list: a [prerendered page](#per-route-render-modes-hybrid-rendering) has a rule of its own, and the server renders the rest.
 
 These artifacts are run in their real runtimes by the `edge-runtimes` e2e suite (`bun run test:e2e:edge-runtimes`): Deno for `denoAdapter` and Netlify Edge, Vercel's Edge Runtime for `vercelAdapter({ runtime: 'edge' })`, and `wrangler pages dev` (workerd) for Cloudflare.
 

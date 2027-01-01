@@ -3,16 +3,13 @@
  *
  * Pre-fix, a hydrating `<For>` did a correctness-first SWAP: mount fresh rows,
  * remove the SSR block ("True keyed ADOPTION via the <!--k:KEY--> markers is a
- * perf follow-up" — this is that follow-up). Now, when the client's first
- * items align 1:1 with the SSR rows (count, keys, order), each row's vnode
- * hydrates IN PLACE against its marker-bounded DOM range; any mismatch bails
- * to the swap. The load-bearing assertion is NODE IDENTITY: a pre-hydration
- * element must be the SAME object post-hydration.
- *
- * Bisect-verified: forcing `tryAdoptSsrRows` to return false (swap-always)
- * fails every identity + hydrateAdopt-counter spec below while the
- * behavior/mismatch specs still pass (the bail path IS the old behavior);
- * restored, all pass.
+ * perf follow-up" — this is that follow-up). Now each SSR row whose key is in
+ * the client's first items hydrates IN PLACE against its DOM range, and the
+ * list is then brought up to date like any other: moved, new and removed rows.
+ * Only a list without any row of the server is swapped. The load-bearing
+ * assertion is NODE IDENTITY: a pre-hydration element must be the SAME object
+ * post-hydration. A keyed `.map()` follows the same rule:
+ * `hydrate-keyed-map.test.tsx`.
  */
 import { For, h } from '@pyreon/core'
 import { createSelector, signal } from '@pyreon/reactivity'
@@ -153,8 +150,9 @@ describe('For hydration — keyed adoption', () => {
     dispose()
   })
 
-  it('BAILS to swap on key mismatch (different ids) — DOM matches CLIENT items', async () => {
+  it('one other row: that one is new, the rows beside it stay', async () => {
     const host = await ssrInto(mk([1, 2, 3]))
+    const before = Array.from(host.querySelectorAll('b'))
     const clientRows = signal(mk([1, 99, 3])) // middle key differs
     const dispose = hydrateRoot(host, makeApp(() => clientRows()))
     expect(Array.from(host.querySelectorAll('b')).map((b) => b.textContent)).toEqual([
@@ -162,21 +160,24 @@ describe('For hydration — keyed adoption', () => {
       'L99',
       'L3',
     ])
-    expect(adopted()).toBe(0)
+    expect(Array.from(host.querySelectorAll('b')).map((b) => before.indexOf(b))).toEqual([0, -1, 2])
+    expect(adopted()).toBe(1)
     dispose()
   })
 
-  it('BAILS on count mismatch (SSR 3 rows, client 2) — no duplicates, no leftovers', async () => {
+  it('one row less (SSR 3 rows, client 2): the others stay, no leftovers', async () => {
     const host = await ssrInto(mk([1, 2, 3]))
+    const before = Array.from(host.querySelectorAll('b'))
     const clientRows = signal(mk([1, 2]))
     const dispose = hydrateRoot(host, makeApp(() => clientRows()))
-    expect(host.querySelectorAll('b')).toHaveLength(2)
-    expect(adopted()).toBe(0)
+    expect(Array.from(host.querySelectorAll('b')).map((b) => before.indexOf(b))).toEqual([0, 1])
+    expect(adopted()).toBe(1)
     dispose()
   })
 
-  it('BAILS on reordered keys — DOM ends in client order', async () => {
+  it('another order: the same rows, in the order of the client', async () => {
     const host = await ssrInto(mk([1, 2, 3]))
+    const before = Array.from(host.querySelectorAll('b'))
     const clientRows = signal(mk([3, 2, 1]))
     const dispose = hydrateRoot(host, makeApp(() => clientRows()))
     expect(Array.from(host.querySelectorAll('b')).map((b) => b.textContent)).toEqual([
@@ -184,6 +185,16 @@ describe('For hydration — keyed adoption', () => {
       'L2',
       'L1',
     ])
+    expect(Array.from(host.querySelectorAll('b')).map((b) => before.indexOf(b))).toEqual([2, 1, 0])
+    expect(adopted()).toBe(1)
+    dispose()
+  })
+
+  it('no row of the server is there: the list is swapped', async () => {
+    const host = await ssrInto(mk([1, 2, 3]))
+    const clientRows = signal(mk([8, 9]))
+    const dispose = hydrateRoot(host, makeApp(() => clientRows()))
+    expect(Array.from(host.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['L8', 'L9'])
     expect(adopted()).toBe(0)
     dispose()
   })

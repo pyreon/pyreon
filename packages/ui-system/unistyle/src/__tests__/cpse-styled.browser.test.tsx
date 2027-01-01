@@ -11,7 +11,7 @@ import { cpseStyled } from '../cpse-styled'
  * REAL rendered component.
  *
  *   1. O(N)→O(1) — N instances with N DISTINCT values share ONE className +
- *      ONE CSS rule and pay ONE `styler.resolve` (cached by property-set),
+ *      ONE CSS rule and pay no `styler.resolve` (cached by property-set),
  *      while rendering N correct distinct computed values.
  *   2. PARITY — a cpseStyled instance computes the SAME style as a classic
  *      `styled` component with the value baked in.
@@ -24,6 +24,7 @@ import { cpseStyled } from '../cpse-styled'
 type Sink = { __pyreon_count__?: (name: string, n?: number) => void }
 const g = globalThis as Sink
 const unmounts: Array<() => void> = []
+
 const mount = (vnode: ReturnType<typeof h>): HTMLElement => {
   const m = mountInBrowser(vnode)
   unmounts.push(m.unmount)
@@ -33,6 +34,7 @@ const mount = (vnode: ReturnType<typeof h>): HTMLElement => {
 beforeEach(() => {
   delete g.__pyreon_count__
 })
+
 afterEach(() => {
   for (const u of unmounts) u()
   unmounts.length = 0
@@ -43,7 +45,7 @@ afterEach(() => {
 const PX = [8, 16, 24, 36, 48]
 
 describe('cpseStyled in real Chromium', () => {
-  it('O(N)→O(1): N distinct values → 1 className, 1 resolve, N correct computed values', () => {
+  it('O(N)→O(1): N distinct values → 1 className, no resolve, N correct computed values', () => {
     const Box = cpseStyled('div')
     let resolves = 0
     const classes = new Set<string>()
@@ -61,8 +63,8 @@ describe('cpseStyled in real Chromium', () => {
 
     // ONE shared className across all N distinct-value instances…
     expect(classes.size).toBe(1)
-    // …ONE styler.resolve total (property-set cached after the first)…
-    expect(resolves).toBe(1)
+    // …no styler.resolve at all…
+    expect(resolves).toBe(0)
     // …yet N correct, DISTINCT computed values.
     els.forEach((el, i) => expect(getComputedStyle(el).paddingTop).toBe(`${PX[i]}px`))
   })
@@ -91,6 +93,14 @@ describe('cpseStyled in real Chromium', () => {
     expect(getComputedStyle(inner).paddingTop).toBe('8px')
   })
 
+  it('RESPONSIVE: a side stays on top of a whole that changes at the next breakpoint', () => {
+    const Box = cpseStyled('div')
+    const el = mount(h(Box, { styles: { padding: [8, 16], paddingTop: 2 }, breakpoints: { base: 0, wide: 1 } })).firstElementChild as HTMLElement
+    const { paddingTop, paddingLeft } = getComputedStyle(el)
+
+    expect([paddingTop, paddingLeft]).toEqual(['2px', '16px'])
+  })
+
   it('DYNAMIC: signal value updates computed style with ZERO extra styler.resolve', () => {
     const Box = cpseStyled('div')
     const pad = signal(8)
@@ -107,5 +117,30 @@ describe('cpseStyled in real Chromium', () => {
     pad.set(64)
     expect(getComputedStyle(el).paddingTop).toBe('64px')
     expect(resolves).toBe(0) // value-agnostic class never re-resolved
+  })
+
+  it('DYNAMIC: a side that comes and goes, and another CSS variable, get their class', () => {
+    const Box = cpseStyled('div')
+    const top = signal<number | undefined>(undefined)
+    const pad = signal('var(--a)')
+    const root = mount(
+      h(Box, {
+        styles: () => ({ '--a': '3px', '--b': '5px', padding: pad(), paddingTop: top() }),
+        class: 'mine',
+        id: 'dyn-shape',
+      }),
+    )
+    const el = root.querySelector<HTMLElement>('#dyn-shape')!
+    const paddings = () => [getComputedStyle(el).paddingTop, getComputedStyle(el).paddingLeft]
+    expect(paddings()).toEqual(['3px', '3px'])
+    el.classList.add('from-outside')
+    top.set(8)
+    expect(paddings()).toEqual(['8px', '3px'])
+    pad.set('var(--b)')
+    expect(paddings()).toEqual(['8px', '5px'])
+    top.set(undefined)
+    expect(paddings()).toEqual(['5px', '5px'])
+    expect([...el.classList]).toEqual(expect.arrayContaining(['mine', 'from-outside']))
+    expect(el.classList).toHaveLength(3)
   })
 })

@@ -9,7 +9,7 @@
 // The emit is verified HERE, not in those packages, because this package owns the toolchain
 // lanes — the warm Kotlin compiler daemon, the 180s spec timeout, the real-SDK swiftc job.
 import { createCompiler } from '../compiler'
-import { parsePyreon as parseWithRegistries } from '../parse'
+import { parsePyreon as parseWithRegistries } from '../index'
 import type { ServiceDescriptor } from '../services'
 import type { EmitOptions, TransformResult } from '../types'
 import * as validate from '../validate'

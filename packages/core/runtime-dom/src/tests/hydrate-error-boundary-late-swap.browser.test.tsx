@@ -78,8 +78,8 @@ describe('a streamed <ErrorBoundary> whose children failed after the release (re
     })
   }
 
-  /** Hydrate `html` (parsed, its scripts run) onto `c.page()`: the mismatches, and whether the nodes were adopted. */
-  async function hydrated(html: string, page: () => VNodeChild): Promise<{ mismatches: unknown[]; adopted: boolean }> {
+  /** Hydrate `html` (parsed, its scripts run) onto `c.page()`: the mismatches, how many elements are new, and which of the page left. */
+  async function hydrated(html: string, page: () => VNodeChild): Promise<{ mismatches: unknown[]; made: number; left: string[] }> {
     const body = await parsed(html)
     const host = document.createElement('div')
     host.append(...body.childNodes)
@@ -96,7 +96,11 @@ describe('a streamed <ErrorBoundary> whose children failed after the release (re
     dispose()
     host.remove()
 
-    return { mismatches, adopted: after.length === before.length && after.every((el, i) => el === before[i]) }
+    return {
+      mismatches,
+      made: after.filter((el) => !before.includes(el)).length,
+      left: before.filter((el) => !after.includes(el)).map((el) => el.localName),
+    }
   }
 
   for (const c of LATE_SWAP_CASES) {
@@ -106,7 +110,7 @@ describe('a streamed <ErrorBoundary> whose children failed after the release (re
       expect(swapped).toEqual(plain)
       // No mismatch, the server's nodes adopted; except where hydrating the
       // string-mode document itself mismatches (a tracked gap, `hydrationGap`).
-      if (c.hydrationGap === undefined) expect(swapped).toEqual({ mismatches: [], adopted: true })
+      if (c.hydrationGap === undefined) expect(swapped).toEqual({ mismatches: [], made: 0, left: c.parserMakes ?? [] })
       else expect(swapped.mismatches.length, `#${c.hydrationGap}`).toBeGreaterThan(0)
     })
   }
