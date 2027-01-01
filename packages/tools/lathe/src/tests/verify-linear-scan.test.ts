@@ -98,6 +98,8 @@ describe('the verifier reads hostile text in linear time', () => {
     ['a Kotlin parameter whose type is a run of spaces', (n) => `@Serializable\ndata class A(val a: ${' '.repeat(n)}x)`, 'kotlin'],
     ['a run of annotations', (n) => `@Serializable\ndata class A(${'@B '.repeat(n)}val a: Any)`, 'kotlin'],
     ['many `@Serializable` markers', (n) => '@Serializable'.repeat(n), 'kotlin'],
+    ['many Swift declarations', (n) => 'struct A: Codable {\n  var a: Any\n}\n'.repeat(n), 'swift'],
+    ['many Kotlin declarations', (n) => '@Serializable\ndata class A(val a: Any)\n'.repeat(n), 'kotlin'],
     ['a run of `/`', (n) => '/'.repeat(n), 'swift'],
   ])('%s', (_name, make, target) => {
     expectLinear((text) => undecodableFields(text, target), make)
@@ -129,5 +131,14 @@ describe('the verifier reads hostile text in linear time', () => {
       expect.stringMatching(/declaration `T`: field `g` is `Any\?`/),
     ])
     expect(undecodableFields('@Serializable(with = X::class)\ndata class T(val f: Any)', 'kotlin')).toEqual([])
+  })
+
+  it.each<[string, string, 'swift' | 'kotlin']>([
+    ['Kotlin', '@Serializable\ndata class A(\n@Serializable\ndata class B(val x: Any)', 'kotlin'],
+    ['Kotlin, in a comment', '/* @Serializable data class A( */\n@Serializable\ndata class B(val x: Any)', 'kotlin'],
+    ['Swift', 'struct A: Codable {\nstruct B: Codable {\n  var x: Any\n}', 'swift'],
+    ['Swift, in a comment', '/*\nstruct A: Codable {\n*/\nstruct B: Codable {\n  var x: Any\n}', 'swift'],
+  ])('a declaration after one that never closes is still read (%s)', (_name, code, target) => {
+    expect(undecodableFields(code, target)).toEqual([expect.stringMatching(/declaration `B`: field `x` is `Any`/)])
   })
 })
