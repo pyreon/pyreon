@@ -14,4 +14,4 @@ A `<Text>` inside a `<Text>` or a `<Heading>` works on iOS and Android. It can h
 
 An element that has no place in a text (an `<Icon>`, an `<Image>`, a `<Link>`, a component, a list of elements) stops the build at its line, and the message says what to write.
 
-Upgrade: nothing to change in a build that works on iOS. A build for Android only can stop now: it showed a wrong word in the place of such an element. Put it beside the text in an `<Inline>`.
+Upgrade: manual — an app that builds for iOS has nothing to change. A build for Android only can stop now at an element inside a text: put it beside the text in an `<Inline>`.

@@ -307,7 +307,7 @@ export function Greeting() {
 
 A `<Text>` inside a `<Text>` or a `<Heading>` is a part of that text. It can have a
 `color`, a `size` and a `weight` of its own and takes the rest from the text around
-it. Since 0.63 this works on all three targets, also in a condition:
+it. Since 0.64 this works on all three targets, also in a condition:
 
 ```tsx
 // @check
