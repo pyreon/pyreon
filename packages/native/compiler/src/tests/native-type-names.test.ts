@@ -200,6 +200,19 @@ export function App() {
       kotlin: { 'types.tsx': ['Color_', 'Column_', 'Role_', 'Row', 'Text_'], 'App.tsx': [] },
     },
   },
+  'a layout whose other name is a type of another file': {
+    files: {
+      'row.tsx': 'export interface Row { onPress: () => void }',
+      'App.tsx': `${HEAD}import type { Row } from './row'
+export interface Row_ { id: number }
+export function App() {
+  const r = signal<Row>({ onPress: () => {} })
+  const other = signal<Row_>({ id: 1 })
+  return <Press onPress={() => r().onPress()}><Text>{other().id}</Text></Press>
+}`,
+    },
+    types: { swift: { 'row.tsx': ['Row'], 'App.tsx': ['Row_'] }, kotlin: { 'row.tsx': ['Row_row'], 'App.tsx': ['Row_'] } },
+  },
   'components with names of the platform and of elements': {
     files: {
       'Text.tsx': `import { Stack as Box, Text as Words } from '@pyreon/primitives'

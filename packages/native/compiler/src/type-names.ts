@@ -465,7 +465,10 @@ interface FileText {
  */
 function filesToName(texts: readonly FileText[], target: string, taken: ReadonlySet<string>, index: ModuleIndex): { readonly path: string; readonly names: FileNames }[] {
   const times = new Map<string, number>()
-  for (const { types } of texts) for (const name of types) times.set(nativeName(name, target), (times.get(nativeName(name, target)) ?? 0) + 1)
+  for (const { types } of texts) {
+    // Whether a type is a layout is only known once its file is parsed, so it counts under both of its names.
+    for (const native of new Set([...types].flatMap((name) => [nativeName(name, target), nativeName(name, target, true)]))) times.set(native, (times.get(native) ?? 0) + 1)
+  }
   const isType = (name: string): boolean => times.has(nativeName(name, target))
   const inValues = new Set(texts.flatMap(({ values }) => [...values].filter(isType).map((name) => nativeName(name, target))))
   const isShared = (native: string): boolean => times.get(native)! > 1 || inValues.has(native) || taken.has(native)

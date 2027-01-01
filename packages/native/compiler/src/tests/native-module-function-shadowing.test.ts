@@ -204,9 +204,47 @@ export function Sum(props: { total: number }) { return <Text>{add(1)}{total}{pro
       },
       'App.tsx',
     )
-    expect(out.swift.entry).toContain('private var __pyreonFn_total: Int { total }')
-    expect(out.kotlin.entry).toContain('private val __pyreonFn_total get() = total')
+    expect(out.swift.entry).toContain('private var __pyreonFn_total: Int { get { total } set(pyreonValue) { total = pyreonValue } }')
+    expect(out.kotlin.entry).toContain('private var __pyreonFn_total\n  get() = total\n  set(pyreonValue) { total = pyreonValue }')
     for (const target of ['swift', 'kotlin'] as const) expect(out[target].entry, target).toMatch(/__pyreonFn_total[)}].*\btotal[)}]/)
+  })
+
+  it('a `let` that a handler writes', () => {
+    const out = compile(
+      {
+        'App.tsx': `${HEAD}let total = 0
+export function Sum(props: { total: number }) { return <Press onPress={() => { total = total + props.total; console.log(total) }}><Text>{props.total}</Text></Press> }
+`,
+      },
+      'App.tsx',
+    )
+    for (const target of ['swift', 'kotlin'] as const) expect(out[target].entry, target).toMatch(/__pyreonFn_total = .*__pyreonFn_total\b.*\btotal\b/)
+  })
+
+  it('a constant of another type than the prop has its own type', () => {
+    const out = compile(
+      {
+        'App.tsx': `import { Show } from '@pyreon/core'
+${HEAD}interface User { name: string }
+const rate = 0.5
+const price = 1.5 * 2
+const user: User | null = null
+const word = 'w'
+export function Half(props: { rate: number }) { const all = computed(() => rate * 2 + props.rate); return <Text>{all()}</Text> }
+export function Price(props: { price: number }) { return <Text>{price} {props.price}</Text> }
+export function Who(props: { user: User }) { return <Show when={user}><Text>{props.user.name}</Text></Show> }
+export function Word(props: { word: number }) { const last = signal(word); return <Press onPress={() => last.set(word + 1)}><Text>{last()}{props.word}</Text></Press> }
+`,
+      },
+      'App.tsx',
+    )
+    expect(out.swift.entry).toContain('private var all: Double')
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { entry } = out[target]
+      expect(entry, target).toContain('pyreonNumberString(__pyreonFn_price)')
+      expect(entry, target).toMatch(target === 'swift' ? /if __pyreonFn_user != nil|if let \w+ = __pyreonFn_user/ : /__pyreonFn_user != null/)
+      expect(entry, target).toContain(target === 'swift' ? '__pyreonFn_word + String(1)' : '__pyreonFn_word + (1L).toString()')
+    }
   })
 
   it('a list and a condition, given to an element by name', () => {

@@ -1232,7 +1232,8 @@ function kotlinModuleAlias(name: string): string {
     return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
   }
   if (_moduleClosureNames.has(name)) return `private val ${moduleAliasName(name)} = ${kotlinIdent(name)}`
-  // A constant, which a `let` can change.
+  // A `let` of the source can change: its alias reads and writes it each time.
+  if (_moduleValues.get(name)?.mutable === true) return `private var ${moduleAliasName(name)}\n  get() = ${kotlinIdent(name)}\n  set(pyreonValue) { ${kotlinIdent(name)} = pyreonValue }`
   if (!_helperFnNames.has(name)) return `private val ${moduleAliasName(name)} get() = ${kotlinIdent(name)}`
 
   return `private val ${moduleAliasName(name)} = ::${kotlinIdent(name)}`

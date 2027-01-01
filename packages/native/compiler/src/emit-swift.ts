@@ -1027,8 +1027,12 @@ function swiftModuleAlias(name: string): string {
 
     return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
   }
-  // A `let` of the source can change: its alias reads it each time.
-  if (vh === undefined && _moduleValues.get(name)?.mutable === true) return `private var ${moduleAliasName(name)}: ${swiftType(_moduleConstTypes.get(name) ?? { kind: 'unknown' })} { ${swiftIdent(name)} }`
+  // A `let` of the source can change: its alias reads and writes it each time.
+  if (vh === undefined && _moduleValues.get(name)?.mutable === true) {
+    const type = swiftType(_moduleConstTypes.get(name) ?? { kind: 'unknown' })
+
+    return `private var ${moduleAliasName(name)}: ${type} { get { ${swiftIdent(name)} } set(pyreonValue) { ${swiftIdent(name)} = pyreonValue } }`
+  }
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
