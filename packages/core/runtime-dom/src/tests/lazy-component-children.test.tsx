@@ -68,6 +68,7 @@ const SSR_DEPS: Record<string, unknown> = {
   _ssrNode: (RuntimeServer as Record<string, unknown>)._ssrNode,
   _ssrChildren: (RuntimeServer as Record<string, unknown>)._ssrChildren,
   _ssrDeferred: (RuntimeServer as Record<string, unknown>)._ssrDeferred,
+  _ssrRows: (RuntimeServer as Record<string, unknown>)._ssrRows,
 }
 
 type Runtime = 'classic' | 'automatic'

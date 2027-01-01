@@ -9,7 +9,7 @@
 // time (esbuild, one script; `node:async_hooks` — one of the Node modules
 // Vercel Edge supports — backed by AsyncLocalStorage, as Vercel provides it).
 // `config.json` routes are applied per the Build Output API: `src` regex
-// (anchored), `headers`, `dest` rewrite with `$n` groups, `continue`, and the
+// (as it is written), `methods`, `headers`, `dest` rewrite with `$n` groups, `continue`, and the
 // `{ handle: 'filesystem' }` phase. A Node (non-edge) function answers 501 —
 // this host exists to prove the EDGE path.
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -112,8 +112,8 @@ async function route(request) {
       continue
     }
     if (r.handle) continue
-    const m = new RegExp(`^${r.src}$`).exec(path)
-    if (!m) continue
+    const m = new RegExp(r.src, r.caseSensitive ? '' : 'i').exec(path)
+    if (!m || (r.methods && !r.methods.includes(request.method))) continue
     Object.assign(headers, r.headers ?? {})
     if (r.dest) path = r.dest.replace(/\$(\d+)/g, (_, i) => m[Number(i)] ?? '')
     if (r.continue) continue

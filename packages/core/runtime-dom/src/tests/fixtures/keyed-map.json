@@ -1,0 +1,6 @@
+{
+  "Sole": "<ul><!--pyreon-for--><li><input id=\"row-1\" /></li><li><input id=\"row-2\" /></li><li><input id=\"row-3\" /></li><li><input id=\"row-4\" /></li><!--/pyreon-for:1 2 3 4--></ul>",
+  "Beside": "<main><input id=\"first\" /><!--$--><!--pyreon-for--><p><input id=\"row-1\" /></p><p><input id=\"row-2\" /></p><p><input id=\"row-3\" /></p><p><input id=\"row-4\" /></p><!--/pyreon-for:1 2 3 4--><!--/$--><input id=\"last\" /></main>",
+  "Table": "<table><!--pyreon-for--><tr><td><input id=\"row-1\" /></td></tr><tr><td><input id=\"row-2\" /></td></tr><tr><td><input id=\"row-3\" /></td></tr><tr><td><input id=\"row-4\" /></td></tr><!--/pyreon-for:1 2 3 4--></table>",
+  "Pairs": "<dl><!--pyreon-for--><!--k:1--><dt>1</dt><dd><input id=\"row-1\" /></dd><!--k:2--><dt>2</dt><dd><input id=\"row-2\" /></dd><!--k:3--><dt>3</dt><dd><input id=\"row-3\" /></dd><!--k:4--><dt>4</dt><dd><input id=\"row-4\" /></dd><!--/pyreon-for--></dl>"
+}

@@ -199,6 +199,8 @@ export function orderedHeadContext(position: (() => StreamPosition | undefined) 
     return resolved
   }
   const ctx: HeadContextValue = {
+    // It is read here and never writes: a test with a DOM renders on the server in the same process.
+    waits: true,
     add(id, entry) {
       version++
       resolved = null

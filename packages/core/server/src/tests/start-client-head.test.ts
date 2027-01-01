@@ -234,17 +234,25 @@ describe('useHead in an app that startClient started', () => {
     expect(html.getAttributeNames().filter((name) => name.startsWith('data-pyreon-head'))).toEqual([])
   })
 
-  it('two apps in one document: each has its own head', async () => {
+  it('two apps in one document: each has its own head, and what the later one says is shown', async () => {
     const App = (template: string, name: string) =>
       sets({ titleTemplate: template, meta: [{ name, content: 'app' }] }, () => h(RouterView, null))
     const first = await start(App('%s | One', 'one'))
     const second = await start(App('%s | Two', 'two'))
     expect(document.title).toBe('Home | Two')
     await first.router.push('/about')
-    expect(document.title).toBe('About | One')
-    expect(metas()).toEqual(['description=About text', 'one=app', 'two=app'])
+    expect([document.title, ...metas()]).toEqual(['Home | Two', 'description=Home text', 'one=app', 'two=app'])
     second.stop()
-    expect(metas()).toEqual(['description=About text', 'one=app'])
+    expect([document.title, ...metas()]).toEqual(['About | One', 'description=About text', 'one=app'])
+  })
+
+  it('two apps where only the pages set a head: another page of the first app keeps its place', async () => {
+    const first = await start(View)
+    const second = await start(sets({ title: 'Cart' }))
+    await first.router.push('/about')
+    expect([first.container.textContent, document.title]).toEqual(['About', 'Cart'])
+    second.stop()
+    expect(document.title).toBe('About')
   })
 })
 

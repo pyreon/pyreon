@@ -165,6 +165,8 @@ process.stdout.write(JSON.stringify(answers), () => process.exit(0))`,
 
 describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
   const ROOT = join(import.meta.dirname, 'fixture-page-files')
+  /** `/report/1` has middleware too: the build writes the page when the app says that it needs none. */
+  const STATIC = { mode: 'ssg' as const, ssg: { withoutMiddleware: ['/report/*'] } }
   /** At the end the stylesheet of a page that loads its text with `lazy()`, and one that a page links itself (`?url`), with its picture. */
   const SHOWN = ['component', 'helper', 'meta', 'error', 'loader', 'post', 'post.css', 'sheet.css', 'background']
   /** Whose files are in the output: the export that uses them, or the stylesheet that they are. */
@@ -176,7 +178,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     })
 
   it.each<[name: string, zero: ZeroConfig]>([
-    ['static files', { mode: 'ssg', ...ISLANDS_ONLY }],
+    ['static files', { ...STATIC, ...ISLANDS_ONLY }],
     ['server', { mode: 'ssr', ...ISLANDS_ONLY }],
     ['server for an edge runtime', { mode: 'ssr', adapter: 'deno', ...ISLANDS_ONLY }],
     ['server that keeps its pages', { mode: 'isr', isr: { revalidate: 60 }, ...ISLANDS_ONLY }],
@@ -203,7 +205,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
       plugins: [{ name: 'adds', enforce: 'pre', transform: (code, id) => (id.endsWith('/report/[id].tsx') ? `import ${JSON.stringify(join(files, 'names.css'))}\n${code}` : null) }],
       build: { cssMinify: 'lightningcss' },
     }
-    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, adds, ROOT)
+    const { dist } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, adds, ROOT)
     const titles = readdirSync(join(dist, 'assets')).flatMap((file) => (file.endsWith('.svg') && !file.startsWith('of-') ? readFileSync(join(dist, 'assets', file), 'utf8') : []))
     expect(titles.map((text) => /<title>(.*)<\/title>/.exec(text)![1]).sort()).toEqual([...pictures].sort())
   })
@@ -221,7 +223,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
         },
       ],
     }
-    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, plain, ROOT)
+    const { dist } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, plain, ROOT)
     expect(readdirSync(join(dist, 'assets')).filter((file) => file.endsWith('background.svg'))).toEqual(['of-background.svg'])
   })
 
@@ -241,7 +243,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
       ],
       build: { sourcemap: true },
     }
-    const { dist, page } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, late, ROOT)
+    const { dist, page } = await buildApp({ ...STATIC, ...ISLANDS_ONLY }, late, ROOT)
     const [, src] = /<img src="([^"]*)"/.exec(await page('/post/first'))!
     expect(src).toMatch(/of-late-/)
     expect(readFileSync(join(dist, src!), 'utf8')).toBe(source)
@@ -254,7 +256,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
 
   // The browser opens these pages itself: it runs their loader and their guard.
   it.each<[name: string, zero: ZeroConfig]>([
-    ['static files', { mode: 'ssg' }],
+    ['static files', STATIC],
     ['server', { mode: 'ssr' }],
   ])('%s', async (_name, zero) => {
     const { dist } = await buildApp(zero, {}, ROOT)
