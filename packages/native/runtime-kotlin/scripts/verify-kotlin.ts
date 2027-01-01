@@ -1419,6 +1419,7 @@ class MediaType {
 abstract class RequestBody {
   abstract fun contentType(): MediaType?
   open fun contentLength(): Long = -1L
+  open fun isOneShot(): Boolean = false
   abstract fun writeTo(sink: okio.BufferedSink)
   companion object {
     @Suppress("UNUSED_PARAMETER")
@@ -1450,12 +1451,24 @@ interface Call {
 }
 
 class Request private constructor() {
+  val method: String = ""
+  val body: RequestBody? = null
+  fun newBuilder(): Builder = Builder()
   class Builder {
     fun url(url: String): Builder = this
     fun addHeader(name: String, value: String): Builder = this
+    fun removeHeader(name: String): Builder = this
     @Suppress("UNUSED_PARAMETER")
     fun method(method: String, body: RequestBody?): Builder = this
     fun build(): Request = throw UnsupportedOperationException("stub")
+  }
+}
+
+fun interface Interceptor {
+  fun intercept(chain: Chain): Response
+  interface Chain {
+    fun request(): Request
+    fun proceed(request: Request): Response
   }
 }
 
@@ -1466,6 +1479,8 @@ open class OkHttpClient {
   class Builder {
     @Suppress("UNUSED_PARAMETER")
     fun callTimeout(timeout: Long, unit: java.util.concurrent.TimeUnit): Builder = this
+    @Suppress("UNUSED_PARAMETER")
+    fun addNetworkInterceptor(interceptor: Interceptor): Builder = this
     fun build(): OkHttpClient = throw UnsupportedOperationException("stub")
   }
 }

@@ -2,7 +2,7 @@
 // `check(...)` harness; runs via `verify-kotlin.ts --service=PyreonHttp`.
 //
 // Scope: the PURE request builders + response helpers + executor routing.
-// The real OkHttp executor is the app's / Android-CI's responsibility.
+// The real OkHttp executor has its own test, `PyreonHttpOkHttpTest.kt`.
 
 package com.pyreon.runtime
 
