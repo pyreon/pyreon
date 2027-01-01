@@ -159,6 +159,7 @@ function spread(values: Double[], n: number, i: number): Double {
 
 | Shape | Status | Notes |
 |---|---|---|
+| `type Double = number`, `type Int = number` | ✅ Full | **The name of the alias picks the native number.** `Double` and `Float` are a Double, `Int` and `Long` a whole number of 64 bits, on both targets. Each file can declare the alias for itself, or one file exports it. Another type with such a name (`interface Double { … }`) is `Double_` in native code |
 | `Number(n)` over a number | ✅ Full | **The int→double conversion.** A bare `number` is an integer natively unless the compiler sees float evidence; `Number(n)` lowers to `Double(n)` / `(n).toDouble()` over an integer and is the identity over a `Double`. Never convert by counting (`let f = 0.0; for (…) f = f + 1.0`) |
 | `NaN`, `Infinity`, `Number.NaN` / `POSITIVE_INFINITY` / `NEGATIVE_INFINITY` / `MAX_VALUE` / `MIN_VALUE` / `EPSILON` | ✅ Full | The Double constants on both targets; do not spell NaN `0.0 / 0.0` |
 | `xs[i]` used as a present value | ✅ Full | The native subscript: out of range it traps, as dereferencing `undefined` fails on the web |

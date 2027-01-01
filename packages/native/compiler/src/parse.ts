@@ -14,6 +14,7 @@ import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollection
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
+import { NATIVE_SCALARS, NUMBER_ALIASES } from './native-scalars'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
@@ -4453,9 +4454,6 @@ function parseProps(
  * named props type, the dominant real-world component shape). Any other
  * TypeIR passes through unchanged.
  */
-/** Type names that are REAL primitive types on both native targets. */
-const NATIVE_PRIMITIVE_TYPE_NAMES = new Set(['Double', 'Float', 'Int', 'Bool', 'String'])
-
 function resolvePropsObjectType(t: TypeIR, ctx: ParseCtx): TypeIR {
   if (t.kind === 'typeRef') {
     const local = ctx.objectTypeAliases.get(t.name)
@@ -4476,7 +4474,7 @@ function resolvePropsObjectType(t: TypeIR, ctx: ParseCtx): TypeIR {
     if (resolved !== undefined) return resolved
   }
   if (t.kind === 'typeRef' && t.args.length === 0) {
-    if (NATIVE_PRIMITIVE_TYPE_NAMES.has(t.name) || activeRegistries().runtimeTypes.has(t.name))
+    if (NATIVE_SCALARS.has(t.name) || activeRegistries().runtimeTypes.has(t.name))
       return t
     // A locally-declared string-literal union lowers to a native enum, so a
     // parameter typed with it emits verbatim and compiles — the same reason
@@ -8733,6 +8731,8 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
         if (fn !== undefined) return fn
         const plain = plainAliasType(name, ctx)
         if (plain !== undefined) return plain
+        const number = NUMBER_ALIASES.get(name)
+        if (number !== undefined) return { kind: 'typeRef', name: number, args }
       }
 
       return { kind: 'typeRef', name, args }
@@ -8818,10 +8818,11 @@ function isPlainAliasBody(body: AnyNode | undefined): boolean {
   }
 }
 
-/** `type Int = number`, `type Double = number`: the documented way to pick a native number type. The name IS the type. */
-const NATIVE_SCALARS: ReadonlySet<string> = new Set(['Int', 'Long', 'Double', 'Float', 'Bool', 'Boolean', 'String'])
-
-/** See `ParseCtx.plainAliases`. An alias with type parameters keeps its name (it is not one type). */
+/**
+ * See `ParseCtx.plainAliases`. An alias with type parameters keeps its name (it is not one type), and so does one that picks a
+ * native number (`type Double = number`): the name says more than the type. `Bool` says no more than `boolean`, which each
+ * target has its own word for.
+ */
 function collectPlainAliases(body: AnyNode[]): Map<string, AnyNode> {
   const out = new Map<string, AnyNode>()
   for (const node of body) {
@@ -8829,7 +8830,7 @@ function collectPlainAliases(body: AnyNode[]): Map<string, AnyNode> {
     if (alias?.type !== 'TSTypeAliasDeclaration' || alias.typeParameters?.params?.length > 0) continue
     const type = alias.typeAnnotation as AnyNode | undefined
     const name = alias.id.name as string
-    if (type !== undefined && isPlainAliasBody(type) && !NATIVE_SCALARS.has(name)) out.set(name, type)
+    if (type !== undefined && isPlainAliasBody(type) && NATIVE_SCALARS.get(name) !== 'number') out.set(name, type)
   }
 
   return out

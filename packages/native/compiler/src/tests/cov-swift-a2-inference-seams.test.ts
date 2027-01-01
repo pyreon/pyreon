@@ -10,10 +10,6 @@
 // signal nor a const so it types `unknown` inside its own closure. Both were
 // real silent mis-emits (a raw string against an enum; a lost Int→Double
 // coercion), so both are asserted against the shape that must NOT rewrite.
-//
-// One `it.fails` lock: the `Float` alias is RECOGNIZED by the float
-// machinery in five places and then emitted as code that compiles on
-// neither target.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -59,18 +55,16 @@ export function App(props: { d: Double; rows: number[][] }) {
     expect(out).toContain('rows.map({ r in Double(r.count) * d })')
   })
 
-  it.fails(
-    'KNOWN BUG: the `Float` alias is treated as float-ish by `isFloatTypeIR` / `numericFloatness` and then emitted as `Double(...)` with a `Double` return type — swiftc: "cannot convert value of type \'Float\' to expected argument type \'Double\'". The same source ALSO fails kotlinc ("actual type is \'Float\', but \'Double\' was expected" at `pyreonNumString`), so the alias compiles on NEITHER target. Fix: either coerce to the operand\'s own float width (emit `Float(...)` / annotate `Float` when the operand is Float), or refuse `Float` at the type layer and name it — recognizing an alias and then mis-emitting it is worse than not recognizing it.',
-    () => {
-      const out = swift(`import { Stack, Text } from '${P}'
+  it('a `Float` is a Double, as every number of TypeScript that can have a fraction', () => {
+    const out = swift(`import { Stack, Text } from '${P}'
 import { computed } from '@pyreon/reactivity'
 export function App(props: { f: Float }) {
   const c = computed(() => props.f * 2)
   return (<Stack><Text>{() => String(c())}</Text></Stack>)
 }`)
-      expect(out).not.toContain('private var c: Double { f * Double(2) }')
-    },
-  )
+    expect(out).toContain('let f: Double')
+    expect(out).toContain('private var c: Double { f * Double(2) }')
+  })
 })
 
 describe('the ANNOTATION steers a literal only when the struct accepts it', () => {
