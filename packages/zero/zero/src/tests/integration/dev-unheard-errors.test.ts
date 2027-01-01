@@ -103,9 +103,10 @@ it('writes the error once, with its place in the source, and answers on', async 
     const { port } = vite.httpServer!.address() as { port: number }
     const get = async () => (await devFetch(`http://127.0.0.1:${port}/`, '/', { headers: { accept: 'text/html' } })).text()
     expect(await get()).toContain('the page')
-    await vi.waitFor(() => expect(written.filter((text) => text.includes(LINE))).toHaveLength(1), { timeout: 5000 })
-    expect(written.at(-1)).toContain('Error: not saved')
-    expect(written.at(-1)).toContain('src/routes/index.ts:4')
+    const ours = () => written.filter((text) => text.includes(LINE))
+    await vi.waitFor(() => expect(ours()).toHaveLength(1), { timeout: 5000 })
+    expect(ours()[0]).toContain('Error: not saved')
+    expect(ours()[0]).toContain('src/routes/index.ts:4')
     expect(await get()).toContain('the page')
   } finally {
     await vite.close()
