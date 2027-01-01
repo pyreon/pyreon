@@ -209,7 +209,6 @@ import {
   bindLet,
   bindLocal,
   enterList,
-  type LocalNames,
   namesOfStatement,
   paramsOf,
   seedHandlerLocals,
@@ -233,7 +232,7 @@ import {
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import { kotlinCountLoop } from './kotlin-range'
 import type { RangeBound } from './swift-range'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'

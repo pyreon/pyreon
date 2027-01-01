@@ -221,7 +221,6 @@ import {
   bindLet,
   bindLocal,
   enterList,
-  type LocalNames,
   namesOfStatement,
   paramsOf,
   seedHandlerLocals,
@@ -248,7 +247,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,

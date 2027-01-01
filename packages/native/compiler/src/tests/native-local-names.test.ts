@@ -60,6 +60,9 @@ export const CASES: Readonly<Record<string, readonly [body: string, web: string]
   // A parameter of that name.
   parameterIsHidden: ["const join = (i: number, xs: string[]): string => { let s = ''; for (const x of xs) { let i = ''; i += x; s += i + String(i.length) } return s + String(i + 1) }; return join(2, ['a', 'bb'])", 'a1bb23'],
   resultAfterABlock: ["return String(total(0.5, ['a', 'bb']) + 1)", '6.5'],
+  truthOfAHiddenList: ["const k = ['q', 'r']; const xs = ['a']; let s = ''; for (const on of [true, false]) { if (on) { const k = xs.length - 1; if (k) s += 'some'; else s += 'none' } else { const k = xs.length; s += k ? ' some' : ' none' } } return s + k.join('')", 'none someqr'],
+  truthOfAHiddenParameter: ["const say = (k: string[], n: number): string => { if (n >= 0) { const k = n; if (k) return 'some'; return 'none' } return k.join() }; return say(['q'], 0) + say(['q'], 1) + say(['q'], -1)", 'nonesomeq'],
+  quotientHidesText: ["const say = (k: string, n: number): string => { if (n > 0) { const k = n / 2; return String(k) } return k }; return say('a', 4) + say('a', 3) + say('a', 0)", '21.5a'],
 }
 
 const CORPUS = HELPERS + Object.entries(CASES).map(([name, [body]]) => `export function c_${name}(): string { ${body} }`).join('\n')

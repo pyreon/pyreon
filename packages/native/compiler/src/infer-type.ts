@@ -1527,9 +1527,9 @@ export function enterList(stmts: readonly StatementIR[], ctx: InferenceCtx, name
 export function paramsOf(fn: Extract<ExprIR, { kind: 'arrow' }>, given: ReadonlySet<string>): LocalNames {
   return fn.params.flatMap((name, i) => {
     const t = fn.paramTypes?.[i]
-    const isWritten = t !== undefined && t.kind !== 'unknown'
+    const hasType = t !== undefined && t.kind !== 'unknown'
 
-    return isWritten || !given.has(name) ? [[name, isWritten ? t : undefined] as const] : []
+    return hasType || !given.has(name) ? [[name, hasType ? t : undefined] as const] : []
   })
 }
 
