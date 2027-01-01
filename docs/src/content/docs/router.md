@@ -603,7 +603,7 @@ const routes = [
 // (title from child overrides parent, requiresAuth is inherited)
 ```
 
-The router automatically sets `document.title` when `meta.title` is present. `hydrate` is for an app with `@pyreon/server` and without zero: see [Pages that are only islands](/docs/island-architecture#pages-that-are-only-islands).
+The router automatically sets `document.title` when `meta.title` is present. `hydrate` is for an app with `@pyreon/server` and without zero: see [Pages that are only islands](/docs/island-architecture#pages-that-are-only-islands). Since 0.64 TypeScript checks its value, so a route table in a `const` needs its type: `const routes: RouteRecord[] = [...]`.
 
 **Extending `RouteMeta` via module augmentation:**
 

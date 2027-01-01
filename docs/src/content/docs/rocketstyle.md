@@ -240,7 +240,7 @@ declare module '@pyreon/rocketstyle' {
 
 So a wrong name next to a correct one still passes. When a style is missing on the page, check the spelling first.
 
-This works in `.states()`, `.sizes()`, `.variants()`, `.multiple()`, `.modifiers()` and `.params()`. In `.theme()` you can use names of your own, so names and values are not checked there. Only a name that draws nothing is a type error: one from before 0.63, such as `borderWidthTop`, or one with a prefix, such as `WebkitLineClamp`.
+This works in `.states()`, `.sizes()`, `.variants()`, `.multiple()`, `.modifiers()` and `.params()`. In `.theme()` you can use names of your own, so names and values are not checked there. Only names that unistyle knows to draw nothing are a type error: one from before 0.63, such as `borderWidthTop`, or one with a prefix, such as `WebkitLineClamp`. A typing error such as `paddin` is not.
 
 ## The Chainable Builder
 

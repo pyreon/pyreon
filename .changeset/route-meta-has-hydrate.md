@@ -11,4 +11,4 @@
 
 When a layout has no page for its own address, the message in the console and its diagnosis say what is enough in the `index.tsx`: a page that returns `null`.
 
-Upgrade: manual — if your app adds `hydrate` to `RouteMeta` with another type, TypeScript reports it. Remove your line, or give a field of your own another name.
+Upgrade: manual — for apps without `@pyreon/zero` that have `hydrate` in a route's `meta`. A route table in a `const` without a type stops compiling when `hydrate` stands beside another field of `meta`, such as `{ title: 'Help', hydrate: 'islands' }`. Give the table its type: `const routes: RouteRecord[] = [...]`, or `satisfies RouteRecord[]` after it. If your app adds `hydrate` to `RouteMeta` with another type, TypeScript reports that too. Remove your line, or give a field of your own another name.
