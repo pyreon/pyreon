@@ -331,14 +331,15 @@ it('a <select>: each <option> that was sent stays', async () => {
   }
 })
 
-it('any two lists: the rows of both are the same elements, the others are new', async () => {
-  const random = randomFrom(5533)
-  const list = (): number[] => {
-    const left = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+describe('any two lists: the rows of both are the same elements, the others are new', () => {
+  // A test for each page: together they take longer than one test may on a slow machine.
+  it.each(pages.map(([name, make], at) => [name, make, at] as const))('%s', async (_name, make, at) => {
+    const random = randomFrom(5533 + at)
+    const list = (): number[] => {
+      const left = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
-    return Array.from({ length: random(9) }, () => left.splice(random(left.length), 1)[0] as number)
-  }
-  for (const [, make] of pages) {
+      return Array.from({ length: random(9) }, () => left.splice(random(left.length), 1)[0] as number)
+    }
     for (let i = 0; i < 25; i++) {
       const [sent, other, later] = [list(), list(), list()] as [number[], number[], number[]]
       const now = i % 5 === 0 ? sent : other
@@ -352,7 +353,7 @@ it('any two lists: the rows of both are the same elements, the others are new', 
       r.stop()
       expect(r.page.querySelector('*'), what).toBeNull()
     }
-  }
+  })
 })
 
 describe('keys', () => {

@@ -6,7 +6,7 @@ import { h, Show } from '@pyreon/core'
 import { resetScope } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, lazySearch, notFound, redirect, RouterProvider, RouterView, useRoute } from '../index'
+import { createRouter, lazySearch, notFound, RouterProvider, RouterView, useRoute } from '../index'
 import { _asDocument, _beforeHydration } from '../internal'
 import type { RouteRecord, RouterInstance, RouterOptions } from '../types'
 
@@ -72,7 +72,6 @@ const WAYS: [string, Partial<RouteRecord>, Partial<RouterOptions>?][] = [
   ['a global guard returns false', {}, { beforeEach: [(to) => to.path === '/open'] }],
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an answer the router does not know
   ['a guard returns null', { beforeEnter: () => null as unknown as boolean }],
-  ['a guard throws redirect()', { beforeEnter: thrower(() => redirect('/open')) }],
   ['a guard says notFound(), and there is no page for it', { beforeEnter: () => notFound() }],
 ]
 

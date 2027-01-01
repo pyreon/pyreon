@@ -183,21 +183,15 @@ export function App() { return <Stack><Text>{first([])}</Text></Stack> }
     expect(res.findings).toEqual([])
   }, 300_000)
 
-  it('names two files that each declare their OWN type of one name, with advice for that case', async () => {
-    const own = (name: string): string => `import { Text } from '@pyreon/primitives'
-type Row = { id: string }
-const g${name} = (r: Row): string => r.id
-export function ${name}() { return <Text>{g${name}({ id: 'a' })}</Text> }
+  it('two files that each declare their own type of one name build', async () => {
+    const own = (name: string, field: string): string => `import { Text } from '@pyreon/primitives'
+type Row = { ${field}: string }
+const g${name} = (r: Row): string => r.${field}
+export function ${name}() { return <Text>{g${name}({ ${field}: 'a' })}</Text> }
 `
-    const res = await checkApp(app({ 'A.tsx': own('A'), 'B.tsx': own('B') }), false)
-    const w = res.findings.filter((f) => f.kind === 'warning').map((f) => `${f.target}: ${f.message}`)
-    expect(w).toHaveLength(2)
-    for (const target of ['swift', 'kotlin']) {
-      const m = w.find((x) => x.startsWith(`${target}: \`Row\` is declared by 2 files`))
-      expect(m).toContain('Each of these files declares its own type of that name')
-      expect(m).not.toContain('does not compile')
-    }
-  })
+    const res = await checkApp(app({ 'A.tsx': own('A', 'id'), 'B.tsx': own('B', 'name') }), isSwiftUIAvailable())
+    expect(res.findings).toEqual([])
+  }, 300_000)
 
   it.skipIf(!isSwiftUIAvailable())('a single-file check (--source=src/App.tsx --typecheck) declares the types it imports', async () => {
     const res = await checkApp(app(SHARED), true, 'src/App.tsx')

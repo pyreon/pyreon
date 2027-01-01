@@ -33,7 +33,6 @@ import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // `redirect()` errors into real HTTP redirects (302/307/308).
 import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
-import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 import { hasServer } from './has-server'
 import { type PipelineParts, zeroServerParts } from './server-parts'
@@ -45,6 +44,7 @@ import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
 import { ruleWarnings } from './rule-conflicts'
+import { keysWithFolders } from './rule-folders'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
 
@@ -257,6 +257,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	// True for `vite build`, false for the dev server. Captured in
 	// configResolved; decides whether the client route module carries hmrIds.
 	let isBuild = false;
+	let warnOnce: (text: string) => void = () => {};
 	// PZ-11 — `server.proxy` context keys, captured in configResolved. The
 	// dev middlewares below register during `configureServer` (which runs
 	// BEFORE Vite installs its internal middlewares, proxy included), so
@@ -393,7 +394,8 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
 			});
 			if (innerBuildFlagSet()) return;
-			for (const text of ruleWarnings(config.routeRules)) resolvedConfig.logger.warnOnce(`[Pyreon] ${text}`);
+			warnOnce = (text) => resolvedConfig.logger.warnOnce(text);
+			for (const text of ruleWarnings(config.routeRules)) warnOnce(`[Pyreon] ${text}`);
 			if (isBuild) checkOtherBuild(config, resolvedConfig);
 		},
 
@@ -416,6 +418,9 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 			// nested SSR/SSG sub-builds share the outer build's memoized scan.
 			if (!innerBuildFlagSet() && !innerBuildActiveInProcess()) {
 				invalidateRouteScanCache(routesDir);
+				const { problems, warnings } = keysWithFolders(config.routeRules, await scanRouteFiles(routesDir).catch(() => []));
+				if (problems.length > 0) throw new Error(`[Pyreon] ${problems.join("\n")}`);
+				for (const text of warnings) warnOnce(`[Pyreon] ${text}`);
 			}
 			// Typed routes (opt-in): generate src/pyreon-routes.d.ts once at
 			// build/dev start so `<Link to>` autocomplete is available.
@@ -1857,6 +1862,24 @@ async function renderDevActionPage(
 	return new Response(result.html, { status: result.status, headers });
 }
 
+/** The route the app's router has for `pathname` (with or without the base), or `undefined` for the not-found page and for none. */
+async function pageRouteOf(
+	server: ViteDevServer,
+	pathname: string,
+): Promise<import("@pyreon/router").ResolvedRoute | undefined> {
+	const { routes } = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
+	const { resolveRoute } = (await ssrLoadModuleQuiet(
+		server,
+		"@pyreon/router",
+	)) as unknown as typeof import("@pyreon/router");
+	const route = resolveRoute(
+		stripBase(pathname, { base: devRouteBase(server) }),
+		routes as import("@pyreon/router").RouteRecord[],
+	);
+
+	return route.matched.length > 0 && !route.isNotFound ? route : undefined;
+}
+
 /**
  * Is `pathname` an islands-only page (`meta.hydrate: 'islands'` on its
  * resolved chain, the value `renderPage` keys on)? Read through the dev SSR
@@ -1866,37 +1889,22 @@ async function islandsOnlyPageRoute(
 	server: ViteDevServer,
 	pathname: string,
 ): Promise<boolean> {
-	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
-	const router = (await ssrLoadModuleQuiet(
-		server,
-		"@pyreon/router",
-	)) as unknown as typeof import("@pyreon/router");
-	const resolved = router.resolveRoute(
-		stripBase(pathname, { base: devRouteBase(server) }),
-		mod.routes as import("@pyreon/router").RouteRecord[],
-	);
+	const route = await pageRouteOf(server, pathname);
 
-	return resolved.matched.length > 0 && !resolved.isNotFound && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
+	return (route?.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
 }
 
 /**
- * Does `pathname` (with or without the base) match any PAGE route pattern in
- * the routes tree?
- * Shared by the dev SSR middleware's `/api/*` carve-out (PZ-11 — a page
- * route under `/api/` must keep dev SSR) and `handle404`'s "is this
- * actually a 404?" pre-check, so the two can never drift.
+ * Has `pathname` a PAGE? The router says it, so no second list of addresses can
+ * drift from it. Shared by the dev SSR middleware's `/api/*` carve-out (PZ-11:
+ * a page route under `/api/` must keep dev SSR) and `handle404`'s "is this
+ * actually a 404?" pre-check.
  */
 async function pageRouteMatches(
 	server: ViteDevServer,
 	pathname: string,
 ): Promise<boolean> {
-	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
-	const routes = mod.routes as Array<{ path?: string; children?: unknown[] }>;
-	const path = stripBase(pathname, { base: devRouteBase(server) });
-
-	return flattenRoutePatterns(routes).some((pattern) =>
-		matchPattern(pattern, path),
-	);
+	return (await pageRouteOf(server, pathname)) !== undefined;
 }
 
 /**
@@ -2216,38 +2224,6 @@ function endGuardNotFound(res: import("node:http").ServerResponse): void {
 	res.setHeader("Content-Type", "text/plain");
 	res.setHeader("Cache-Control", "private, no-store");
 	res.end("Not Found");
-}
-
-/**
- * Extract all URL patterns from a nested route tree.
- *
- * The fs-router emits ABSOLUTE paths for every route, including grandchildren —
- * `{ path: "/app/dashboard" }` not `{ path: "dashboard" }`. The matcher reads
- * each route's `path` as-is; no prefix accumulation. Pre-fix, this function
- * concatenated `${prefix}${route.path}` which produced patterns like
- * `///app/app/dashboard` (prefix `'/app'` + path `'/app/dashboard'`). After
- * `path.split('/').filter(Boolean)` those became `['app', 'app', 'dashboard']`
- * — which can't match a real `/app/dashboard` request — so dev-server returned
- * 404 for every nested-layout route. Re-enables the nested-layout specs
- * that rely on `/app/*` routing.
- */
-function flattenRoutePatterns(
-	routes: Array<{ path?: string; children?: unknown[] }>,
-): string[] {
-	const patterns: string[] = [];
-	for (const route of routes) {
-		if (!route.path) continue;
-		patterns.push(route.path);
-		if (route.children) {
-			patterns.push(
-				...flattenRoutePatterns(
-					route.children as Array<{ path?: string; children?: unknown[] }>,
-				),
-			);
-		}
-	}
-
-	return patterns;
 }
 
 /** What the dev error overlay reads of the request's router. */

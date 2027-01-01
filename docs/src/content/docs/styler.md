@@ -486,6 +486,17 @@ const Box = styled('div', { layer: 'elements' })`
 
 A layer block nested inside another becomes the dotted sublayer (`@layer a { @layer b {…} }` → `a.b`), and anonymous `@layer { … }` blocks are left as they are.
 
+#### With Tailwind, or another sheet with layers
+
+A layer takes its place in the order where the page first names it. If Tailwind loads after the styler, its reset (`base`) comes after `elements` and `rocketstyle` and takes the padding off these components. Name the order in the first sheet of the page, before Tailwind and before the styler:
+
+```html title="index.html"
+<head>
+  <style>@layer theme, base, elements, rocketstyle, instance, components, utilities;</style>
+```
+
+The components then win over the reset, and a class such as `p-4` wins over the components. The same line further down, for example in your `global.css`, can be too late: a layer that has its place keeps it. Under a policy with `style-src 'self'`, put the line into a file of its own and link that file first.
+
 `insertLayer` on `sheet.insert()` is the lower-level per-call equivalent (see below). The sheet feature-detects `@layer` support once, when it first mounts its `<style>` element (by attempting to insert an `@layer` ordering rule and catching the failure): on the **client**, if that probe fails (e.g. a very old browser, or happy-dom in tests), every later `layer` wrapper is omitted entirely and rules are inserted un-layered — an unsupported `@layer` block would otherwise have its whole body dropped by the parser, which is worse than no layering. On the **server** the `@layer` wrapper is always emitted (SSR output is served to real, `@layer`-capable browsers). See [`sheet.insertGlobal(css)`](#sheetinsertglobalcss) for the equivalent fallback in the global-CSS path.
 
 ### Restyling a Component: `styled(Base)`
@@ -875,6 +886,18 @@ const html = sheet.getStyleTag(nonce)
 ```
 
 (Client-side CSSOM `insertRule` is CSP-exempt regardless, so this only matters for the SSR-inlined `<style>` and the initial client `<style>` element.)
+
+#### Without a nonce (`style-src 'self'`)
+
+Since 0.63 the styler also works where the policy has no nonce for it. If the browser refuses the `<style>` that the styler creates, the styler writes its rules into a `CSSStyleSheet` in `document.adoptedStyleSheets`, or into the linked file of a [static page](/docs/ssg#under-style-src-self). Such a policy allows both. There is nothing to set. It covers a page that only the browser renders and a component that is not on a prerendered page.
+
+- **Order.** Such a sheet comes after every other sheet of the page. A rule of the styler without a layer (a plain `styled()`) therefore wins over your own CSS file at equal specificity, also where the file comes after the `<style>` of the styler on a page without the policy. The hash in the next point keeps that place. The order of the layers stays the same, and your global styles still win over the theme variables of `init({ cssVariables: true })`. A static page with its CSS in files (`ssg.cssMode: 'asset'`) has no such difference if the styler has rules on it: the new rules go into that linked file. A page without any gets the sheet.
+- **Theme variables.** They move the other way, because in such a sheet they are in a layer: a `:root { --px-… }` in your own CSS file wins over them. On a page that only the browser renders, without the policy, the variables win.
+- **`@import`** in `createGlobalStyle` does not work in such a sheet. Use a `<link>`.
+- **One message.** The browser reports the refused element once in the console, and to `report-to` if the policy has it. Add the hash of an empty text to `style-src`, and it accepts the element: `'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='`. It allows only a `<style>` without content.
+- **Your own list.** If your app sets `document.adoptedStyleSheets`, add to the list instead of replacing it.
+
+A `<style>` or a `style="…"` attribute in the HTML of the server is still refused under such a policy. See [Critical CSS](/docs/ssg#under-style-src-self) for static pages.
 
 ### `sheet.reset()`
 

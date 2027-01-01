@@ -176,7 +176,7 @@ export default function NotFound() {
 }
 ```
 
-The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (a matched chain of `[...layouts, not-found page]`). It is the not-found page of the site's root, whatever other pages there are: since 0.63 also beside a `routes/[slug].tsx` or `routes/[...all].tsx`, which has a page for every address. While it renders, `useRoute()` has the path `/404.html`. If a [route group](/docs/zero#route-groups) has a `_404.tsx` of its own, that one is taken before the root's. The `guard` of the layouts around it is asked; when one refuses or redirects, the file has the page alone, without layouts. With a `_404.tsx` only in a folder below, the file has no content of its own, and the build says so: the app starts in it, shows that page for an address in the folder, and an empty page for any other. So put one in the root as well. A folder whose name is a parameter (`[lang]`) shows the page of the root. Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
+The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (a matched chain of `[...layouts, not-found page]`). It is the not-found page of the site's root, whatever other pages there are: since 0.63 also beside a `routes/[slug].tsx` or `routes/[...all].tsx`, which has a page for every address. While it renders, `useRoute()` has the path `/404.html`. If a [route group](/docs/zero#route-groups) has a `_404.tsx` of its own, that one is taken before the root's. The `guard` of the layouts around it is asked; when one refuses or redirects, the file has the page alone, without layouts. With a `_404.tsx` only in a folder below, the file has no content of its own, and the build says so: the app starts in it, shows that page for an address in the folder, and an empty page for any other. So put one in the root as well. The same goes for the page of a layout with a parameter, `routes/[lang]/_404.tsx`: there is no file for each value of `lang`. At `/de/unknown` the host answers with the page of the site, and the app then shows the one of `[lang]`. Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
 
 Disable with `ssg.emit404: false`. Skipped silently when no `_404.tsx` exists. Per-locale 404s are covered in [i18n](#per-locale-404).
 
@@ -372,17 +372,21 @@ With `init({ cssVariables: true })` the variables of the theme are in a file of 
 
 #### Under `style-src 'self'`
 
-In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS. Add the hash of an empty text, and the browser can add rules too:
+In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS:
+
+```http
+Content-Security-Policy: style-src 'self'
+```
+
+Everything works as without a policy: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
+
+To add rules, the styler creates an empty `<style>`. This policy refuses it. The styler then adds them to the linked file with its rules. If the page has none, or it comes from another origin, they go to [a sheet without an element](/docs/styler#without-a-nonce-style-src-self) (since 0.63). The browser reports the refused element once in the console. To avoid that message, add the hash of an empty text, which no `<style>` with content has:
 
 ```http
 Content-Security-Policy: style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
 ```
 
-The styler creates an empty `<style>` and fills it by script. The hash allows exactly that: only a `<style>` without content has it, so no other inline style gets in.
-
-With this policy everything works as without one: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
-
-Without the hash, the prerendered page has all of its styles, but **a component that appears later has none**. A change of the theme works only if the files come from the origin of the page.
+Up to 0.62 the hash is needed: without it, a component that appears later has no style.
 
 > Rule of thumb: stay on `'inline'` until you have enough routes that the duplicated-per-page bytes outweigh one cacheable request — then `'asset'` wins. There's no above-the-fold "critical subset" knob because styler's per-page sheet is already that subset.
 
