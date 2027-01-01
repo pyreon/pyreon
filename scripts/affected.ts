@@ -185,24 +185,28 @@ export const SCRIPT_TEST_PACKAGE = '@pyreon/test-utils'
  * docs-only for the heavy-job gate (`build` / `verify-modes` never read them),
  * but the consuming package's tests assert their structure, so that package's
  * test cell MUST run. Without this, e.g. reorganizing
- * `.agents/rules/anti-patterns.md` or renaming a `docs/patterns/*.md` merges
- * without `@pyreon/mcp`'s `anti-patterns.test.ts` / `patterns.test.ts` ever
- * running — and the MCP tool that ships those parsers then breaks silently.
+ * `.agents/rules/anti-patterns.md` or renaming a pattern page of the docs site
+ * merges without `@pyreon/mcp`'s `anti-patterns.test.ts` / `patterns-*.test.ts`
+ * ever running — and the MCP tool that ships those parsers then breaks silently.
  * Mapped as LEAF seeds (like `scripts/**`): only the consuming package's own
  * tests care, so we don't expand to its dependents.
+ *
+ * `path` is a file, or a folder when it ends with `/`. Each one has to exist:
+ * a folder that moved matches nothing and nobody notices, so
+ * `affected.test.ts` checks every row against the repository.
  */
-export const DOC_INPUT_CONSUMERS: ReadonlyArray<{ match: (p: string) => boolean; pkg: string }> = [
-  { match: (p) => p === '.agents/rules/anti-patterns.md', pkg: '@pyreon/mcp' },
-  { match: (p) => p.startsWith('docs/patterns/'), pkg: '@pyreon/mcp' },
+export const DOC_INPUT_CONSUMERS: ReadonlyArray<{ path: string; pkg: string }> = [
+  { path: '.agents/rules/anti-patterns.md', pkg: '@pyreon/mcp' },
+  { path: 'docs/src/content/docs/patterns/', pkg: '@pyreon/mcp' },
   // `@pyreon/lint`'s `require-browser-smoke-test` loads this list at runtime
   // and its runner tests construct it — an `.agents/**` change is docs-only
   // for the heavy jobs, but this file's consumer must still run its tests.
-  { match: (p) => p === '.agents/rules/browser-packages.json', pkg: '@pyreon/lint' },
+  { path: '.agents/rules/browser-packages.json', pkg: '@pyreon/lint' },
 ]
 
 /** The consuming package for a doc-input file, or undefined if it isn't one. */
 export function docInputConsumer(path: string): string | undefined {
-  return DOC_INPUT_CONSUMERS.find((c) => c.match(path))?.pkg
+  return DOC_INPUT_CONSUMERS.find((c) => (c.path.endsWith('/') ? path.startsWith(c.path) : path === c.path))?.pkg
 }
 
 /**
@@ -550,11 +554,11 @@ export function computeAffectedFlags(opts: {
       if (readers.length === 0) unmapped.push(path)
       for (const reader of readers) leafSeeds.add(reader)
     }
-    // A doc-INPUT file (`.agents/rules/anti-patterns.md`, `docs/patterns/**`)
-    // must run the package that PARSES it. ADDITIVE, NOT a fallback: an
-    // `else`-only branch would miss `docs/patterns/**`, which is already OWNED
+    // A doc-INPUT file (`.agents/rules/anti-patterns.md`, a pattern page) must
+    // run the package that PARSES it. ADDITIVE, NOT a fallback: an `else`-only
+    // branch would miss `docs/src/content/docs/patterns/**`, which is OWNED
     // by the @pyreon/docs workspace — so `findOwningWorkspace` matches, the
-    // `else` never fires, and @pyreon/mcp's patterns.test.ts silently stops
+    // `else` never fires, and @pyreon/mcp's patterns-*.test.ts silently stop
     // running on a pattern-doc reorg. Seed the consumer as a LEAF regardless.
     const consumer = docInputConsumer(path)
     if (consumer && workspaces.some((w) => w.name === consumer)) leafSeeds.add(consumer)

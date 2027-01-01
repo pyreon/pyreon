@@ -1,6 +1,9 @@
+import { readdirSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   computeAffectedFlags,
   discoverWorkspaces,
+  DOC_INPUT_CONSUMERS,
   docInputConsumer,
   filterByCategory,
   isDocsOnlyChange,
@@ -607,15 +610,26 @@ describe('computeAffectedFlags', () => {
 
     it('docInputConsumer identifies the parser package', () => {
       expect(docInputConsumer('.agents/rules/anti-patterns.md')).toBe('@pyreon/mcp')
-      expect(docInputConsumer('docs/patterns/keyed-lists.md')).toBe('@pyreon/mcp')
+      expect(docInputConsumer('docs/src/content/docs/patterns/keyed-lists.md')).toBe('@pyreon/mcp')
       expect(docInputConsumer('.agents/rules/browser-packages.json')).toBe('@pyreon/lint')
       expect(docInputConsumer('docs/guides/routing.md')).toBeUndefined()
       expect(docInputConsumer('packages/tools/mcp/src/index.ts')).toBeUndefined()
     })
 
+    // The fixtures here name any path they like, so they stay green when a
+    // watched folder moves. These rows are read from the real repository.
+    it.each(DOC_INPUT_CONSUMERS.map((c) => [c.path, c.pkg]))('%s exists, and so does %s', (path, pkg) => {
+      const repoRoot = resolve(__dirname, '../../../../..')
+      const entry = statSync(resolve(repoRoot, path), { throwIfNoEntry: false })
+      expect(entry, `${path} does not exist: nothing starts the tests of ${pkg} that read it`).toBeDefined()
+      if (path.endsWith('/')) expect(readdirSync(resolve(repoRoot, path))).not.toEqual([])
+      else expect(entry?.isFile()).toBe(true)
+      expect(discoverWorkspaces(repoRoot).map((w) => w.name)).toContain(pkg)
+    })
+
     it('a change to .agents/rules/anti-patterns.md runs the tools cell for @pyreon/mcp', () => {
       // Regression: these doc-INPUTs used to seed nothing → the `test (tools)`
-      // cell skipped @pyreon/mcp's anti-patterns.test.ts / patterns.test.ts,
+      // cell skipped @pyreon/mcp's anti-patterns.test.ts / patterns-*.test.ts,
       // so a structural break in the parsed files merged unnoticed.
       const out = computeAffectedFlags({
         changed: ['.agents/rules/anti-patterns.md'],
@@ -626,10 +640,10 @@ describe('computeAffectedFlags', () => {
       expect(out).toBe('--filter=@pyreon/mcp')
     })
 
-    it('a docs/patterns/*.md change runs the tools cell for @pyreon/mcp', () => {
+    it('a change to a pattern page runs the tools cell for @pyreon/mcp', () => {
       expect(
         computeAffectedFlags({
-          changed: ['docs/patterns/signal-writes.md'],
+          changed: ['docs/src/content/docs/patterns/signal-writes.md'],
           workspaces: WS_MCP,
           category: 'tools',
           root: ROOT,
@@ -654,11 +668,11 @@ describe('computeAffectedFlags', () => {
       ).toBe('')
     })
 
-    it('docs/patterns/** ADDITIVELY seeds BOTH its owner (@pyreon/docs) AND @pyreon/mcp', () => {
-      // Regression guard for the shadowing bug: in the real repo `docs/patterns/**`
-      // is OWNED by the @pyreon/docs workspace, so a fallback-only ("else if
+    it('a pattern page ADDITIVELY seeds BOTH its owner (@pyreon/docs) AND @pyreon/mcp', () => {
+      // Regression guard for the shadowing bug: in the real repo the pattern pages
+      // are OWNED by the @pyreon/docs workspace, so a fallback-only ("else if
       // findOwningWorkspace is null") consumer branch never reaches mcp → its
-      // patterns.test.ts silently stops. The seed MUST be additive. (The
+      // patterns-*.test.ts silently stop. The seed MUST be additive. (The
       // sibling tests above use a fixture WITHOUT @pyreon/docs, so they can't
       // catch this — this one adds the owner to expose the shadow.)
       const WS_MCP_DOCS: Workspace[] = [
@@ -666,7 +680,7 @@ describe('computeAffectedFlags', () => {
         { name: '@pyreon/docs', dir: `${ROOT}/docs`, deps: [] },
       ]
       const out = computeAffectedFlags({
-        changed: ['docs/patterns/keyed-lists.md'],
+        changed: ['docs/src/content/docs/patterns/keyed-lists.md'],
         workspaces: WS_MCP_DOCS,
         root: ROOT,
       })
@@ -675,7 +689,7 @@ describe('computeAffectedFlags', () => {
       // …and the tools cell still narrows to mcp (the parser test runs).
       expect(
         computeAffectedFlags({
-          changed: ['docs/patterns/keyed-lists.md'],
+          changed: ['docs/src/content/docs/patterns/keyed-lists.md'],
           workspaces: WS_MCP_DOCS,
           category: 'tools',
           root: ROOT,
@@ -691,7 +705,7 @@ describe('computeAffectedFlags', () => {
       const hasAffected = (changed: string[] | null) =>
         computeAffectedFlags({ changed, workspaces: WS_MCP, root: ROOT }) !== ''
       expect(hasAffected(['.agents/rules/anti-patterns.md'])).toBe(true)
-      expect(hasAffected(['docs/patterns/x.md'])).toBe(true)
+      expect(hasAffected(['docs/src/content/docs/patterns/x.md'])).toBe(true)
       expect(hasAffected(['CLAUDE.md'])).toBe(false)
       expect(hasAffected(['packages/fundamentals/code/README.md'])).toBe(false)
       expect(hasAffected([])).toBe(false)
