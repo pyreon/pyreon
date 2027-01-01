@@ -447,6 +447,31 @@ describe('renderChild', () => {
     error.mockRestore()
   })
 
+  it('a function without parameters that writes a signal it has read gives the element for the new value', async () => {
+    const step = signal(0)
+    const root = show(
+      renderChild(() => {
+        if (step() === 0) step.set(1)
+
+        return step() === 1 ? hNode() : null
+      }, each),
+    )
+    expect(root.querySelector('b')!.className).toBe('element')
+    step.set(0)
+    await settled()
+    expect(root.querySelectorAll('b')).toHaveLength(1)
+  })
+
+  it('a class with a `render` is a component, and is not called', () => {
+    class Panel {
+      render() {
+        return null
+      }
+    }
+    const made = renderChild(Panel, each) as VNode
+    expect([made.type, made.props]).toEqual([Panel, { class: 'component' }])
+  })
+
   it('a function without parameters can be an async component: what it gives gets no props', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const root = show(renderChild(async () => hNode(), each))
