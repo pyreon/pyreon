@@ -88,7 +88,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
-import { namedCallbacks } from './named-callbacks'
+import { isOwnName, namedCallbacks } from './named-callbacks'
 import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
@@ -894,7 +894,7 @@ function parsePyreonClassic(
     placeOf: (node) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, node)].filter((part) => part !== undefined).join(':'),
   })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf })
+    refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, isOwnName })
   callbacks.settle()
 
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
@@ -7098,6 +7098,9 @@ function statedFunction(declarator: AnyNode, ctx: ParseCtx): FunctionTypeIR | un
 
 const UNSTATED: TypeIR = { kind: 'unknown' }
 
+/** The name of a parameter that the function does not read. */
+const unreadName = (index: number): string => `pyreonUnread${index + 1}`
+
 function tryFunctionDeclBody(
   name: string,
   arrow: AnyNode,
@@ -7124,9 +7127,9 @@ function tryFunctionDeclBody(
   for (const [i, p] of written.entries()) {
     const statedType = stated?.params[i]?.type ?? UNSTATED
     if (p?.type === 'Identifier') {
-      // Kotlin keeps `_` for itself, so a parameter that says it is not read is spelled `_1`.
+      // Kotlin keeps `_` for itself, so a parameter that says it is not read has a name of ours.
       const isUnread = /^_+$/.test(p.name as string) && !containsNode(arrow.body, (n) => n.type === 'Identifier' && n.name === p.name)
-      const paramName = isUnread ? `_${i + 1}` : (p.name as string)
+      const paramName = isUnread ? unreadName(i) : (p.name as string)
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
       const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       if (p.optional === true && base.kind !== 'unknown' && !typeIsOptional(base)) {
@@ -7196,7 +7199,7 @@ function tryFunctionDeclBody(
   // What the type gives and the function leaves out: a call may pass it, and what calls it with nothing need not.
   if (params.length === written.length) {
     for (const [i, { type }] of (stated?.params ?? []).entries()) {
-      if (i >= written.length) params.push({ name: `_${i + 1}`, type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
+      if (i >= written.length) params.push({ name: unreadName(i), type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
     }
   }
 

@@ -15,6 +15,8 @@ export interface ParseRefinementTarget {
    * that type, when it names a function that `component` sees. `e` itself when it names none.
    */
   readonly arrowOf: (e: ExprIR, component: ComponentIR) => ExprIR
+  /** Whether `e` names what `component` itself declares: no parameter around it, and nothing of the file. */
+  readonly isOwnName: (e: ExprIR, component: ComponentIR) => boolean
 }
 
 /**

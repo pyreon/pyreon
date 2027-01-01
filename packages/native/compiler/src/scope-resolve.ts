@@ -183,6 +183,22 @@ export function walkScoped(
   else walker.expr(root, chain)
 }
 
+/** What each name is bound to where `place`, an expression of `c`, stands; `undefined` when `c` does not hold it. */
+export function scopeAt(c: ComponentIR, place: ExprIR): ((name: string) => ScopeBinding) | undefined {
+  let found: readonly Frame[] | undefined
+  const walker = new ScopeWalker((e, chain) => {
+    if (e === place) found = chain
+
+    return found !== undefined
+  })
+  const chain = [componentFrame(c, () => false)]
+  for (const d of c.decls) walker.decl(d, chain)
+  walker.expr(c.returnExpr, chain)
+  const around = found
+
+  return around && ((name) => lookup(name, around))
+}
+
 const isStatements = (root: ExprIR | readonly StatementIR[]): root is readonly StatementIR[] => Array.isArray(root)
 
 class ScopeWalker {

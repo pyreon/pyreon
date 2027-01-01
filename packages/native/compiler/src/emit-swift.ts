@@ -256,6 +256,7 @@ import {
   swiftIdent,
   swiftMemberKey,
   enumCaseNames,
+  localBase,
   swiftObservableIdent,
   withObservableMembers,
 } from './identifier-safety'
@@ -3685,7 +3686,7 @@ function emitSwiftDecl(
     }
     // Functions of the component cannot stand in the initializer of a stored property: until the first write they are read.
     if (holdsOwnFunctions(effInitial, inferCtx, inferType, (ref) => _componentScopes?.resolve(ref.name, ref))) {
-      const [name, stored] = [swiftIdent(d.name), swiftIdent(`__${d.name}`)]
+      const [name, stored] = [swiftIdent(d.name), `pyreonStored_${localBase(d.name)}`]
       _propSeededSignals.delete(d.name)
 
       return `@State private var ${stored}: (${anno})? = nil\n  private var ${name}: ${anno} {\n    get { ${stored} ?? ${initial} }\n    nonmutating set { ${stored} = newValue }\n  }`

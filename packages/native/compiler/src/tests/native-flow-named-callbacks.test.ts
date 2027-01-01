@@ -93,7 +93,7 @@ describe('a function given to a flow by its name', () => {
 
     expect(refused(app(COLOR['a node of the package'], 'nodeColor={color}', `const first = () => color({ id: 'a', position: { x: 0, y: 0 }, data: {} })`))).toMatch(new RegExp(String.raw`Board\.tsx:8:\d+: .*it is used here too, where its parameter has no native type\. ${inline.replace(/[()]/g, '\\$&')}`))
     const base = `const base = '#ff0000'\nfunction color(n: FlowNode): string { return n.id === 'a' ? base : '#ffffff' }`
-    expect(refused(app(base, 'nodeColor={color}', `const base = 'mine'`))).toContain(`it reads \`base\` of the file, which \`Board\` has another one of. ${inline}`)
+    expect(refused(app(base, 'nodeColor={color}', `const base = 'mine'`))).toContain(`it reads \`base\`, which is something else in this place. ${inline}`)
     expect(refused(app(`function color(n: FlowNode, other = '#ffffff'): string { return n.id === 'a' ? '#ff0000' : other }`, 'nodeColor={color}'))).toContain(`one of its parameters has a default value. ${inline}`)
   })
 
@@ -122,6 +122,53 @@ describe('a function given to a flow by its name', () => {
 
     expect(warnings).toEqual([])
     expect(code).toMatch(/\bfunc? color\(/)
+  })
+
+  it.each(TARGETS)('%s: a parameter around the place is the parameter, whatever the file calls so', (target) => {
+    const { code } = emitted(app(`function open(n: FlowNode): void { console.log('of the file ' + n.id) }`, 'nodeColor="#ff0000"', `const wire = (open: () => void) => { flow.onNodeClick(open) }\n  onMount(() => { wire(() => console.log('of the call')) })`), target)
+
+    expect(code).toMatch(/onNodeClick\([^\n]*\bopen\b/)
+    expect(code).not.toMatch(/onNodeClick\([^)]*of the file/s)
+  })
+
+  it.each(TARGETS)('%s: a prop of the same name does not hide the function of the file', (target) => {
+    const source = app(`function open(n: FlowNode): void { console.log('of the file ' + n.id) }`, 'nodeColor={props.open}', 'onMount(() => { flow.onNodeClick(open) })').replace('Board()', 'Board(props: { open: string })')
+    const { code, warnings } = emitted(source, target)
+
+    expect(warnings).toEqual([])
+    expect(code.slice(code.indexOf('onNodeClick('))).toMatch(/^onNodeClick\(\{[^}]*of the file/)
+  })
+
+  it.each(TARGETS)('%s: a function that reads what a parameter around the place hides stops the build', (target) => {
+    const source = app(`const base = 'of the file '\nfunction open(n: FlowNode): void { console.log(base + n.id) }`, 'nodeColor="#ff0000"', `const wire = (base: string) => { flow.onNodeClick(open); console.log(base) }\n  onMount(() => { wire('x') })`)
+
+    expect(() => emitted(source, target)).toThrow('it reads `base`, which is something else in this place')
+  })
+
+  it.each(TARGETS)('%s: another name that is only spelled the same is no second use', (target) => {
+    const { code, warnings } = emitted(app(COLOR['a node of the package'], 'nodeColor={color}', `const shout = (color: string) => color + '!'`).replace('</Flow>\n', `<Text>{shout('red')}</Text></Flow>\n`), target)
+
+    expect(warnings).toEqual([])
+    expect(minimapOf(code)).toContain('#ff0000')
+  })
+
+  it.each(TARGETS)('%s: what is called `flow` or `MiniMap` in the app itself takes its functions as any other', (target) => {
+    const own = `import { createFlow, Flow } from '@pyreon/flow'
+import { Text } from '@pyreon/primitives'
+const isBig = (n: number) => n > 1
+const color = (n: { id: string }) => n.id
+function MiniMap(props: { nodeColor: (n: { id: string }) => string }) { return <Text>{props.nodeColor({ id: 'a' })}</Text> }
+export function Board() {
+  const flow = createFlow({ nodes: [{ id: 'a', position: { x: 0, y: 0 }, data: { label: 'a' } }], edges: [] })
+  const lists = [[1, 2], [3]]
+  const counts = lists.map((flow) => flow.filter(isBig).length)
+  return <><Flow instance={flow} /><MiniMap nodeColor={color} /><Text>{counts.length}</Text></>
+}
+`
+    const { code } = emitted(own, target)
+
+    expect(code).toMatch(/flow\.filter\((?:::)?isBig\)/)
+    expect(code).toMatch(/MiniMap_?\(nodeColor(?: =|:) (?:::)?color\)/)
   })
 
   it.skipIf(!isSwiftcAvailable())('compiles in Swift', () => {
