@@ -332,7 +332,15 @@ public fun interface PyreonStreamTransport {
     public fun open(request: PyreonStreamRequest, headers: Map<String, String>): PyreonStreamResponse
 }
 
-/** The default transport: the JDK's `HttpURLConnection`. */
+/**
+ * The default transport: the JDK's `HttpURLConnection`.
+ *
+ * A request that is not a GET or HEAD leaves ONCE for each connection the loop
+ * opens; only `reconnect` decides about another one. `HttpURLConnection` alone
+ * keeps the body in memory and sends the request again when a connection that
+ * was used before breaks, and the server may have acted on the first one. With
+ * a length that is set up front it keeps nothing and reports the error.
+ */
 public object PyreonStreamHttpTransport : PyreonStreamTransport {
     override fun open(request: PyreonStreamRequest, headers: Map<String, String>): PyreonStreamResponse {
         val conn = java.net.URL(request.url).openConnection() as java.net.HttpURLConnection
@@ -340,9 +348,13 @@ public object PyreonStreamHttpTransport : PyreonStreamTransport {
         conn.readTimeout = 0 // a stream may be silent for a long time
         conn.useCaches = false
         for ((k, v) in headers) conn.setRequestProperty(k, v)
-        if (request.body != null) {
+        // A POST without a body is repeated too, so it gets an empty one: `Content-Length: 0`, as `fetch` sends it.
+        val text = request.body ?: if (request.method == "GET" || request.method == "HEAD") null else ""
+        if (text != null) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
             conn.doOutput = true
-            conn.outputStream.use { it.write(request.body.toByteArray(Charsets.UTF_8)) }
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
         }
         val status = conn.responseCode
         val body = if (status in 200..299) conn.inputStream else null

@@ -240,6 +240,80 @@ fun testObservableWorkRunsOnMain() {
     }
 }
 
+/**
+ * A server on a real socket, for the default transport. It reads every request to its end and writes down its path
+ * and body. `/break` closes the connection then, without an answer; every other path answers with one NDJSON line.
+ */
+private class SocketServer : AutoCloseable {
+    private val listener = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    val origin = "http://127.0.0.1:${listener.localPort}"
+    val arrived = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    init {
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!listener.isClosed) {
+                val socket = try { listener.accept() } catch (_: java.io.IOException) { break }
+                kotlin.concurrent.thread(isDaemon = true) { socket.use { serve(it) } }
+            }
+        }
+    }
+
+    private fun serve(socket: java.net.Socket) {
+        val input = socket.getInputStream().buffered()
+        while (true) {
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) {
+                val b = try { input.read() } catch (_: java.io.IOException) { -1 }
+                if (b < 0) return
+                head.append(b.toChar())
+            }
+            val length = Regex("(?i)content-length: *(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+            val body = String(input.readNBytes(length), Charsets.UTF_8)
+            val (method, path) = head.split(" ")
+            arrived.add("$method $path $body".trim())
+            if (path == "/break") return
+            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n1\n".toByteArray())
+        }
+    }
+
+    override fun close() = listener.close()
+}
+
+/** Everything that arrived at `/break`, after one stream that was read to its end and left its connection open. */
+private fun sentToBreak(body: String?, start: (PyreonStream<Int>, PyreonStreamRequest) -> Unit): List<String> =
+    SocketServer().use { server ->
+        val first = PyreonStream<Int>()
+        first.startNdjson(PyreonStreamRequest("POST", "${server.origin}/first", body = "{}")) { it.toInt() }
+        awaitStatus(first, "closed", "error")
+        check(first.events.value == listOf(1)) { "first stream: ${first.events.value} ${first.error.value}" }
+        val second = PyreonStream<Int>()
+        start(second, PyreonStreamRequest("POST", "${server.origin}/break", body = body))
+        awaitStatus(second, "closed", "error")
+        check(second.status.value == "error") { "a broken connection ends in: ${second.status.value}" }
+        server.arrived.filter { "/break" in it }
+    }
+
+/**
+ * `HttpURLConnection` keeps a body in memory and sends the request again by itself when a connection that was used
+ * before breaks. The server had the first one already.
+ */
+fun testBodyIsSentOnce() {
+    val ndjson = sentToBreak("héllo") { s, request -> s.startNdjson(request) { it.toInt() } }
+    check(ndjson == listOf("POST /break héllo")) { "an NDJSON request with a body: $ndjson" }
+    val empty = sentToBreak(null) { s, request -> s.startNdjson(request) { it.toInt() } }
+    check(empty == listOf("POST /break")) { "a POST without a body: $empty" }
+    val once = sentToBreak("{}") { s, request ->
+        s.startSse(request, PyreonSseOptions(reconnect = null)) { it.data.toInt() }
+    }
+    check(once == listOf("POST /break {}")) { "an SSE request without `reconnect`: $once" }
+    val again = sentToBreak("{}") { s, request ->
+        s.startSse(request, PyreonSseOptions(reconnect = PyreonStreamReconnect(attempts = 2, delay = 1, maxDelay = 1))) {
+            it.data.toInt()
+        }
+    }
+    check(again == List(3) { "POST /break {}" }) { "an SSE request with two reconnects: $again" }
+}
+
 fun main() {
     testGrammar()
     testDecoder()
@@ -252,5 +326,6 @@ fun main() {
     testOnEvent()
     testIdle()
     testObservableWorkRunsOnMain()
+    testBodyIsSentOnce()
     println("[PyreonStreamTest] all checks passed")
 }
