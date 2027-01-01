@@ -402,7 +402,7 @@ public object PyreonStreamHttpTransport : PyreonStreamTransport {
                 val body = if (status in 200..299) conn.inputStream else null
                 return PyreonStreamResponse(status, body) { conn.disconnect() }
             }
-            // The next request gets a connection of its own: a server may close this one right behind its answer.
+            // Nobody reads the text of a redirect, so a connection that still holds one is closed.
             conn.disconnect()
             if (++redirects > MAX_REDIRECTS) throw java.io.IOException("more than $MAX_REDIRECTS redirects")
             hop = next
