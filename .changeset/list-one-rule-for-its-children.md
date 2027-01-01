@@ -1,6 +1,6 @@
 ---
 "@pyreon/core": patch
-"@pyreon/elements": patch
+"@pyreon/elements": minor
 "@pyreon/runtime-dom": patch
 "@pyreon/solid-compat": patch
 "@pyreon/svelte-compat": patch
