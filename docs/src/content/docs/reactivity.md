@@ -372,7 +372,7 @@ Rules:
   picked() // 5
   ```
 
-  Since 0.63. In 0.62 `.set()` has no effect with such a source: put it in a `computed()` and link to that.
+  Since 0.64. In 0.63 `.set()` has no effect with such a source: put it in a `computed()` and link to that.
 
   Such a source also builds a new object when a `computed()` that it reads runs again and gives the same value as before, and then the write is gone. To keep it, use the computed itself as the source (`linked(active, …)`), or make the computed with `{ equals: Object.is }`.
 
