@@ -20,8 +20,8 @@ type Filter = 'all' | 'active' | 'completed'
 | Inline object type alias (`type X = { a: T; b: U }`) | ✅ Full | Emitted as `struct` (Swift) / `data class` (Kotlin) |
 | Union of string literals (`type X = 'a' \| 'b'`) | ✅ Full | Emitted as `enum` on both targets |
 | Alias of a plain type (`type Id = number`, `type Ids = string[]`) | ✅ Full | Read as its body wherever it is named |
-| Union of several kinds (`type Cell = string \| number`) | ✅ Full | Since 0.63. Emitted as `Any?` on both targets; see [Values of several kinds](#values-of-several-kinds) |
-| Alias of a function (`type Format = (n: number) => string`) | ✅ Full | Since 0.63 it also gives its types to the function written for it; see [Function declarations](#function-declarations) |
+| Union of several kinds (`type Cell = string \| number`) | ✅ Full | Since 0.64. Emitted as `Any?` on both targets; see [Values of several kinds](#values-of-several-kinds) |
+| Alias of a function (`type Format = (n: number) => string`) | ✅ Full | Since 0.64 it also gives its types to the function written for it; see [Function declarations](#function-declarations) |
 | Generic type aliases (`type Box<T> = …`) | ❌ Phase 3 | Generic type parameters are explicitly skipped |
 | Empty object type (`type X = {}`) | ❌ Skipped + warning | "Struct X: skipped — empty object type." |
 | Empty string in union branch | ❌ Skipped + warning | "Enum X: skipped empty-string union branch." |
@@ -144,22 +144,22 @@ function deleteAt(items: string[], index: number): string[] {
 | `async function` / `async () => …` | 🟡 Phase 1 | Async body must be inside a recognised effect hook |
 | Default parameters (`function fn(a = 1)`) | ✅ Full | Emitted as a native default argument |
 | Rest parameters (`function fn(...args)`) | ⚠️ Warns | Take an array parameter instead |
-| `const fn = function (a: number) { ... }`, in a file or in a component | ✅ Full | Since 0.63; the same function as the arrow |
-| `const fmt: (n: number) => string = (n) => ...`, `const fmt: Format = (n) => ...` | ✅ Full | Since 0.63. The type of the variable gives the parameters and the result their types, for an interface or an alias too |
-| A callback without types of its own: an argument, a field, an element of a list, a value of a `Record`, a returned function | ✅ Full | Since 0.63. The place it is written for gives the types: `run((n) => 'x' + n)`, `{ format: (n) => 'x' + n }` |
-| A handler of a primitive (`<Field onChangeText={(v) => …}>`, `<Tabs onChange>`, `<Toggle onChange>`, `<WebView onMessage>`) | ✅ Full | Since 0.63 its parameter has a type, so `v \|\| 'none'` and `'on: ' + v` build. A function given by its name gets the text or the case that it takes |
-| An object literal where two declared types have the same fields (`type User`, `type Team`) | ✅ Full | Since 0.63 it is the type of its place, also in `teams.push({ … })` and `ids.map((id) => ({ … }))`. Before, it was the first type with those fields |
-| The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.63 it is the type that the places of the variable name. Where they name two types, or none, the build stops: write the type, `const t: Team = …` |
-| A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.63 |
-| A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.63 |
-| A parameter that is called and has no type (`<Row wrap={(make) => make()} />`, where `wrap` is `any`) | ⚠️ Warns | Since 0.63 the call stays and is named. Write the type on the parameter or on the prop |
+| `const fn = function (a: number) { ... }`, in a file or in a component | ✅ Full | Since 0.64; the same function as the arrow |
+| `const fmt: (n: number) => string = (n) => ...`, `const fmt: Format = (n) => ...` | ✅ Full | Since 0.64. The type of the variable gives the parameters and the result their types, for an interface or an alias too |
+| A callback without types of its own: an argument, a field, an element of a list, a value of a `Record`, a returned function | ✅ Full | Since 0.64. The place it is written for gives the types: `run((n) => 'x' + n)`, `{ format: (n) => 'x' + n }` |
+| A handler of a primitive (`<Field onChangeText={(v) => …}>`, `<Tabs onChange>`, `<Toggle onChange>`, `<WebView onMessage>`) | ✅ Full | Since 0.64 its parameter has a type, so `v \|\| 'none'` and `'on: ' + v` build. A function given by its name gets the text or the case that it takes |
+| An object literal where two declared types have the same fields (`type User`, `type Team`) | ✅ Full | Since 0.64 it is the type of its place, also in `teams.push({ … })` and `ids.map((id) => ({ … }))`. Before, it was the first type with those fields |
+| The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.64 it is the type that the places of the variable name. Where they name two types, or none, the build stops: write the type, `const t: Team = …` |
+| A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.64 |
+| A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.64 |
+| A parameter that is called and has no type (`<Row wrap={(make) => make()} />`, where `wrap` is `any`) | ⚠️ Warns | Since 0.64 the call stays and is named. Write the type on the parameter or on the prop |
 | A place that takes one of two function types (`((n: number) => string) \| ((s: string) => string)`) | ⚠️ Warns | The compiler does not guess which one is meant. Write the types on the function |
 
 Types that the function has itself always win over the types of its place.
 
 ### ✅ `&&` and `||`
 
-Both give one of their operands, as on the web, since 0.63. Before, they lowered for booleans only.
+Both give one of their operands, as on the web, since 0.64. Before, they lowered for booleans only.
 
 ```tsx
 const title = props.name || 'Untitled'
@@ -201,7 +201,7 @@ export function Table(props: { cells: Cell[] }) {
 }
 ```
 
-Since 0.63, a union of `string`, `number` and `boolean` is a type of its own: `Any?` in Swift and in Kotlin. It works for a prop, a field, a parameter, a result, a local variable, a signal, the elements of a list (`[1, 'a', true]` needs no type) and the values of a `Record` or a `Map`. `unknown` as the type of a parameter or a variable is the same.
+Since 0.64, a union of `string`, `number` and `boolean` is a type of its own: `Any?` in Swift and in Kotlin. It works for a prop, a field, a parameter, a result, a local variable, a signal, the elements of a list (`[1, 'a', true]` needs no type) and the values of a `Record` or a `Map`. `unknown` as the type of a parameter or a variable is the same.
 
 | Shape | Status | Notes |
 |---|---|---|
@@ -239,7 +239,7 @@ function spread(values: Double[], n: number, i: number): Double {
 | `xs[i] ?? d`, `xs[i] === undefined`, `xs[i]?.x` | ✅ Full | A **bounds-checked optional read** (`xs.indices.contains(i) ? xs[i] : nil` or `pyreonAt(xs, i)` / `xs.getOrNull(i)`): the web's `undefined` for a missing element, so the guard runs natively. Arrays only; a `Record` read is already optional. A NUMBER index reads `undefined` unless it is whole and in range (`xs[0.5]`, `xs[NaN]`, `xs[Infinity]`), as on the web |
 | `const v = xs[i]` tested for absence later | ✅ / ⚠️ | Optional only when EVERY use of that binding (resolved by scope, so an inner `v` is another binding) is an absence test or sits where TypeScript narrows it: after an early `if (v === undefined) return …` (or `continue` / `break` / `throw`), in the `else` of `if (v === undefined)`, the body of `if (v !== undefined)`, or the matching branch of `v === undefined ? a : b`. `let v = xs[i]; if (v === undefined) v = d` folds to `const v = xs[i] ?? d`. Any other use (a closure, an unguarded `v.length` beside a `v ?? d`, a later reassignment) keeps the plain subscript and is **named by a warning**: natively that read still traps out of range |
 | `if (v === undefined \|\| !ok(v)) return …` | ✅ Full | Narrows `v` for the rest of the block (the guard is split per absence test) |
-| `if (a && b) { … }`, `if (!a \|\| !b) return …`, `{user() && team() && <Row … />}` over optionals | ✅ Full | Since 0.63 the code behind the tests reads all that they found, in statements and in views. Natively they are nested, so a branch that runs when one of them fails is written twice; over a long one (about ten lines) iOS keeps one test, and a warning names the value to put in a `const` |
+| `if (a && b) { … }`, `if (!a \|\| !b) return …`, `{user() && team() && <Row … />}` over optionals | ✅ Full | Since 0.64 the code behind the tests reads all that they found, in statements and in views. Natively they are nested, so a branch that runs when one of them fails is written twice; over a long one (about ten lines) iOS keeps one test, and a warning names the value to put in a `const` |
 | `if (!xs[i])` on a plain indexed read | ⚠️ Subscript | A truthiness test is not read as an absence test (it cannot be told from a `boolean[]` element) — write `xs[i] === undefined` |
 
 Warning-free output is GATED for the generated chart engine (both Swift runtime packages build, and the Kotlin engine compiles, with no warning in Pyreon's own files) and for a corpus of the shapes above (`native-zero-warning-emit.test.ts`); it is not a guarantee for every program. kotlinc's command line does not report unused or never-mutated variables, so on Kotlin "zero warnings" covers what kotlinc reports. See [Multi-Platform (PMTC)](/docs/multiplatform) for the full per-construct table.
