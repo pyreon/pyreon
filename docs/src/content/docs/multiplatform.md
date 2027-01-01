@@ -495,6 +495,14 @@ inside a `<Scroll>`. What to write:
   it, instead of around the component. Or write the `<For>` directly in the `<Scroll>`.
 - In a row of a `<For>`, write the inner `<For>` in the row itself, not in a component.
 - In both, a fixed height works: `<Stack style={{ height: 240 }}>` around the list.
+- In both, `<List data={rows} component={Row} by="id" />` from `@pyreon/elements` works
+  too. It builds all its rows at once. A component that renders itself, such as a tree
+  or a thread of comments, needs this one: it has no row to write the `<For>` in.
+
+A component can put its children into a `<Scroll>` in one case and into a `<Stack>` in
+the other. A `<For>` among them is laid out for both, so in the `<Stack>` its rows do not
+scroll by themselves on Android. Put a `<Scroll>` around the children there too. The
+compiler's warning says so.
 
 A `<Scroll>` inside an unbounded scroller is a warning.
 

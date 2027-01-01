@@ -199,6 +199,15 @@ describe('#5919: a <For> where nothing limits its height lays its rows out where
     expect(code.match(/for \(r in rows\)/g)).toHaveLength(1)
   })
 
+  it('children that a component puts into a <Scroll> or a <Stack>: the warning says that the list does not scroll in the <Stack>', () => {
+    const page = (other: string) => `function Page(props: { wide: boolean; children?: VNodeChild }) { return props.wide ? <Scroll>{props.children}</Scroll> : ${other} }`
+    const warning = expect.stringMatching(/^A <For> that is not directly in its <Scroll> .* The <Scroll> is the one <Page> puts around its children\. .* the rows do not scroll by themselves: put a <Scroll> around them there too\.$/)
+
+    kotlin(`<Page wide={false}>${FOR}</Page>`, page('<Stack>{props.children}</Stack>'), [warning])
+    const { code } = transform(source(`<Page wide={false}>${FOR}</Page>`, page('<Stack><Scroll>{props.children}</Scroll></Stack>')), { target: 'kotlin', filename: 'S.tsx' })
+    expect(code.match(/verticalScroll\(rememberScrollState\(\)\)/g)).toHaveLength(2)
+  })
+
   it('a <For> with a fixed height around it is a lazy list of its own', () => {
     expect(kotlin(`<Scroll><Text>Header</Text><Stack style={{ height: 200 }}>${FOR}</Stack></Scroll>`)).toContain('LazyColumn')
   })
@@ -226,6 +235,25 @@ describe('#5919: a list that a component renders stops the build where nothing l
     const message = refusal(view, extra)
     expect(message).toContain(expected)
     expect(message).toContain(advice)
+  })
+
+  // A comment with its answers has no row to write the `<For>` in: it is the row.
+  const THREAD = `type Reply = { id: string; replies: Reply[] }\nconst replies: Reply[] = [{ id: 'a', replies: [{ id: 'b', replies: [] }] }]\n`
+  const PLACES: [string, string][] = [
+    ['alone', '<Comment id="a" replies={replies} />'],
+    ['in a <Scroll>', '<Scroll><Comment id="a" replies={replies} /></Scroll>'],
+    ['in a <For> row', '<For each={replies} by={(r) => r.id}>{(r) => <Comment id={r.id} replies={r.replies} />}</For>'],
+    ['beside the list of a <Scroll>', `<Scroll><Comment id="a" replies={replies} />${FOR}</Scroll>`],
+  ]
+
+  it.each(PLACES)('a component that renders itself, %s: the error names <List>, which builds', (_label, view) => {
+    const comment = (list: string): string =>
+      `import { List } from '@pyreon/elements'\n${THREAD}function Comment(props: { id: string; replies: Reply[] }) { return <Stack><Text>{props.id}</Text>${list}</Stack> }`
+
+    expect(refusal(view, comment('<For each={props.replies} by={(r) => r.id}>{(r) => <Comment id={r.id} replies={r.replies} />}</For>'))).toMatch(
+      /<Comment>, a component that renders a <For>, is rendered inside .* Or render the rows with <List> from @pyreon\/elements: .* a component that renders itself/,
+    )
+    expect(kotlin(view, comment('<List data={props.replies} component={Comment} by="id" />'))).toContain('Comment(id = ')
   })
 
   it.each([

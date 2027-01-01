@@ -9868,6 +9868,10 @@ function nearestFrame(axis: ScrollAxis): (typeof _scrollFrames)[number] | undefi
 const FOR_IN_PLACE_WARNING =
   'A <For> that is not directly in its <Scroll> builds all its rows at once on Android. Written directly in the <Scroll>, beside its other children, it builds only the visible ones. A condition around it goes into the list (each={show() ? rows() : []}).'
 
+/** One list is written for every place a component has for its children, so it is no lazy one in the place that does not scroll either. */
+const inSlotOf = (via: string): string =>
+  `The <Scroll> is the one ${via}. Where that component puts them into something else, such as a <Stack>, the rows do not scroll by themselves: put a <Scroll> around them there too.`
+
 /**
  * A `<For>` where nothing limits its height (`isScrollerFrame`), marked to lay its rows out in its parent: Compose lets no
  * `LazyColumn` stand there. In a `<Scroll>` that is worth a warning. Rows in a row of a list are ordinary, and in a
@@ -9878,7 +9882,8 @@ function withForInPlace(e: JsxElementIR): JsxElementIR {
   const [frame, around] = _scrollFrames.filter((f) => f.axis === 'vertical').reverse()
   if (frame === undefined || !isScrollerFrame(frame.kind)) return e
   const isNews = frame.kind === 'item' || (frame.kind === 'scroll' && !isScrollerFrame(around?.kind))
-  if (isNews && !_emitWarnings.includes(FOR_IN_PLACE_WARNING)) _emitWarnings.push(FOR_IN_PLACE_WARNING)
+  const warning = frame.via === undefined ? FOR_IN_PLACE_WARNING : `${FOR_IN_PLACE_WARNING} ${inSlotOf(frame.via)}`
+  if (isNews && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
   return locatedAs(e, { ...e, attrs: [...e.attrs, { kind: 'attr', name: FOR_EAGER_ATTR, value: { kind: 'literal', value: true } }] })
 }
@@ -9990,6 +9995,10 @@ const LIST_FIX: Readonly<Record<ScrollerFrame, string>> = {
     'Put the <Scroll> into that component or helper, with the <For> directly in it, instead of around it. Or write the <For> directly in this <Scroll>, beside its other children: they scroll as one list.',
 }
 
+/** The fix that fits each of those frames, and the only one for a component that renders itself. */
+const EAGER_LIST_FIX =
+  'Or render the rows with <List> from @pyreon/elements: it is no lazy list, and a component that renders itself (a tree, a thread of comments) can use it.'
+
 /** The warning or error, with the fix that fits the shape. `via`: the component whose frame around a slot it is. */
 function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: ScrollerFrame, what: string, via?: string): string {
   const size = axis === 'vertical' ? 'height' : 'width'
@@ -10003,7 +10012,7 @@ function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: Scro
           ? 'a <Scroll> that keeps its Column(Modifier.verticalScroll())'
           : 'a horizontal <Scroll> (Row(Modifier.horizontalScroll()))'
   const where = via === undefined ? shape : `${shape}, the one ${via}`
-  const fix = inner === 'list' ? `${LIST_FIX[outer]} Or give the list a fixed height (${bound}).` : `Give the inner <Scroll> a fixed ${size} (${bound}), or ${outer === 'for' ? 'drop it: the outer list already scrolls' : 'drop one of the two scrollers'}.`
+  const fix = inner === 'list' ? `${LIST_FIX[outer]} Or give the list a fixed height (${bound}). ${EAGER_LIST_FIX}` : `Give the inner <Scroll> a fixed ${size} (${bound}), or ${outer === 'for' ? 'drop it: the outer list already scrolls' : 'drop one of the two scrollers'}.`
 
   return `${what} is rendered inside ${where}, so on Android it is measured with an infinity maximum ${size} and throws an IllegalStateException at MEASURE time, the moment it renders. ${fix}`
 }
