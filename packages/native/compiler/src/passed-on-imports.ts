@@ -71,7 +71,7 @@ export function importPassedOnNamesDirectly(source: string, filename: string | u
   if (passing.size === 0) return source
 
   const edits: Edit[] = []
-  for (const stmt of parseModule(filename ?? 'input.tsx', source).program.body as Node[]) {
+  for (const stmt of (index?.parsed(filename ?? 'input.tsx', source) ?? parseModule(filename ?? 'input.tsx', source)).program.body as Node[]) {
     const passedOn = stmt.type === 'ImportDeclaration' && stmt.importKind !== 'type' ? passing.get(stmt.source.value) : undefined
     const text = passedOn && directImport(stmt, source, passedOn)
     if (text !== undefined) edits.push({ start: stmt.start, end: stmt.end, text, module: stmt.source.value })

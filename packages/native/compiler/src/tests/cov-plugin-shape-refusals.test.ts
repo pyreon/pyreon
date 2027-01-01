@@ -17,7 +17,6 @@ const cases: [string, Record<string, unknown>, RegExp][] = [
   ['decl feature flag not a boolean', { decls: { d: { ...decl, lifecycleOnly: 'no' } } }, /decl "d" lifecycleOnly must be a boolean/],
   ['decl root not an object', { decls: { d: { ...decl, root: 1 } } }, /decl "d" root needs swift and\/or kotlin wrapper functions/],
   ['decl root with a non-function target', { decls: { d: { ...decl, root: { kotlin: 1 } } } }, /root needs swift and\/or kotlin wrapper functions/],
-  ['decl rename not a function', { decls: { d: { ...decl, rename: 1 } } }, /decl "d" rename must be a function/],
   ['decl valueBinding missing a target', { decls: { d: { ...decl, valueBinding: { swift: fn } } } }, /valueBinding needs swift and kotlin functions/],
   ['decl earlyOrder with midOrder', { decls: { d: { ...decl, lifecycle: { earlyOrder: 1, midOrder: 2 } } } }, /earlyOrder must be finite and cannot coexist/],
   ['decl earlyOrder not finite', { decls: { d: { ...decl, lifecycle: { earlyOrder: Infinity } } } }, /earlyOrder must be finite/],
@@ -71,7 +70,7 @@ describe('assertPluginShape names the malformed field', () => {
       assertPluginShape({
         ...base,
         elements: [{ module: 'm', tags: ['T'], emit: { swift: fn }, styleBase: false }],
-        decls: { d: { ...decl, lifecycleOnly: true, root: { swift: fn }, rename: fn, valueBinding: decl, lifecycle: { earlyOrder: 1 } } },
+        decls: { d: { ...decl, lifecycleOnly: true, root: { swift: fn }, valueBinding: decl, lifecycle: { earlyOrder: 1 } } },
         memberCalls: { m: decl },
         receivers: { r: { kotlin: fn } },
         functions: { f: { swift: fn } },

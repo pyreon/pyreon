@@ -29,10 +29,22 @@ describe('chart engine — the changed functions run the same on the web, Swift 
   const web = runWeb(CORPUS)
 
   it('the web results are real answers (no case threw)', () => {
-    expect(names.length).toBe(37)
+    expect(names.length).toBe(40)
     for (const [i, w] of web.entries()) expect(w, names[i]).not.toMatch(/^<THROW/)
     expect(web[names.indexOf('c_count_to_double')]).toBe('-3,0,5')
     expect(web[names.indexOf('c_count_of')]).toBe('0,0,3')
+    // Whether names stand or slant, and which of them are drawn; then the room they leave to the plot.
+    expect(web[names.indexOf('c_names_fit_as_pairs')]).toBe('0/1,-45/1,0/1,-45/1,-45/1,0/2,0/2')
+    expect(web[names.indexOf('c_long_names')]!.split('|')).toEqual([
+      '138/170/171 Customers who came b...;Teams 🚀🚀🚀🚀🚀🚀🚀...;New',
+      '29.733/278.267/102 Customers who c...;Teams 🚀🚀🚀🚀...;New',
+      '138/170/171 Customers of the re...1;Customers of the re...2;🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀...',
+      '29.733/278.267/102 Customers of t...1;Customers of t...2;🚀🚀🚀🚀🚀🚀🚀...',
+      '138/170/171 The w...1 in the nor...;The w...2 in the nor...',
+      '15.5/292.5/102 The ...1 in the...;The ...2 in the...',
+    ])
+    // How long the start of a text is, for 0 to 8 code units.
+    expect(web[names.indexOf('c_start_of')]).toBe('011344444,000045555,000344444,000044448,000005666,000044666,000000677')
     // Only negative values: each bar hangs from zero, at the top of a vertical and on the right of a horizontal chart.
     expect(web[names.indexOf('c_negative_bars')]).toBe(
       '24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5|24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5',

@@ -44,10 +44,11 @@ export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationG
  * that navigation goes first.
  *
  * `false`: the markup is not the page's any more, because the visitor signed
- * out or went elsewhere, or the app is gone. Mount afresh.
+ * out or went elsewhere, a guard chose another not-found page, or the app is
+ * gone. Mount afresh.
  */
 export async function _beforeHydration(router: RouterInstance, hasData: boolean): Promise<boolean> {
-  const { _currentPath: path, _initialGate: gate, _initialError: failure } = router
+  const { _currentPath: path, _initialGate: gate, _initialError: failure, _guardNotFound: served } = router
   const isAlive = _lifeOf(router)
   const at = path.peek()
   // Refused (`null`: or a navigation is still on its way, or out of this document), or the data comes after a navigation.
@@ -76,5 +77,6 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   // The views take it over, and say what they show: this page, another one, or nothing.
   if (router._shows === 'drawn') router._shows = undefined
 
-  return isSame && isAlive() && path.peek() === at
+  // Another not-found page than the server's: the guards of the browser chose it.
+  return isSame && isAlive() && path.peek() === at && router._guardNotFound === served
 }

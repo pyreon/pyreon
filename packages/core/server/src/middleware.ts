@@ -103,7 +103,7 @@ export interface MiddlewareContext {
    * database failure into a 503. `createHandler` always sets it; it is
    * optional only so hand-built contexts (tests) need not.
    */
-  reportError?: (error: unknown, phase: ServerErrorPhase) => void
+  reportError?: (error: unknown, phase: Exclude<ServerErrorPhase, 'unhandled'>) => void
 }
 
 /**
@@ -113,16 +113,24 @@ export interface MiddlewareContext {
  * - `'stream'` — a streamed render failed after the response started
  * - `'action'` — a server action handler threw (reported by `@pyreon/zero`)
  * - `'reported'` — a middleware called `ctx.reportError` with no better phase
+ * - `'unhandled'` — a promise that nothing waited for failed (reported by the
+ *   server that `@pyreon/zero` writes for Node, Bun and Deno)
  */
-export type ServerErrorPhase = 'middleware' | 'render' | 'stream' | 'action' | 'reported'
+export type ServerErrorPhase = 'middleware' | 'render' | 'stream' | 'action' | 'reported' | 'unhandled'
 
 /** What `onError` receives alongside the error. */
-export interface ServerErrorInfo {
-  /** The request being handled. */
-  request: Request
-  /** Where it failed — see {@link ServerErrorPhase}. */
-  phase: ServerErrorPhase
-}
+export type ServerErrorInfo =
+  | {
+      /** The request being handled. */
+      request: Request
+      /** Where it failed — see {@link ServerErrorPhase}. */
+      phase: Exclude<ServerErrorPhase, 'unhandled'>
+    }
+  | {
+      /** Nothing says which request the promise belonged to. */
+      request?: undefined
+      phase: 'unhandled'
+    }
 
 /** The `onError` hook of `createHandler` / zero's `createServer`. */
 export type ServerErrorHandler = (error: unknown, info: ServerErrorInfo) => void | Promise<void>
