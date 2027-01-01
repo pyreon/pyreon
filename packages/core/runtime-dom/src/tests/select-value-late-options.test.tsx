@@ -222,8 +222,9 @@ return Picker`,
 
 for (const [backend, compile] of backends) compiledSuite(backend, compile)
 
-it('modules compiled before 0.60 import the same call as _selectWait', () => {
-  expect(dom._selectWait).toBe(dom.trackSelectOptions)
+it.each(['_selectWait', '_bindSpread'])('%s, which the compiler wrote before 0.60, is no export any more', (name) => {
+  expect(Object.keys(dom)).toContain('trackSelectOptions')
+  expect(Object.keys(dom)).not.toContain(name)
 })
 
 describe('h() path', () => {
