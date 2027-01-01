@@ -4,12 +4,12 @@
  * so those tests run for both. What apps write is tested in `@pyreon/elements` (`props-for-an-element.test.ts`),
  * through the compiler.
  */
-import { _rp, Fragment, h, onMount } from '@pyreon/core'
+import { _rp, ErrorBoundary, Fragment, h, onMount } from '@pyreon/core'
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { effect, signal } from '@pyreon/reactivity'
 import { _tpl, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { _ssr, renderToString } from '@pyreon/runtime-server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render } from '../index'
 import { renderChild, renderPlain, withAttributes, withProps } from '../internal'
 
@@ -425,12 +425,48 @@ describe('renderChild', () => {
     stop()
   })
 
+  it.each([0, 1])('a function that throws in run %s: the boundary shows it, and what it had set up is over', async (failing) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const [clock, turn] = [signal(0), signal(0)]
+    const log: number[] = []
+    const content = () => {
+      effect(() => {
+        log.push(clock())
+      })
+      if (turn() === failing) throw new Error('broken')
+
+      return hNode()
+    }
+    const root = show(h(ErrorBoundary, { fallback: (reason: unknown) => h('u', null, String(reason)) }, renderChild(content, each)))
+    turn.set(failing)
+    await settled()
+    expect(root.textContent).toBe('Error: broken')
+    log.length = 0
+    clock.set(1)
+    expect(log).toEqual([])
+    error.mockRestore()
+  })
+
+  it('a function without parameters can be an async component: what it gives gets no props', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const root = show(renderChild(async () => hNode(), each))
+    await vi.waitFor(() => expect(root.querySelector('b')?.outerHTML).toBe('<b></b>'))
+    warn.mockRestore()
+  })
+
   it('a list and a fragment: each one, or none', () => {
     const list = [hNode(), 'text', h(Named, null)]
     for (const content of [list, h(Fragment, null, ...list), () => list]) {
       expect(html(content)).toBe('<b class="element"></b>text<i class="component"></i>')
       expect(html(content, given)).toBe('<b></b>text<i class=""></i>')
     }
+  })
+
+  it('a position of a React app, a fragment that mounts itself: what stands there gets them', () => {
+    const position = (...children: VNodeChild[]) => Object.assign(h(Fragment, null, ...children), { _mount: () => () => {} })
+    expect(html(position(hNode()), given)).toBe('<b class="element"></b>')
+    const two = position(hNode(), hNode())
+    expect(renderChild(two, given)).toBe(two)
   })
 })
 
