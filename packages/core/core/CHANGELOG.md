@@ -1,5 +1,57 @@
 # @pyreon/core
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5888](https://github.com/pyreon/pyreon/pull/5888) [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the server's mode while the page hydrates and the mode of the browser before the next paint, so on a dark system the first render agrees with the HTML: elements stay, with their focus and what was typed in them. The same holds for a part that hydrates later, for example an island. On a system with the mode of the server nothing runs twice, and a page that is only mounted in the browser has the mode of the browser from the start.
+
+  On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
+
+  Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+  A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // once, when the component is created
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // follows
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+  In a zero app `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too; it was `light` there. An app without dark styles calls `colorMode.set('light')` when it starts.
+
+### Patch Changes
+
+- [#5871](https://github.com/pyreon/pyreon/pull/5871) [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The rows of a keyed `.map()` that the server has sent stay in the page at hydration, with what a visitor typed into them, the focus and the listeners ([#5533](https://github.com/pyreon/pyreon/issues/5533)). Until now the browser built such a list again.
+
+  Each row is found by its key. When the browser has the rows in another order, a new row or one less, only a new row is built. `<For>` follows the same rule now: when one row differs, the other rows stay and keep their input and focus. Before, the whole list was replaced. In a browser without `moveBefore`, a row that moves to another place loses the focus, as in every keyed list; its text stays.
+
+  For this the server writes the keys of `{items().map((item) => <li key={item.id}>…</li>)}` into the HTML, as it does for a `<For>`. Everybody who gets the page can read them, so use an id and nothing private. The expression in `key` runs on the server now, too. A list with a key that is neither a string nor a number, or with a row without a key, is written without keys and built in the browser, as before.
+
+  Upgrade: none for an app. A test that compares the exact HTML of such a list sees two more comments around its rows.
+
+- [#5874](https://github.com/pyreon/pyreon/pull/5874) [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - When a head goes, the values it covered are back. A page with a title and a description opens a dialog with a head of its own (`<HeadProvider context={createHeadContext()}>`, a second provider beside the first one, or another app) that sets them too: the later head is shown, and after it is gone the title and the description of the page are there again. Before, the description was gone and the title of the dialog stayed. It is the same for the attributes of `<html>` and `<body>`, and class names of several heads add up. When two apps on one page both set a title, the one that started later has the tab, also when the other one goes to another page. Two heads that start on one page of the server each take over their own tags, so an inline script does not run twice.
+
+  A component that throws after its `useHead()` leaves nothing behind: its title and its tags go, and those of the page are back.
+
+  What something else changes on the page stays until `useHead()` has another value for it: a class name that a theme switcher swaps on `<html>`, the title and the `lang` of a page that the browser translates, the `media` of a stylesheet. Before, each change of a head wrote all of its values again.
+
+  A value of a tag that is not text, such as a number from JSON, becomes text in the component that says it. One that throws there costs only what that component says, not the head of the whole page.
+
+  In a test, unmount each app at the end. A test that only removes the `[data-pyreon-head]` elements finds them again at the next change, as long as their app is still mounted.
+
+  A part of a server-rendered page whose code still loads keeps its class names on `<html>` and `<body>` when the page around it sets one too, such as the class of a theme.
+
+  Upgrade: manual — only for a page with two apps that both set a title: before, the tab showed the title that was written last, now it shows the one of the app that started later. Nothing to do for everybody else.
+
+- Updated dependencies [[`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/reactivity@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes
