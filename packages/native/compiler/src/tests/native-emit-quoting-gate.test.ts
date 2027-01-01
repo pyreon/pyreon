@@ -153,6 +153,8 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ["queryHash: { kind: 'literal', value: `${JSON.stringify([info.featureName, 'list', {}])}` }", `${JSON_DATA} (the web list key's hash, a literal IR string)`],
     ['quasis: [`[${JSON.stringify(info.featureName)},`', `${JSON_DATA} (the web record key's hash, a template IR quasi)`],
   ],
+  'fundamentals/table/src/native-plugin/options.ts': [['if (JSON.stringify(then) === JSON.stringify(otherwise)) return then', STRUCTURAL]],
+  'native/compiler/src/function-values.ts': [['JSON.stringify(fn) === JSON.stringify(parts.fn)', STRUCTURAL]],
   'fundamentals/url-state/src/native-plugin/plugin.ts': [
     ['useUrlState(${JSON.stringify(key)}, …)', DIAGNOSTIC],
     ['useUrlState(${JSON.stringify(key)}, …, options)', DIAGNOSTIC],
