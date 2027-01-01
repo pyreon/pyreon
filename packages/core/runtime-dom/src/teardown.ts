@@ -62,9 +62,34 @@ export function joinRefs<T>(own: unknown, added: (el: T | null) => void): unknow
   return (el: T | null) => {
     added(el)
     if (el === null) releaseRef(own)
-    else if (typeof own === 'function') own(el)
-    else (own as { current: T | null }).current = el
+    else setRef(own, el)
   }
+}
+
+/**
+ * Call `fn` with no reader. What a component reads while it is set up, and what a ref reads, belongs to them. A run can be
+ * going on around them: an accessor that builds a compiled element (`rows().map(…)`), an effect that mounts a page. That
+ * run must not follow those reads, or it builds everything again on every change. An effect made in here still ends with
+ * that run (`_t.n` stays).
+ */
+export function unread<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): T {
+  const reader = _t.e
+  _t.e = null
+  try {
+    return fn(...args)
+  } finally {
+    _t.e = reader
+  }
+}
+
+/** Hand a ref its element. */
+export function giveRef(ref: unknown, el: unknown): void {
+  unread(setRef, ref, el)
+}
+
+function setRef(ref: unknown, el: unknown): void {
+  if (typeof ref === 'function') ref(el)
+  else (ref as { current: unknown }).current = el
 }
 
 /**

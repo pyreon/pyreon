@@ -23,7 +23,6 @@ import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyre
 import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
 import { _hydration } from './hydration-seam'
-import { releaseRef } from './teardown'
 
 type Cleanup = () => void
 
@@ -190,12 +189,11 @@ export function applyPropsWithRef(el: Element, props: Props, deferRef?: 1): Defe
   // static-only spread with no `ref` yields a null result, so hand back the
   // shared no-op rather than null (which would throw).
   if (!ref) return cleanup ?? NOOP_CLEANUP
-  if (typeof ref === 'function') ref(el)
-  else ref.current = el
+  const dispose = _ref(el, ref)
 
   return () => {
     cleanup?.()
-    releaseRef(ref)
+    dispose()
   }
 }
 
@@ -302,6 +300,7 @@ export function applySelectValueProp(el: Element, props: Props): Cleanup {
   })
   // Dev: the setter names the binding; drop the creation site (this file).
   if (process.env.NODE_ENV !== 'production') _rdLabelBinding(d, null, null, undefined, null)
+
   return d
 }
 
@@ -646,6 +645,7 @@ export function applyProp(el: Element, key: string, value: unknown): Cleanup | n
     })
     // Dev: the setter names the binding; drop the creation site (this file).
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(d, null, null, undefined, null)
+
     return d
   }
 
@@ -714,6 +714,7 @@ export function applyStyleOnce(el: HTMLElement, value: unknown): () => void {
   // returned for the compiled template's cleanup (see `applyAttrStatic`).
   if (typeof value === 'function') return _renderBind(() => applyStyleProp(el, value))
   applyStyleProp(el, value)
+
   return _noopDispose
 }
 

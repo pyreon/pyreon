@@ -99,7 +99,7 @@ import { enqueue, type Mounted, runMount } from './on-mount'
 import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
 import { buildRowPlan, findMatchingClose, replayRowPlan } from './hydration-plan'
-import { releaseRef, report } from './teardown'
+import { giveRef, releaseRef, report, unread } from './teardown'
 import type { RowPlan } from './hydration-plan'
 import {
   _abandon,
@@ -1561,7 +1561,7 @@ function hydrateVNode(
   }
 
   if (typeof vnode.type === 'function') {
-    return ownHydrated(_of.l.length, hydrateComponent(vnode, domNode, parent, anchor, path))
+    return ownHydrated(_of.l.length, unread(hydrateComponent, vnode, domNode, parent, anchor, path))
   }
 
   if (typeof vnode.type === 'string') {
@@ -2123,10 +2123,7 @@ function hydrateElement(
 
     // Set ref
     const ref = vnode.props.ref as RefProp<Element> | undefined
-    if (ref) {
-      if (typeof ref === 'function') ref(el)
-      else ref.current = el
-    }
+    if (ref) giveRef(ref, el)
 
     const cleanup = () => {
       releaseRef(ref)

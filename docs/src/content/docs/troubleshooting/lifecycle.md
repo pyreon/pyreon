@@ -388,6 +388,12 @@ A primitive whose effect body mounts children (`mountFor`, `mountKeyedList`, `Ke
 
 ---
 
+### A component mounted while a run is going on
+
+A compiled template without `TPL_LATE` runs its `bind` at once, so inside `rows().map(…)` its components and refs run with the accessor as the active reader. The accessor followed what a setup read once, and rebuilt the row on every change. `mountChild` and `hydrateVNode` call a component through `unread` (`teardown.ts`), and refs are set through `giveRef`. `unread` leaves `_t.n` alone, so an effect made there still ends with the run. Plain values that `bind` itself reads (`class={row.cls}`) must stay tracked, so do not untrack the whole `bind`. A test needs `templatizeComponentChildren: true`, which builds pass and `transformJSX` alone does not; without it the fault does not show. Reference: `tests/setup-reads.test.tsx`.
+
+---
+
 ### Recording a new row's logical index as its position before a position-based reorder
 
 `mountFor`'s LIS reconciler treats `ForEntry.pos` as the current DOM position, but new entries are mounted at the tail. Recording their logical index made a row between two survivors look already in order, so `[1,2,3,4] → [1,5,3]` rendered `[1,3,5]` (LIS path only, taken on length changes when `trySmallKReorder` bails). `mountNewForEntries` gives a new entry with a survivor after it a sentinel `pos` of -1, which `computeForLis` skips and `applyForMoves` threads before its successor; the trailing all-new run gets increasing `pos` above every survivor so append does zero moves. Assigning a high `pos` to every new entry is correct but pushes prepend into binary-search probes, which the `@pyreon/perf-harness` `big-list` counter lock catches — run both `@pyreon/runtime-dom` and `@pyreon/perf-harness` tests after reconciler changes. A reorder must never be fed a position that lies about what it assumes. Reference: `packages/core/runtime-dom/src/nodes.ts` (`mountNewForEntries`, `computeForLis`); `tests/for-add-into-vacated-slot.test.tsx`, `packages/internals/perf-harness/src/tests/big-list.test.ts`.
