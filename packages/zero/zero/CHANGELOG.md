@@ -1,5 +1,41 @@
 # @pyreon/zero
 
+## 0.64.0
+
+### Minor Changes
+
+- [#5913](https://github.com/pyreon/pyreon/pull/5913) [`a14f918`](https://github.com/pyreon/pyreon/commit/a14f91818febd7974a692a267b5abef4b9ebeb15) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An error in a request that nothing waits for yet is reported, and the server goes on.
+
+  `void save()` or a forgotten `await` can fail after the answer. The servers that zero writes for Node, Bun and Deno, and `zero dev`, write the error with its stack to the log. `onError` of `createServer` and `createHandler` hears it with the new phase `'unhandled'`.
+
+  - It is reported after a second, or before the process ends, and not at all if some code has waited for the promise by then.
+  - Each error is reported once, also when several promises fail with it, and not again when a request has failed with it.
+  - Only until the server listens does such an error end the process, with code 1. That is a few milliseconds after `src/entry-server.ts` has run.
+  - A listener of the app for `unhandledRejection`, or else for `uncaughtException`, gets the error instead.
+  - An uncaught exception ends the process as before.
+
+  Upgrade: manual — `request` is `undefined` for the phase `'unhandled'`: an `onError` that reads `request.url` reads `request?.url`, or checks `phase` first. A connection that is started with `void connect()` fails after the server listens: the error is reported and the server goes on without it. Write `await connect()` if it cannot work without it. An app that relies on the process ending at such an error adds `process.on('unhandledRejection', (error) => { throw error })` to `src/entry-server.ts`.
+
+### Patch Changes
+
+- [#5911](https://github.com/pyreon/pyreon/pull/5911) [`632f7a6`](https://github.com/pyreon/pyreon/commit/632f7a60788ddec8ece5e68f5a51f04aef3705d9) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The server that a build writes for Node says when it cannot listen on its port, with the port and what to do, and ends with code 1, so whatever started it knows.
+
+  Upgrade: none
+
+- Updated dependencies [[`a14f918`](https://github.com/pyreon/pyreon/commit/a14f91818febd7974a692a267b5abef4b9ebeb15)]:
+  - @pyreon/core@0.64.0
+  - @pyreon/runtime-server@0.64.0
+  - @pyreon/server@0.64.0
+  - @pyreon/head@0.64.0
+  - @pyreon/router@0.64.0
+  - @pyreon/runtime-dom@0.64.0
+  - @pyreon/i18n@0.64.0
+  - @pyreon/reactivity@0.64.0
+  - @pyreon/sized-map@0.64.0
+  - @pyreon/validation@0.64.0
+  - @pyreon/vite-plugin@0.64.0
+  - @pyreon/compiler@0.64.0
+
 ## 0.63.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @pyreon/schedule
 
+## 0.64.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/time@0.64.0
+  - @pyreon/reactivity@0.64.0
+
 ## 0.63.0
 
 ### Patch Changes
