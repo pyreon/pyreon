@@ -126,7 +126,7 @@ const pages: Record<string, (page: Element) => Page> = {
     })
 
     return [
-      make([], () => () => h('p', { title: String(n.value) }, [h(Child, { style: plain }), h(Child, { style: big }), h(Child, { style: late.value })])),
+      make([], () => () => h('p', { title: String(n.value) }, [h(Child, { style: plain }), h(Child, { style: big }), h(Child, { style: late.value }), h(Child, { style: { margin: '1px' } })])),
       () => void n.value++,
       () => {
         plain.color = 'green'

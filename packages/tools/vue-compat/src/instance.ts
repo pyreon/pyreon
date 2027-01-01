@@ -43,6 +43,21 @@ const written = (props: Props, key: PropertyKey): unknown => {
   return d && (d.get ?? d.value)
 }
 
+/** The names of the props that are others in `given` than in `old`. */
+const changedProps = (old: Props, given: Props): string[] =>
+  [...new Set([...Reflect.ownKeys(old), ...Reflect.ownKeys(given)] as string[])].filter(
+    (key) => key in old !== key in given || !Object.is(written(old, key), written(given, key)),
+  )
+
+/** Whether two `style` objects say the same. A render of the parent makes a new one each time, and Vue renders no child for that. */
+function isSameStyle(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
+  const [one, other] = [a as Props, b as Props]
+  const names = Object.keys(one)
+
+  return names.length === Object.keys(other).length && names.every((name) => name in other && Object.is(one[name], other[name]))
+}
+
 /** Let `to[key]` be what `read` returns: now, or at every read of a `live` prop. */
 function define(to: Props, key: string, live: boolean, read: () => unknown): void {
   Object.defineProperty(to, key, {
@@ -134,26 +149,24 @@ export class Instance {
   private update(given: Props): boolean {
     const old = this.x.props
     // Children are functions in Vue: nobody can tell whether they show the same.
-    if (!this.take(old, given) && old.children === undefined && given.children === undefined) return false
+    const hasChildren = old.children !== undefined || given.children !== undefined
+    if (!hasChildren && changedProps(old, given).every((key) => key === 'style' && isSameStyle(written(old, key), written(given, key)))) return false
+    this.take(old, given)
     while (this.waiting.next());
 
     return !this.x.dead
   }
 
-  /** Take what the parent gives now instead of `old`. Returns whether anything changed. */
-  private take(old: Props, given: Props): boolean {
+  /** Take what the parent gives now instead of `old`. */
+  private take(old: Props, given: Props): void {
     const declared = this.options?.props
-    const changed = [...new Set([...Reflect.ownKeys(old), ...Reflect.ownKeys(given)] as string[])].filter(
-      (key) => key in old !== key in given || !Object.is(written(old, key), written(given, key)),
-    )
+    const changed = changedProps(old, given)
     for (const key of this.isMounted || !declared ? changed : new Set([...declared.names, ...changed])) {
       this.show(key, given)
     }
     if (process.env.NODE_ENV !== 'production' && declared && (changed.length || !this.isMounted)) {
       runUntracked(() => warnInvalidProps(this.props, declared, this.options!.name))
     }
-
-    return changed.length > 0
   }
 
   /** Show the given value of one prop to the component, and that it is gone. */
