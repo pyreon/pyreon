@@ -198,7 +198,7 @@ export function Planner(props: { calendar: Calendar }) {
 
 `<Calendar calendar>` is the toolbar, the view the calendar is on and a live region; `<MonthView>`, `<WeekView>`/`<DayView>` (the time grid) and `<CalendarToolbar>` are usable on their own.
 
-- **Render slots**: `renderEvent({ occurrence, label, continuesBefore, continuesAfter })` (what goes inside an event; keep the accessible name, which is `label`), `renderDay(cell)` (the head of a day in a month), `renderMore(count, date)` and `onMore(date)` (the "+N more" button). Since 0.63 a component follows a change of these props, and of `class`, `toolbar`, `views` and `windowed`. It reads `calendar` once.
+- **Render slots**: `renderEvent({ occurrence, label, continuesBefore, continuesAfter })` (what goes inside an event; keep the accessible name, which is `label`), `renderDay(cell)` (the head of a day in a month), `renderMore(count, date)` and `onMore(date)` (the "+N more" button). Since 0.64 a component follows a change of these props, and of `class`, `toolbar`, `views` and `windowed`. It reads `calendar` once.
 - **Words**: see "Messages and languages" below. Nothing in the components is a hard-coded English string.
 - **Styling**: `@pyreon/calendar/styles.css` is a finished default look (see "The default look and its variables"); or style the `pcal-*` classes and data attributes (`data-today`, `data-selected`, `data-outside`, `data-weekend`, `data-business`, `data-continues-before`, `data-continues-after`, `data-recurring`, `data-short`). An event's `color` becomes its `--pyreon-calendar-event`.
 
