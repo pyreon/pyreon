@@ -80,11 +80,30 @@ describe('the delay of a timer hook on iOS and Android', () => {
     ['a number that is none', '1 / 0', ''],
     ['another operator', '2 ** 10', ''],
     ['two constants that need each other', 'A', 'const A: number = B * 2\nconst B: number = A * 2'],
-    ['no delay: the timer is paused', 'null', ''],
-  ])('reports %s', (_name, delay, top) => {
-    const { findings, swift, kotlin } = run(`useInterval(() => tick(), ${delay})`, top)
+  ])('stops the build for %s', (_name, delay, top) => {
+    for (const hook of ['useInterval', 'useTimeout']) {
+      const { findings, swift, kotlin } = run(`${hook}(() => tick(), ${delay})`, top)
+      expect(findings).toHaveLength(2)
+      for (const finding of findings) expect(finding).toContain(`${hook}() needs a delay that is known when the app is built`)
+      expect([...swift, ...kotlin]).toEqual([])
+    }
+  })
+
+  it.each([
+    'const late = useDebouncedValue(() => n(), props.ms)',
+    'const save = useDebouncedCallback(() => tick(), props.ms)',
+    'const move = useThrottledCallback(() => tick(), props.ms)',
+  ])('says that a constant counts too: %s', (call) => {
+    const { findings, swift, kotlin } = run(call)
     expect(findings).toHaveLength(2)
-    for (const finding of findings) expect(finding).toContain('useInterval() needs a literal millisecond delay')
+    for (const finding of findings) expect(finding).toContain('a numeric literal to bake into the native schedule, or a constant that holds one')
+    expect([...swift, ...kotlin]).toEqual([])
+  })
+
+  it('only warns for `null`: that timer does not run in a browser either', () => {
+    const { findings, swift, kotlin } = run('useInterval(() => tick(), null)')
+    expect(findings).toHaveLength(2)
+    for (const finding of findings) expect(finding).toContain('a null/paused delay')
     expect([...swift, ...kotlin]).toEqual([])
   })
 })

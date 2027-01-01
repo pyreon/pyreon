@@ -36,3 +36,10 @@ export function knownDelay(node: unknown, ctx: Parameters<CallRecognizer>[1]): n
 
   return ms === undefined || !Number.isFinite(ms) ? undefined : Math.max(0, Math.trunc(ms))
 }
+
+/** `null`: the timer does not run, here as in a browser. */
+export function isPaused(node: unknown, ctx: Parameters<CallRecognizer>[1]): boolean {
+  const value = writtenValue(node, ctx) as AnyNode | undefined
+
+  return value?.type === 'Literal' && value.value === null
+}

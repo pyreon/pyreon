@@ -92,7 +92,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     }
     if (delayMs === undefined) {
       ctx.report(
-        `useDebouncedValue() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
+        `useDebouncedValue() \`${name}\`: the delay must be a numeric literal to bake into the native schedule, or a constant that holds one — this one is not, so the declaration is NOT lowered.`,
       )
 
       return null
@@ -120,7 +120,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     }
     if (delayMs === undefined) {
       ctx.report(
-        `${calleeName}() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
+        `${calleeName}() \`${name}\`: the delay must be a numeric literal to bake into the native schedule, or a constant that holds one — this one is not, so the declaration is NOT lowered.`,
       )
 
       return null
