@@ -9,6 +9,7 @@ import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
+import { _noteReported } from "@pyreon/core/internal";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals, _withTemplateSlots } from "@pyreon/server/internal";
@@ -47,6 +48,7 @@ import { ruleWarnings } from './rule-conflicts'
 import { keysWithFolders } from './rule-folders'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
+import { unheardErrorsPlugin } from './unheard-errors-plugin'
 
 /**
  * `@pyreon/runtime-server` and `@pyreon/server`, with their subpaths. The server
@@ -1069,6 +1071,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 		mainPlugin,
 		clientFlagsPlugin(userConfig, config.mode ?? "ssr"),
 		routeServerExportsPlugin(),
+		unheardErrorsPlugin(),
 	];
 	// Opt-in build perf advisor. Pushed BEFORE ssgPlugin so its closeBundle
 	// reads `dist/.vite/manifest.json` before the SSG plugin deletes it; in
@@ -1352,6 +1355,7 @@ export function logDevSsrError(
 	url: string | undefined,
 	error: Error,
 ): void {
+	_noteReported(error);
 	server.config.logger.error(
 		`[Pyreon] SSR error while rendering ${url ?? "/"}:\n${error.stack ?? error.message}`,
 		{ error },
