@@ -187,8 +187,8 @@
    "text": "vue-compat is the Composition API (no Options API, no templates); svelte-compat covers stores and lifecycle, not rune syntax."
   },
   {
-   "title": "Solid and Svelte compat update per component",
-   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. React, Preact and Vue compat keep them."
+   "title": "Svelte compat updates per component",
+   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. React, Preact, Vue and Solid compat keep them."
   },
   {
    "title": "Some React libraries do not run",
@@ -256,7 +256,7 @@
  "faq": [
   {
    "q": "Will my app behave exactly as it does on React?",
-   "a": "No. It is near-full parity with each framework's public API, and each package's README lists where it differs: concurrent mode and effect timing in React, for example, or what a parent re-render keeps in Solid and Svelte."
+   "a": "No. It is near-full parity with each framework's public API, and each package's README lists where it differs: concurrent mode and effect timing in React, for example, or what a parent re-render keeps in Svelte."
   },
   {
    "q": "Will my React libraries work?",
@@ -264,7 +264,7 @@
   },
   {
    "q": "Is a compat app as fast as native Pyreon?",
-   "a": "We publish no compat benchmark. A compat component re-runs its body on every state change, in the Solid and Svelte layers too, where the real frameworks update finer than that; in the Vue layer the render function runs again, as in Vue; a native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
+   "a": "We publish no compat benchmark. In the React, Preact and Svelte layers a component re-runs its body on every state change. In the Vue layer its render function runs again, as in Vue, and in the Solid layer it runs once, as in Solid. A native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
   },
   {
    "q": "What does migrate_react change today?",
