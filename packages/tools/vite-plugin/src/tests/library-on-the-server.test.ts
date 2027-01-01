@@ -50,6 +50,7 @@ const pack = (dir: string, name: string, more: object, code: string): Record<str
 })
 
 const core = (dir: string) => pack(dir, '@pyreon/core', {}, 'export const state = {}\n')
+
 /** It names Pyreon, and brings `words` and a CommonJS package along. */
 const ui = (dir: string) =>
   pack(
@@ -60,6 +61,7 @@ const ui = (dir: string) =>
   )
 
 const words = (dir: string, version: string) => pack(dir, 'words', { version }, `export const version = '${version}'\n`)
+
 const cjsPart = (dir: string): Record<string, string> => ({
   [`${dir}/package.json`]: JSON.stringify({ name: 'cjs-part', version: '1.0.0', main: 'index.js' }),
   [`${dir}/index.js`]: "const path = require('node:path')\nexports.join = (a, b) => path.posix.join(a, b)\n",

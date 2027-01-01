@@ -333,6 +333,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'packages/zero/zero/src/tests/node-runner-keep-alive.test.ts',
     evidence: 'is there at once, and a client that never stops sending is cut off',
   },
+  'Your Vite config on the server': {
+    kind: 'e2e',
+    spec: 'packages/zero/zero/src/tests/app-settings.test.ts',
+    evidence: "it('count on a built server'",
+  },
   'SSR/ISR build': {
     kind: 'e2e',
     spec: 'e2e/isr-node.spec.ts',
