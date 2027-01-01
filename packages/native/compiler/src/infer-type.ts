@@ -1525,11 +1525,7 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   let x = e
   while (x.kind === 'paren') x = x.inner
   if (x.kind === 'object' || x.kind === 'array') return x
-  if (x.kind === 'identifier') {
-    const own = ctx.locals.get(x.name) ?? constType(x.name, ctx)
-
-    return ctx.objectLocals.get(x.name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
-  }
+  if (x.kind === 'identifier') return literalOfName(x.name, ctx)
   if (x.kind === 'member') {
     const src = literalSource(x.object, ctx)
     if (src?.kind !== 'object' || (src.spreads?.length ?? 0) > 0) return undefined
@@ -1545,6 +1541,12 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   }
 
   return undefined
+}
+
+function literalOfName(name: string, ctx: InferenceCtx): ExprIR | undefined {
+  const own = ctx.locals.get(name) ?? constType(name, ctx)
+
+  return ctx.objectLocals.get(name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
 }
 
 /** The type of a constant of the component or the file, where no other thing has that name. */
