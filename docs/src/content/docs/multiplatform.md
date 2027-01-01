@@ -1710,7 +1710,7 @@ every warning; treat any warning as "this construct is outside v1."
 **Statements (function/computed bodies)**: `const`/`let` (incl.
 **multi-declarator** `const a = 1, b = 2` → split into one decl each),
 `return`, `if`/`else`, **`for…of` / `while` / `switch`** (→ native `for in` /
-`while` / `switch`·`when`; since 0.63 a case without a `break` runs on into the
+`while` / `switch`·`when`; since 0.64 a case without a `break` runs on into the
 next one, `default` may stand anywhere, and a `break` inside an `if` of a case
 leaves the `switch` on Android too), and **reassignment** — `t = t + x`, `+= -= *= /=
 %=` (a reassigned local is emitted `var`, not `let`/`val`, automatically), so

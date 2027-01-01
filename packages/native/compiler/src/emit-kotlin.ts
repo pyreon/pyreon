@@ -10,7 +10,6 @@ import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { NO_CASE_MATCHES } from './function-results'
-import { bodyOfFunction, helperResults, settledArrow, unsureEnd } from './infer-type'
 import { leftEarly, withNamedContinue } from './switch-lowering'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -221,6 +220,10 @@ import {
   bindsCallable,
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
+  bodyOfFunction,
+  helperResults,
+  settledArrow,
+  unsureEnd,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'

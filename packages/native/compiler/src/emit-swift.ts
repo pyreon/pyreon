@@ -13,7 +13,6 @@ import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { givesAbsent, NO_CASE_MATCHES } from './function-results'
-import { bodyOfFunction, helperResults, settledArrow, unsureEnd } from './infer-type'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -235,6 +234,10 @@ import {
   bindsCallable,
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
+  bodyOfFunction,
+  helperResults,
+  settledArrow,
+  unsureEnd,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping, InferenceCtx } from './infer-type'

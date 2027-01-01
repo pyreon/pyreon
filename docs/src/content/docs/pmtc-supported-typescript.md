@@ -140,10 +140,10 @@ function deleteAt(items: string[], index: number): string[] {
 | `const fn = (a, b) => expr` | ✅ Full | Expression-body arrow |
 | `const fn = (a, b) => { ... }` | ✅ Full | Block-body arrow |
 | `function fn(a, b) { ... }` | ✅ Full | Function declaration (PR landed Round-1) |
-| A value on some paths only (`if (…) return null; return 'x'`, `return;`, no `return` at the end) | ✅ Full (since 0.63) | The result is optional (`String?`), and a path without a value gives `undefined`. In a callback whose result nobody takes (an event handler, `onMount`, a timer, `forEach`) a `return` only leaves it |
-| `return save()` where `save` gives nothing | ✅ Full (since 0.63) | The call runs, then the function returns |
-| `switch` | ✅ Full | Since 0.63 a case without a `break` runs on into the next one, `default` may stand anywhere, `break` leaves the `switch` and `continue` the loop around it |
-| `outer: for (…)`, `outer: while (…)`, `outer: do { … }` with `break outer` / `continue outer` | ✅ Full | On a counting `for` and on `do … while` since 0.63 |
+| A value on some paths only (`if (…) return null; return 'x'`, `return;`, no `return` at the end) | ✅ Full (since 0.64) | The result is optional (`String?`), and a path without a value gives `undefined`. In a callback whose result nobody takes (an event handler, `onMount`, a timer, `forEach`) a `return` only leaves it |
+| `return save()` where `save` gives nothing | ✅ Full (since 0.64) | The call runs, then the function returns |
+| `switch` | ✅ Full | Since 0.64 a case without a `break` runs on into the next one, `default` may stand anywhere, `break` leaves the `switch` and `continue` the loop around it |
+| `outer: for (…)`, `outer: while (…)`, `outer: do { … }` with `break outer` / `continue outer` | ✅ Full | On a counting `for` and on `do … while` since 0.64 |
 | `async function` / `async () => …` | 🟡 Phase 1 | Async body must be inside a recognised effect hook |
 | Default parameters (`function fn(a = 1)`) | ✅ Full | Emitted as a native default argument |
 | Rest parameters (`function fn(...args)`) | ⚠️ Warns | Take an array parameter instead |
