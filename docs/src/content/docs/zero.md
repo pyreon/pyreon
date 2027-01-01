@@ -712,7 +712,7 @@ A prerendered page gets its headers from the host too: the build gives it the [s
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
-**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 this is the order: an exact key wins over a pattern. Between patterns, the one with more segments that are named or `*` wins; `**` does not count. With `'/'` and `'/**'`, the home page has the rule of `'/'`, and with `'/*'` and `'/*/**'`, the page `/about` has the rule of `'/*'`. To be sure about a page, write its exact address, which always wins:
+**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 this is the order: an exact key wins over a pattern. Between patterns, the one with more segments that are a name or `*` wins. With the same number, the one with more names wins, and then the one with fewer `**`. With `'/'` and `'/**'`, the home page has the rule of `'/'`, and with `'/*'` and `'/*/**'`, the page `/about` has the rule of `'/*'`. To be sure about a page, write its exact address, which always wins:
 
 ```ts
 zero({
