@@ -63,6 +63,8 @@ import kotlinx.coroutines.launch
 class PyreonClipboard(
     private val context: Context,
     private val scope: CoroutineScope,
+    /** How long [copied] stays true after a copy, in milliseconds; 2000 when `null`. */
+    private val timeoutMs: Double? = null,
 ) {
     private var _copied by mutableStateOf(false)
     private var _text: String by mutableStateOf("")
@@ -86,7 +88,7 @@ class PyreonClipboard(
         _text = text
         resetJob?.cancel()
         resetJob = scope.launch {
-            delay(2000)
+            delay((timeoutMs ?: 2000.0).toLong())
             _copied = false
         }
     }

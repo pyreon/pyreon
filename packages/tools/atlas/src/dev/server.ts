@@ -29,7 +29,7 @@ import { scanInChild } from './rescan'
 import type { ComponentIntelligence } from '../core'
 import { type AllowRequests, formatUnhandledError } from '../verify/requests'
 import { atlasDevPlugin, type RpcMethod } from './plugin'
-import { appDir, loadZeroStack, projectDirs, PYREON_OPTIONS, stackError, zeroOptions } from './zero-app'
+import { appDir, loadZeroStack, projectDirs, pyreonOptions, stackError, zeroOptions } from './zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from './project-vite'
 import type { CatalogEntrySource } from './catalog-module'
 
@@ -128,6 +128,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     // consequence (aliased imports fail) shows up as a broken component, and
     // pointing at the cause beats leaving that to be guessed.
     if (scan.aliasWarning) process.stderr.write(`atlas: ${scan.aliasWarning}\n`)
+    if (scan.layerWarning) process.stderr.write(`atlas: ${scan.layerWarning}\n`)
     // A config that was found and could not be used explains the absence of
     // everything it would have configured; silence here reads as "my config
     // does nothing" with no way to find out why.
@@ -222,7 +223,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
       //
       // Same resolver the static build and the module loader use.
       workspaceResolvePlugin(root),
-      stack.pyreon(PYREON_OPTIONS),
+      stack.pyreon(pyreonOptions(projectVite)),
       stack.zero(zeroOptions({ port: options.port ?? 5210 })),
       // The project's own plugins (Tailwind v4, a custom transform), minus its
       // own `pyreon()` / `zero()` — see `./project-vite`.
@@ -273,6 +274,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
 
   await server.listen()
   const bound = (server as { resolvedUrls?: { local?: string[] } }).resolvedUrls?.local?.[0]
+
   return {
     url: bound ?? `http://localhost:${options.port ?? 5210}/`,
     components: entries.length,

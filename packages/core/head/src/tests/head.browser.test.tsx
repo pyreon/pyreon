@@ -54,8 +54,10 @@ describe('head in real browser', () => {
     expect(m.hasAttribute('onload')).toBe(false)
     expect(l.hasAttribute('onerror')).toBe(false)
     expect(l.getAttribute('rel')).toBe('preload')
-    m.remove()
-    l.remove()
+    // This head is made by hand, so no component of it unmounts. As long as it says something, its tags come back.
+    Object.assign(ctx, { resolve: () => [], empty: () => true })
+    syncDom(ctx)
+    expect([m.isConnected, l.isConnected]).toEqual([false, false])
   })
 
   it('useHead({ title }) writes document.title', () => {

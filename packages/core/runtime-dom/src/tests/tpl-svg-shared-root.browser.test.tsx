@@ -155,9 +155,11 @@ describe('placed rows and re-shown children keep their parent\'s namespace', () 
     const p = props()
     const app = h(F.KeyedRows as never, p)
     if (how === 'hydrateRoot') el.innerHTML = SSR.KeyedRows as string
+    const served = [...el.querySelectorAll('a')]
     cleanups.push(how === 'mount' ? mount(app, el) : hydrateRoot(el, app))
     await flush()
     expectKeyed(el, ['a', 'b'])
+    if (how === 'hydrateRoot') expect([...el.querySelectorAll('a')]).toEqual(served)
     for (const keys of [['b', 'c', 'a'], [], ['z']]) {
       p.rows.set(keys)
       await flush()

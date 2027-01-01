@@ -68,6 +68,7 @@ export const queryOptionsAsFunction: Rule = {
     category: 'query',
     description:
       'In @pyreon/query projects, pass useQuery/useInfiniteQuery/useQueries options as a function, not an object literal.',
+    about: [...REACTIVE_OPTION_HOOKS],
     severity: 'error',
     requiresDependency: '@pyreon/query',
     fixable: true,

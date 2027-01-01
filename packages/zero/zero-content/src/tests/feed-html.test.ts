@@ -33,9 +33,9 @@ describe('markdownToFeedHtml', () => {
     expect(html).toContain('href="https://e.com/"')
   })
 
-  it('drops raw HTML and keeps a container directive as its content', () => {
+  it('drops comments and scripts and keeps a container directive as its content', () => {
     const html = markdownToFeedHtml(
-      '<!-- note -->\n<script>x()</script>\n\n:::tip\nInside **tip**\n:::\n',
+      '{/* note */}\n\n<script>x()</script>\n\n:::tip\nInside **tip**\n:::\n',
       PAGE,
     )
     expect(html).not.toContain('note')

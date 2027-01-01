@@ -28,6 +28,7 @@ import { runtimeDomRenderToMount } from './runtime-dom-render-to-mount'
 import { UpgradeStopped } from './stop'
 import type { ByHand, Codemod, ProjectCodemod, ProjectFile } from './types'
 import { uiCoreUseColorMode } from './ui-core-use-color-mode'
+import { unistyleCssNames } from './unistyle-css-names'
 import { urlStateDebounceMs } from './url-state-debounce-ms'
 import { urlStateOwnRouter } from './url-state-own-router'
 import { validationFieldIssueNames } from './validation-field-issue-names'
@@ -69,6 +70,7 @@ export const CODEMODS: readonly AnyCodemod[] = [
   oneName,
   coreUpdateHooks,
   routerGuardOrder,
+  unistyleCssNames,
 ]
 
 /** The newest version that has a codemod in this CLI. */

@@ -81,8 +81,11 @@ describe.each(['swift', 'kotlin'] as const)('plugin call positions on %s', (targ
   })
   it('undefined declines into the existing fallback while null explicitly drops', () => {
     const compiler = createCompiler({ plugins: [toy] })
-    const declined = compiler.transform(source('@acme/position', 'decline'), { target })
-    expect(declined.warnings.some((w) => w.includes('bare component-body statement'))).toBe(true)
+    // A statement that nothing lowers is read as any other: what the package does in it, nobody says. Also under its own name.
+    const declined = source('@acme/position', 'decline')
+    for (const text of [declined, declined.replace('useTick as schedule', 'useTick').replace('schedule(', 'useTick(')]) {
+      expect(() => compiler.transform(text, { target })).toThrow("the compiler cannot read the package '@acme/position'")
+    }
     const dropped = compiler.transform(source('@acme/position', 'drop'), { target })
     expect(dropped.warnings).toEqual(['tick intentionally dropped', 'pair intentionally dropped'])
     expect(dropped.code).not.toContain('tick')
@@ -120,7 +123,8 @@ it('pass inference sees module helpers, component fields and callback-local over
           for (const expression of [
             {
               kind: 'call',
-              callee: { kind: 'identifier', name: 'step' },
+              // By the name that the module has for it: `step` alone is the one of the chart engine.
+              callee: { kind: 'identifier', name: module.helperFns[0]!.name },
               args: [{ kind: 'literal', value: 1 }],
             },
             { kind: 'identifier', name: 'local' },

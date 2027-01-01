@@ -4,7 +4,7 @@
  * so those tests run for both. What apps write is tested in `@pyreon/elements` (`props-for-an-element.test.ts`),
  * through the compiler.
  */
-import { _rp, Fragment, h } from '@pyreon/core'
+import { _rp, Fragment, h, onMount } from '@pyreon/core'
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { _tpl, hydrateRoot, mount } from '@pyreon/runtime-dom'
@@ -380,7 +380,9 @@ describe('renderChild', () => {
   const given = { attach: withProps, component: { class: 'component' }, element: { class: 'element' } }
   const each = { ...given, each: true }
   const Named = Object.assign((props: Props) => h('i', { class: props.class } as Props), { displayName: 'Named' })
-  const html = (content: unknown, to: Parameters<typeof renderChild>[1] = each) => show(renderChild(content, to)).innerHTML
+  /** Without the comments that mark the place of a function. */
+  const html = (content: unknown, to: Parameters<typeof renderChild>[1] = each) =>
+    show(renderChild(content, to)).innerHTML.replace(/<!--.*?-->/g, '')
 
   it('an element, a component and a function get their own set', () => {
     expect(html(hNode())).toBe('<b class="element"></b>')
@@ -401,6 +403,26 @@ describe('renderChild', () => {
     yes.set(false)
     await settled()
     expect(root.innerHTML).toContain('<i class="component"></i>')
+  })
+
+  it('a function without parameters follows its own signals, and its hooks run when it is a component', async () => {
+    const yes = signal(true)
+    const calls: string[] = []
+    const root = document.body.appendChild(document.createElement('div'))
+    const content = () => {
+      onMount(() => {
+        calls.push('here')
+      })
+
+      return yes() ? hNode() : null
+    }
+    const stop = mount(renderChild(content, each), root)
+    expect(root.querySelector('b')!.className).toBe('element')
+    expect(calls).toEqual(['here'])
+    yes.set(false)
+    await settled()
+    expect(root.querySelector('b')).toBeNull()
+    stop()
   })
 
   it('a list and a fragment: each one, or none', () => {

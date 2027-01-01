@@ -13,12 +13,10 @@ const decl = { swift: fn, kotlin: fn }
 const cases: [string, Record<string, unknown>, RegExp][] = [
   ['element emit not an object', { elements: [{ module: 'm', tags: ['T'], emit: 1 }] }, /emit must be an object with swift and\/or kotlin functions/],
   ['element emit with a non-function target', { elements: [{ module: 'm', tags: ['T'], emit: { swift: 1 } }] }, /emit must be an object/],
-  ['element aliasable not a boolean', { elements: [{ module: 'm', tags: ['T'], retag: fn, aliasable: 'yes' }] }, /aliasable must be a boolean/],
   ['element styleBase not a boolean', { elements: [{ module: 'm', tags: ['T'], retag: fn, styleBase: 1 }] }, /styleBase must be a boolean/],
   ['decl feature flag not a boolean', { decls: { d: { ...decl, lifecycleOnly: 'no' } } }, /decl "d" lifecycleOnly must be a boolean/],
   ['decl root not an object', { decls: { d: { ...decl, root: 1 } } }, /decl "d" root needs swift and\/or kotlin wrapper functions/],
   ['decl root with a non-function target', { decls: { d: { ...decl, root: { kotlin: 1 } } } }, /root needs swift and\/or kotlin wrapper functions/],
-  ['decl rename not a function', { decls: { d: { ...decl, rename: 1 } } }, /decl "d" rename must be a function/],
   ['decl valueBinding missing a target', { decls: { d: { ...decl, valueBinding: { swift: fn } } } }, /valueBinding needs swift and kotlin functions/],
   ['decl earlyOrder with midOrder', { decls: { d: { ...decl, lifecycle: { earlyOrder: 1, midOrder: 2 } } } }, /earlyOrder must be finite and cannot coexist/],
   ['decl earlyOrder not finite', { decls: { d: { ...decl, lifecycle: { earlyOrder: Infinity } } } }, /earlyOrder must be finite/],
@@ -71,8 +69,8 @@ describe('assertPluginShape names the malformed field', () => {
     expect(() =>
       assertPluginShape({
         ...base,
-        elements: [{ module: 'm', tags: ['T'], emit: { swift: fn }, aliasable: true, styleBase: false }],
-        decls: { d: { ...decl, lifecycleOnly: true, root: { swift: fn }, rename: fn, valueBinding: decl, lifecycle: { earlyOrder: 1 } } },
+        elements: [{ module: 'm', tags: ['T'], emit: { swift: fn }, styleBase: false }],
+        decls: { d: { ...decl, lifecycleOnly: true, root: { swift: fn }, valueBinding: decl, lifecycle: { earlyOrder: 1 } } },
         memberCalls: { m: decl },
         receivers: { r: { kotlin: fn } },
         functions: { f: { swift: fn } },

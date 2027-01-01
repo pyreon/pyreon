@@ -161,6 +161,30 @@ describe.each(['lazy', 'async'] as const)('a part with %s code', (kind) => {
     expect(document.documentElement.attributes).toHaveLength(0)
   })
 
+  it('keeps its class name on <html> beside one that the page sets, changes and gives up', async () => {
+    const a = createPart(kind, 'a')
+    const shown = signal(true)
+    const theme = signal<string | undefined>('day')
+    await open(() =>
+      h(Page, {
+        parts: () => () => (shown() ? a.view() : null),
+        head: () => ({ title: 'Page', ...(theme() && { htmlAttrs: { class: theme() as string } }) }),
+      }),
+    )
+    const now = () => [...document.documentElement.classList].sort()
+    const seen = [now()]
+    theme.set('night')
+    seen.push(now())
+    theme.set(undefined)
+    seen.push(now())
+    a.load()
+    await settle()
+    seen.push(now())
+    shown.set(false)
+    seen.push(now())
+    expect(seen).toEqual([['a', 'day'], ['a', 'night'], ['a'], ['a'], []])
+  })
+
   it('that goes before its code is there takes its tags with it, and the page keeps its own', async () => {
     const a = createPart(kind, 'a')
     const shown = signal(true)

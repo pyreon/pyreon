@@ -1,5 +1,57 @@
 # @pyreon/native-runtime-swift
 
+## 0.63.0
+
+### Patch Changes
+
+- [#5891](https://github.com/pyreon/pyreon/pull/5891) [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Long names in a chart no longer lie over each other, and no longer push the bars out of it, on the web, iOS and Android.
+
+  - Two long names beside each other slant (or are left out, with `xLabels="thin"`), also when the other names are short. They were drawn over one another.
+  - Names beside a `horizontal` chart take 40 percent of its width at most, and slanted names 40 percent of the height. A longer name ends in `...`. The tooltip and the table for screen readers keep the whole name.
+  - Names that begin the same are cut before the word that differs too: `Production...7`, `https:...104/reviews...`. Where two different names would still look the same, they take up to 60 percent of the chart. Past that the bars win.
+  - Names of a boxplot and of `candlestickToSvg` slant as in every other chart.
+  - The same holds for the rows and columns of a heatmap.
+  - Task names of a Gantt chart end before the bars; they ran over them. A row of `layoutGantt` holds the drawn text in `shortLabel`; `label` is still the whole name.
+  - A name is cut between two characters: an accent stays with its letter, also in Hindi or Thai, and an emoji stays whole. This holds for the labels of a pie too, which were cut through an emoji.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of charts with long names.
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5747](https://github.com/pyreon/pyreon/pull/5747) [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `<GraphChart>` with the force layout spreads over its chart, on the web, iOS and Android. Its nodes were bunched in the middle, on 2 to 10 % of a large chart; now they take about half of it or more, in a small chart as in a large one, and keep off the edge.
+
+  - Nodes push each other away more strongly by default. A `repulsion` that you pass has the same meaning as before.
+  - `gravity` no longer depends on the size of the chart in pixels: one value gives the same picture in a chart of 300 px and of 1200 px.
+
+  Upgrade: manual — only for a `<GraphChart>` whose `graph` has a `repulsion` or a `gravity`. If they are there to spread the nodes, remove them. To keep a picture that you tuned with `repulsion`, multiply `gravity` (`0.05` when you pass none) by the side of the chart in px and divide by 3000: in a chart of 600 px, `0.5` becomes `0.1`, and none becomes `0.01`.
+
+### Patch Changes
+
+- [#5757](https://github.com/pyreon/pyreon/pull/5757) [`2e767af`](https://github.com/pyreon/pyreon/commit/2e767af81f48a8d26c0315c6ff0c08d7220d410b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Bars and areas start at zero, and `showValues` prints each value at the free end of its bar, on the web, iOS and Android.
+
+  - A bar chart with only negative values is no longer upside down. Each bar hangs from zero and is as long as its value. On an axis that you set by hand and that ends below zero, the bars hang from its upper end.
+  - An `<Area>` is filled between its line and zero, and no longer down to the lowest value of the axis. This moves every area on an axis with negative values.
+  - The value of a horizontal grouped bar stands past the end of its bar, and no longer on the bar before it. A gap in the data no longer prints "0".
+  - Grouped bars, stacked bars and stacked areas print their values on a log, `sqrt()` or `symlog()` axis. They printed the place on the axis, for example "2" for 1,000 on a log axis that begins at 10.
+  - On a reversed axis the value of a bar stands at the free end of the bar, and no longer at the zero line.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of areas with negative values, of bars with only negative values, and of bars with `showValues`.
+
+- [#5736](https://github.com/pyreon/pyreon/pull/5736) [`3e29d5c`](https://github.com/pyreon/pyreon/commit/3e29d5cc4a480a164c37631b976bc6de4d151487) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Stacked and horizontal grouped bars stand in the right place while the chart appears, and no longer jump in the last frame. A stacked segment stays on the one below it from the first frame on, and a horizontal bar grows sideways from the zero line. A stack of negative values grows from zero too, on a reversed axis as well. The finished chart, plain bars and vertical grouped bars are as before.
+
+  Upgrade: none
+
+- [#5773](https://github.com/pyreon/pyreon/pull/5773) [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The names in a chart are no longer cut at its edge or drawn on top of each other, on the web, iOS and Android.
+
+  - Graph: with `showLabels: true` the name of a node stands on its right, and on its left where the right side has no room for it.
+  - Map: the names of points (`overlayOptions={{ showLabels: true }}`) do the same.
+  - Heatmap: column names that are wider than their columns slant by 45 degrees, and names that still have too little room are left out, as on the axis of a `<Chart>`.
+  - Slanted names, in every chart with an axis of names and in a heatmap: a name near the left edge keeps its beginning. The plot begins further to the right when a name needs that room, by half of its width at most. Charts in which no name was cut do not move.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of heatmaps, of charts with slanted names, and of graphs and maps with names.
+
 ## 0.61.1
 
 No changes in this release.

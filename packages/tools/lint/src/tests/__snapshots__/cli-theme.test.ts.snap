@@ -152,7 +152,8 @@ exports[`--list > renders at truecolor (one level is enough: the roles are the r
     pyreon/no-children-access  ␛[38;2;138;134;150mjsx␛[39m  ␛[38;2;34;211;238minfo␛[39m
       Inform about direct props.children access in renderer files.
     pyreon/no-missing-cleanup  ␛[38;2;138;134;150mlifecycle␛[39m  ␛[38;2;250;204;21mwarn␛[39m
-      Warn when onMount uses setInterval/addEventListener without returning a cleanup function.
+      Warn when onMount uses setInterval/addEventListener and the component has no cleanup: a
+      function that onMount returns, or onUnmount.
     pyreon/no-mount-in-effect  ␛[38;2;138;134;150mlifecycle␛[39m  ␛[38;2;250;204;21mwarn␛[39m
       Warn when onMount is called inside effect().
     pyreon/no-effect-in-mount  ␛[38;2;138;134;150mlifecycle␛[39m  ␛[38;2;34;211;238minfo␛[39m

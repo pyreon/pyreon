@@ -178,6 +178,7 @@ export async function emitJsx(root: Root, opts: EmitOptions = {}): Promise<EmitR
   const parts = await Promise.all(
     root.children.map((n) => emitNode(n as Nodes, headings, walkOpts)),
   )
+
   return { body: parts.join(''), headings }
 }
 
@@ -234,8 +235,12 @@ async function emitNode(
         d.children && d.children.length > 0
           ? `[${await emitChildren(d.children as Nodes[], headings, opts)}]`
           : ''
+
       return `${escapeJsxText(`${marker}${d.name}`)}${label}`
     }
+    // `:::name` with a name that is not ours: the block is not known, what is written in it is.
+    case 'containerDirective':
+      return `<div>${await emitChildren(node.children, headings, opts)}</div>`
     // A code span keeps its spaces; only its line endings become spaces
     // (CommonMark), which JSX would otherwise trim at the span's edges.
     case 'inlineCode':
@@ -285,6 +290,7 @@ async function emitNode(
           }
         }
       }
+
       return value
     }
     // ─── MDX nodes (PR 3 — produced by remark-mdx) ───────────────────
@@ -345,9 +351,11 @@ async function emitNode(
               headings,
               opts,
             )
+
             return `<${tag}${style}>${inner}</${tag}>`
           }),
         )
+
         return `<tr>${cellHtml.join('')}</tr>`
       }
       const head = headerRow ? `<thead>${await renderRow(headerRow, true)}</thead>` : ''
@@ -373,6 +381,7 @@ async function emitNode(
       const display = label ?? identifier
       const id = `fnref-${slugify(identifier)}`
       const href = `#fn-${slugify(identifier)}`
+
       return `<sup class="footnote-ref"><a id={${JSON.stringify(id)}} href={${JSON.stringify(href)}}>${escapeJsxText(display)}</a></sup>`
     }
     case 'footnoteDefinition': {
@@ -388,6 +397,7 @@ async function emitNode(
       const inner = await emitChildren(children, headings, opts)
       const id = `fn-${slugify(identifier)}`
       const back = `#fnref-${slugify(identifier)}`
+
       return `<li id={${JSON.stringify(id)}} class="footnote-definition">${inner}<a href={${JSON.stringify(back)}} class="footnote-back" aria-label="Back to reference">↩</a></li>`
     }
     default:
@@ -437,6 +447,7 @@ async function emitHeading(
     headings.push({ level: node.depth, text, slug })
   }
   const inner = await emitChildren(node.children as Nodes[], headings, opts)
+
   return `<${tag} id={${JSON.stringify(slug)}}>${inner}</${tag}>`
 }
 
@@ -450,6 +461,7 @@ export function dedupeSlug(base: string, used: Set<string>): string {
   if (base === '' || !used.has(base)) return base
   let n = 2
   while (used.has(`${base}-${n}`)) n++
+
   return `${base}-${n}`
 }
 
@@ -527,6 +539,7 @@ async function emitCode(node: Code, opts: EmitOptions): Promise<string> {
     // callback).
     opts.mdxComponentRef?.('CodeBlock')
     const escaped = jsStringLiteral(html)
+
     return `<CodeBlock${sharedProps} dangerouslySetInnerHTML={{ __html: ${escaped} }} />`
   }
   // No highlighter — emit through CodeBlock anyway so authoring features
@@ -539,6 +552,7 @@ async function emitCode(node: Code, opts: EmitOptions): Promise<string> {
   opts.mdxComponentRef?.('CodeBlock')
   const plainHtml = `<pre><code>${escapeHtml(rawSource)}</code></pre>`
   const escaped = jsStringLiteral(plainHtml)
+
   return `<CodeBlock${sharedProps} dangerouslySetInnerHTML={{ __html: ${escaped} }} />`
 }
 
@@ -567,6 +581,7 @@ async function emitLink(
   const title = node.title ?? undefined
   const inner = await emitChildren(node.children as Nodes[], headings, opts)
   const titleAttr = title ? ` title={${JSON.stringify(title)}}` : ''
+
   return `<a href={${JSON.stringify(href)}}${titleAttr}>${inner}</a>`
 }
 
@@ -657,6 +672,7 @@ async function emitMdxJsxElement(
     return name ? `<${name}${attrStr} />` : `<>${attrStr}</>`
   }
   const inner = await emitChildren(node.children as Nodes[], headings, opts)
+
   return name
     ? `<${name}${attrStr}>${inner}</${name}>`
     : `<>${inner}</>`
@@ -707,6 +723,7 @@ function emitImage(node: MdastImage, opts: EmitOptions): string {
       return `<Image src={${expr}} alt={${JSON.stringify(alt)}}${titleAttr} />`
     }
   }
+
   return `<img src={${JSON.stringify(src)}} alt={${JSON.stringify(alt)}}${titleAttr} />`
 }
 
@@ -730,6 +747,7 @@ export function mdastChildrenToText(nodes: Nodes[], expression: (source: string)
       result += mdastChildrenToText((n as { children: Nodes[] }).children, expression)
     }
   }
+
   return result
 }
 

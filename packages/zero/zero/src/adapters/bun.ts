@@ -2,12 +2,14 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { cacheControlRuntime } from './mime'
+import { pageFileRuntime } from './page-files'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { writeSecurityHeadersFile } from './host-headers'
 import { bunStaticResponseRuntime, precompressOptions, precompressStaticFiles } from './precompress'
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
 import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
+import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -87,7 +89,7 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${BUN_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
 
 // Phase 2 — hybrid static-first. Prerendered \`renderMode = 'ssg'\` routes are
-// listed in \`${BUN_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\`; serve their index.html straight from
+// listed in \`${BUN_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\`; serve their file straight from
 // disk. Missing manifest/file → fall through to SSR (graceful). Loaded once
 // at boot (immutable per deploy).
 let prerenderedPaths = new Set()
@@ -105,6 +107,7 @@ try {
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 
 ${REQUEST_RUNTIME}
+${pageFileRuntime(options.config.ssg?.format)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${BUN_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${bunStaticResponseRuntime(precompress !== null)}
@@ -128,13 +131,14 @@ async function serveStatic(pathname, acceptEncoding) {
     const file = await clientFiles.file(name)
     return file !== null && (await Bun.file(file).exists().catch(() => false)) ? file : null
   }
-  // Hybrid static-first: prerendered route → serve its index.html.
-  if (prerenderedPaths.has(path)) {
-    const page = await find(path + "/index.html")
+  // Hybrid static-first: prerendered route → serve its file.
+  const pageFile = __pyreonPageFile(prerenderedPaths, path, pathname)
+  if (pageFile !== null) {
+    const page = await find(pageFile)
     if (page !== null) {
       return staticResponse(page, acceptEncoding, {
         "content-type": "text/html",
-        "cache-control": __pyreonCacheControl("/index.html"),
+        "cache-control": __pyreonCacheControl(pageFile),
       })
     }
   }
@@ -148,6 +152,7 @@ async function serveStatic(pathname, acceptEncoding) {
 // code that resolves against the request origin (a relative fetch,
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(process.env.ORIGIN)
+${UNHEARD_ERRORS_RUNTIME}
 const httpServer = Bun.serve({
   port: PORT,
   // Bun defaults to \`development: true\` unless NODE_ENV says otherwise, and
@@ -157,11 +162,11 @@ const httpServer = Bun.serve({
   // One failing request answers 500 and is logged, whatever failed. The answers
   // built here carry the security headers, that one included.
   fetch: __pyreonSecured((req, server) => respond(req, server).catch((err) => {
-    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+    __pyreonLogFailure("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
     return new Response("Internal Server Error", { status: 500 })
   }), FIXED_ORIGIN),
 })
-
+${REPORT_UNHEARD_ERRORS}
 async function respond(req, server) {
   if (__pyreonUnsupportedMethod(req.method)) {
     return new Response("Not Implemented", { status: 501 })

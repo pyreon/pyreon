@@ -1,9 +1,12 @@
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { ErrorBoundary, h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { redirect, RouterView } from '@pyreon/router'
-import { createHandler } from '../handler'
+import { createHandler, type HandlerOptions } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
+import { _serverParts, wrapServer } from '../server-parts'
+
+const REPORTED: unique symbol = Symbol.for('pyreon.reportedErrors') as never
 
 // `createHandler({ onError })` — the one place an app can forward server
 // errors to Sentry / OpenTelemetry. Before it, every server error went only to
@@ -18,6 +21,13 @@ describe('createHandler — onError', () => {
     { path: '/boom', component: Boom },
   ]
   const App: ComponentFn = () => h(RouterView, null)
+  let failure: Error
+  const fail = (): never => {
+    throw failure
+  }
+
+  const isNoted = (error: Error): boolean =>
+    (globalThis as { [REPORTED]?: WeakSet<Error> })[REPORTED]?.has(error) === true
 
   let errorSpy: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
@@ -172,5 +182,44 @@ describe('createHandler — onError', () => {
     const res = await handler(new Request('http://localhost/'))
     expect(await res.text()).toContain('<p>titled</p>')
     expect(errorSpy.mock.calls.some((args: unknown[]) => String(args[1]).includes('useHead() could not be serialized'))).toBe(true)
+  })
+
+  // The servers that zero writes look there before they report an error in a promise that nothing waits for:
+  // the same error can be in the log for its request already.
+  test.each<[from: string, page: ComponentFn, options: Partial<HandlerOptions>]>([
+    ['a middleware', Home, { middleware: [() => fail()] }],
+    ['ctx.reportError, with an onError', Home, { onError: () => {}, middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] }],
+    ['a render', () => fail(), {}],
+    ['a streamed render', () => fail(), { mode: 'stream' }],
+    ['a component that a boundary replaces', () => h(ErrorBoundary, { fallback: () => 'instead' }, h(() => fail(), null)), {}],
+    ['a streamed head', () => (useHead({ title: 'T', titleTemplate: () => fail() }), 'page'), { mode: 'stream' }],
+  ])('an error that is in the log or that onError got is noted: %s', async (_, page, options) => {
+    failure = new Error('noted')
+    const handler = createHandler({ App, routes: [{ path: '/', component: page }], ...options })
+    await (await handler(new Request('http://localhost/'))).text()
+    expect(isNoted(failure)).toBe(true)
+  })
+
+  test('ctx.reportError without an onError: nobody has the error, so it is not noted', async () => {
+    failure = new Error('nobody has it')
+    const handler = createHandler({ App, routes, middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] })
+    expect((await handler(new Request('http://localhost/'))).status).toBe(200)
+    expect(errorSpy).not.toHaveBeenCalled()
+    expect(isNoted(failure)).toBe(false)
+  })
+
+  test('an error that belongs to no request is reported with phase "unhandled"', async () => {
+    const { seen, onError } = collect()
+    const failure = new Error('not saved')
+    const handler = createHandler({ App, routes, onError })
+    // A function around the server hands it on.
+    _serverParts(wrapServer(handler, handler))?.unhandled?.(failure)
+    expect(seen).toEqual([{ error: failure, info: { phase: 'unhandled' } }])
+
+    const failing = createHandler({ App, routes, onError: async () => { throw new Error('hook') } })
+    _serverParts(failing)?.unhandled?.(failure)
+    await Promise.resolve()
+    expect(errorSpy).toHaveBeenCalledWith('[Pyreon] The onError hook itself failed:', new Error('hook'))
+    expect(_serverParts(createHandler({ App, routes }))).not.toHaveProperty('unhandled')
   })
 })

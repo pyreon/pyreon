@@ -23,6 +23,8 @@ afterEach(async () => {
   Object.assign((globalThis as { [key: symbol]: object })[Symbol.for('pyreon/reset')]!, { joins: undefined, leaves: undefined })
 })
 
+/** What a refused first page shows (#5495). */
+const REFUSED = 'This page could not be loaded. Reload the page to try again.'
 const wait = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 const settle = async (): Promise<void> => {
@@ -1283,13 +1285,13 @@ describe('the providers of a router', () => {
     router.beforeEach((to) => !(refused && to.path === '/orders'))
     const ada = show(router)
     await settle()
-    expect(ada.text() === '').toBe(refused)
+    expect(ada.text() === REFUSED).toBe(refused)
     ada.leave()
     if (how === 'with a reset') await resetScope('user')
     refused = true
     const bob = show(router)
     await settle()
-    expect(bob.text()).toBe('')
+    expect(bob.text()).toBe(REFUSED)
     await expect(router.push('/orders')).resolves.toBe('cancelled')
     await expect(router.push('/other')).resolves.toBe('committed')
   })
