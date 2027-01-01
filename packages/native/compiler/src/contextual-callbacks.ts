@@ -313,12 +313,10 @@ class Pass {
         this.place(e.right, expected, ctx, isOfVariable)
 
         return
-      case 'array': {
-        const list = unwrapOptionalType(expected)
-        if (list.kind === 'array' || list.kind === 'set') for (const el of e.elements) this.place(el.kind === 'spread' ? el.argument : el, el.kind === 'spread' ? list : list.element, ctx, isOfVariable)
+      case 'array':
+        this.elements(e, unwrapOptionalType(expected), ctx, isOfVariable)
 
         return
-      }
       case 'call':
         this.list(e, unwrapOptionalType(expected), ctx)
 
@@ -326,6 +324,15 @@ class Pass {
       case 'object':
         if (!isShapeOnly) this.literal(e, unwrapOptionalType(expected), ctx)
         for (const f of e.fields) this.place(f.value, fieldType(expected, f.name, ctx), ctx)
+    }
+  }
+
+  /** `[a, ...rest]` where a list or a set is wanted: `a` is an element of it, and `rest` another one. */
+  private elements(e: Extract<ExprIR, { kind: 'array' }>, expected: TypeIR, ctx: InferenceCtx, isOfVariable: boolean): void {
+    if (expected.kind !== 'array' && expected.kind !== 'set') return
+    for (const el of e.elements) {
+      if (el.kind === 'spread') this.place(el.argument, expected, ctx, isOfVariable)
+      else this.place(el, expected.element, ctx, isOfVariable)
     }
   }
 

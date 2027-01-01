@@ -137,17 +137,21 @@ export function swiftTruth(t: TruthTest, s: TruthSubject): string {
       // `pyreonTruthy` (PyreonNumber.swift) reads 0, NaN and nil as falsy, evaluating its argument once.
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
     case 'case':
-      if (t.optional) return yes ? `${p}?.rawValue.isEmpty == false` : `${p}?.rawValue.isEmpty != false`
-
-      return yes ? `!(${p}.rawValue).isEmpty` : `(${p}.rawValue).isEmpty`
+      return t.optional ? swiftTextTruth(`${p}?.rawValue`, t) : swiftTextTruth(`(${p}.rawValue)`, t)
     case 'string':
-      if (t.optional) return yes ? `${p}?.isEmpty == false` : `${p}?.isEmpty != false`
-      return yes ? `!(${s.raw}).isEmpty` : `(${s.raw}).isEmpty`
+      return t.optional ? swiftTextTruth(`${p}?`, t) : swiftTextTruth(`(${s.raw})`, t)
     case 'presence':
       return yes ? `${p} != nil` : `${p} == nil`
     case 'constant':
       return constantTruth(t)
   }
+}
+
+/** The test of a `String`. `text` is ready for a `.isEmpty` behind it. */
+function swiftTextTruth(text: string, t: TruthTest): string {
+  if (t.optional) return t.truthy ? `${text}.isEmpty == false` : `${text}.isEmpty != false`
+
+  return t.truthy ? `!${text}.isEmpty` : `${text}.isEmpty`
 }
 
 function constantTruth(t: TruthTest): string {

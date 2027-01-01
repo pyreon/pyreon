@@ -13547,6 +13547,23 @@ function swiftChildBranch(e: ExprIR): boolean {
   return swiftExprProducesView(e) || isVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx)) || branchesIntoVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx))
 }
 
+/** `{cond && <View/>}` as the `if cond { view }` of `<Show>`. */
+function emitSwiftShown(e: Extract<ExprIR, { kind: 'logical' }>, indent: number): string {
+  // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
+  // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
+  // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
+  // rejects as a non-Bool condition.
+  const split = shownApart(e, swiftTestScope(indent))
+  if (split !== null) return emitSwiftChild({ kind: 'expr', expr: split }, indent)
+  const narrowed = emitSwiftNarrowedView(e.left, e.right, undefined, indent)
+  if (narrowed !== null) return narrowed
+  const cond = swiftCondition(e.left, (x) => emitSwiftExpr(x, indent))
+  const pad = ' '.repeat(indent + 2)
+  const inner = emitSwiftChild({ kind: 'expr', expr: e.right }, indent + 2)
+
+  return `if ${cond} {\n${pad}${inner}\n${' '.repeat(indent)}}`
+}
+
 function emitSwiftChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`, #5253).
@@ -13596,21 +13613,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // form `<Show>` emits. The RHS recurses through `emitSwiftChild` so a
   // nested `a && b && <X/>` / `a && (c ? <X/> : <Y/>)` lowers correctly.
   // A call with no result on the right (`{on() && maybe(1)}`) runs only when the left holds, as on the web.
-  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftChildBranch(c.expr.right)) {
-    // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
-    // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
-    // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
-    // rejects as a non-Bool condition.
-    const split = shownApart(c.expr, swiftTestScope(indent))
-    if (split !== null) return emitSwiftChild({ kind: 'expr', expr: split }, indent)
-    const narrowed = emitSwiftNarrowedView(c.expr.left, c.expr.right, undefined, indent)
-    if (narrowed !== null) return narrowed
-    const cond = swiftCondition(c.expr.left, (x) => emitSwiftExpr(x, indent))
-    const pad = ' '.repeat(indent + 2)
-    const inner = emitSwiftChild({ kind: 'expr', expr: c.expr.right }, indent + 2)
-
-    return `if ${cond} {\n${pad}${inner}\n${' '.repeat(indent)}}`
-  }
+  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftChildBranch(c.expr.right)) return emitSwiftShown(c.expr, indent)
   // `{cond ? <ViewA> : <ViewB>}` — a ternary between VIEW branches. SwiftUI's
   // ViewBuilder rejects `? :` between DIFFERENT view types (HStack vs VStack →
   // "result values in '? :' expression have mismatching types"), so lower to

@@ -29,7 +29,8 @@ const VALUES: ReadonlyMap<string, TypeIR> = new Map([
  * `selected` is the type of its `value`: `<Tabs>` hands out what it selects from, which a union of texts makes an enum.
  */
 export function primitiveHandlerValue(tag: string, event: string, selected: () => TypeIR): TypeIR | undefined {
-  if (tag !== 'Tabs' || event !== 'change') return VALUES.get(`${tag} ${event}`)
+  const handler = `${tag} ${event}`
+  if (handler !== 'Tabs change') return VALUES.get(handler)
   const type = unwrapOptionalType(selected())
 
   return type.kind === 'typeRef' ? type : STRING
