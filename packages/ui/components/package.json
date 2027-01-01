@@ -61,6 +61,7 @@
     "@pyreon/typescript": "workspace:^",
     "@pyreon/ui-core": "workspace:^",
     "@pyreon/vitest-config": "workspace:*",
+    "@pyreon/vue-compat": "workspace:^",
     "@vitest/browser-playwright": "^5.1.0"
   },
   "peerDependencies": {

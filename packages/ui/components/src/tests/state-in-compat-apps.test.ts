@@ -1,6 +1,6 @@
 /**
  * What an app puts into one of our components stays when the app renders again, as it does in an element: the state of its
- * components, what they typed into a field, their effects. For apps that are written for React or Preact.
+ * components, what they typed into a field, their effects. For apps that are written for React, Preact or Vue.
  */
 import attrs from '@pyreon/attrs'
 import type { VNode, VNodeChild } from '@pyreon/core'
@@ -36,6 +36,38 @@ const layers: [string, () => Promise<Layer>][] = [
     const { jsx } = await import('@pyreon/preact-compat/jsx-runtime')
 
     return { ...(await import('@pyreon/preact-compat/hooks')), createContext, jsx } as unknown as Layer
+  }],
+  ['Vue', async () => {
+    const { createUniqueId } = await import('@pyreon/core')
+    const { inject, onMounted, onUnmounted, provide, ref } = await import('@pyreon/vue-compat')
+    const { jsx } = await import('@pyreon/vue-compat/jsx-runtime')
+    const useState = (first: unknown) => {
+      const state = ref<unknown>()
+      state.value ??= typeof first === 'function' ? first() : first
+
+      return [state.value, (next: unknown) => void (state.value = next)]
+    }
+    const useId = () => useState(createUniqueId)[0]
+    const createContext = (first: unknown) => {
+      const key = Symbol('context')
+      const Provider = ({ value, children }: Props) => {
+        const state = ref(value)
+        state.value = value
+        provide(key, state)
+
+        return children as VNodeChild
+      }
+
+      return { key, first, Provider }
+    }
+    const useContext = ({ key, first }: { key: symbol; first: unknown }) => (inject(key) as { value: unknown } | undefined)?.value ?? first
+    const useEffect = (fn: () => () => void) => {
+      let end = (): void => {}
+      onMounted(() => void (end = fn()))
+      onUnmounted(() => end())
+    }
+
+    return { createContext, jsx, useContext, useEffect, useId, useState } as unknown as Layer
   }],
 ]
 
