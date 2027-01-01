@@ -61,33 +61,33 @@ describe('positioning helpers — browser path (happy-dom)', () => {
 
     // The trigger is a button, `at` in the direction that is tested. `start` is where the layer begins.
     it.each([
-      ['starts with the button', 'left', 60, 344, 16, 'left'],
-      ['ends with the button', 'right', 213, 344, 0, 'right'],
-      ['runs out less on the other side', 'left', 213, 344, 0, 'right'],
-      ['is longer than the window', 'left', 60, 400, 0, 'left'],
-    ] as const)('a layer below the button that %s', (_, alignX, at, size, start, says) => {
+      { name: 'starts with the button', alignX: 'left', at: 60, size: 344, start: 16, says: 'left' },
+      { name: 'ends with the button', alignX: 'right', at: 213, size: 344, start: 0, says: 'right' },
+      { name: 'runs out less on the other side', alignX: 'left', at: 213, size: 344, start: 0, says: 'right' },
+      { name: 'is longer than the window', alignX: 'left', at: 60, size: 400, start: 0, says: 'left' },
+    ] as const)('a layer below the button that $name', ({ alignX, at, size, start, says }) => {
       const { pos, resolvedAlignX } = calcDropdownVertical(rect(0, 0, size, 40), rect(100, at, 87, 30), 'bottom', alignX, 0, 0)
       expect([pos.left, resolvedAlignX]).toEqual([start, says])
       expect(pos.top).toBe(130)
     })
 
     it.each([
-      ['more room below it', 'bottom', 300, 400, 240, 'bottom'],
-      ['more room above it', 'bottom', 320, 400, 0, 'top'],
-      ['more room below it, for a layer above', 'top', 300, 400, 240, 'bottom'],
-      ['less room than the window has', 'bottom', 300, 700, 0, 'bottom'],
-    ] as const)('a button with %s', (_, align, at, size, start, says) => {
+      { name: 'more room below it', align: 'bottom', at: 300, size: 400, start: 240, says: 'bottom' },
+      { name: 'more room above it', align: 'bottom', at: 320, size: 400, start: 0, says: 'top' },
+      { name: 'more room below it, for a layer above', align: 'top', at: 300, size: 400, start: 240, says: 'bottom' },
+      { name: 'a layer that is higher than the window', align: 'bottom', at: 300, size: 700, start: 0, says: 'bottom' },
+    ] as const)('a button with $name', ({ align, at, size, start, says }) => {
       const { pos, resolvedAlignY } = calcDropdownVertical(rect(0, 0, 80, size), rect(at, 60, 87, 30), align, 'left', 0, 0)
       expect([pos.top, resolvedAlignY]).toEqual([start, says])
       expect(pos.left).toBe(60)
     })
 
     it.each([
-      ['starts with the button', 'top', 200, 600, 40, 'top'],
-      ['ends with the button', 'bottom', 410, 600, 0, 'bottom'],
-    ] as const)('a layer beside the button that %s', (_, alignY, at, size, start, says) => {
-      const { pos, resolvedAlignY } = calcDropdownHorizontal(rect(0, 0, 40, size), rect(at, 100, 87, 30), 'right', alignY, 0, 0)
-      expect([pos.top, resolvedAlignY]).toEqual([start, says])
+      { name: 'starts with the button', alignY: 'top', at: 200, start: 40 },
+      { name: 'ends with the button', alignY: 'bottom', at: 410, start: 0 },
+    ] as const)('a layer beside the button that $name', ({ alignY, at, start }) => {
+      const { pos, resolvedAlignY } = calcDropdownHorizontal(rect(0, 0, 40, 600), rect(at, 100, 87, 30), 'right', alignY, 0, 0)
+      expect([pos.top, resolvedAlignY]).toEqual([start, alignY])
       expect(pos.left).toBe(187)
     })
 

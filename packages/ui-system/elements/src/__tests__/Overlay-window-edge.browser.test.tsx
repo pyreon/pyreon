@@ -82,10 +82,10 @@ describe.each([
 })
 
 /** All in parts of the window: a button 0.2 long that starts at `at`, and a layer of `size`, both in the direction that is short of room. */
-async function between(where: { align: Side; alignX?: 'left' | 'right'; alignY?: 'top' | 'bottom' }, at: number, size: number, wide: boolean) {
-  const room = wide ? window.innerWidth : window.innerHeight
+async function between(where: { align: Side; alignX?: 'left' | 'right'; alignY?: 'top' | 'bottom' }, at: number, size: number, isWide: boolean) {
+  const room = isWide ? window.innerWidth : window.innerHeight
   const px = (part: number): string => `${part * room}px`
-  const trigger = wide ? `left: ${px(at)}; top: 100px; width: ${px(0.2)}; height: 20px` : `top: ${px(at)}; left: 100px; height: ${px(0.2)}; width: 20px`
+  const trigger = isWide ? `left: ${px(at)}; top: 100px; width: ${px(0.2)}; height: 20px` : `top: ${px(at)}; left: 100px; height: ${px(0.2)}; width: 20px`
   unmount()
   ;({ unmount } = mountInBrowser(
     <Overlay
@@ -94,27 +94,27 @@ async function between(where: { align: Side; alignX?: 'left' | 'right'; alignY?:
       {...where}
       trigger={(t) => <button ref={t.ref} style={`position: fixed; padding: 0; border: 0; ${trigger}`} />}
     >
-      {(c) => <div ref={c.ref} id="layer" style={wide ? `width: ${px(size)}; height: 40px` : `height: ${px(size)}; width: 40px`} />}
+      {(c) => <div ref={c.ref} id="layer" style={isWide ? `width: ${px(size)}; height: 40px` : `height: ${px(size)}; width: 40px`} />}
     </Overlay>,
   ))
   const element = query<HTMLElement>(document, '#layer')
   await expect.poll(() => element.style.top).toMatch(/px|rem/)
   const box = element.getBoundingClientRect()
 
-  return wide ? [box.left / room, box.right / room] : [box.top / room, box.bottom / room]
+  return isWide ? [box.left / room, box.right / room] : [box.top / room, box.bottom / room]
 }
 
 describe('a layer without room on either side of its button', () => {
   it.each([
-    ['below, starts with it', { align: 'bottom', alignX: 'left' }, 0.2, 0.95, true, 0.05],
-    ['below, ends with it', { align: 'bottom', alignX: 'right' }, 0.6, 0.95, true, 0],
-    ['below, higher than both sides', { align: 'bottom', alignX: 'left' }, 0.3, 0.7, false, 0.3],
-    ['above, higher than both sides', { align: 'top', alignX: 'left' }, 0.5, 0.7, false, 0],
-    ['at the right, starts with it', { align: 'right', alignY: 'top' }, 0.2, 0.95, false, 0.05],
-    ['at the right, ends with it', { align: 'right', alignY: 'bottom' }, 0.6, 0.95, false, 0],
-    ['at the right, wider than both sides', { align: 'right', alignY: 'top' }, 0.3, 0.7, true, 0.3],
-  ] as const)('%s', async (_, where, at, size, wide, start) => {
-    const [from, to] = await between(where, at, size, wide)
+    { name: 'below, starts with it', where: { align: 'bottom', alignX: 'left' }, at: 0.2, size: 0.95, isWide: true, start: 0.05 },
+    { name: 'below, ends with it', where: { align: 'bottom', alignX: 'right' }, at: 0.6, size: 0.95, isWide: true, start: 0 },
+    { name: 'below, higher than both sides', where: { align: 'bottom', alignX: 'left' }, at: 0.3, size: 0.7, isWide: false, start: 0.3 },
+    { name: 'above, higher than both sides', where: { align: 'top', alignX: 'left' }, at: 0.5, size: 0.7, isWide: false, start: 0 },
+    { name: 'at the right, starts with it', where: { align: 'right', alignY: 'top' }, at: 0.2, size: 0.95, isWide: false, start: 0.05 },
+    { name: 'at the right, ends with it', where: { align: 'right', alignY: 'bottom' }, at: 0.6, size: 0.95, isWide: false, start: 0 },
+    { name: 'at the right, wider than both sides', where: { align: 'right', alignY: 'top' }, at: 0.3, size: 0.7, isWide: true, start: 0.3 },
+  ] as const)('$name', async ({ where, at, size, isWide, start }) => {
+    const [from, to] = await between(where, at, size, isWide)
     expect(from).toBeCloseTo(start)
     expect(to).toBeCloseTo(start + size)
   })
