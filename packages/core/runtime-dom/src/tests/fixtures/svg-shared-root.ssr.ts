@@ -19,7 +19,7 @@ export const SSR: Record<string, string> = {
   Rows: "<div><svg><!--pyreon-for--><a href=\"#r\" data-testid=\"row-svg\">a</a><a href=\"#r\" data-testid=\"row-svg\">b</a><!--/pyreon-for:a b--></svg><ul><!--pyreon-for--><a href=\"#r\" data-testid=\"row-html\">a</a><a href=\"#r\" data-testid=\"row-html\">b</a><!--/pyreon-for:a b--></ul></div>",
   PlainRows: "<div><svg><!--pyreon-for--><g data-testid=\"prow-svg\">a</g><g data-testid=\"prow-svg\">b</g><!--/pyreon-for:a b--></svg><ul><!--pyreon-for--><li data-testid=\"prow-html\">a</li><li data-testid=\"prow-html\">b</li><!--/pyreon-for:a b--></ul></div>",
   Shows: "<div><svg><!--$--><title data-testid=\"show-svg\">t</title><!--/$--></svg><p><!--$--><a href=\"#s\" data-testid=\"show-html\">x</a><!--/$--></p></div>",
-  KeyedRows: "<svg><!--$--><a href=\"#k\" data-testid=\"krow\">a</a><a href=\"#k\" data-testid=\"krow\">b</a><!--/$--><g><!--$--><a href=\"#k\" data-testid=\"krow-group\">a</a><a href=\"#k\" data-testid=\"krow-group\">b</a><!--/$--></g></svg>",
+  KeyedRows: "<svg><!--$--><!--pyreon-for--><a href=\"#k\" data-testid=\"krow\">a</a><a href=\"#k\" data-testid=\"krow\">b</a><!--/pyreon-for:a b--><!--/$--><g><!--$--><!--pyreon-for--><a href=\"#k\" data-testid=\"krow-group\">a</a><a href=\"#k\" data-testid=\"krow-group\">b</a><!--/pyreon-for:a b--><!--/$--></g></svg>",
   TitleProp: "<svg><!--$--><title data-testid=\"tp-title\">node</title><!--/$--></svg>",
   HoleLink: "<div><a href=\"#o\" data-testid=\"hole-link\">x</a></div>",
 }

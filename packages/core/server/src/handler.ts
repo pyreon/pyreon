@@ -26,7 +26,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h, provide } from '@pyreon/core'
-import { _appComponent, _Page } from '@pyreon/core/internal'
+import { _appComponent, _logFailure, _Page, _serverModeTag } from '@pyreon/core/internal'
 import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
@@ -80,7 +80,7 @@ import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
-import { _withServerParts } from './server-parts'
+import { _unhandledPart, _withServerParts } from './server-parts'
 import { storedQueryOf, storedQueryTag, withQuery } from './stored-query'
 import { _logSafe } from './log-safe'
 
@@ -186,7 +186,7 @@ export interface HandlerOptions {
    * @example
    * createHandler({
    *   App, routes,
-   *   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase }, extra: { url: request.url } }),
+   *   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase }, extra: { url: request?.url } }),
    * })
    */
   onError?: ServerErrorHandler
@@ -303,8 +303,7 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
 function logServerError(what: string, path: string, err: unknown): void {
   // A constant format string: `path` comes from the request, so a `%o` or a
   // newline in it must not shape the log line.
-  // oxlint-disable-next-line no-console
-  console.error('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
+  _logFailure('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
 }
 
 /**
@@ -394,7 +393,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // stream left the failing component out) reaches `onError` too, once,
     // with the error thrown (#5185). The renderer never reports flow control
     // (`notFound()` / `redirect()`) here.
-    if (onError) _onRequestCaughtError((err) => callOnError(onError, err, req, 'render'))
+    if (onError) _onRequestCaughtError((err) => callOnError(onError, err, { request: req, phase: 'render' }))
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
     // Middleware (API routes, server actions, user middleware) gets first
@@ -496,7 +495,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             typeof ctx.locals.cspNonce === 'string' ? ctx.locals.cspNonce : undefined,
             onError
               ? (err: unknown) => {
-                  if (!_requestReportedError(err)) callOnError(onError, err, req, 'stream')
+                  if (!_requestReportedError(err)) callOnError(onError, err, { request: req, phase: 'stream' })
                 }
               : undefined,
             isIslandsOnlyMeta(meta),
@@ -594,7 +593,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // through `finish`: a per-visitor request's response grants no shared-cache
   // permission in any header. A nested `createHandler` for the same Request
   // (zero's, behind its ISR gate) joins the outer scope.
-  return _withServerParts(_withHandlerScope(handle), { front: { ...front, pages: { routes, base } } })
+  return _withServerParts(_withHandlerScope(handle), { front: { ...front, pages: { routes, base } }, ..._unhandledPart(onError) })
 }
 
 /**
@@ -712,7 +711,7 @@ export function clientRedirectMarkup(to: string, nonce: string): string {
  * the error (its fallback rethrew it and nothing outside caught it).
  */
 function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unknown, req: Request): void {
-  if (!_requestReportedError(err)) callOnError(onError, err, req, 'render')
+  if (!_requestReportedError(err)) callOnError(onError, err, { request: req, phase: 'render' })
 }
 
 /**
@@ -756,7 +755,7 @@ function streamShellHead(
 
     // In the order of a string page, whose app stylesheet comes behind the slot
     // or in front of it: the styles have to win or lose against it the same way.
-    return p0 + [page.preload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
+    return p0 + [page.preload, _streamHeadStyles(nonceAttr), _serverModeTag(), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }

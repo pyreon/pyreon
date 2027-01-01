@@ -48,14 +48,14 @@ describe('ssrTemplate — emission shapes', () => {
     // non-sole sibling test directly below, which is where markers still
     // carry information.
     const out = ssrFast(`function C(props) { return <div>{props.x}</div> }`)
-    expect(out).toContain('return _ssr(["<div>", "</div>"], _escSole(props.x))')
+    expect(out).toContain('return _ssr(["<div>", "</div>"], _escSole(_ssrRows(props.x)))')
   })
 
   test('mixed static text + wrapped hole preserves order (markers baked)', () => {
     // An element sibling keeps the run MIXED; a text-only `a {props.x} b`
     // FUSES into one sole accessor and takes `_escSole` (asserted below).
     const out = ssrFast(`function C(props) { return <p>a {props.x} b<i></i></p> }`)
-    expect(out).toContain('_ssr(["<p>a <!--$-->", "<!--/$--> b<i></i></p>"], _esc(props.x))')
+    expect(out).toContain('_ssr(["<p>a <!--$-->", "<!--/$--> b<i></i></p>"], _esc(_ssrRows(props.x)))')
   })
 
   test('text fusion: a text-only run is ONE `_escSole(_fuse(...))` hole, no markers', () => {
@@ -79,6 +79,24 @@ describe('ssrTemplate — emission shapes', () => {
     expect(out).toContain(
       'import { _ssr, _ssrChildren, _ssrItem, _escSole } from "@pyreon/runtime-server"',
     )
+  })
+
+  test('.map fast path for items with a key: the keys go along', () => {
+    const out = ssrFast('const L = (props) => <ul>{props.rows.map((r, i) => <li key={r.id}>x</li>)}</ul>')
+    expect(out).toContain('_ssrMapKeyed(props.rows, (r, i) => (r.id), (r, i) => ')
+    expect(out).toMatch(/import \{[^}]*_ssrMapKeyed[^}]*\} from "@pyreon\/runtime-server"/)
+    // A plain value is not kept by key in the browser, and a key that is not text cannot be written.
+    expect(ssrFast('const L = () => { const rows = ["a"].map((n) => <li key={n}>x</li>); return <ul>{rows}</ul> }')).toContain('_escSole(rows)')
+    expect(ssrFast('const L = (props) => <ul>{props.rows.map((r) => <li key>x</li>)}</ul>')).toContain('_ssrChildren(')
+  })
+
+  test('what is a text or one element is not looked at for rows', () => {
+    for (const child of ['`${props.a}`', 'props.a + 1', '!props.a', 'props.a && <b>x</b>', 'props.a ? <b>x</b> : "y"']) {
+      expect(ssrFast(`const L = (props) => <ul>{${child}}</ul>`), child).not.toContain('_ssrRows')
+    }
+    for (const child of ['props.a', 'props.a && props.b', 'props.a || <b>x</b>', 'props.a ? <b>x</b> : props.b', 'props.a as string']) {
+      expect(ssrFast(`const L = (props) => <ul>{${child}}</ul>`), child).toContain('_escSole(_ssrRows(')
+    }
   })
 
   test('nested elements inline into the parent statics', () => {
@@ -109,7 +127,7 @@ describe('ssrTemplate — dynamic attributes via _ssrAttr (renderProp verbatim)'
     // `_ssrAttrGen`. `href={"/i/" + r.id}` is a string-concat starting with `/`
     // → provably a safe string → BAKED (` href="` + `_esc(...)` + `"`).
     expect(out).toContain(
-      '_ssr(["<div class=\\"row\\"", "><a href=\\"", "\\">", "</a></div>"], _ssrAttrGen("data-id", r.id), _esc("/i/" + r.id), _escSole(r.label))',
+      '_ssr(["<div class=\\"row\\"", "><a href=\\"", "\\">", "</a></div>"], _ssrAttrGen("data-id", r.id), _esc("/i/" + r.id), _escSole(_ssrRows(r.label)))',
     )
   })
 

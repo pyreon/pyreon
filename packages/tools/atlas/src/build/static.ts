@@ -35,7 +35,7 @@ import { workspaceResolvePlugin } from '../discover/workspace-packages'
 import { componentKey, type ComponentIntelligence } from '../core'
 import { atlasDevPlugin, builtinMethods, type RpcMethod } from '../dev/plugin'
 import { catalogIds, type CatalogEntrySource } from '../dev/catalog-module'
-import { appDir, loadZeroStack, projectDirs, PYREON_OPTIONS, stackError, zeroOptions } from '../dev/zero-app'
+import { appDir, loadZeroStack, projectDirs, pyreonOptions, stackError, zeroOptions } from '../dev/zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from '../dev/project-vite'
 import { BAKED_RPC_DIR, bakeRpc, splitBakedRpc } from './bake'
 import { collectEntries } from './entries'
@@ -178,6 +178,7 @@ export async function buildStatic(options: BuildOptions = {}): Promise<BuildResu
     configPath = scan.configPath
     presets = scan.presets
     configTitle = scan.title
+    if (scan.layerWarning) process.stderr.write(`atlas: ${scan.layerWarning}\n`)
     // A config that was found and could not be used explains the absence of
     // everything it would have configured; silence here reads as "my config
     // does nothing" with no way to find out why.
@@ -292,7 +293,7 @@ export async function buildStatic(options: BuildOptions = {}): Promise<BuildResu
         // in a monorepo the walk from the project lands on a root that
         // declares none of the framework. Same lookup the module loader uses.
         workspaceResolvePlugin(root),
-        stack.pyreon(PYREON_OPTIONS),
+        stack.pyreon(pyreonOptions(projectVite)),
         // `/` plus one page per component, each the client shell (every route
         // is `spa`, see `app/src/routes/_layout.tsx`).
         stack.zero(zeroOptions({ base, paths: ['/', ...ids.map((id) => `/${id}`)] })),

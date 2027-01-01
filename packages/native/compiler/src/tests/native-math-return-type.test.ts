@@ -104,7 +104,7 @@ export function App(){
   }
   export function P() { return <Text>{String(ticks(0.0, 2.0, 3.0).length)}</Text> }
 `)
-    expect(code).toContain('step * Double(i)')
+    expect(code).toContain('step_ * Double(i)')
     // and a Double bound cannot be a Range<Double> — it wraps to Int
     expect(code).toContain('through: pyreonLastTurn(Double(n), inclusive: false)')
   })

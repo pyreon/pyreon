@@ -1,5 +1,151 @@
 # @pyreon/native-compiler
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5876](https://github.com/pyreon/pyreon/pull/5876) [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element, and a function of a Pyreon package, lowers for iOS and Android as what its name stands for, however a file names it:
+
+  - `import { Container as Grid } from '@pyreon/coolgrid'`, `import * as P from '@pyreon/primitives'` with `<P.Stack>`, and `const Row = Stack`
+  - `signal`, `computed`, `effect` and `batch` from `@pyreon/store`, and every other export that one Pyreon package takes from another
+  - the same through a file of the app: `export const Row = Stack` in `./ui`
+  - `attrs({ component: P.Stack })`, and a base imported under another name because the component has the name of the element (`const Stack = attrs({ component: Base })`)
+
+  What your app itself calls like an export is yours, in every scope: a prop `effect`, a store key `batch`, a constant `signal`, a function `announce`, a type `useOnline`. It keeps its name in Swift and Kotlin, and an alias of the export beside it (`announce as say`) is lowered.
+
+  Where a native runtime or the platform has a function of that name itself (`compact`, `step`, `useParams`; `max`, `print`, `run`, `listOf`), yours has a `_` at its end in Swift and Kotlin: `compact_`. So `format={compact}` with your own function and `format={short}` with `import { compact as short } from '@pyreon/charts'` are two formats, and a `max` of yours can use `Math.max`. Swift or Kotlin that you write by hand and that calls such a function of your app needs the `_`.
+
+  A prop, a store key and a type keep their name. A prop `max` or a store key `print` can stand beside `Math.max` and `console.log`. Where a component has a prop, or a store or model a key, with the name of a runtime's function that its own native code calls (a prop `compact` beside an axis with `format={compact}`), the build for iOS stops and says which one to rename.
+
+  A prop with the name of an array or signal method (`reverse`, `join`, `peek`) is the function that the component gets: `props.reverse()` calls it.
+
+  A component that takes its props apart with another name or a default (`function Card({ label: title = 'a' }: Props)`) lowers also where a function or a block inside declares `title` again. An `effect` that reads such a prop runs once, as on the web: what the parameter takes apart is the value from the start. Read `props.title` in the effect to follow it.
+
+  An import of `fillBy` or `shadeBy` from `@pyreon/charts` no longer warns that it has no native lowering: both have one.
+
+  Warnings and errors have the names of the file: `<Grid …>` and `cell(…)`, not `<Stack …>` and `signal(…)`.
+
+  An element from another package that has the name of a built-in one (`import { Text } from '@acme/kit'`), and a component of another file that a constant gives another name, stop the build with the name and what to write. On Android, a built-in element under another name (`import { Text as Label }`) beside a component of the app that has its name stops too. So does an element that is neither imported nor declared: a native build does not read `jsxAutoImport.mappings` of the Vite config.
+
+  Upgrade: manual — for authors of plugins of the native compiler. An element is claimed by the package and the export it stands for, so remove `ElementLowering.aliasable` and `ElementClaimGuard`. `namedTag` reads `P.Stack` too. `ElementRegistry.find` takes the element instead of its tag, `hasTag` is gone, and `rewriteElement` sees the name of the export in `el.tag`. `calls`, `identifiers` and `tier2Calls` mean the exports of the plugin's own `modules`: a function of the same name from another package is not reported as the plugin's. To hold a declaration of the app against a key that the app wrote, compare with `authorsNames(name)` from `@pyreon/native-compiler/plugin-api`.
+
+- [#5900](https://github.com/pyreon/pyreon/pull/5900) [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Each type of an app has one name in Swift and Kotlin, whatever the files call it:
+
+  - Two files can each have their own `interface Props` or `type Row`.
+  - A type can have the name of a component (`interface Card` beside `function Card`).
+  - A type can be imported or passed on under another name: `import type { Item as Row } from './models'`, `export { type Item as Row } from './models'`, enums as well. It can be the default of its file: `export default interface Row { … }`, and `import Entry from './row'` elsewhere.
+  - A type can be read through its file: `import type * as models from './models'`, then `models.Row`, also where another file passes `models` on, and `import('./models').Row`.
+  - A constant of a `.tsx` file can have the name of a type in the files that import it too: `export const Mode = 'dark'` beside `export type Mode`. The constant is `ModeValue` in native code. A constant of a `.ts` file has no native code, as before: the build stops where one is read, and says to move it.
+  - A type can have a name that Swift or Kotlin cannot: `type Mode$ = 'a' | 'b'`, `interface open`, `type val`.
+
+  A type keeps your name where it can. `Mode$` is `Mode_`. A type gets the name of its file at the end where a component, a function or another type has its name (`Props_Card`), or where a file that uses it has its name for something else: `import { Row } from '@pyreon/coolgrid'` beside `import type { Row as Entry } from './models'` makes it `Row_models`. The other name can also come from a file in between (`export type { Row as Entry } from './models'`); where that file has an `export *` of a package too, whose names the build does not know, the type always gets the name of its file. Where the type is declared in a `.tsx` file, the code generated for that file says so in a comment at its top.
+
+  On iOS, state of a module that has a name of the platform or a word of the language (`const open = signal(true)`) has one name in its class and in every read.
+
+  Upgrade: manual — Swift or Kotlin that you write by hand and that uses such a type needs the new name. A plugin for the native compiler has no `items[type].bindings`, `exprs[type].rename` and `decls[type].rename` any more: it reads each constant under its native name.
+
+### Patch Changes
+
+- [#5891](https://github.com/pyreon/pyreon/pull/5891) [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Long names in a chart no longer lie over each other, and no longer push the bars out of it, on the web, iOS and Android.
+
+  - Two long names beside each other slant (or are left out, with `xLabels="thin"`), also when the other names are short. They were drawn over one another.
+  - Names beside a `horizontal` chart take 40 percent of its width at most, and slanted names 40 percent of the height. A longer name ends in `...`. The tooltip and the table for screen readers keep the whole name.
+  - Names that begin the same are cut before the word that differs too: `Production...7`, `https:...104/reviews...`. Where two different names would still look the same, they take up to 60 percent of the chart. Past that the bars win.
+  - Names of a boxplot and of `candlestickToSvg` slant as in every other chart.
+  - The same holds for the rows and columns of a heatmap.
+  - Task names of a Gantt chart end before the bars; they ran over them. A row of `layoutGantt` holds the drawn text in `shortLabel`; `label` is still the whole name.
+  - A name is cut between two characters: an accent stays with its letter, also in Hindi or Thai, and an emoji stays whole. This holds for the labels of a pie too, which were cut through an emoji.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of charts with long names.
+
+- [#5876](https://github.com/pyreon/pyreon/pull/5876) [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component that starts its state with a prop and also takes a function (`function Field(props: { value: string; onSave: () => void }) { const text = signal(props.value) … }`) builds for iOS.
+
+- [#5876](https://github.com/pyreon/pyreon/pull/5876) [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component on one line that calls a hook of the app (`export function Next() { const n = useNext(1); return <Text>{n}</Text> }`) builds for iOS and Android.
+
+- [#5876](https://github.com/pyreon/pyreon/pull/5876) [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component that `attrs()` or `rocketstyle()` builds can have the name of the element that it stands for: `const Stack = attrs({ name: 'Stack', component: Element })` compiles for iOS and Android. An `<Element>`, `<Container>` or `<Row>` beside such a component is the package's own element.
+
+  A component that is built on itself stops the build with its name, the file and the line. An error about an element names its line and column.
+
+  Upgrade: manual — for authors of plugins of the native compiler. What a plugin builds, with `retag` or through `ctx.emit`, is the built-in element, and `retag` has to return one (`<Stack>`). A `retag` to an element that a plugin claims stops the build: use `emit` and hand that element to `ctx.emit`.
+
+- [#5865](https://github.com/pyreon/pyreon/pull/5865) [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS, a list of string-union values reads as its words in a text, as on the web and on Android.
+
+  ```tsx
+  type Mode = 'list-view' | 'grid'
+  const modes = signal<Mode[]>(['list-view'])
+
+  <Text>{`modes: ${modes()}`}</Text> // iOS did not compile; with `(Mode | undefined)[]` it showed `listView`
+  ```
+
+  Upgrade: none
+
+- Updated dependencies [[`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`39e59dd`](https://github.com/pyreon/pyreon/commit/39e59dd0715e2526f2265a2bb0593a1fe945c65f)]:
+  - @pyreon/compiler@0.63.0
+  - @pyreon/native-runtime-swift@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+### Patch Changes
+
+- [#5747](https://github.com/pyreon/pyreon/pull/5747) [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `<GraphChart>` with the force layout spreads over its chart, on the web, iOS and Android. Its nodes were bunched in the middle, on 2 to 10 % of a large chart; now they take about half of it or more, in a small chart as in a large one, and keep off the edge.
+
+  - Nodes push each other away more strongly by default. A `repulsion` that you pass has the same meaning as before.
+  - `gravity` no longer depends on the size of the chart in pixels: one value gives the same picture in a chart of 300 px and of 1200 px.
+
+  Upgrade: manual — only for a `<GraphChart>` whose `graph` has a `repulsion` or a `gravity`. If they are there to spread the nodes, remove them. To keep a picture that you tuned with `repulsion`, multiply `gravity` (`0.05` when you pass none) by the side of the chart in px and divide by 3000: in a chart of 600 px, `0.5` becomes `0.1`, and none becomes `0.01`.
+
+- [#5773](https://github.com/pyreon/pyreon/pull/5773) [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The names in a chart are no longer cut at its edge or drawn on top of each other, on the web, iOS and Android.
+
+  - Graph: with `showLabels: true` the name of a node stands on its right, and on its left where the right side has no room for it.
+  - Map: the names of points (`overlayOptions={{ showLabels: true }}`) do the same.
+  - Heatmap: column names that are wider than their columns slant by 45 degrees, and names that still have too little room are left out, as on the axis of a `<Chart>`.
+  - Slanted names, in every chart with an axis of names and in a heatmap: a name near the left edge keeps its beginning. The plot begins further to the right when a name needs that room, by half of its width at most. Charts in which no name was cut do not move.
+
+  Upgrade: nothing to change in your code. If you compare images of charts, take new ones of heatmaps, of charts with slanted names, and of graphs and maps with names.
+
+- [#5738](https://github.com/pyreon/pyreon/pull/5738) [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android `t()` fills a text as on the web:
+
+  - All placeholders in one pass, so a value that contains `{{name}}` itself stays as it is.
+  - Spaces inside the braces are allowed: `{{ name }}`.
+  - `null` reads `null`. A placeholder without a value stays, also when the value is `undefined`.
+  - A list, an object or a `Date` as a value is written as JSON, and a value of a string union as its string.
+
+  An optional value, a string union or an object in `t(key, { … })` now also builds for iOS.
+
+  Upgrade: a value that can be both `null` and `undefined` is a compile error in a native build that names it, because a Swift or Kotlin value has one `nil`. Give it one of the two, for example `nick ?? null`.
+
+- [#5733](https://github.com/pyreon/pyreon/pull/5733) [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Native: a default for a value that is always there is left out, so Xcode and Gradle no longer warn about it. `props.data.items ?? []`, `props.data?.items ?? []`, `count() ?? 0` and `row.name ?? 'x'` are written as the value alone when their type is not optional. A union of words with such a default, `props.mode ?? 'grid'`, compiles on iOS now. Whatever can be absent keeps its default.
+
+- [#5726](https://github.com/pyreon/pyreon/pull/5726) [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `client.clear()` works on iOS and Android. It empties the native query cache and every query on screen, `useInfiniteQuery` included, and sends no request; an answer that is still on its way is dropped.
+
+  ```tsx
+  const client = useQueryClient()
+
+  <Button onPress={() => { client.clear(); posts.refetch() }}>Load everything again</Button>
+  ```
+
+  As on the web, a query that was on screen is out of reach for `invalidateQueries` until it asks again: with its own `refetch()`, with a new key, or when its screen opens again. For `useInfiniteQuery` that is `fetchNextPage()`, which starts at the first page. One thing differs: natively the data and the error leave the screen at once.
+
+  Before, the native build reported `clear()` as not supported.
+
+  `fetchNextPage()` of a `useInfiniteQuery` that has no page yet loads the first one on iOS and Android, as on the web. Until now it did nothing, for example after the first page had failed.
+
+  Upgrade: none
+
+- Updated dependencies [[`2e767af`](https://github.com/pyreon/pyreon/commit/2e767af81f48a8d26c0315c6ff0c08d7220d410b), [`0cb78e0`](https://github.com/pyreon/pyreon/commit/0cb78e011a942bbd1d987e938cd39e5c43b03e0e), [`3e29d5c`](https://github.com/pyreon/pyreon/commit/3e29d5cc4a480a164c37631b976bc6de4d151487), [`26d4e07`](https://github.com/pyreon/pyreon/commit/26d4e072797d9ca296c123d953263a5c2b232aab), [`53c0b8f`](https://github.com/pyreon/pyreon/commit/53c0b8f499f5448706b363ddf0ccbc36c57a9fc7), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`2f33091`](https://github.com/pyreon/pyreon/commit/2f330912d9258d6bf2ed4803e49116bebf50da46), [`4851295`](https://github.com/pyreon/pyreon/commit/485129550602116c0503a8e76ab6a0ed4cb7b34b), [`5db83fa`](https://github.com/pyreon/pyreon/commit/5db83fa674487e186f99a22d02eefc91fea2ebd4), [`869d143`](https://github.com/pyreon/pyreon/commit/869d143c6fcc33008809ea79393450cc532e090d), [`74d6337`](https://github.com/pyreon/pyreon/commit/74d633752f453ca84b84a9c0b99f0145f82a1097), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/native-runtime-swift@0.62.0
+  - @pyreon/compiler@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

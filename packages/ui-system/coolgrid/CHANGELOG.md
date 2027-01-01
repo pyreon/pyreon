@@ -1,5 +1,69 @@
 # @pyreon/coolgrid
 
+## 0.63.0
+
+### Patch Changes
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/ui-core@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/unistyle@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5776](https://github.com/pyreon/pyreon/pull/5776) [`b2b217c`](https://github.com/pyreon/pyreon/commit/b2b217cac3367d3b343e3f818e516daae8795716) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `Container`, `Row` and `Col` follow a signal in their layout props: `size`, `gap`, `padding`, `columns`, `gutter`, `contentAlignX`, `width` and `css`. `<Col size={wide() ? 12 : 6}>` gets a new class, and the element with its content stays. The columns and rows below follow a value that they take from the `Row` or `Container` above. Before, these props were read once, when the component was created.
+
+  A layout prop that is `undefined` now counts as not set, so the value from above is used. Before, `<Row gap={undefined}>` switched off the `gap` of the `Container`.
+
+  A grid whose props do not change appears faster: equal columns share the class that was worked out for the first one.
+
+  Upgrade: manual — where a layout prop is `undefined` to switch off the value of the `Row` or `Container` above, pass a value: `gap={0}`.
+
+### Patch Changes
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- [#5782](https://github.com/pyreon/pyreon/pull/5782) [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - TypeScript accepts what already worked at run time:
+
+  - `component` of `<Container>`, `<Row>` and `<Col>`, and `rowComponent` and `colComponent`, take a tag name: `<Container component="main">`.
+  - The `atlas` section of `defineConfig()` has every setting that Atlas reads. `alias`, `allowRequests`, `browserOnly`, `extensions`, `ignore`, `matrix` and `parts` were missing.
+
+- [#5826](https://github.com/pyreon/pyreon/pull/5826) [`ddb1833`](https://github.com/pyreon/pyreon/commit/ddb18330949b224221198d6bfadfe0ae84219688) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A declaration that stays the same is written again at a breakpoint where a change resets it:
+
+  ```ts
+  .theme({ background: ['red', 'blue'], backgroundSize: 'cover' })
+  // from the second breakpoint on: background: blue; background-size: cover;
+  ```
+
+  The same goes for `font` and `lineHeight`, `borderTop` and `borderColor`, `inset` and `top`, `margin-inline` and `margin-left`, for blocks such as `&:hover` and `&:focus`, and for a value that comes back at a larger breakpoint.
+
+  - A function inside the CSS of a component with values per breakpoint is called with the props of the element, also in `extendCss` and in the `css` prop of `Element`, `Row` and `Col`: `` css`color: ${(p) => p.theme.colors.primary};` ``.
+  - Two components that are given the same theme object each write their own CSS.
+  - `value()` writes the unit it is asked for: `value(32, 16, 'em')` is `2em`, `value(50, 16, '%')` is `50%`. It wrote `rem`.
+  - `createMediaQueries()` works without `rootSize`.
+  - A comment with a `;` or a brace in it does not split a declaration.
+
+  **Changed:** `extendCss()` with a callback returns the result of the `css` tag, not a string. Inside a template nothing changes; for text, use `String(result)`.
+
+  Upgrade: manual — where your own code reads the result of `extendCss()` as a string, wrap it in `String()`.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`86a5aa5`](https://github.com/pyreon/pyreon/commit/86a5aa5721d0a80eff821aaa7273214e43c7a1e1), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`579d835`](https://github.com/pyreon/pyreon/commit/579d835853764fc9ad140b1036d0a610301bf78a), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b), [`ddb1833`](https://github.com/pyreon/pyreon/commit/ddb18330949b224221198d6bfadfe0ae84219688)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/unistyle@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/ui-core@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

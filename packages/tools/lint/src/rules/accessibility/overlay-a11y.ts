@@ -7,6 +7,7 @@ export const overlayA11y: Rule = {
     category: 'accessibility',
     description:
       'Warn when <Overlay> declares no a11y intent. `<Overlay>` derives its ARIA internally from the `type` prop (`dialog`/`modal`/`menu`/`tooltip` → `role` + `aria-modal`/`aria-haspopup` on the content container), so `type` satisfies the rule; the check only fires when NONE of `type`/`role`/`aria-label`/`aria-labelledby` is present.',
+    about: ['Overlay'],
     severity: 'warn',
     fixable: false,
   },
@@ -35,6 +36,7 @@ export const overlayA11y: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

@@ -115,8 +115,8 @@ describe('pointer hot paths (P8)', () => {
   })
 
   it('a drag frame is ONE reactive write when guides are unchanged (value-gated helper lines)', () => {
-    // Bisect: revert the drag branch's batch + value gate → 2 signal writes
-    // per frame (helperLines object + nodes), this fails.
+    // Bisect: revert the drag branch's batch + value gate → one more signal write
+    // per frame (the helperLines object), this fails.
     // TWO nodes, far apart in BOTH axes → no snap guide can fire during the
     // small drag below, so the helper-line signal must stay untouched.
     const flow = createFlow({
@@ -145,7 +145,8 @@ describe('pointer hot paths (P8)', () => {
       delete (globalThis as { __pyreon_count__?: unknown }).__pyreon_count__
     }
     flowEl.dispatchEvent(pev('pointerup', 40, 40))
-    expect(counts['reactivity.signalWrite']).toBe(10) // nodes write only, 1/frame
+    // Per frame: the list of nodes, and the one node that moved (`_nodeById`).
+    expect(counts['reactivity.signalWrite']).toBe(20)
     flow.dispose()
   })
 

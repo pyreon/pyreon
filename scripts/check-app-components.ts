@@ -203,7 +203,8 @@ export const EXEMPT: Record<string, string> = {
   'packages/tools/solid-compat/': 'a layer: wraps itself',
   'packages/tools/svelte-compat/': 'a layer: wraps itself',
   'packages/tools/loom/': 'its own page, not the app',
-  'packages/tools/atlas/': 'NOT DONE: shows components of a compat app without their layer',
+  'packages/tools/atlas/':
+    "its own page; the project's components go through `appComponent` (verify/harness.ts) and `_appComponent` (dev/catalog-module.ts)",
 }
 
 export interface Report {

@@ -1741,8 +1741,9 @@ class PyreonHaptics(haptic: HapticFeedback) {
 }
 // PyreonLinking / PyreonNotifications / PyreonShare — all Context-constructed,
 // mirroring the real single-argument constructors.
+class PyreonOpenUrlOptions(val schemes: List<String>? = null)
 class PyreonLinking(context: Context) {
-  fun openUrl(url: String) {}
+  fun openUrl(url: String, options: PyreonOpenUrlOptions = PyreonOpenUrlOptions()): Boolean = true
 }
 class PyreonNotifications(context: Context) {
   fun requestPermission() {}
@@ -2629,13 +2630,13 @@ class PyreonPayments {
   fun connectStore(productIds: List<String>) {}
 }
 
-class PyreonMapMarker(
+data class PyreonMapMarker(
   val id: String,
   val latitude: Double,
   val longitude: Double,
   val title: String? = null,
 )
-class PyreonMapCamera(val latitude: Double, val longitude: Double, val zoom: Double)
+data class PyreonMapCamera(val latitude: Double, val longitude: Double, val zoom: Double)
 class PyreonMapState {
   val camera = mutableStateOf(PyreonMapCamera(0.0, 0.0, 1.0))
   val markers = mutableStateOf<List<PyreonMapMarker>>(emptyList())
