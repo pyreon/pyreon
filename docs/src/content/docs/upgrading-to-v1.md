@@ -5122,7 +5122,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [The sides of a border have the names of CSS](#the-sides-of-a-border-have-the-names-of-css) | unistyle, rocketstyle | themes with keys such as `borderWidthTop`: codemod `unistyle-css-names`. By hand: what it lists |
 | [More CSS properties have a theme key](#more-css-properties-have-a-theme-key) | unistyle, rocketstyle | components with a value of their own in the theme that has one of the new names, such as `strokeColor` |
 | [The options of hooks count on iOS and Android](#the-options-of-hooks-count-on-ios-and-android) | hooks | iOS and Android apps whose `useFetch` takes its `method`, `headers` or `body` from a constant, or whose build stops at an option |
-| [Names in Swift and Kotlin](#names-in-swift-and-kotlin) | native-compiler | apps with Swift or Kotlin files of their own; elements that reach the web build through `jsxAutoImport.mappings` |
+| [Names in Swift and Kotlin](#names-in-swift-and-kotlin) | native-compiler | apps with `type Double = number` in more than one file; apps with Swift or Kotlin files of their own; elements that reach the web build through `jsxAutoImport.mappings` |
 | [Plugins of the native compiler](#plugins-of-the-native-compiler) | native-compiler | authors of such plugins |
 | [Clients from Lathe are generated again](#clients-from-lathe-are-generated-again) | lathe | every project with a generated client |
 | [Smaller changes](#smaller-changes-in-063) | each line names its own | apps that use what a line names |
@@ -5406,10 +5406,24 @@ It does not list these two:
 
 ```ts
 // before
-base.theme({ strokeColor: 'red' }).styles((css) => css`li::marker { color: ${({ $rocketstyle }) => $rocketstyle.strokeColor}; }`)
+base
+  .theme({ strokeColor: 'red' })
+  .styles((css) => css`
+    li::marker {
+      color: ${({ $rocketstyle }) =>
+        $rocketstyle.strokeColor};
+    }
+  `)
 
 // after
-base.theme({ markerStrokeColor: 'red' }).styles((css) => css`li::marker { color: ${({ $rocketstyle }) => $rocketstyle.markerStrokeColor}; }`)
+base
+  .theme({ markerStrokeColor: 'red' })
+  .styles((css) => css`
+    li::marker {
+      color: ${({ $rocketstyle }) =>
+        $rocketstyle.markerStrokeColor};
+    }
+  `)
 ```
 
 The new names are:
@@ -5441,26 +5455,48 @@ The new names are:
 - **If the native build stops at an option,** write it in the call, as a constant of the file, or as a prop:
 
   ```tsx
-  // before: a signal is no option
-  const socket = useWebSocket(FEED, { maxMessages: limit() })
+  // before: a signal of the component is no option
+  const socket = useWebSocket('wss://example.com/feed', {
+    maxMessages: limit(),
+  })
 
   // after
-  const socket = useWebSocket(FEED, { maxMessages: props.limit })
+  const socket = useWebSocket('wss://example.com/feed', {
+    maxMessages: props.limit,
+  })
   ```
 
-- **The `method` and the `headers` of `useFetch`** have to be in the call or in a constant. One value in the `headers` can be a prop: `headers: { authorization: props.token }`. For a method that changes, call `useFetch` once for each.
-- **The `accessibility` of `useSecureStorage`** has to be known to the build, too. `perUser` of `useDatabase` stops the build, unless it is `false`.
+- **The `method` and the `headers` of `useFetch`** have to be in the call or in a constant. A value in the `headers` can be a prop or a signal: `headers: { authorization: props.token }`. For a method that changes, call `useFetch` once for each.
+- **A `body` of `useFetch` that is no string** needs `JSON.stringify(…)`, and a `method` other than `GET`, `POST`, `PUT`, `PATCH` and `DELETE`, such as `HEAD`, has no native form. A constant or a prop does not help there: use one of these methods, or send the request only on the web.
+- **The `accessibility` of `useSecureStorage`** has to be known to the build, too. `perUser` of `useDatabase` stops the build, unless it is `false`. The message says what to do instead.
 
 [Options in an app for iOS or Android](/docs/hooks#options-in-an-app-for-ios-or-android) has the whole rule.
 
 #### Names in Swift and Kotlin
 
+**First of all, look for `type Double = number` in more than one file of your app.** With 0.63.0, `Double` loses its meaning on iOS and Android as soon as a second file declares it too, and its fields are whole numbers there. An answer of the server with a fraction in such a field cannot be read, and the whole answer is lost with it. `pyreon-native check` warns about the fields of an answer: "lowers to an INTEGER". See [#5931](https://github.com/pyreon/pyreon/issues/5931).
+
+**By hand:**
+
+- **In files of your own,** declare it once and import it everywhere else:
+
+  ```ts
+  // src/numbers.ts
+  export type Double = number
+
+  // each other file, not `type Double = number`
+  import type { Double } from './numbers'
+  ```
+
+- **In clients from Lathe** you cannot change it: each `.native.tsx` file for an API with fractional numbers has its own declaration. Keep the iOS and Android build of an app with two such files on 0.62 until 0.64.
+
 **What changed.** Your app can have a function, a constant or a type with the name of something in Pyreon, in the platform or in another file. Each type of the app has one name in Swift and Kotlin. [The supported TypeScript surface](/docs/multiplatform#the-supported-typescript-surface) has every case.
 
 **By hand,** if you have Swift or Kotlin files of your own that use something from the generated code:
 
-- **A function with the name of one that a native runtime or the platform has,** such as `compact`, `step`, `max`, `print` or `run`, has a `_` at its end: `compact_`.
+- **A function or a constant with the name of a function that a native runtime or the platform has,** such as `compact`, `step`, `max`, `print` or `run`, has a `_` at its end: `compact_`.
 - **A type that shares its name** with a component, a function or another type gets the name of its file at the end, such as `Props_Card` or `Row_models`. A sign that no native name can have becomes a `_`: `Mode$` is `Mode_`. The code generated for a `.tsx` file says it in a comment at its top.
+- **An object model that two `.native.tsx` modules of a client from Lathe use** is a type in each of them, so both get the name of their file: `Person` is `Person_ordernative` in `order.native.tsx` and `Person_personnative` in `person.native.tsx`. Write the one of the module whose data you read. A model that only one module uses keeps its name, so look again when a change of the spec brings it into a second one.
 
 **By hand,** if the native build stops at one of these names:
 
@@ -5476,8 +5512,8 @@ The new names are:
   export const Title = () => <Badge>New</Badge>
   ```
 
-- **An element of another package with the name of a built-in one,** such as `import { Text } from '@acme/kit'`, or a component of another file that a constant gives another name. On Android also a built-in element under another name, `import { Text as Label }`, beside a component of yours that is called `Label`. The message says what to write.
-- **A prop, or a key of a store or a model, with the name of a function that the same component, store or model calls,** such as a prop `compact` beside `format={compact}`. Rename the prop or the key. Only iOS stops here.
+- **An element of another package with the name of a built-in one,** such as `import { Text } from '@acme/kit'`, or a component of another file under another name, such as `import { Badge as Tag } from './Badge'`. On Android also a built-in element under another name, `import { Text as Label }`, in a file that has a component of its own called `Text`. The message says what to write.
+- **A prop, or a key of a store or a model, with the name of a function of a Pyreon package that the same component, store or model uses,** such as a prop `compact` beside `compact()` of `@pyreon/charts`. Rename the prop or the key. Android stops only where the prop or the key is a function too.
 
 #### Plugins of the native compiler
 
@@ -5523,7 +5559,7 @@ Then look at these:
   ```
 
 - **A bare `type: object` in an `allOf`, beside a `$ref` to an object,** no longer makes the model open to other keys. The client takes such keys out of the answer, without an error. If the model is open, write `additionalProperties: true` there, and they stay.
-- **Swift and Kotlin code that names the type of a field.** For a field `status` of `Order` with `allOf: [{ $ref: Status }]` the type is `Status`, and `OrderStatus` is gone. The same holds for an object: `owner` with `allOf: [{ $ref: Person }]` has the type `Person`, and `OrderOwner` is gone.
+- **Swift and Kotlin code that names the type of a field.** For a field `status` of `Order` with `allOf: [{ $ref: Status }]` the type is `Status`, and `OrderStatus` is gone. The same holds for an object: `owner` with `allOf: [{ $ref: Person }]` has the type `Person`, and `OrderOwner` is gone. In code built from `.native.tsx` modules, `Person` can have [the name of its module at the end](#names-in-swift-and-kotlin).
 - **A job with `--strict-native`** can be red at such a field of an object, `owner` in this example. With the default validator the check on iOS and Android leaves the field out, as it does for a plain `$ref`, and `--strict-native` does not accept that. With `validator: 'zod'` the field is checked.
 - **With `target: 'multiplatform'`,** `lathe generate` stops at a model or an operation that would be written out with more than 100,000 types. That happens where unions, lists and maps refer to each other many times. The message names the model or the operation and says what you can do.
 - **With `validator: 'zod'` as well,** a note `native-large-schema` lists the native schemas that name their models because they would be too large written out.
@@ -5536,7 +5572,7 @@ Then look at these:
 - **Names with an accent, a space or a sign:** an API route has one address, the one that a URL writes. `routes/api/café.ts` is `/api/caf%C3%A9`. In the path of a route, write a slash or a percent sign that belongs to a name as `%2F` or `%25`.
 - **Two apps on one page that both set a title:** the tab shows the title of the app that started later, and no longer the one that was written last.
 - **Tests with `useHead()`:** unmount each app at the end. A test that only removes the `[data-pyreon-head]` elements finds them again at the next change.
-- **Tests that compare images of charts** need new images of charts with long names.
+- **Tests that compare images of charts,** on the web, iOS or Android, need new images of charts with long names.
 - **`reportWebVitals()`** gives the first page the path of its route, without the `base`.
 - **Addresses in `ssg.paths` with a slash at the end:** `/about/` is the page `/about`, also in a `sitemap.xml` with `useSsgPaths`. To have the slash there, set `trailingSlash: 'always'` of the sitemap.
 - **A layout that reads the path in `404.html`:** `useRoute()` has the path `/404.html` there, and `/de/404.html` for a language. Where the guard of a layout refuses or redirects, the file has the page without layouts.
