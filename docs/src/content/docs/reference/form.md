@@ -411,7 +411,7 @@ const field = useField(form, 'email')
 <TValues>(props: { of: FormState<TValues>; children?: VNodeChild; class?: string; disabled?: boolean | (() => boolean); readOnly?: boolean | (() => boolean) }) => VNodeChild
 ```
 
-A thin `<form>` wrapper that combines `FormProvider` (so descendants can call `useField`/`useFormContext` without prop-drilling) with wiring `onSubmit={form.handleSubmit}` automatically — the two things every form's root element needs. `disabled`/`readOnly` accept a boolean or an accessor and sync into the form's own `disabled`/`readOnly` signals: `disabled={query.isFetching}` and, since 0.63, `disabled={query.isFetching()}` follow the query; form-LEVEL always takes priority over any field-level `disabled`/`readOnly` set individually. This is sugar over `FormProvider` + a hand-written `<form method="post" onSubmit={form.handleSubmit}>` — use `FormProvider` directly when you need a non-`<form>` root element or extra attributes `Form` does not forward.
+A thin `<form>` wrapper that combines `FormProvider` (so descendants can call `useField`/`useFormContext` without prop-drilling) with wiring `onSubmit={form.handleSubmit}` automatically — the two things every form's root element needs. `disabled`/`readOnly` accept a boolean or an accessor and sync into the form's own `disabled`/`readOnly` signals: `disabled={query.isFetching}` and, since 0.64, `disabled={query.isFetching()}` follow the query; form-LEVEL always takes priority over any field-level `disabled`/`readOnly` set individually. This is sugar over `FormProvider` + a hand-written `<form method="post" onSubmit={form.handleSubmit}>` — use `FormProvider` directly when you need a non-`<form>` root element or extra attributes `Form` does not forward.
 
 **Example**
 
