@@ -210,6 +210,11 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -226,7 +231,6 @@ import {
   enumTyping,
   annotatedBindingType,
   keepsWrittenOptional,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -235,7 +239,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -1738,26 +1742,8 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     if (recvT.kind === 'array') {
       const seed = e.args[1]
       const accT = seed !== undefined ? inferType(seed, _activeInferCtx) : recvT.element
-      const bindings: [string, TypeIR][] = [
-        [cb.params[0]!, accT],
-        [cb.params[1]!, recvT.element],
-      ]
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _activeInferCtx.locals.has(n),
-        prev: _activeInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) {
-        if (t.kind !== 'unknown') _activeInferCtx.locals.set(n, t)
-      }
-      try {
-        return e.args.map((a) => emitSwiftExpr(a, indent))
-      } finally {
-        for (const x of saved.reverse()) {
-          if (x.had) _activeInferCtx.locals.set(x.n, x.prev!)
-          else _activeInferCtx.locals.delete(x.n)
-        }
-      }
+
+      return withSwiftLocals([[cb.params[0]!, accT], [cb.params[1]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
     }
   }
 
@@ -3902,6 +3888,11 @@ function annotateComputedLiteral(
   return anno
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
 /**
  * Write the body `stmts` with the types of its own `const`s and `let`s known to both inference contexts. Inside a
  * component the two are one object, which is typed and restored once.
@@ -3936,17 +3927,16 @@ function withSwiftLocals<T>(
     hadExpr: _exprInferCtx.locals.has(name),
     prevExpr: _exprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) {
-    if (t === undefined) continue
-    _activeInferCtx.locals.set(name, t)
-    _exprInferCtx.locals.set(name, t)
-  }
+  for (const [name, t] of bindings) for (const c of [_activeInferCtx, _exprInferCtx]) bindLocal(c, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const s of saved.reverse()) {
       if (s.had) _activeInferCtx.locals.set(s.name, s.prev!)
       else _activeInferCtx.locals.delete(s.name)
@@ -4117,7 +4107,7 @@ function bindsCallableHere(e: ExprIR): boolean {
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
  */
-function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): string[] {
+function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number, names?: LocalNames): string[] {
   // A local declared in a NESTED list (a loop body, a switch case, an if
   // branch) is typed here as it is declared, scoped to the list. The callers
   // seed only a body's TOP-LEVEL locals, so `for (const x of xs) { const v =
@@ -4128,10 +4118,9 @@ function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): stri
   // through one would stop reaching the other.
   const ctxs = [_exprInferCtx, _activeInferCtx] as const
   const saved = ctxs.map((c) => c.locals)
-  const exprCopy = new Map(saved[0])
-  _exprInferCtx.locals = exprCopy
-  if (_activeInferCtx !== _exprInferCtx)
-    _activeInferCtx.locals = saved[1] === saved[0] ? exprCopy : new Map(saved[1])
+  enterList(stmts, _exprInferCtx, names)
+  if (saved[1] === saved[0]) _activeInferCtx.locals = _exprInferCtx.locals
+  else enterList(stmts, _activeInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -4170,16 +4159,7 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
       return out
     }
     out.push(`${pad}${emitSwiftStatement(s, indent)}`)
-    if (s.kind === 'let') {
-      for (const c of [_exprInferCtx, _activeInferCtx]) {
-        if (c.locals.has(s.name)) continue
-        const t = inferType(s.expr, c)
-        const typed = localBindingType(s, t, c)
-        // Any known type, not only an optional one: every type-gated lowering of a nested local
-        // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-        if (typed.kind !== 'unknown') c.locals.set(s.name, typed)
-      }
-    }
+    if (s.kind === 'let') for (const c of [_exprInferCtx, _activeInferCtx]) bindLet(s, c)
   }
 
   return out
@@ -4941,19 +4921,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Unregistered, `acc += it * RATE` over an `[Int]` inferred `it` as
       // unknown, the binary coercion never fired, and swiftc rejected
       // `Int * Double` (Kotlin promotes, so only iOS failed).
-      const iterT = inferType(s.iterable, _activeInferCtx)
       // Both contexts: the narrowing guard reads the expression context, so an
       // item typed only in the active one could not be seen as optional.
-      const itemCtxs =
-        _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-      const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      itemCtxs.forEach((c, i) => {
-        const [had, prev] = itemSaved[i]!
-        if (had) c.locals.set(s.item, prev!)
-        else c.locals.delete(s.item)
-      })
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       const lbl = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
 
       return `${lbl}for ${swiftLoopBinding(s.item, lines)} in ${iter} {\n${lines}\n${pad}}`
@@ -4997,12 +4967,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // binary-op coercion wrap `Double(i)` when it meets a Double
       // (`first + step * i` was 'Int * Double' on the charts engine; an
       // unregistered counter inferred unknown, so the coercion never fired).
-      const hadItem = _activeInferCtx.locals.has(s.item)
-      const prevItem = _activeInferCtx.locals.get(s.item)
-      _activeInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
-      else _activeInferCtx.locals.delete(s.item)
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       // Swift has no descending range literal — a `down` loop is always a
       // negative-step stride (`stride(from: n, through: 0, by: -1)`).
       const head =
@@ -5110,7 +5075,8 @@ function emitSwiftTry(s: Extract<StatementIR, { kind: 'try' }>, indent: number):
     // to an implicit `error`, which shadowed any user identifier named `error` in the body (a signal assigned there
     // failed `swiftc` with "cannot assign to value: 'error' is immutable"). `_` binds nothing.
     const binder = s.catchParam !== undefined ? ` let ${swiftIdent(s.catchParam)}` : ' _'
-    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2).join('\n')
+    const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2, names).join('\n')
     core = `${ipad}do {\n${bodyLines}\n${ipad}} catch${binder} {\n${catchLines}\n${ipad}}`
   } else {
     core = bodyLines
@@ -13722,17 +13688,18 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, r
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
   const seedCtxs = _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = paramsOf(e, _namesGivenTypes)
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
-  for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
+  for (const c of seedCtxs) for (const [n, t] of seeded) bindLocal(c, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
   _returnsFromTypedFunction = result !== undefined
   if (result !== undefined) _currentReturnType = result
   try {
     return emitSwiftArrowBody(e, indent)
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
       if (had) c.locals.set(n, prev!)
