@@ -13,6 +13,7 @@ import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } fro
 const TOP = `import { signal } from '@pyreon/reactivity'
 import { createFlow, getBezierPath, getEdgePath, getWaypointPath } from '@pyreon/flow'
 import { createChartHandle } from '@pyreon/charts'
+import { PlotChart, bars } from '@pyreon/charts/engine'
 import { useDatabase, useMap } from '@pyreon/hooks'
 import { Button, Stack, Text } from '@pyreon/primitives'
 type Double = number
@@ -25,6 +26,7 @@ function s2(): string { console.log('s2'); return 'b' }
 function s3(): string { console.log('s3'); return 'c' }
 function yes(): boolean { console.log('yes'); return true }
 interface Place { name?: string; tag: string }
+const SALES = [{ sold: 1 }]
 const PLACES: Place[] = [{ name: 'A', tag: 'a' }]
 function place(): Place | undefined { console.log('place'); return PLACES[0] }
 `
@@ -68,6 +70,7 @@ const HOOKS: readonly Row[] = [
   ['a map marker', "map.addMarker({ title: s1(), longitude: n1(), latitude: n2(), id: s2() })"],
   ['a list of map markers', "map.setMarkers([{ longitude: n1(), latitude: n2(), id: 'a' }])"],
   ['the camera of a map', 'map.setCamera({ zoom: n1(), longitude: n2(), latitude: n3() })'],
+  ['a copy of the camera of a map', 'map.setCamera({ ...map.camera(), zoom: n1(), latitude: n2() })'],
   ['a record of the database', "db.insert('notes', { fields: { title: s1() }, id: s2() })"],
   ['a map marker without a title', 'map.addMarker({ longitude: n1(), latitude: n2(), id: s1() })'],
   ['a map marker whose title may be missing', 'map.addMarker({ title: place()?.name, longitude: n1(), latitude: n2(), id: s1() })'],
@@ -88,7 +91,7 @@ const hooksPanel = (calls: readonly Row[], at = 0): string =>
   `export function Places${at}() {\n  const map = useMap()\n  const db = useDatabase()\n  return <Stack>\n${press(calls)}\n  </Stack>\n}\n`
 
 const chartsPanel = (calls: readonly Row[], at = 0): string =>
-  `export function Sales${at}() {\n  const chart = createChartHandle()\n  return <Stack>\n${press(calls)}\n  </Stack>\n}\n`
+  `export function Sales${at}() {\n  const chart = createChartHandle()\n  return <Stack>\n${press(calls)}\n    <PlotChart data={SALES} marks={[bars((d) => d.sold)]} height={200} handle={chart} />\n  </Stack>\n}\n`
 
 const TARGETS = ['swift', 'kotlin'] as const
 const running = (code: string): string[] => [...code.matchAll(/\b(n[1-4]|s[1-3]|yes|place)\(\)/g)].map((m) => m[1]!)
