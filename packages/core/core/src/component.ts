@@ -100,8 +100,12 @@ export function _takeHooks(): LifecycleHooks {
 // throw that happened after mount (a rejected `<Defer>` chunk, an async
 // component) went to whichever boundary mounted last (#4831).
 
-/** A boundary's handler: returns true when it took the error. `isReported`: the error handlers of the app have heard of it. */
-export type ErrorBoundaryHandler = (err: unknown, isReported?: boolean) => boolean
+/**
+ * A boundary's handler: returns true when it took the error. `isReported`: the error handlers of the app have heard of it.
+ * `failedAt`: when it failed in an update (`_b.k` in @pyreon/reactivity). `isOfComputed`: a computed failed, and this
+ * boundary is around something that reads it. A handler that passes an error on passes them too.
+ */
+export type ErrorBoundaryHandler = (err: unknown, isReported?: boolean, failedAt?: number, isOfComputed?: boolean) => boolean
 
 /** @internal The nearest enclosing `<ErrorBoundary>`'s handler (owner-chain scoped). */
 export const ErrorBoundaryContext = createContext<ErrorBoundaryHandler | null>(null)
@@ -165,5 +169,5 @@ export function _keepErrorsIn(isOut: () => boolean): void {
   const outer = nearestErrorBoundary()
   if (!outer) return
   _claimContextOwner()
-  getContextOwner()?.provideContext(ErrorBoundaryContext.id, ((err, isReported) => !isOut() && outer(err, isReported)) satisfies ErrorBoundaryHandler)
+  getContextOwner()?.provideContext(ErrorBoundaryContext.id, ((err, ...rest) => !isOut() && outer(err, ...rest)) satisfies ErrorBoundaryHandler)
 }

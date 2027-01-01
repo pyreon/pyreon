@@ -24,6 +24,12 @@ const ReadsBehindEager = () => { const n = computed(name); const same = computed
 const ReadsInBinding = () => { const n = computed(name); return <p>{n() + '/' + n()}</p> }
 const ReadsInSpread = () => { const n = computed(name); return <p {...{ title: () => n() }}>spread</p> }
 const ReadsInEffect = () => { const n = computed(name); effect(() => { log.push(n()) }); return <p>effect</p> }
+const ReadsInTernary = () => { const n = computed(name); return <div>{n() ? <p>yes</p> : <p>no</p>}</div> }
+const ReadsInAnd = () => { const n = computed(name); return <div>{n() && <p>yes</p>}</div> }
+const ShowsText = (props) => <p>{props.value}</p>
+const ShowsAttribute = (props) => <p title={props.value}>given</p>
+const GivesText = () => { const n = computed(name); return <ShowsText value={n()} /> }
+const GivesAttribute = () => { const n = computed(name); return <ShowsAttribute value={n()} /> }
 const Ends = () => { onUnmount(() => { log.push('unmount') }); return null }
 const Failed = (props) => <b>{'failed: ' + props.error.message}</b>
 const Bounded = (props) => <ErrorBoundary fallback={(error) => <Failed error={error} />}>{props.children}</ErrorBoundary>`
@@ -41,6 +47,8 @@ const CASES: Record<string, string> = {
   'a content accessor': '<div>{() => <p>{user().name}</p>}</div>',
   'a list': '<ul><For each={() => user().name.split("")} by={(c) => c}>{(c) => <li>{c}</li>}</For></ul>',
   'a list row that is new': '<ul><For each={() => user() ? [1] : [1, 2]} by={(n) => n}>{(n) => <li>{n === 2 ? name() : n}</li>}</For></ul>',
+  'a keyed map': '<ul>{user().name.split("").map((c) => <li key={c}>{c}</li>)}</ul>',
+  'HTML': '<p dangerouslySetInnerHTML={{ __html: user().name }} />',
   'a condition': '<div><Show when={() => user().name}><p>shown</p></Show></div>',
   'a ternary': '<div>{user().name ? <p>yes</p> : <p>no</p>}</div>',
   'a Match': '<div><Switch><Match when={() => user().name}><p>match</p></Match></Switch></div>',
@@ -52,6 +60,10 @@ const CASES: Record<string, string> = {
   'a computed behind a computed with equals': '<ReadsBehindEager />',
   'a computed in a function of a spread': '<ReadsInSpread />',
   'a computed in an effect': '<ReadsInEffect />',
+  'a computed in a ternary': '<ReadsInTernary />',
+  'a computed in an && condition': '<ReadsInAnd />',
+  'a computed given to a component that shows it': '<GivesText />',
+  'a computed given to a component, in an attribute': '<GivesAttribute />',
   'a component': '<div>{() => user() ? <p>fine</p> : <Reads2 />}</div>',
 }
 
@@ -80,7 +92,7 @@ function world(path: Path, page: string, more = '', ssr = false, extra: Record<s
   const { ErrorBoundary, For, Match, onMount, onUnmount, Show, Switch } = Core
   const names = { ...w, ...extra, computed, effect, ErrorBoundary, ErrorBoundaryContext, For, KeepAlive, Match, onMount, onUnmount, provide: Core.provide, Reads2, Show, signal, Switch, Transition }
   // Only the compiler makes a plain read follow its signal.
-  const parts = path === 'compiled' ? PARTS : PARTS.replace(/\{(n|twice)\(\)\}/g, '{() => $1()}')
+  const parts = path === 'compiled' ? PARTS : PARTS.replace(/\{(n|twice)\(\)(\}| \?| &&)/g, '{() => $1()$2')
   const App = build(path, `${parts}\n${more}\nexport const App = () => <main>${page}<i>{() => 'other ' + other()}</i></main>`, names, ssr)
 
   return { ...w, App }
@@ -341,13 +353,28 @@ describe('which boundary, and how often', () => {
     expect(told).toEqual([])
   })
 
-  it.each(['<Reads />', '<ReadsInBinding />', '<ReadsInAttribute />', '<ReadsBehindEager />', '<Follows />', '<ReadsInEffect />'])('%s that fails while the page is built', (content) => {
+  it.each(['<Reads />', '<ReadsInBinding />', '<ReadsInAttribute />', '<ReadsInTernary />', '<GivesText />', '<ReadsBehindEager />', '<Follows />', '<ReadsInEffect />'])('%s that fails while the page is built', (content) => {
     const w = world('compiled', `<Bounded>${content}</Bounded>`)
     w.user.set(null)
     stop = mount(Core.h(w.App, null), host)
     expect(hasFailed()).toBe(NO_USER)
     expect(reports).toEqual(['ErrorBoundary render'])
     expect(told).toEqual([])
+  })
+
+  it.each(['<Reads />', '<ReadsInAttribute />', '<ReadsInTernary />', '<ReadsInAnd />', '<GivesText />'])('%s that failed while it was built is gone: what stands there instead goes on', (content) => {
+    const page = `<ErrorBoundary fallback={(error, reset) => { log.push(reset); return <Failed error={error} /> }}>{() => other() > 1 ? <u>instead</u> : <div>${content}</div>}</ErrorBoundary>`
+    const w = world('compiled', page)
+    w.user.set(null)
+    stop = mount(Core.h(w.App, null), host)
+    expect(hasFailed()).toBe(NO_USER)
+    w.other.set(2)
+    const reset = w.log.pop() as unknown as () => void
+    reset()
+    expect(host.querySelector('u')?.textContent).toBe('instead')
+    w.user.set({ name: 'Bob' })
+    w.user.set(null)
+    expect([hasFailed(), host.querySelector('u')?.textContent, told]).toEqual([undefined, 'instead', []])
   })
 })
 

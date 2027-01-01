@@ -45,6 +45,16 @@ describe('keyed geometry morph', () => {
     expect(r[3]!.h).toBeCloseTo(to[0]!.rects.get('d')!.h / 2, 6)
   })
 
+  it.each([false, true])('a snapshot carries an exiting bar on until it is gone from sight (horizontal: %s)', (horizontal) => {
+    const [old, next] = [oldSpec, newSpec].map((s) => ({ ...s, horizontal }))
+    const [a, b] = [old!, next!].map((s) => keyedGeometry(s, layoutChart(s, measure), s.categories))
+    const length = (r: Rect): number => (horizontal ? r.w : r.h)
+    const full = length(a![0]!.rects.get('a')!)
+    const after = (px: number): string[] => keyedMorphGeometry(keyedMorphGeometry(a!, b!, 1 - px / full), b!, 0)[0]!.keys
+    expect(after(0.6)).toEqual(['a', 'b', 'c', 'd'])
+    expect(after(0.4)).toEqual(['b', 'c', 'd'])
+  })
+
   it.each([Number.NaN, Infinity, -Infinity])('draws a bar becoming a gap only once (%s)', (missing) => {
     const target = specOf([1, missing, 3], ['a', 'b', 'c'])
     const targetGeo = keyedGeometry(target, layoutChart(target, measure), target.categories)
