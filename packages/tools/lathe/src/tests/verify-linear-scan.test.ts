@@ -3,32 +3,83 @@
  * (megabytes, with spec-controlled identifiers and comments) and the output
  * directory. A backtracking regular expression over such text is a ReDoS
  * (CodeQL `js/polynomial-redos` flagged `outputDir.replace(/\/+$/, '')`), so
- * these readers are linear scans. Each is timed on a hostile input at two
- * sizes, 10x apart: a linear scan grows about 10x, a quadratic one about 100x.
- * The bound (30x) is relative to the smaller run in the same test, not a
- * wall-clock number, so a loaded machine slows both alike.
+ * these readers are linear scans. Each reads a hostile text at two sizes, 10x
+ * apart, and its steps are COUNTED: a linear scan takes about 10x as many, a
+ * quadratic one about 100x. No clock, so a busy machine changes nothing.
  */
+import { countRegexSteps } from '@pyreon/test-utils/regex-steps'
 import { trimTrailingSlashes, undecodableFields } from '../verify/lower'
 
-/** The fastest of three runs, in ms. */
-function time(run: () => unknown): number {
-  let best = Number.POSITIVE_INFINITY
-  for (let i = 0; i < 3; i++) {
-    const start = performance.now()
-    run()
-    best = Math.min(best, performance.now() - start)
-  }
+type Method = (this: unknown, ...args: unknown[]) => unknown
 
-  return best
+/** Methods that look at one place of a text, or give back a part of it without reading it. */
+const AT_ONE_PLACE = new Set(['at', 'charAt', 'charCodeAt', 'codePointAt', 'endsWith', 'slice', 'startsWith', 'substring'])
+const TRIMS = new Set(['trim', 'trimEnd', 'trimStart'])
+
+/** The characters one call of a string method reads: all of them, unless it is known to stop earlier. */
+function charactersRead(name: string, text: string, args: unknown[], result: unknown): number {
+  // `countRegexSteps` counts what a regular expression reads.
+  if (AT_ONE_PLACE.has(name) || args[0] instanceof RegExp) return 1
+  if (TRIMS.has(name)) return 1 + text.length - (result as string).length
+  if (name !== 'indexOf') return text.length
+  const end = result === -1 ? text.length : (result as number) + (args[0] as string).length
+
+  return end - ((args[1] as number | undefined) ?? 0)
 }
 
-/** How much slower `make(10 * n)` runs than `make(n)` (at least 1 ms each, so timer noise cannot dominate). */
-function growth(make: (n: number) => () => unknown, n = 20_000): number {
-  make(n)() // warm up
-  const small = Math.max(time(make(n)), 1)
-  const large = Math.max(time(make(n * 10)), 1)
+/** The characters `read` takes from `text`: by string methods (also from parts of it) and by index (`text[i]`, from `text` itself). */
+function textSteps(read: (text: string) => unknown, text: string): number {
+  let steps = 0
+  const proto = String.prototype as unknown as Record<string, Method>
+  const methods = Object.getOwnPropertyNames(proto)
+    .filter((name) => name !== 'constructor' && typeof proto[name] === 'function')
+    .map((name) => [name, proto[name] as Method] as const)
+  // A plain string does not tell that `text[i]` was read; an object in its place does.
+  const watched = new Proxy(Object(text) as object, {
+    get(target, key) {
+      const member: unknown = Reflect.get(target, key)
+      if (typeof key === 'string' && Number.isInteger(Number(key))) steps++
 
-  return large / small
+      return typeof member === 'function' ? member.bind(text) : member
+    },
+  })
+  for (const [name, method] of methods) {
+    proto[name] = function (...args) {
+      const result = method.apply(this, args)
+      steps += charactersRead(name, this as string, args, result)
+
+      return result
+    }
+  }
+  try {
+    read(watched as unknown as string)
+  } finally {
+    for (const [name, method] of methods) proto[name] = method
+  }
+
+  return steps
+}
+
+/** Every step `read` takes on `text`: the characters it reads and the steps of its regular expressions. */
+function stepsOf(read: (text: string) => unknown, text: string): number {
+  const regex = countRegexSteps(() => read(text))
+  expect(regex.exceeded, 'a regular expression took more than 5,000,000 steps: it reads the text again and again').toBeNull()
+
+  return textSteps(read, text) + regex.steps
+}
+
+/** How many times more steps `read` takes on `make(10 * n)` than on `make(n)`. */
+function growth(read: (text: string) => unknown, make: (n: number) => string, n = 200): { times: number; message: string } {
+  const small = stepsOf(read, make(n))
+  const large = stepsOf(read, make(10 * n))
+  const times = large / small
+
+  return { times, message: `10x the text took ${times.toFixed(1)}x the steps (${small}, then ${large}): it is read again and again, not once` }
+}
+
+function expectLinear(read: (text: string) => unknown, make: (n: number) => string): void {
+  const { times, message } = growth(read, make)
+  expect(times, message).toBeLessThan(15)
 }
 
 describe('the verifier reads hostile text in linear time', () => {
@@ -36,8 +87,8 @@ describe('the verifier reads hostile text in linear time', () => {
     expect(trimTrailingSlashes('/a/b///')).toBe('/a/b')
     expect(trimTrailingSlashes('a')).toBe('a')
     expect(trimTrailingSlashes('///')).toBe('')
-    expect(growth((n) => () => trimTrailingSlashes(`${'/'.repeat(n)}x`))).toBeLessThan(30)
-    expect(growth((n) => () => trimTrailingSlashes('/'.repeat(n)))).toBeLessThan(30)
+    expectLinear(trimTrailingSlashes, (n) => `${'/'.repeat(n)}x`)
+    expectLinear(trimTrailingSlashes, (n) => '/'.repeat(n))
   })
 
   it.each<[string, (n: number) => string, 'swift' | 'kotlin']>([
@@ -48,8 +99,23 @@ describe('the verifier reads hostile text in linear time', () => {
     ['a run of annotations', (n) => `@Serializable\ndata class A(${'@B '.repeat(n)}val a: Any)`, 'kotlin'],
     ['many `@Serializable` markers', (n) => '@Serializable'.repeat(n), 'kotlin'],
     ['a run of `/`', (n) => '/'.repeat(n), 'swift'],
-  ])('%s', (_name, text, target) => {
-    expect(growth((n) => () => undecodableFields(text(n), target))).toBeLessThan(30)
+  ])('%s', (_name, make, target) => {
+    expectLinear((text) => undecodableFields(text, target), make)
+  })
+
+  it.each<[string, (text: string) => unknown]>([
+    ['by index', (text) => {
+      for (let from = 0; from < text.length; from++) {
+        let at = from
+        while (text[at] === '/') at++
+      }
+    }],
+    ['by a string method', (text) => {
+      for (let from = 0; from < text.length; from++) text.slice(from).includes('x')
+    }],
+    ['by a regular expression', (text) => text.replace(/\/+$/, '')],
+  ])('the count sees a text that is read again and again %s', (_name, read) => {
+    expect(growth(read, (n) => `${'/'.repeat(n)}-`, 100).times).toBeGreaterThan(50)
   })
 
   it('the detector still finds what it found', () => {
