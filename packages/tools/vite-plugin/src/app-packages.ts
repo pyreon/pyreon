@@ -64,7 +64,7 @@ export function pyreonFolders(packages: readonly FoundPackage[]): Map<string, st
 }
 
 /** Whether `importer` is a file that Vite bundled ahead, or the library's own file that Vite made it from and asks for. */
-export function isBundledAhead(env: Environment | undefined, importer: string): boolean {
+function isBundledAhead(env: Environment | undefined, importer: string): boolean {
   const optimizer = env?.mode === 'dev' ? env.depsOptimizer : undefined
 
   return optimizer !== undefined && (optimizer.isOptimizedDepFile(importer) || optimizer.metadata.depInfoList.some(({ src }) => src === importer))
@@ -75,9 +75,10 @@ export function isBundledAhead(env: Environment | undefined, importer: string): 
  * hold the code of a library that another library brought, or what two of them share. Vite looks its imports up from the
  * library that the app imports, or from its own cache folder, and with pnpm neither has to see the package.
  */
-export function broughtAlong(id: string, importer: string, folders: ReadonlyMap<string, string>): string | undefined {
+export function broughtAlong(env: Environment | undefined, id: string, importer: string, folders: ReadonlyMap<string, string>): string | undefined {
   const name = bareSpecifierPackage(id) ?? ''
   const dir = folders.get(name)
 
-  return dir && packageDir(name, dirname(importer)) === null ? dir : undefined
+  // The name comes first: few imports have one, and each look at the bundled files goes through all of them.
+  return dir && isBundledAhead(env, importer) && packageDir(name, dirname(importer)) === null ? dir : undefined
 }
