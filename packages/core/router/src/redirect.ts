@@ -13,9 +13,11 @@ interface RedirectInfo {
 }
 
 /**
- * Throw inside a route loader to redirect the navigation server-side
- * (during SSR returns a 302/307 `Location:` response) and client-side
- * (during CSR triggers `router.replace()` before the layout renders).
+ * Throw inside a route loader, a guard, route middleware or a route's own
+ * `redirect` function to redirect the navigation server-side (during SSR
+ * returns a 302/307 `Location:` response) and client-side (during CSR triggers
+ * `router.replace()` before the layout renders). In all but a loader it is the
+ * same as returning the path.
  *
  * The auth-gate use case: replaces the fragile `onMount + router.push()`
  * workaround. `onMount` doesn't fire reliably under nested-layout dev SSR +
@@ -26,8 +28,8 @@ interface RedirectInfo {
  *
  * @example
  * ```ts
- * // src/routes/app/_layout.tsx
- * export const loader = async ({ request }) => {
+ * // src/routes/account.server.ts: runs on the server, for the first page and for a click
+ * export const serverLoader = async ({ request }) => {
  *   const session = await getSession(request)
  *   if (!session) redirect('/login')
  *   return { user: session.user }

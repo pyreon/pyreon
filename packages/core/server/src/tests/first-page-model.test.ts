@@ -4,12 +4,12 @@
  * the page that the first address leads to is there in the end, no refused page has run, and what comes next works.
  */
 import { h, onMount } from '@pyreon/core'
-import { createRouter, notFound, preloadRoute, RouterProvider, RouterView, type RouteRecord } from '@pyreon/router'
+import { createRouter, notFound, preloadRoute, redirect, RouterProvider, RouterView, type RouteRecord } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
 import { startClient } from '../client'
 
 const NAMES = ['a', 'b', 'c', 'd', 'e']
-type Answer = 'yes' | 'no' | 'throws' | 'not found' | `returns ${string}`
+type Answer = 'yes' | 'no' | 'throws' | 'not found' | `returns ${string}` | `throws ${string}`
 
 const ran = new Set<string>()
 
@@ -56,13 +56,14 @@ const pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length
 /** One app: what each page answers, after how long, and how often it was asked. */
 function randomApp() {
   const answers: Record<string, Answer> = {}
-  for (const name of NAMES) answers[name] = pick<Answer>(['yes', 'yes', 'no', 'no', 'throws', 'not found', `returns ${pick(NAMES)}`])
+  for (const name of NAMES) answers[name] = pick<Answer>(['yes', 'yes', 'no', 'no', 'throws', 'not found', `returns ${pick(NAMES)}`, `throws ${pick(NAMES)}`])
   answers.e = 'yes'
   const asked: Record<string, number> = {}
   const give = (name: string): boolean | string => {
     const answer = answers[name]!
     if (answer === 'throws') throw new Error(`${name} is down`)
     if (answer === 'not found') notFound()
+    if (answer.startsWith('throws ')) redirect(`/${answer.slice(7)}`)
 
     return answer === 'yes' || (answer !== 'no' && `/${answer.slice(8)}`)
   }

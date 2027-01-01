@@ -155,9 +155,10 @@ The input layer resolves a spec's semantics once, so no emitter rediscovers them
 
 - **Nullability everywhere** — 3.0 `nullable`, 3.1 `type: [X, 'null']` and `anyOf: [X, {type: 'null'}]` on any node, component models included.
 - **`enum` / `const` of any JSON scalar** (numbers, booleans, `null`), and constraints on the type itself — `minLength`, `pattern`, 3.0 and 3.1 exclusive bounds, `multipleOf` (float-safe for fractional steps), `minItems` / `maxItems` / `uniqueItems` — so they apply to array items and alias models too.
-- **Composition** — `allOf` merges `required` across parts, lets a later part narrow a field, and DISTRIBUTES over a member that is a `oneOf` (`A ∧ (B ∨ C)` becomes `(A ∧ B) ∨ (A ∧ C)`, keeping the discriminator); properties next to a `oneOf` apply to every member; `oneOf` and `anyOf` together are both enforced. A discriminator the schema library cannot build (an implicit one, or over a non-object member) becomes a plain union with a note, never a module that throws at import.
+- **Composition** — `allOf` merges `required` across parts, and a field that several parts declare has to satisfy each of them, written out or by `$ref` (`string` in the base and `nullable` in the child is `string`); when one of the declarations is a union, the later one counts. `allOf` DISTRIBUTES over a member that is a `oneOf` (`A ∧ (B ∨ C)` becomes `(A ∧ B) ∨ (A ∧ C)`, keeping the discriminator). A limit applies inside an `allOf`, next to it and next to a `$ref`, with or without a `type`. Where no value satisfies every part, one of them is kept and a note says so; properties next to a `oneOf` apply to every member; `oneOf` and `anyOf` together are both enforced. A discriminator the schema library cannot build (an implicit one, or over a non-object member) becomes a plain union with a note, never a module that throws at import.
 - **`readOnly` / `writeOnly`** — the model keeps its RESPONSE shape and gains a `<Name>Input` REQUEST shape, used for bodies and parameters.
 - **`$ref` siblings** — a constraint next to a `$ref` (`{ $ref: Code, maxLength: 3 }`, `{ $ref: Base, required: [id] }`) merges with the target; annotation-only siblings keep the named reference.
+- **Names** — an `allOf` that adds nothing to one `$ref` (a description, `nullable`, a bare `type: object` when the model is an object) is that model, by name. A merge is written out where it is used, unless it leads back to itself or is large and used more than once: then it is a model too, named after its place (`Not.arg` → `NotArg`). The same holds for a `$ref` to something other than a component schema, and for an inline object in a union, list or map model (`Filter: oneOf [{ and: Filter[] }, …]` → `FilterAnd`).
 - **Cycles** — a recursive schema anywhere (`#/$defs/Node`) is hoisted into a named model; a cycle made only of `$ref`s is `unknown` with a `cyclic-ref` note.
 - **Request media types** — `json`, `form` (with the spec's per-field `encoding`), `multipart` (binary fields typed `Blob`), `text` and raw binary bodies each travel as what the server accepts. `application/json; charset=…`, `*+json` and `*/*` count as JSON.
 - **Parameters** — header and cookie parameters are typed call arguments; an operation-level parameter overrides a path-level one; an undeclared path placeholder is synthesized.
@@ -423,7 +424,7 @@ data class Note(
 | `format: date`, other formats | `String` | `String` |
 | array / `additionalProperties` map | `[T]` / `[String: T]` | `List<T>` / `Map<String, T>` |
 | untyped (`{}`, free-form object) | `JSONValue` (emitted) | `JsonElement` |
-| `allOf` | the merged object | the merged object |
+| `allOf` | the merged object, or the model when it only names one | the same |
 | `oneOf` / `anyOf` | `indirect enum` with one case per member | `sealed interface` + a `KSerializer` |
 | `readOnly` / `writeOnly` | separate `<Name>` and `<Name>Input` types | the same |
 
@@ -1813,6 +1814,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
 | `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
+| `native-large-schema` | loss | `validator: 'zod'` with `target: 'multiplatform'` and a model or response of a native module whose schema would hold more than 10,000 types with the models it refers to nested in it — it names those models instead, and the native check skips the fields that refer to another model |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |

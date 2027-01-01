@@ -3,6 +3,7 @@ import { validateIsrConfig } from './isr-config'
 import { globSegments, namesEveryPage } from './route-globs'
 import { isRoutePath } from './route-path'
 import { ruleProblems } from './rule-conflicts'
+import { keyProblems } from './rule-keys'
 import { resolveSecurity } from './security-headers'
 import type { ISRConfig, ZeroConfig } from './types'
 
@@ -143,6 +144,8 @@ function checkWithoutMiddleware(ssg: unknown, problems: string[]): void {
     problems.push(`\`ssg.withoutMiddleware\` must be a list of path patterns such as ['/docs/**'] — got ${JSON.stringify(value)}.`)
   } else if (value.some((pattern: string) => namesEveryPage(pattern) || (pattern !== '/' && globSegments(pattern).length === 0))) {
     problems.push("`ssg.withoutMiddleware` names the pages one by one or by their folder ('/docs/**'), so that the build asks again for a page that comes later. It does not take a pattern for every page, such as '/**'.")
+  } else {
+    problems.push(...value.flatMap((pattern: string) => keyProblems('ssg.withoutMiddleware', pattern)))
   }
 }
 

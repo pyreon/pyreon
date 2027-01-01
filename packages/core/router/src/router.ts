@@ -15,10 +15,12 @@ import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
   buildPath,
+  notFoundAt,
   resolveLoaderNotFound,
   resolvePage,
   isInPlaceReplace,
   leftRecords,
+  _readAddress,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -38,6 +40,7 @@ import {
   type AfterEachHook,
   type Blocker,
   type BlockerFn,
+  type HeldBlocker,
   type BlockerOptions,
   type ComponentFn,
   type GuardNotFoundHost,
@@ -53,6 +56,7 @@ import {
   type NavigationGuardResult,
   type NavigateOptions,
   type NavigationResult,
+  type Refusal,
   type ResolvedRoute,
   type RouteMiddlewareContext,
   type RouteMeta,
@@ -111,7 +115,7 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
   return `${fn.name || kind} (${path})`
 }
 
-type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+type StepAnswer = Exclude<GuardStepOutcome, { action: 'threw' }>
 
 /** A step of a navigation: a guard, or route middleware. Where it stands: see `GuardStepOutcome`. */
 interface Step {
@@ -706,12 +710,6 @@ function removeUnloadBlocker(entry: UnloadBlocker): void {
   }
 }
 
-function removeRouterUnloadBlockers(router: RouterInstance): void {
-  for (const entry of _unloadBlockers) {
-    if (entry.router === router) removeUnloadBlocker(entry)
-  }
-}
-
 export function useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker {
   return _lastingWith(useBlocker, { fn, options }, makeBlocker)
 }
@@ -723,7 +721,9 @@ function makeBlocker(given: { fn: BlockerFn; options: BlockerOptions | undefined
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
   // Its own function: two that got the same one are two blockers, and the end of one leaves the other.
-  const own: BlockerFn = (to, from) => given.fn(to, from)
+  const own: HeldBlocker = (to, from) => given.fn(to, from)
+  // The router only knows this name, so an app without a blocker does not carry what listens to the end of the page.
+  own._end = () => removeUnloadBlocker(entry)
   router._blockers.add(own)
   const entry: UnloadBlocker = {
     fn: own,
@@ -777,29 +777,19 @@ export function useIsActive(path: string, { exact = false }: UseIsActiveOptions 
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
 
+  // The names to compare, read once. A `:param` takes every name.
+  const names = segmentsOf(path).map((name) => (name.startsWith(':') ? null : _readAddress(name, true)))
+
   return () => {
-    const current = router.currentRoute().path
-    if (exact) {
-      return matchSegments(current, path, true)
-    }
-    if (path === '/') return current === '/'
-    // Segment-aware prefix: /admin matches /admin/users but NOT /admin-panel
-    return matchSegments(current, path, false)
+    const current = segmentsOf(router.currentRoute().path)
+    if (exact || names.length === 0 ? current.length !== names.length : current.length < names.length) return false
+
+    // By segment: /admin is active on /admin/users, and not on /admin-panel.
+    return names.every((name, i) => name === null || name === current[i])
   }
 }
 
-/** Match current path segments against a pattern that may contain `:param` segments. */
-function matchSegments(current: string, pattern: string, exact: boolean): boolean {
-  const cs = current.split('/').filter(Boolean)
-  const ps = pattern.split('/').filter(Boolean)
-  if (exact) {
-    if (cs.length !== ps.length) return false
-    return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-  }
-  if (ps.length > cs.length) return false
-
-  return ps.every((seg, i) => seg.startsWith(':') || seg === cs[i])
-}
+const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
  * The search of the current page as its route's `search` reads it: typed and
@@ -877,19 +867,20 @@ export function useTransition(): () => boolean {
 }
 
 /**
- * Read data accumulated by route middleware.
+ * Read data accumulated by route middleware. It stays where it was made: after
+ * the first page of a server-rendered app it holds what the browser's own run
+ * wrote. What the page shows comes from a `loader`.
  *
  * @example
  * ```ts
  * // In middleware:
- * const authMiddleware: RouteMiddleware = async (ctx) => {
- *   ctx.data.user = await getUser(ctx.to)
- *   if (!ctx.data.user) return '/login'
+ * const region: RouteMiddleware = (ctx) => {
+ *   ctx.data.region = regionOf(ctx.to.path)
  * }
  *
  * // In component:
  * const data = useMiddlewareData()
- * const user = () => data().user as User
+ * const region = () => data().region as string
  * ```
  */
 export function useMiddlewareData(): () => Record<string, unknown> {
@@ -1196,10 +1187,10 @@ export function createRouter<TNames extends string = string>(
    * page's dynamic import) leaves through the same document load as a stale
    * `search` chunk; any other throw is reported (`onError`, the dev
    * console; on the first navigation with the error state) and the
-   * navigation is cancelled. A guard's `notFound()` / `redirect()` throw is
-   * control flow, not a failure: it cancels quietly. On the server a guard's
-   * throw cancels and a middleware's rejects, as before (the initial
-   * navigation fails closed, see `initialThrow`).
+   * navigation is cancelled. A guard's `notFound()` throw is control flow, not
+   * a failure: it cancels quietly (`redirect()` never gets here in the browser,
+   * see `runSteps`). On the server a guard's throw cancels and a middleware's
+   * rejects, as before (the initial navigation fails closed, see `initialThrow`).
    */
   function stepThrew(
     error: unknown,
@@ -1209,7 +1200,7 @@ export function createRouter<TNames extends string = string>(
     depth: number,
   ): NavigationResult | Promise<NavigationResult> {
     if (isClient && isStaleChunk(error)) return preparationFailed(error, path, coldStart, replace, depth)
-    if (isClient && !isNotFoundError(error) && getRedirectInfo(error) === null) {
+    if (isClient && !isNotFoundError(error)) {
       return navigationFailed(error, path, coldStart, 'guard')
     }
     if (process.env.NODE_ENV !== 'production') {
@@ -1600,6 +1591,13 @@ export function createRouter<TNames extends string = string>(
   /** A step's answer, or `cancel` when the turn of its navigation is over. */
   const inTurn = <T extends StepAnswer | null>(gen: number, answer: T): T | StepAnswer => (isOver(gen, answer) ? { action: 'cancel' } : answer)
 
+  /** The answer of a step or a loader that threw `redirect()`: where to go, as if it had returned the path. */
+  const thrownRedirect = (gen: number, error: unknown): StepAnswer | null => {
+    const info = getRedirectInfo(error)
+
+    return info && inTurn(gen, { action: 'redirect', target: info.url })
+  }
+
   /**
    * What the value a guard or route middleware returned means, on every
    * pipeline (a navigation, the initial navigation, a data request). A value
@@ -1696,12 +1694,16 @@ export function createRouter<TNames extends string = string>(
         try {
           value = await callStep(call, process.env.NODE_ENV !== 'production' && stepName(fn, isMiddleware ? 'middleware' : 'guard', to.path))
         } catch (error) {
-          // The navigation decides what a throw means (`stepThrew`, `initialThrow`).
+          // On a server the redirect keeps its status, and the request ends with it (`initialThrow`).
+          const redirected = isClient ? thrownRedirect(gen, error) : null
+          if (redirected) return redirected
+          // The navigation decides what any other throw means (`stepThrew`, `initialThrow`).
           return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
         }
         const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
-        if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel') {
-          return { ...answer, by: isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}` }
+        if (answer.action === 'cancel') {
+          answer.pos = pos
+          if (process.env.NODE_ENV !== 'production') answer.by = isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
         }
         if (answer.action !== 'continue') return answer
       }
@@ -1723,8 +1725,8 @@ export function createRouter<TNames extends string = string>(
     // navigate flow re-runs against the target path BEFORE the matched route's
     // layout / page mounts. Bypasses the user-supplied `_onError` hook — a
     // redirect is intentional flow control, not an error.
-    const info = getRedirectInfo((result as PromiseRejectedResult).reason)
-    if (info) return inTurn(gen, { action: 'redirect', target: info.url })
+    const redirected = thrownRedirect(gen, (result as PromiseRejectedResult).reason)
+    if (redirected) return redirected
     // Nothing is written, and nothing is a failure: `runBlockingLoaders` cancels.
     if (gen !== _navGen) return { action: 'continue' }
     if (result.status === 'fulfilled') {
@@ -1784,10 +1786,18 @@ export function createRouter<TNames extends string = string>(
     _ownHref = window.location.href
   }
 
+  /** Where the `redirect` of the page leads. One that throws `redirect()` says so, too; on a server that keeps its status. */
   function resolveRedirect(to: ResolvedRoute): string | null {
     const leaf = to.matched[to.matched.length - 1]
     if (!leaf?.redirect) return null
-    return sanitizePath(typeof leaf.redirect === 'function' ? leaf.redirect(to) : leaf.redirect)
+    try {
+      return sanitizePath(typeof leaf.redirect === 'function' ? leaf.redirect(to) : leaf.redirect)
+    } catch (error) {
+      const info = isClient && getRedirectInfo(error)
+      if (!info) throw error
+
+      return info.url
+    }
   }
 
   /**
@@ -2854,7 +2864,7 @@ export function createRouter<TNames extends string = string>(
       _stepGen = gen
       const redirectTarget = callStep(() => resolveRedirect(to), process.env.NODE_ENV !== 'production' && `redirect (${to.path})`)
       _stepGen = -1
-      if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1, { coldStart })
+      if (redirectTarget !== null) return applyRedirect(redirectTarget, replace, redirectDepth + 1, coldStart)
 
       const blockerResult = await checkBlockers(to, from, gen)
       if (blockerResult !== 'continue') {
@@ -2887,7 +2897,7 @@ export function createRouter<TNames extends string = string>(
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
       // denied, rendered in place once its guards approve (#5114).
-      if (gate.action === 'threw' && opts.guardNotFound && gen === _navGen) {
+      if (opts.guardNotFound && gen === _navGen && isRefusal(gate, to, coldStart)) {
         gate = refusal(gate, await opts.guardNotFound(pageHost(path, walk), to, from, gate), { gen, href: path, isFirst: coldStart })
       }
       let end = ended(gate)
@@ -2996,13 +3006,13 @@ export function createRouter<TNames extends string = string>(
     // reloads the document once; any other failure is reported ONCE and the
     // route shows its error state (the gate stays shut: never the route).
     if (isClient && isStaleChunk(err) && reloadForStaleChunk(initialPath)) return { kind: 'superseded' }
-    if (isClient && !isNotFoundError(err) && getRedirectInfo(err) === null) {
+    if (isClient && !isNotFoundError(err)) {
       firstNavigationFailed(err, initialPath, true, 'guard')
       return { kind: 'cancel' }
     }
-    // A guard's `notFound()` on the server is a bare 404 (see `_approveInitial`);
-    // on the client it cancels, like any throw.
-    if (process.env.NODE_ENV !== 'production' && !(isNotFoundError(err) && !isClient)) {
+    // A guard's `notFound()` on the server is a bare 404 (see `_approveInitial`), and
+    // its `redirect()` a redirect; on the client a `notFound()` cancels, like any throw.
+    if (process.env.NODE_ENV !== 'production' && (isClient || !(isNotFoundError(err) || getRedirectInfo(err)))) {
       const what = isMiddleware ? 'Route middleware' : 'Navigation guard'
       // oxlint-disable-next-line no-console
       console.warn(
@@ -3032,7 +3042,11 @@ export function createRouter<TNames extends string = string>(
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
       runGlobals: (to) => runSteps(globalSteps(to, walk, 0, false), to, walk),
-      page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
+      page: (to, above) => {
+        const at = notFoundAt(above, routes)
+
+        return at === null ? null : resolveLoaderNotFound(to, routes, { path: to.path, at })
+      },
     }
   }
 
@@ -3040,12 +3054,22 @@ export function createRouter<TNames extends string = string>(
    * In the browser a `notFound()` is the answer to the first load already: a
    * host that waits for it takes the page the server sent off the screen now,
    * not when the not-found page (or its chunk) is there. The gate stays shut
-   * until then.
+   * until then. After a `false` that page stays until there is another one.
    */
-  function answerRefused(error: unknown): void {
-    if (!isClient || !isNotFoundError(error)) return
+  function answerRefused(gate: Refusal): void {
+    if (!isClient || gate.action === 'cancel' || !isNotFoundError(gate.error)) return
     initialError.set(undefined)
     _answerInitial?.({ kind: 'cancel' })
+  }
+
+  /**
+   * Whether the `guardNotFound` option looks for a not-found page above who
+   * refused `to`: when a step threw, and in the browser also when the first
+   * address has no page and a layout around its not-found page says `false`.
+   * There is no page to stay on then. The server says 403, as for any page.
+   */
+  function isRefusal(gate: GuardOutcome, to: ResolvedRoute, isFirst: boolean): gate is Refusal {
+    return gate.action === 'threw' || (gate.action === 'cancel' && isClient && isFirst && to.isNotFound === true)
   }
 
   /**
@@ -3062,7 +3086,7 @@ export function createRouter<TNames extends string = string>(
     if (!isClient || !isFirst || gen !== _navGen) return found
     if (found === threw || !('action' in found) || found.action !== 'threw') return found
     // Control flow, not a failure: nothing to report.
-    if (isNotFoundError(found.error) || getRedirectInfo(found.error) !== null) return found
+    if (isNotFoundError(found.error)) return found
     reportNavigationFailure(found.error, href, 'guard')
 
     return threw
@@ -3112,12 +3136,12 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps. Nobody is left: `from` is what the client of a data request says.
     const walk: Walk = { gen, from, isFirst: true, asked: new Set(), nth: 0 }
-    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, true), route, walk)
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, !served!.isNew), route, walk)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
-    if (gate.action === 'threw' && route === to && opts.guardNotFound && gen === _navGen) {
-      answerRefused(gate.error)
+    if (route === to && opts.guardNotFound && gen === _navGen && isRefusal(gate, to, true)) {
+      answerRefused(gate)
       gate = refusal(gate, await opts.guardNotFound(pageHost(initialPath, walk), to, from, gate), { gen, href: initialPath, isFirst: true })
       if (isOver(gen, gate)) return { kind: 'superseded' }
     }
@@ -3138,7 +3162,7 @@ export function createRouter<TNames extends string = string>(
   function startInitialNavigation(supersededBy?: 'navigate'): Promise<InitialNavigationOutcome> {
     if (_initialNav) return _initialNav
     const to = resolvePage(initialPath, routes)
-    const hasWork = hasInitialWork(to)
+    const hasWork = hasInitialWork(to) || !!router._guardNotFound?.isNew
     if (hasWork) initialGate.set(true)
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
@@ -3497,7 +3521,7 @@ export function createRouter<TNames extends string = string>(
       memEntries.length = 0
       // The guards and hooks of the app stay: the next provider that shows this router must not show a page unguarded.
       // Release beforeunload for any remaining blockers
-      removeRouterUnloadBlockers(router)
+      for (const blocker of router._blockers) blocker._end?.()
       router._blockers.clear()
       componentCache.clear()
       router._loaderData.clear()
@@ -3687,10 +3711,10 @@ function normalizeBase(raw: string): string {
 /** Strip the base prefix from a full URL path. Returns the app-relative path. */
 function stripBase(path: string, base: string): string {
   if (!base) return path
-  if (path === base || path === `${base}/`) return '/'
-  if (path.startsWith(`${base}/`)) return path.slice(base.length)
+  const segments = path.split('/')
+  const { length } = base.split('/')
 
-  return path
+  return _readAddress(segments.slice(0, length).join('/')) === _readAddress(base, true) ? `/${segments.slice(length).join('/')}` : path
 }
 
 /** Normalize trailing slash on a path according to the configured strategy. */
@@ -3703,7 +3727,10 @@ function normalizeTrailingSlash(path: string, strategy: 'strip' | 'add' | 'ignor
   const pathPart = path.slice(0, endIdx)
   const suffix = path.slice(endIdx)
   if (strategy === 'strip') {
-    return pathPart.length > 1 && pathPart.endsWith('/') ? pathPart.slice(0, -1) + suffix : path
+    let end = pathPart.length
+    while (end > 1 && pathPart[end - 1] === '/') end--
+
+    return end === pathPart.length ? path : pathPart.slice(0, end) + suffix
   }
   // strategy === "add"
   return !pathPart.endsWith('/') ? `${pathPart}/${suffix}` : path
