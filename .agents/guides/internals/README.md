@@ -122,7 +122,7 @@ Default-on in dev. The Vite plugin injects `virtual:pyreon/dev-error-printer`, w
 
 ### Compat instances (`compat-*.ts`, `@pyreon/runtime-dom/compat`)
 
-The patch core of the layers whose components render again: react-, preact- and vue-compat (#5249). Solid and Svelte components run once and do not need it.
+The patch core of the layers whose components render again: react-, preact- and vue-compat (#5249). Solid components run once and do not need it (see below), and Svelte has a wrapper of its own.
 
 - `compat-instance.ts` is the core, with its effects in `compat-effects.ts`. `compat-hooks.ts` (hooks, context, `memo`, elements), `compat-class.ts` and `compat-root.ts` are what React and Preact share: both layers re-export them, and follow React where the two differ. A layer holds only what the other one does not have.
 - `CLASS_BODY` on the prototype of `Component` leads to the code that runs a class: an app without classes does not bundle it.
@@ -140,6 +140,14 @@ The patch core of the layers whose components render again: react-, preact- and 
 - **On a server** (`_requestOwner()`) nothing is scheduled and no effect runs. The layer runs the body again itself while `x.asked` is not empty.
 - A layer adds hooks and naming only: `compatComponent((x, props) => …)`, `x.hooks`, `x.effects`, `x.ends`, `x.scheduleRerender(state)`. It keeps no instances of its own.
 - `Show`, `Switch` and `Match` are marked `nativeCompat`. A wrapped `Show` would mount its children again with each render of its parent.
+
+### Solid mode (`@pyreon/solid-compat`, `solid-reads.ts` in `@pyreon/vite-plugin`)
+
+- **Who reads, follows.** A body runs once. `solid-reads.ts` makes a function of each JSX expression that calls something or reads a member, by the rules of `babel-plugin-jsx-dom-expressions`. It writes edits into the source and leaves the JSX, so everything after it goes on as before. A change of a rule needs its line in `solid-reads.test.ts`, which asks `babel-preset-solid` for the same expression.
+- **The lock is a table** (`as-in-solid.test.ts`, `tests/pages/*.jsx`): the same source runs in Solid and in the layer, on an empty page, from the page of a server, and as the page of a server. DOM, kept nodes, focus and the log of effects have to be equal after every step. What stays different is written into the page (`differs`) and into the docs. A new behaviour starts as a page, not as a test with an expected text.
+- **"After the page" has one owner**, `_afterPage` (`after-page.ts` in runtime-dom). `createEffect` puts its runs there: they come in the order in which they were made, once the content is in place or the update has written everything, and before the call that caused them returns. Do not add a second queue or a microtask for it.
+- **A live prop is a getter.** Whatever copies props copies the descriptors, or asks again with each read (`props.ts`).
+- The code for spreads, stores, resources and lists is only in apps that use them. `_$spread` is written by the build where a spread stands, for this reason.
 
 ## Islands (`island(loader, { name, hydrate, prefetch? })`)
 

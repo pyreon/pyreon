@@ -18,5 +18,5 @@ declare module 'solid-js/jsx-runtime' {
 }
 
 declare module 'solid-js/jsx-dev-runtime' {
-  export * from '@pyreon/solid-compat/jsx-runtime'
+  export * from '@pyreon/solid-compat/jsx-dev-runtime'
 }

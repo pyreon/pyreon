@@ -53,6 +53,7 @@ export { rootKids } from './compat-kind'
 export { isPlainFunction } from './compat-props'
 export { runAgain, setUp } from './compat-run'
 export { showValue } from './compat-field'
+export type { LiveFragment } from './live-fragment'
 export type {
   AriaOf,
   AttributesOf,

@@ -1,6 +1,8 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
-import { _appComponent, _isVNode } from '@pyreon/core/internal'
+import { _appComponent, _childInLayer, _isVNode } from '@pyreon/core/internal'
+import { computed, type EffectScope, effectScope, getContextOwner } from '@pyreon/reactivity'
+import { _ownerScope } from '@pyreon/reactivity/internal'
 import { hasMarker } from './isPyreonComponent'
 import { withProps } from './withProps'
 
@@ -50,8 +52,56 @@ export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChil
   show(content, attachProps, (one) => one as VNodeChild)
 
 /** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
-const isBare = (value: unknown): value is () => unknown =>
+export const isBare = (value: unknown): value is () => unknown =>
   typeof value === 'function' && value.length === 0 && !hasMarker(value)
+
+interface Followed {
+  /** The function. It gives the child of now. */
+  read: () => unknown
+  /** What to put on the page for that child. */
+  put: (child: unknown) => VNodeChild
+}
+
+const Follow = ({ read, put }: Followed): VNodeChild => {
+  let scope: EffectScope | undefined
+  const end = (): void => scope?.dispose()
+  // On a server this is the scope of the request.
+  _ownerScope()?.add(end)
+  // A function that gives the child: a list which was changed in place counts as a new one, and an error is thrown where the
+  // child belongs, not in the computed.
+  const child = computed((): (() => unknown) => {
+    // What the function sets up, an effect or a cleanup, is over when it runs again.
+    end()
+    scope = effectScope()
+    scope._parent = getContextOwner()
+    try {
+      const value = scope.runInScope(read)
+
+      return () => value
+    } catch (error) {
+      end()
+
+      return () => {
+        throw error
+      }
+    }
+  })
+  // The first run is part of this setup: if the function is a component after all, its hooks work.
+  child()()
+
+  return () => put(child()())
+}
+
+/**
+ * The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes.
+ * In a compat app the layer runs it, because it can be a component with the hooks of that layer.
+ */
+export const follow = (read: Followed['read'], put: Followed['put']): VNodeChild => {
+  // A promise is from an async component. Only a component may give one.
+  const shown: Followed['put'] = (value) => put(value instanceof Promise ? h((() => value) as unknown as ComponentFn, null) : value)
+
+  return _childInLayer(read, shown) ?? h(Follow, { read, put: shown })
+}
 
 /** What a parent gives to its children. */
 export interface Given {
@@ -72,17 +122,15 @@ export interface Given {
 export const renderChild = (content: unknown, given: Given): VNodeChild => {
   const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, given))
   if (Array.isArray(content)) return given.each ? (each(content) as VNodeChild) : content
-  if (isBare(content)) {
-    // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
-    // props from `h()`, where a value that changes becomes a getter. In a component, because it may be one itself.
-    const into = (result: unknown): VNodeChild =>
-      isBare(result) ? ((() => into(result())) as VNodeChild) : renderChild(result, given)
-    const Child = (): VNodeChild => into(content())
-
-    return h(Child, null)
-  }
+  // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
+  // props from `h()`, where a value that changes becomes a getter.
+  if (isBare(content)) return follow(content, (child) => renderChild(child, given))
   if (_isVNode(content)) {
-    if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
+    if (content.type === Fragment) {
+      if (given.each) return h(Fragment, null, ...each(content.children))
+      // What a React or Preact app has put into a prop of ours: a position that follows it, and what stands there gets the props.
+      if ('_mount' in content && content.children.length === 1) return renderChild(content.children[0], given)
+    }
 
     return show(content, typeof content.type === 'function' ? given.component : given.element, given.attach)
   }

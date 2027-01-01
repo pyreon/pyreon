@@ -313,6 +313,38 @@ describe('as in Solid', () => {
 
       return [property?.get?.(), property?.enumerable, property?.configurable]
     },
+    'an effect does not run again when something beside its value changes, in the same object': (api) => {
+      const [state, set] = api.createStore(start())
+
+      return follow(api, () => state.user.address.city, () => set('user', 'name', 'x'), () => set('n', 2)).length
+    },
+    'an effect that reads one row does not run again when another one changes': (api) => {
+      const [state, set] = api.createStore(start())
+
+      return follow(api, () => state.items[1]?.name, () => set('items', api.reconcile([{ id: 1, name: 'x' }, ...start().items.slice(1)]))).length
+    },
+    'a row that changed is found with the row from before, which has the values of now': (api) => {
+      const [state, set] = api.createStore(start())
+      const [first, , third] = state.items as [Row, Row, Row]
+      set('items', api.reconcile([{ id: 3, name: 'cid' }, { id: 1, name: 'ANN' }]))
+
+      return [state.items.indexOf(third), state.items.indexOf(first), first.name]
+    },
+    'a list or an object that is held stays what it is when another one takes its key': (api) => {
+      const [state, set] = api.createStore(start())
+      const { items, user } = state
+      const copy = [...items]
+      set({ items: [{ id: 4, name: 'dan' }], user: { name: 'eva', address: { city: 'Praha' } } })
+
+      return [plain(items), user.name, user.address.city, copy.length, copy[0]?.name]
+    },
+    'an object at two keys is the same object': (api) => {
+      const [state, set] = api.createStore(start())
+      set('picked', state.items[1])
+      set('picked', 'name', 'BOB')
+
+      return [state.items[1]?.name, state.picked === state.items[1]]
+    },
     'an object without a prototype, and a frozen one with a getter': (api) => {
       const bare = Object.assign(Object.create(null), { x: 1 })
       const [state, set] = api.createStore<Record<string, any>>({ bare })
@@ -324,73 +356,6 @@ describe('as in Solid', () => {
 
   it.each(Object.entries(patterns))('%s', (_name, run) => {
     expect(limited(() => plain(run(layer)))).toEqual(plain(run(solid)))
-  })
-})
-
-/**
- * All for one reason. In Solid an object keeps its proxy for good, and the compiler of Solid keeps
- * every read in JSX live. Here `{row.name}` is read once, so a changed object is a new one to
- * its readers, and so is every object around it: that is how a row of a `<For>` gets the change.
- * `each={state.items}` is read once too, so what is at a key goes on with the key.
- */
-describe('not as in Solid: an object that changed is a new one', () => {
-  const patterns: Record<string, { run: (api: Api) => unknown; solid: unknown; layer: unknown }> = {
-    'an effect runs again when something beside its value changes, in the same object': {
-      run: (api) => {
-        const [state, set] = api.createStore(start())
-
-        return follow(api, () => state.user.address.city, () => set('user', 'name', 'x'), () => set('n', 2)).length
-      },
-      solid: 1,
-      layer: 2,
-    },
-    'an effect that reads one row runs again when another one changes': {
-      run: (api) => {
-        const [state, set] = api.createStore(start())
-
-        return follow(api, () => state.items[1]?.name, () => set('items', api.reconcile([{ id: 1, name: 'x' }, ...start().items.slice(1)]))).length
-      },
-      solid: 1,
-      layer: 2,
-    },
-    'a row that changed is not found with the row from before, which still has the values of now': {
-      run: (api) => {
-        const [state, set] = api.createStore(start())
-        const [first, , third] = state.items as [Row, Row, Row]
-        set('items', api.reconcile([{ id: 3, name: 'cid' }, { id: 1, name: 'ANN' }]))
-
-        return [state.items.indexOf(third), state.items.indexOf(first), first.name]
-      },
-      solid: [0, 1, 'ANN'],
-      layer: [0, -1, 'ANN'],
-    },
-    'a list or an object at a key goes on with the key, and a copy of the list does not': {
-      run: (api) => {
-        const [state, set] = api.createStore(start())
-        const { items, user } = state
-        const copy = [...items]
-        set({ items: [{ id: 4, name: 'dan' }], user: { name: 'eva', address: { city: 'Praha' } } })
-
-        return [plain(items), user.name, user.address.city, copy.length, copy[0]?.name]
-      },
-      solid: [start().items, 'ann', 'Brno', 3, 'ann'],
-      layer: [[{ id: 4, name: 'dan' }], 'eva', 'Praha', 3, 'ann'],
-    },
-    'an object at two keys has the same values at both, and is not the same object': {
-      run: (api) => {
-        const [state, set] = api.createStore(start())
-        set('picked', state.items[1])
-        set('picked', 'name', 'BOB')
-
-        return [state.items[1]?.name, state.picked === state.items[1]]
-      },
-      solid: ['BOB', true],
-      layer: ['BOB', false],
-    },
-  }
-
-  it.each(Object.entries(patterns))('%s', (_name, { run, ...expected }) => {
-    expect({ solid: run(solid), layer: limited(() => run(layer)) }).toEqual(expected)
   })
 })
 
@@ -504,6 +469,8 @@ describe('setStore is given values of its own store, three times', () => {
   })
 })
 
+const rowsOf = (state: any): any[] => (Array.isArray(state.list) ? [...state.list] : [])
+
 /** Twelve steps in a row, made from a number: the same number gives the same steps. */
 function randomStep(random: () => number): (state: any, set: Set, api: Api) => void {
   const paths: (string | number)[][] = [['a'], ['a', 'b'], ['a', 'b', 'c'], ['list'], ['list', 0], ['list', 1], ['list', 0, 'n'], ['list', 2, 'sub'], ['x.y'], ['m'], ['m', 'k'], ['list', 1, 'sub', 'z']]
@@ -511,7 +478,7 @@ function randomStep(random: () => number): (state: any, set: Set, api: Api) => v
   const [to, from, n, at] = [pick(paths), pick(paths), pick([0, 1, 2, 3, 4, 5, 6, 7, 8]), pick([0, 1, 2, 3])]
   const read = (state: any): unknown => from.reduce((value, key) => value?.[key], state)
   const row = { id: n, n, sub: { z: n } }
-  const rows = (state: any): any[] => (Array.isArray(state.list) ? [...state.list] : [])
+  const rows = rowsOf
 
   return pick<(state: any, set: Set, api: Api) => void>([
     (_state, set) => set(...to, n),
@@ -547,31 +514,25 @@ function twelveSteps(seed: number): void {
   const [theirs, setTheirs] = solid.createStore<any>(structuredClone(data))
   const [ours, setOurs] = layer.createStore<any>(structuredClone(data))
   const list = Array.from({ length: 12 }, () => randomStep(random))
-  const held: Record<string, unknown> = { a: ours.a, list: ours.list, m: ours.m }
+  const held = [theirs, ours].map(({ a, list, m }) => ({ a, list, m })) as [unknown, unknown]
+  let hasTwice = false
   const seen = follow(layer, () => text(ours), () => {
     for (const step of list) {
-      // Solid throws for a path through nothing, and may have done a part of the step by then. This layer has not.
-      const before = text(ours)
-      if (!isDone(() => step(theirs, setTheirs, solid))) {
-        expect(isDone(() => step(ours, setOurs, layer)), `seed ${seed}`).toBe(false)
-        expect(text(ours), `seed ${seed}`).toBe(before)
-        break
-      }
-      step(ours, setOurs, layer)
+      // Solid throws for a path through nothing, and has done a part of the step by then.
+      const isOver = !isDone(() => step(theirs, setTheirs, solid))
+      expect(isDone(() => step(ours, setOurs, layer)), `seed ${seed}`).toBe(!isOver)
       expect(text(ours), `seed ${seed}`).toBe(text(theirs))
-      for (const [key, before] of Object.entries(held)) {
-        const now = ours[key]
-        const isObject = typeof now === 'object' && now !== null
-        if (isObject && Array.isArray(now) !== Array.isArray(before)) held[key] = now
-        const place = isObject ? now : Array.isArray(before) ? [] : {}
-        expect(text(held[key]), `seed ${seed}, held at ${key}`).toBe(text(place))
-      }
+      // Which of two objects with one key goes on is a matter of the algorithm.
+      const keys = rowsOf(theirs).map((row) => row?.id)
+      hasTwice ||= new Set(keys).size < keys.length
+      if (!hasTwice) expect(text(held[1]), `seed ${seed}, what is held`).toBe(text(held[0]))
+      if (isOver) break
     }
   })
   expect(seen.at(-1), `seed ${seed}`).toBe(text(ours))
 }
 
-it('300 times twelve random steps leave the state that Solid has, an effect has seen it, and what is held has gone with its key', () => {
+it('300 times twelve random steps leave the state that Solid has, an effect has seen it, and what is held is what Solid holds', () => {
   for (let seed = 1; seed <= 300; seed++) limited(() => twelveSteps(seed))
 }, 30_000)
 

@@ -47,7 +47,7 @@ A nullish handler is legal and ignored (`applyEventProp` in `runtime-dom/src/pro
 ### Pyreon-flavored helper components in compat-mode apps without `nativeCompat()`
 
 The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, and in React and Preact mode a wrapped body runs again when its parent renders again or a signal it reads changes. `onMount()` / `onUnmount()` / `effect()` begin and end with each run, and a signal made in the body starts over (`provide()` works); what a `use…` of ours makes lasts (`_lasting`).
-  - In Solid and Svelte mode every child is mounted again when its parent renders again, a marked one too (#5256): state that has to last belongs outside of the component.
+  - In Svelte mode every child is mounted again when its parent renders again, a marked one too (#5256): state that has to last belongs outside of the component.
   - Call `nativeCompat(MyHelper)` from `@pyreon/core` (`core/src/compat-marker.ts`) so compat runtimes route it through `h()`. Framework components (`RouterView`, `PyreonUI`, `FormProvider`, …) are already marked.
   - A test that renders once cannot see this; the compat runtime suite (`e2e/cpa-app-compat.spec.ts`, run by the `cpa-smoke-app-<x>-compat` cells of `scripts/scaffold-smoke.ts` against fresh `--compat` scaffolds) catches it.
 
@@ -58,6 +58,7 @@ The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, and i
 In a compat app the hooks of an app component live in its layer's wrapper. `RouterView`, `lazy()`, `styled(Own)` and slots mounted it with core's `h()`, so the first `useState` of a page threw "Hook called outside of a component render".
   - Write `h(_appComponent(C), props)` (`@pyreon/core/internal`). To call a given component in your own body, use `_renderAppComponent`. A component of ours that takes this way needs `nativeCompat`. In the React and Preact layers a given component without a hook of the layer runs again only for a changed prop its body read, and never when the body registered something (`run()` in `compat-instance.ts`).
   - Gate: `check-app-components` finds every `h(X)` / `<X>` whose `X` its file does not know. Tests: `{react,preact}-compat/src/tests/given-components.test.ts`.
+  - A function without parameters among the children can be such a component or a value to follow: `_childInLayer(read, show)` (`core/src/app-component.ts`). The layer runs it as the body of a component and follows every signal in it. Each text of a function is a component of its own: with one for all, `B` of `{flag ? A : B}` went on with the state of `A`, and with one for each function object a function in the JSX started new in each render. Test: `elements/src/__tests__/in-other-frameworks.test.ts`.
 
 ---
 

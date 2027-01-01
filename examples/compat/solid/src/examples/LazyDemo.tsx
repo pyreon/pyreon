@@ -30,7 +30,7 @@ export default function LazyDemo() {
       <button type="button" onClick={() => setShow(true)}>
         Load Component (1s delay)
       </button>
-      <Show when={show}>
+      <Show when={show()}>
         <Suspense fallback={<p class="muted">Loading...</p>}>
           <LazyHeavy />
         </Suspense>
