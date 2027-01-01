@@ -64,8 +64,9 @@ const ALIASES: Record<string, { declared: string; value: string; types: Record<T
   String: { declared: 'string', value: `'x'`, types: { swift: 'String', kotlin: 'String' } },
 }
 
-/** Each app, with the types that the fields of its interfaces have: one word for both targets. */
 const DOUBLE = 'type Double = number\n'
+
+/** Each app, with the types that the fields of its interfaces have: a name of `ALIASES`, or one word for both targets. */
 
 const APPS: Record<string, { files: Files; types: Record<string, string> }> = {
   'the two files of #5931': {
@@ -113,6 +114,15 @@ const APPS: Record<string, { files: Files; types: Record<string, string> }> = {
       'venues.tsx': view('Venue', 'Double', '2.5', DOUBLE),
     },
     types: { City: 'Double', Venue: 'Double' },
+  },
+  'some of the numbers, a group, and an alias of another name': {
+    files: {
+      'cities.tsx': view('City', 'Int', '1', 'type Int = 0 | 1 | -1'),
+      'venues.tsx': view('Venue', 'Int', '1', 'type Int = (number)'),
+      'places.tsx': view('Place', 'Double', '1.5', 'type Meters = number\ntype Double = Meters'),
+      'routes.tsx': view('Route', 'Double', '1.5', DOUBLE),
+    },
+    types: { City: 'Int', Venue: 'Int', Place: 'Double', Route: 'Double' },
   },
   'a constant of the same name': {
     files: {
@@ -188,7 +198,7 @@ describe.each(TARGETS)('%s: an alias with the name of a native type is that type
     const codes = compile(files, target)
     const all = Object.values(codes).join('\n\n')
     expect(Object.fromEntries(Object.keys(types).map((name) => [name, fieldsOf(all, name)]))).toEqual(
-      Object.fromEntries(Object.entries(types).map(([name, type]) => [name, fieldsWith(type, target)])),
+      Object.fromEntries(Object.entries(types).map(([name, type]) => [name, fieldsWith(ALIASES[type]?.types[target] ?? type, target)])),
     )
   })
 
