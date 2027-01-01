@@ -1,6 +1,6 @@
 {
   "description": "audit-leak-classes ratchet — per `detector::file` counts may only DECREASE. A change pushing any key above its baseline fails `bun scripts/check-leak-ratchet.ts`. The audit is PERMISSIVE (heuristic, false positives expected): a new entry is a prompt to TRIAGE, not proof of a leak — if it is genuinely not one, tighten with `--update` once you have read it. Never raise a count to absorb an untriaged finding. See .agents/rules/anti-patterns.md \"Memory Leak Classes\".",
-  "total": 41,
+  "total": 39,
   "rules": {
     "position-based-pop::packages/core/core/src/component.ts": 1,
     "position-based-pop::packages/core/reactivity/src/batch.ts": 1,
@@ -20,7 +20,6 @@
     "unbalanced-listeners::packages/tools/devtools/src/page-hook.ts": 1,
     "unbalanced-listeners::packages/tools/devtools/src/panel-app.ts": 1,
     "unbalanced-listeners::packages/tools/solid-compat/src/compiled.ts": 1,
-    "unbalanced-listeners::packages/ui-system/ui-core/src/PyreonUI.tsx": 1,
     "unbalanced-listeners::packages/zero/zero/src/pwa-client.ts": 1,
     "unbounded-cache::packages/core/compiler/src/ssg-audit.ts": 1,
     "unbounded-cache::packages/core/runtime-dom/src/sanitizer.ts": 1,
@@ -32,7 +31,6 @@
     "unbounded-cache::packages/fundamentals/validate/src/server.ts": 1,
     "unbounded-cache::packages/tools/atlas/src/plugins/mount.ts": 1,
     "unbounded-cache::packages/tools/atlas/src/plugins/registry.ts": 1,
-    "unbounded-cache::packages/tools/lint/src/utils/project-deps.ts": 1,
     "unbounded-cache::packages/tools/lint/src/utils/unknown-config.ts": 1,
     "unbounded-cache::packages/tools/solid-compat/src/unseen.ts": 1,
     "unbounded-cache::packages/ui-system/styler/src/styled.tsx": 1,
