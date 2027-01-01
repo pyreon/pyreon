@@ -5,7 +5,7 @@
 
 An attribute of a primitive either reaches iOS and Android, or the build says that it does not.
 
-`aria-label`, `aria-hidden` and `role` work on all three platforms. `role` takes `button`, `heading` and `img` on iOS and Android, and any role on the web. On the web it also replaces the role that `<Press>` and `<Toggle>` set by themselves. All three can follow a signal.
+`aria-label`, `aria-hidden` and `role` work on all three platforms. `role` takes `button`, `heading` and `img` on iOS and Android, and any role on the web. On the web it also replaces the role that `<Press>` and `<Toggle>` set by themselves. All three can follow a signal. Where an element has both spellings, `aria-label` and `accessibilityLabel`, the web's wins, as in a browser.
 
 ```tsx
 <Text role="heading" aria-label={title()}>…</Text>
@@ -24,4 +24,4 @@ src/App.tsx:12:7: <Text>: there is no attribute `onClick`, so iOS and Android le
 
 For authors of native plugins: `rewriteElement` gets `report(message)`, which adds the file and the line, and `writtenValue(value)`, the value that the emitters will see.
 
-Upgrade: nothing has to change. A native build can show new warnings, each with its line. If you pass a `role` to `<Press>` or `<Toggle>`, it reaches the page now: remove it where you want `button` or `switch`.
+Upgrade: manual — read the new warnings of the native build, each has its line. If you pass a `role` to `<Press>` or `<Toggle>`, it reaches the page now: remove it where you want `button` or `switch`.
