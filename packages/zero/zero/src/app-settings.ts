@@ -49,6 +49,35 @@ const PACKAGES = { external: true, noExternal: true }
 const together = <T>(lists: readonly (T | T[] | true | undefined)[]): T[] | true =>
   lists.includes(true) ? true : (lists as (T | T[] | undefined)[]).flatMap((list) => list ?? [])
 
+/**
+ * The whole environment of a process. A browser has none, so many apps write
+ * `define: { 'process.env': {} }` for it. A server with that line would not see
+ * its own environment, `PORT` included, and nothing would say so.
+ */
+const WHOLE_ENVIRONMENT = /^(?:global(?:This)?\.)?process(?:\.env)?$/
+
+const defined = (define: NonNullable<InlineConfig['define']>): typeof define =>
+  Object.fromEntries(Object.entries(define).filter(([name]) => !WHOLE_ENVIRONMENT.test(name)))
+
+type RenderBuiltUrl = NonNullable<NonNullable<InlineConfig['experimental']>['renderBuiltUrl']>
+
+const codeOf = (answer: ReturnType<RenderBuiltUrl>): string | undefined => (typeof answer === 'object' ? answer.runtime : undefined)
+
+/**
+ * `renderBuiltUrl` can answer with code: `{ runtime: 'window.toCdn("a.png")' }`.
+ * Code that the browser gets too is for the browser, and a server stops at
+ * `window`. So the server has Vite's default address there, unless the app
+ * looks at `ssr` in the second argument and has other code for it.
+ */
+const onServer =
+  (ask: RenderBuiltUrl): RenderBuiltUrl =>
+  (file, host) => {
+    const answer = ask(file, host)
+    const code = codeOf(answer)
+
+    return code !== undefined && code === codeOf(ask(file, { ...host, ssr: false })) ? undefined : answer
+  }
+
 type ForTheServer<T> = Omit<T, keyof typeof NOT_FOR_THE_SERVER>
 
 export interface AppSettings extends ForTheServer<InlineConfig> {
@@ -59,15 +88,20 @@ export interface AppSettings extends ForTheServer<InlineConfig> {
  * What the second Vite gets of `config`. Vite lets an app say the same in up to
  * three places, for all sides and for the server. Where the second Vite has a
  * value of its own to add, this makes one place of them.
+ *
+ * Vite writes into the config that it gets, so each run needs a result of its
+ * own. The settings of a result are the same settings again.
  */
 export function appSettings(config: InlineConfig): AppSettings {
   const forAll = without(config, NOT_FOR_THE_SERVER)
   const forServer: ForTheServer<EnvironmentOptions> = without(config.environments?.ssr ?? {}, NOT_FOR_THE_SERVER)
   const places = [config.resolve, config.ssr, forServer.resolve]
+  const { experimental } = forAll
 
   return {
     ...forAll,
-    define: { ...forAll.define, ...forServer.define },
+    define: defined({ ...forAll.define, ...forServer.define }),
+    ...(experimental?.renderBuiltUrl && { experimental: { ...experimental, renderBuiltUrl: onServer(experimental.renderBuiltUrl) } }),
     resolve: without(forAll.resolve ?? {}, PACKAGES),
     ssr: {
       ...without(config.ssr ?? {}, NOT_FOR_THE_SERVER),

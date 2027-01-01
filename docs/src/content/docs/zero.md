@@ -190,9 +190,16 @@ export default {
 }
 ```
 
+A `define` for the browser alone, such as `global: 'window'`, belongs under `environments.client` too. An alias counts on both sides. Where the browser needs another file than the server, write a small plugin with `resolveId` and `applyToEnvironment: (environment) => environment.name === 'client'`.
+
+Two settings are often written for the browser only, and the server takes them with care:
+
+- **`define` of the whole `process.env`** (`'process.env': {}`) stays out of the server, which would lose `PORT` and every other variable of its host. A single name, such as `'process.env.API_URL'`, counts on both sides.
+- **`experimental.renderBuiltUrl`** can answer with code, as in `{ runtime: 'window.toCdn("a.png")' }`. Code that is the same for both sides is for the browser, and the page from the server has Vite's default address there. To give the server another one, look at `ssr` in the second argument.
+
 Two groups of settings stay with the browser and the dev server:
 
-- **`build` and `input`** describe the files of the browser. The server build takes only `assetsInlineLimit`, `assetsDir`, `cssTarget` and `cssMinify` from `build`, so that both sides write the same file addresses. A package that the server should load from `node_modules` belongs in `ssr.external`, not in `build.rolldownOptions.external`.
+- **`build` and `input`** describe the files of the browser, and do not count under `environments.ssr` either. The server build takes only `assetsInlineLimit`, `assetsDir`, `cssTarget` and `cssMinify` from `build`. With them both sides write the same address for a file, as long as it has Vite's own file name: the server does not know a name from `build.rolldownOptions.output.assetFileNames`. A package that the server should load from `node_modules` belongs in `ssr.external`, not in `build.rolldownOptions.external`.
 - **`server`, `preview` and `optimizeDeps`** are for the dev server and the preview.
 
 Zero decides four things itself, because they depend on the [adapter](#deployment-adapters):

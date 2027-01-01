@@ -57,6 +57,30 @@ describe('appSettings', () => {
     expect(JSON.stringify(appSettings({ environments: { client: { define: { ONE: '1' } }, worker: { define: { TWO: '2' } } } }))).not.toMatch(/ONE|TWO/)
   })
 
+  it('leaves the environment of the process to the server, and takes one name of it', () => {
+    const env = { 'process.env': {}, 'globalThis.process.env': {}, 'global.process': {}, process: {}, 'process.env.ONE': '1' }
+    expect(appSettings({ define: env, environments: { ssr: { define: { 'process.env': {}, processed: '2' } } } }).define).toEqual({ 'process.env.ONE': '1', processed: '2' })
+  })
+
+  it('takes the code of `renderBuiltUrl` only when it is for the server', () => {
+    const ask = (renderBuiltUrl: NonNullable<NonNullable<InlineConfig['experimental']>['renderBuiltUrl']>) =>
+      appSettings(appSettings({ experimental: { renderBuiltUrl } })).experimental?.renderBuiltUrl?.('a.png', { type: 'asset', hostId: 'a.js', hostType: 'js', ssr: true })
+    expect(ask(() => ({ runtime: 'window.cdn' }))).toBeUndefined()
+    expect(ask((_, { ssr }) => ({ runtime: ssr ? 'globalThis.cdn' : 'window.cdn' }))).toEqual({ runtime: 'globalThis.cdn' })
+    expect(ask((_, { ssr }) => (ssr ? { runtime: 'globalThis.cdn' } : { relative: true }))).toEqual({ runtime: 'globalThis.cdn' })
+    expect(ask(() => ({ relative: true }))).toEqual({ relative: true })
+    expect(ask((file) => `https://cdn.example/${file}`)).toBe('https://cdn.example/a.png')
+  })
+
+  it('makes an object of its own for each run, which Vite may write into', () => {
+    const first = appSettings({ define: { ONE: '1' }, ssr: { external: ['a'] }, environments: { ssr: { resolve: { dedupe: ['b'] } } } })
+    const second = appSettings(first)
+    expect(second).toEqual(first)
+    const { ssr } = first.environments as { ssr: object }
+    Object.assign(ssr, { resolve: { conditions: ['node'] }, build: { emitAssets: true } })
+    expect(second).not.toEqual(first)
+  })
+
   it('adds up what stays outside, from the three places that Vite reads', () => {
     const { ssr } = appSettings({
       resolve: { external: ['a'], noExternal: 'x' },

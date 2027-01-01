@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path'
 import { _processTemplate } from '@pyreon/server/internal'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
-import type { AppSettings } from './app-settings'
+import { type AppSettings, appSettings } from './app-settings'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -810,8 +810,11 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ? { ...options.userConfig, base: options.base }
         : options.userConfig
 
+    // A copy: one `zero build` can make several bundles of the same settings.
+    const app = options.app && appSettings(options.app)
+
     await build({
-      ...options.app,
+      ...app,
       root: options.root,
       mode: options.mode ?? 'production',
       logLevel: 'error',
@@ -840,7 +843,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // the deployed server ran in development mode: dev-only diagnostics
       // on, server-action errors returning raw `err.message`. This bundle is
       // a production artifact by definition.
-      define: { ...options.app?.define, 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
+      define: { ...app?.define, 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
       build: buildInnerBuildOptions(options),
     })
   } finally {

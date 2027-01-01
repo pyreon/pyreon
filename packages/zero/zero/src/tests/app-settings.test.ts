@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import pyreon from '@pyreon/vite-plugin'
 import { build, type InlineConfig, resolveConfig } from 'vite'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appSettingsPlugin, settingsForServer } from '../app-settings'
 import { buildSsrBundle } from '../ssr-build-shared'
 import { zeroPlugin } from '../vite-plugin'
@@ -29,8 +29,9 @@ import { word as extensions } from '../more'
 import { word as dedupe } from 'needs-word'
 import { word as conditions } from 'has-conditions'
 import file from '../file.word'
+import moved from '../moved.word'
 
-const words = { alias, paths, extensions, dedupe, conditions, file, define: __WORD__, side: __SIDE__, env: import.meta.env.WORD_ONE }
+const words = { alias, paths, extensions, dedupe, conditions, file, moved, define: __WORD__, side: __SIDE__, env: import.meta.env.WORD_ONE, port: process.env.PORT }
 
 export default () => <ul>{Object.entries(words).map(([name, word]) => <li>{name + ': ' + word}</li>)}</ul>
 `
@@ -42,9 +43,11 @@ const WORDS = [
   'dedupe: of the app',
   'conditions: by condition',
   'file: https://files.example/assets/file.word',
+  'moved: /assets/moved.word',
   'define: by define',
   'side: of the server',
   'env: by prefix',
+  'port: 4321',
 ]
 
 const FILES = {
@@ -57,6 +60,7 @@ const FILES = {
   'app/src/lib/words.ts': "export const word = 'by tsconfig'\n",
   'app/src/more.special.ts': "export const word = 'by extension'\n",
   'app/src/file.word': 'a file',
+  'app/src/moved.word': 'a file with an address that only a browser knows',
   'app/src/routes/index.tsx': PAGE,
   ...pack('app/node_modules/some-word', {}, { 'index.js': "export const word = 'of the app'\n" }),
   ...pack('app/node_modules/needs-word', { dependencies: { 'some-word': '2' } }, { 'index.js': "export { word } from 'some-word'\n" }),
@@ -86,8 +90,19 @@ beforeAll(() => {
   symlinkSync(resolve(import.meta.dirname, '../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
 })
 
-beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
-afterAll(() => rmSync(folder, { recursive: true, force: true }))
+beforeEach(() => {
+  rmSync(join(root, 'dist'), { recursive: true, force: true })
+  // It is for the process that renders, and never in the config.
+  vi.stubEnv('PORT', '4321')
+})
+afterAll(() => {
+  vi.unstubAllEnvs()
+  rmSync(folder, { recursive: true, force: true })
+})
+
+/** The example of Vite's docs: code for the browser in a script, a relative address elsewhere. */
+const byBrowser = (file: string, { hostType }: { hostType: 'js' | 'css' | 'html' }) =>
+  hostType === 'js' ? { runtime: `window.__toCdnUrl(${JSON.stringify(file)})` } : { relative: true }
 
 const config = (mode: 'ssr' | 'ssg'): InlineConfig => ({
   cacheDir: testCacheDir(),
@@ -97,10 +112,10 @@ const config = (mode: 'ssr' | 'ssg'): InlineConfig => ({
   plugins: [pyreon(), zeroPlugin({ mode, ...(mode === 'ssr' && { adapter: 'node' }) })],
   assetsInclude: ['**/*.word'],
   build: { assetsInlineLimit: 0 },
-  define: { __WORD__: JSON.stringify('by define') },
+  define: { __WORD__: JSON.stringify('by define'), 'process.env': {} },
   envPrefix: ['VITE_', 'WORD_'],
   environments: { client: { define: { __SIDE__: JSON.stringify('of the browser') } }, ssr: { define: { __SIDE__: JSON.stringify('of the server') } } },
-  experimental: { renderBuiltUrl: (file) => `https://files.example/${file.replace(/-[\w-]{8}\.word$/, '.word')}` },
+  experimental: { renderBuiltUrl: (file, host) => (file.includes('moved') ? byBrowser(file, host) : `https://files.example/${file}`) },
   resolve: {
     alias: { '~': join(root, 'src') },
     conditions: ['special', 'module', 'browser', 'development|production'],
@@ -111,7 +126,8 @@ const config = (mode: 'ssr' | 'ssg'): InlineConfig => ({
   ssr: { noExternal: ['needs-word', 'some-word', 'has-conditions'], resolve: { conditions: ['special'] } },
 })
 
-const wordsOf = (html: string): string[] => [...html.replace(/<!--.*?-->/gs, '').matchAll(/<li(?: [^>]*)?>([^<]*)/g)].map(([, word]) => word!)
+const wordsOf = (html: string): string[] =>
+  [...html.replace(/<!--.*?-->/gs, '').matchAll(/<li(?: [^>]*)?>([^<]*)/g)].map(([, word]) => word!.replace(/-[\w-]{8}\.word$/, '.word'))
 
 describe('the settings of an app', () => {
   it('count on a built server', async () => {
@@ -122,6 +138,7 @@ describe('the settings of an app', () => {
     const browser = readdirSync(assets).filter((file) => file.endsWith('.js')).map((file) => readFileSync(join(assets, file), 'utf8')).join('\n')
     expect(browser).toContain('of the browser')
     expect(browser).not.toContain('of the server')
+    expect(browser).toContain('window.__toCdnUrl(')
   }, 120_000)
 
   it('count for the pages of a static site', async () => {
