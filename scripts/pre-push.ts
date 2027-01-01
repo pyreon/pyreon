@@ -51,6 +51,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { findKotlinLib, kotlinLibNotFound } from '../packages/native/compiler/src/kotlin-home'
 import { gitChangedFiles, SCRIPT_TEST_PACKAGE } from './affected'
 import {
   computePassKeys,
@@ -567,12 +568,19 @@ async function main(): Promise<void> {
   const keys = wanted.size > 0 ? computePassKeys({ root: ROOT, files, workspaces, packages: [...wanted] }) : new Map<string, string>()
   const cache = useCache ? readCacheFile(cacheDir) : parseCache(null)
   const needsKotlin = plan.groups['native-vitest'].length + plan.groups['native-script'].length > 0
-  const kotlinHome = needsKotlin ? (process.env.KOTLIN_HOME ?? detectKotlinHome()) : null
+  const kotlinHome = needsKotlin ? detectKotlinHome() : null
   const { steps, cached } = buildSteps({ plan, workspaces, keys, cache, kotlinHome })
 
   say(`checks what this push can break, within ${capSec}s; CI runs the full gate. Bypass: PYREON_SKIP_PRE_PUSH=1`)
   printPlan(plan, base, changed === null ? null : changed.length, cached, say)
-  if (needsKotlin && !kotlinHome) say('  kotlinc not found — Kotlin checks in the native suites self-skip; CI runs them')
+  if (needsKotlin && !kotlinHome) {
+    const search = findKotlinLib()
+    say(
+      search.kotlinc === null
+        ? '  kotlinc not on PATH — Kotlin checks in the native suites self-skip; CI runs them'
+        : `  kotlin daemon unavailable, each Kotlin check starts its own kotlinc: ${kotlinLibNotFound(search)}`,
+    )
+  }
   say('')
   if (process.argv.includes('--plan-only')) {
     // The selection without running it (the gate-runner agent runs each command itself).
