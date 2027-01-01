@@ -26,11 +26,13 @@ const TIMER = 'tick'
 const OWNER = '@pyreon/hooks'
 const SEEDS = `${OWNER}:debounced-seeds`
 const data = <T>(decl: ExtDecl): T => decl.payload as unknown as T
+
 const literal = (value: number | boolean, floating?: boolean): string => {
   const text = String(value)
   if (typeof value !== 'number' || !Number.isInteger(value)) return text
   return floating === true ? (/e/i.test(text) ? text : `${text}.0`) : `${text}L`
 }
+
 const clamp = (
   expr: string,
   bounds: PureStateData['bounds'],
@@ -43,6 +45,7 @@ const clamp = (
   let out = expr
   if (bounds?.min !== undefined) out = `${max}(${out}, ${lit(bounds.min)})`
   if (bounds?.max !== undefined) out = `${min}(${out}, ${lit(bounds.max)})`
+
   return out
 }
 
@@ -52,6 +55,7 @@ export const pureStateDecl: DeclEmitter = {
     const payload = data<PureStateData>(decl)
     const type =
       payload.hook === 'useToggle' ? 'Bool' : payload.floating === true ? 'Double' : 'Int'
+
     return `@State private var ${ctx.ident(decl.name)}: ${type} = ${String(payload.initial)}`
   },
   kotlin: (decl, ctx) => {
@@ -59,6 +63,7 @@ export const pureStateDecl: DeclEmitter = {
     return `var ${ctx.ident(decl.name)} by remember { mutableStateOf(${literal(payload.initial, payload.floating)}) }`
   },
 }
+
 function mutation(site: ReceiverSite, ctx: EmitContext): string | undefined {
   if (
     site.kind !== 'call' ||
@@ -91,8 +96,10 @@ function mutation(site: ReceiverSite, ctx: EmitContext): string | undefined {
     if (method === 'reset')
       return `${field} = ${bound(ctx.target === 'swift' ? String(payload.initial) : literal(payload.initial, payload.floating))}`
   }
+
   return undefined
 }
+
 export const pureStateReceiver: ReceiverLowering = {
   swift: { expr: mutation },
   kotlin: { expr: mutation },
@@ -109,6 +116,7 @@ export const debouncedDecl: DeclEmitter = {
         .fileState<Map<string, Map<string, ExprIR>>>(SEEDS, () => new Map())
         .get(ctx.component().name)
         ?.get(decl.name) ?? payload.source
+
     return `@State private var ${ctx.ident(decl.name)}: ${type} = ${ctx.expr(seed, 2)}`
   },
   kotlin: (decl, ctx) =>
@@ -139,6 +147,7 @@ export const debouncedDecl: DeclEmitter = {
     },
   },
 }
+
 export const rateDecl: DeclEmitter = {
   legacyKind: RATE,
   swift: (decl, ctx) => {
@@ -146,6 +155,7 @@ export const rateDecl: DeclEmitter = {
     const parameter = payload.fn.params[0]
     const cls = payload.mode === 'debounce' ? 'PyreonDebounced' : 'PyreonThrottled'
     const label = payload.mode === 'debounce' ? 'delayMs' : 'waitMs'
+
     return `@State private var ${ctx.ident(decl.name)} = ${cls}<${parameter === undefined ? 'Void' : ctx.typeText(parameter.type)}>(${label}: ${payload.delayMs})`
   },
   kotlin: (decl, ctx) => {
@@ -154,6 +164,7 @@ export const rateDecl: DeclEmitter = {
     const cls = payload.mode === 'debounce' ? 'PyreonDebounced' : 'PyreonThrottled'
     const hasReturn = JSON.stringify(payload.fn.body).includes('"kind":"return"')
     const body = ctx.statements(payload.fn.body, 4, new Map(payload.fn.params.map(p => [p.name, p.type])), hasReturn ? { kotlin: { returnLabel: '__pyreonRateAction', discardReturnValue: true } } : undefined).join('; ')
+
     return `val ${ctx.ident(decl.name)} = remember { ${cls}<${parameter === undefined ? 'Unit' : ctx.typeText(parameter.type)}>(${payload.delayMs}L, PyreonTaskScheduler()) ${hasReturn ? '__pyreonRateAction@ ' : ''}{ ${parameter === undefined ? '_' : ctx.ident(parameter.name)} -> ${body} } }`
   },
   lifecycle: {
@@ -163,6 +174,7 @@ export const rateDecl: DeclEmitter = {
       const payload = data<RateData>(decl)
       const parameter = payload.fn.params[0]
       const body = ctx.statements(payload.fn.body, 8, undefined, { callback: true }).join('; ')
+
       return [
         '.onAppear {',
         `  ${ctx.ident(decl.name)}.action = { ${parameter === undefined ? '_' : ctx.ident(parameter.name)} in ${body} }`,
@@ -171,8 +183,10 @@ export const rateDecl: DeclEmitter = {
     },
   },
 }
+
 const PREVIOUS = 'previous-value'
 const UPDATE_EFFECT = 'update-effect'
+
 const sourceType = (payload: { source: ExprIR; type: import('@pyreon/native-compiler/plugin-api').TypeIR }, ctx: EmitContext) => {
   const inferred = ctx.inferType(payload.source)
   return inferred.kind === 'unknown' ? payload.type : inferred
@@ -232,6 +246,7 @@ export const updateEffectDecl: DeclEmitter = {
         ...(payload.oldName === undefined ? [] : [[payload.oldName, type] as const]),
       ])
       const body = ctx.statements(payload.body, 8, locals, { callback: true })
+
       return [
         `.onChange(of: ${ctx.expr(payload.source, 6)}) { ${payload.oldName === undefined ? '_' : ctx.ident(payload.oldName)}, ${payload.newName === undefined ? '_' : ctx.ident(payload.newName)} in`,
         ...body.map((line) => `  ${line}`),
@@ -248,6 +263,7 @@ export const updateEffectDecl: DeclEmitter = {
         ...(payload.oldName === undefined ? [] : [[payload.oldName, type] as const]),
       ])
       const body = ctx.statements(payload.body, 6, locals, { callback: true })
+
       return [
         `LaunchedEffect(${source}) {`,
         `  if (${source} != ${name}) {`,
@@ -275,6 +291,7 @@ export const timerDecl: DeclEmitter = {
       const payload = data<TimerData>(decl)
       const body = ctx.statements(payload.body, 10, undefined, { callback: true })
       const sleep = `try? await _Concurrency.Task.sleep(nanoseconds: ${payload.delayMs}_000_000)`
+
       return payload.mode === 'interval'
         ? [
             '.task {',

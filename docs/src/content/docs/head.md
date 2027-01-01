@@ -158,7 +158,7 @@ function Newsletter() {
 }
 ```
 
-Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it.
+Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it. If two islands set it, the value of the one that stays is back when the other goes.
 
 ### Streaming SSR
 
@@ -877,6 +877,21 @@ const { html, head } = await renderWithHead(
 A `HeadProvider` nested inside another one (or inside `renderWithHead`) **inherits** the outer context by default -- both providers write into the same registry. If you genuinely want isolation, pass `context={createHeadContext()}` explicitly.
 :::
 
+### Several Heads in One Document
+
+A provider with a context of its own has a head of its own, and so has a second app on the page. The document shows all heads together:
+
+- A tag stays as long as the head that sets it.
+- If two heads set the same tag, title or attribute, the value of the later head is written. The later head is the one whose first `useHead()` ran later, so a dialog wins over the page that opened it. It keeps its place when one page of its app replaces another. When two apps on one page both set a title, the one that started later has the tab, also when the other one goes to another page.
+- When a head goes, its tags go with it, and the value of the older `useHead()` is back. A value that only `index.html` had is not.
+- Class names on `<html>` and `<body>` add up.
+
+On the server the result has only the tags of the context that `renderWithHead()` or the handler made. Tags in a context of its own appear in the browser.
+
+Since 0.63 the value of the older `useHead()` is back. Before, a tag that both heads had set was gone with the later head, and the title of the later head stayed.
+
+Something else can change the page as well: a theme switcher swaps a class name on `<html>`, a browser translates the page. Since 0.63 such a change stays until `useHead()` has another value for it, also when another head opens or closes.
+
 ## createHeadContext
 
 Create a head context that stores and deduplicates all registered head tags:
@@ -1046,7 +1061,7 @@ All Pyreon-managed head elements carry a `data-pyreon-head` attribute. This ensu
 
 The SSR serializer (`renderWithHead` / `serializeHead`) writes the same attribute on every keyed tag it renders (`<meta name="description" content="…" data-pyreon-head="description" />`). On hydration the client finds those tags by their key and patches them in place, so a server-rendered page keeps exactly one copy of each tag instead of gaining a client-side duplicate.
 
-**A part whose code still loads** keeps its tags (since 0.62). While the code of a `lazy()` component or an async component is on its way, its HTML from the server stays on the page, and so do its stylesheets and its other tags, and what it set on `<html>` and `<body>`. A tag that nobody asks for is removed when no part of the page waits any more: they are all there, have failed or have left the page. If the page around the part sets the same tag, such as the title, the value of the page shows until the part is there. A class name on `<html>` or `<body>` is the exception for now: when the page sets one too, the part's class name comes back when its code is there.
+**A part whose code still loads** keeps its tags (since 0.62). While the code of a `lazy()` component or an async component is on its way, its HTML from the server stays on the page, and so do its stylesheets and its other tags, and what it set on `<html>` and `<body>`. A tag that nobody asks for is removed when no part of the page waits any more: they are all there, have failed or have left the page. If the page around the part sets the same tag, such as the title, the value of the page shows until the part is there.
 
 When a component unmounts, its registered tags are removed from the context and the DOM is re-synced, cleaning up any elements that are no longer needed.
 

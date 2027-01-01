@@ -1,9 +1,11 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _grantsSharedCache, _isPromiseLike, _logNoResponse } from '@pyreon/server/internal'
+import { _readPath } from '@pyreon/router/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
+import { readablePath } from './route-globs'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
@@ -53,7 +55,7 @@ export interface RateLimitConfig {
   onLimit?: (ctx: MiddlewareContext) => Response
   /** URL patterns to rate limit (glob-style). Default: all paths. */
   include?: string[]
-  /** URL patterns to exclude from rate limiting. */
+  /** URL patterns to exclude from rate limiting. One that does not decode (`'/50%'`) excludes nothing: write `'/50%25'`. */
   exclude?: string[]
 }
 
@@ -96,6 +98,22 @@ function checkedWindow(config: RateLimitConfig): { max: number; windowMs: number
   return { max, windowMs }
 }
 
+/** The rules of `exclude` that name an address. One that does not decode names none, so it takes nothing out of the limit. */
+const addressRules = (rules: readonly string[]): string[] =>
+  rules.filter((rule) => {
+    try {
+      decodeURIComponent(rule)
+
+      return true
+    } catch {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn(`[Pyreon] rateLimitMiddleware: \`exclude\` has ${JSON.stringify(rule)}, which is no address, so it excludes nothing. Write a % in a name as %25.`)
+      }
+
+      return false
+    }
+  })
+
 /**
  * Rate limiting middleware — limits requests per client within a time window.
  * Uses an in-memory store (suitable for single-instance deployments).
@@ -120,7 +138,8 @@ function checkedWindow(config: RateLimitConfig): { max: number; windowMs: number
  * rateLimitMiddleware({ key: (ctx) => userIdFrom(ctx) ?? "anon" })
  */
 export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
-  const { onLimit, include, exclude, trustProxy = false } = config
+  const { onLimit, include, trustProxy = false } = config
+  const exclude = config.exclude && addressRules(config.exclude)
   const { max, windowMs } = checkedWindow(config)
   const keyFn = config.key ?? makeDefaultKeyFn(trustProxy)
 
@@ -163,7 +182,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // action) is a request for that page AND for its endpoint: an `include`
     // rule on either path applies (#5084).
     const hits = (patterns: string[], pathnames: string[]): boolean =>
-      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
+      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, readablePath(n))))
     // One request counts once, however many pages it acts for.
     if (counted.has(ctx)) return
     if (include && !hits(include, requestPathnames(ctx))) return
@@ -259,11 +278,11 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
   }
 }
 
-/** Simple glob matching for path patterns. Supports trailing `*`. */
+/** Simple glob matching for path patterns. Supports trailing `*`. `path` is from {@link readablePath}. */
 function matchSimpleGlob(pattern: string, path: string): boolean {
   if (pattern.endsWith('/*')) {
-    return path.startsWith(pattern.slice(0, -1))
+    return path.startsWith(_readPath(pattern.slice(0, -1), true))
   }
 
-  return pattern === path
+  return _readPath(pattern, true) === path
 }

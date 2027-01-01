@@ -20,8 +20,8 @@
  *
  * Some spellings of one page are not reduced, because each is a usual way to
  * write it: a path outside the app's `base` (a proxy may have removed it); a
- * character a URL may carry as it is or encoded, in a param (`@` as links are
- * typed, `%40` as `encodeURIComponent` writes it); and `%2F` in a catch-all
+ * character a URL may carry as it is or encoded (`@` as links are typed, `%40`
+ * as `encodeURIComponent` writes it); and `%2F` in a catch-all
  * param (the router joins the decoded segments with `/`). Middleware runs for
  * the path as sent and as the router reads it ({@link _otherSpellings},
  * {@link _forEachUrl}).
@@ -114,25 +114,31 @@ export function _underBase(url: URL, base: string): URL {
  */
 export function _pagePattern(path: string, routes: RouteRecord[]): string | null {
   const { matched, isNotFound } = resolveRoute(path, routes)
-  if (matched.length === 0 || isNotFound === true) return null
+
+  return matched.length === 0 || isNotFound === true ? null : `/${patternOf(matched).join('/')}`
+}
+
+function patternOf(matched: readonly RouteRecord[]): string[] {
   let pattern: string[] = []
   // A nested record's path is absolute, or relative to its parent's.
   for (const { path: own } of matched) {
     pattern = own.startsWith('/') ? segmentsOf(own) : [...pattern, ...segmentsOf(own)]
   }
 
-  return `/${pattern.join('/')}`
+  return pattern
 }
 
 /**
- * `path` (without the base) as the router reads the params in it: a character
- * a URL may carry either way as itself, and `%2F` in a catch-all param as `/`.
- * `path` itself when it is a page without params, or no page.
+ * `path` (without the base) as the router reads it: a character a URL may
+ * carry either way as itself, and `%2F` in a catch-all param as `/`. The
+ * not-found page of a layout is read with the names of that layout. `path`
+ * itself when nothing is shown for it.
  */
 function asRouted(path: string, routes: RouteRecord[]): string {
   if (!path.includes('%')) return path
-  const pattern = segmentsOf(_pagePattern(path, routes) ?? '')
-  if (!pattern.some((s) => s.startsWith(':'))) return path
+  const { matched } = resolveRoute(path, routes)
+  if (matched.length === 0) return path
+  const pattern = patternOf(matched)
   // `:slug*`: every segment from its place on belongs to the param.
   const catchAll = pattern.findIndex((s) => s.startsWith(':') && s.endsWith('*'))
 
@@ -149,8 +155,8 @@ function asRouted(path: string, routes: RouteRecord[]): string {
 
 /**
  * The other URLs under which the router serves the page at `url` (canonical):
- * the same path under `base` when `url` is outside it, and with its params as
- * the router reads them (`%40` as `@`, a catch-all param's `%2F` as `/`).
+ * the same path under `base` when `url` is outside it, and as the router reads
+ * it (`%40` as `@`, a catch-all param's `%2F` as `/`).
  * Empty for nearly every request. A rule written for one of them has to hold
  * for all, so an entry runs its middleware for each.
  *

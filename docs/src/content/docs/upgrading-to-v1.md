@@ -1,10 +1,11 @@
 ---
 title: Upgrading to 1.0
-description: What to change in your app for each Pyreon release from 0.55 to 0.61, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
+description: What to change in your app for each Pyreon release from 0.55 to 0.62, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
 This page says what to change in your app when you raise Pyreon, one section per release. Start at the version you have, then work through the sections after it, in order:
 
+- on 0.61: [Upgrading from 0.61 to 0.62](#upgrading-from-061-to-062)
 - on 0.60: [Upgrading from 0.60 to 0.61](#upgrading-from-060-to-061)
 - on 0.59.1: [Upgrading from 0.59.1 to 0.60](#upgrading-from-0591-to-060)
 - on 0.59.0: [Upgrading from 0.59.0 to 0.59.1](#upgrading-from-0590-to-0591)
@@ -14,7 +15,7 @@ This page says what to change in your app when you raise Pyreon, one section per
 - on 0.55: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056)
 - on 0.54: the changes of 0.55, from the [summary](#summary) to [Smaller behaviour changes](#smaller-behaviour-changes)
 
-You can install 0.61 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
+You can install 0.62 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
 
 1. **Update all `@pyreon/*` packages together**, to [one version](#one-version-for-every-package).
 2. **Check what your guards return.** Only `true`, `false`, nothing or a path [is an answer](#a-guard-answers-with-true-false-or-a-path).
@@ -43,7 +44,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
    With npm, take `npm update` and not `npm install`. The packages of your lockfile still ask for each other in the old version, so `npm install` can stop with `ERESOLVE`. `npm update` also raises your other packages, within the ranges in your `package.json`. To raise only ours, run `npm uninstall` with the names of all your `@pyreon/*` packages, then `npm install` with the same names in the new version, and `npm install -D` for those of your `devDependencies`.
 
    The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary) and [0.61](#061-summary).
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary), [0.61](#061-summary) and [0.62](#062-summary).
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 5. **Rebuild your iOS and Android apps.** Their code is generated from your source at build time, so every Pyreon update reaches them with a new build (`pyreon-native build`) and a new release of the app.
 
@@ -2137,7 +2138,7 @@ In development, the console says when pages are not stored for one of these reas
 
 **What changed.** A page without its own mode is rendered per request when a layout above it has a `loader`, a `guard` or `middleware`.
 
-**By hand,** when you want such a page prerendered, declare it: `export const renderMode = 'ssg'`, or a line in `routeRules`. A prerendered page is served as a file, so middleware does not run for it, and a guard runs once, during the build. The build prints a warning that names these pages.
+**By hand,** when you want such a page prerendered, declare it: `export const renderMode = 'ssg'`, or a line in `routeRules`. A prerendered page is served as a file, so middleware does not run for it, and a guard runs once, during the build. Since 0.63 the build stops at such a page with middleware until `ssg.withoutMiddleware` names it, and prints a warning that names the pages with a guard.
 
 #### Purge cached HTML once
 
@@ -2350,7 +2351,7 @@ npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
-The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root, with the CLI of 0.62 or later. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
+The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
 
 After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
 
@@ -4286,7 +4287,7 @@ Only for apps that also build for iOS or Android, and for tools around the nativ
 **By hand**, run `pyreon-native check` and go through what it lists:
 
 - **A guard of a route** is a plain check that can run on the phone. These are errors: a guard that waits for something, a named `async` function, a returned path, `throw redirect(…)`, and reads of `to.params`, `to.query` and `from`. So is `middleware` on a route or on the router: write a `beforeEnter`.
-- **A component of your own with the name of a built-in element**, such as `Heading`, `Stack`, `Tabs`, `Select` or `Show`, is an error where a screen uses it. For Android the same goes for `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` and `RouterView`. Give the component another name, for example `AppHeading`. From 0.63 on it builds under its own name.
+- **A component of your own with the name of a built-in element**, such as `Heading`, `Stack`, `Tabs`, `Select` or `Show`, is an error where a screen uses it. For Android the same goes for `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` and `RouterView`. Give the component another name, for example `AppHeading`. From 0.64 on it builds under its own name.
 - **`redirect()`, `notFound()` and `throw`** in the body of a component or in a loader are errors: guard the route instead.
 - **`if (!signedIn()) router.replace('/login')`** directly in the body of a component is an error. Move it into `onMount` or `effect`.
 - **`router.beforeEach(…)`** on a router that exists already is an error. Pass the guards when you make the router. Make it in the component that renders it, and write the routes in the call:
@@ -4693,3 +4694,407 @@ effect(() => {
 - **Titles:** `useHead()` works below a `<RouterProvider>` without a `<HeadProvider>`. A call that did nothing until now sets the title and its tags, so look at the titles of such pages once. In a test, what a mounted app wrote stays until you unmount it.
 - **Wide tables in Markdown** stand in a `<div class="table-scroll">`. If your stylesheet gives `table` itself `display: block` and `overflow-x: auto`, move the two to that box.
 - **`useInfiniteScroll`** reports a load that fails to `registerErrorHandler`, once, and tries again on the next scroll. Before, the error was lost.
+
+## Upgrading from 0.61 to 0.62
+
+Every step of 0.62 is by hand, and most apps have few. Read what the table says about `onMount`, error boundaries, guards and lazy pages in any case, because many apps have them. The type check finds each `useUrlState` that needs a change. The rest concerns only apps that use what the row names, and the last section names what you can remove.
+
+Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
+
+### 0.62 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [`onMount` runs when the content is in the page](#onmount-runs-when-the-content-is-in-the-page) | core, runtime-dom | components that read what another one sets in `onMount`; components that start something in their body and end it in the function `onMount` returns |
+| [An error in an update reaches the `<ErrorBoundary>`](#an-error-in-an-update-reaches-the-errorboundary) | core, runtime-dom | apps with an `<ErrorBoundary>` or an `errorComponent`, where a part of the page fails in an update |
+| [`onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`](#onupdate-and-onerrorcaptured-leave-pyreoncore) | core, reactivity | code that uses one of the two: codemod `core-update-hooks` lists each place |
+| [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
+| [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard, with a `beforeEnter` above a route that has `middleware`, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
+| [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
+| [Every CSS property has a theme key](#every-css-property-has-a-theme-key) | unistyle, rocketstyle | components with a value of their own in the theme that has the name of a CSS property, such as `mask`, `fill`, `stroke` or `zoom` |
+| [Content that leaves with an animation rests](#content-that-leaves-with-an-animation-rests) | runtime-dom, kinetic | content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()` with an `effect()` that has to run while it leaves, or with a reactive class that sets the direction |
+| [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
+| [The key of a query has the body in it](#the-key-of-a-query-has-the-body-in-it) | http, lathe | `.query()` and `.key()` with a body; clients that Lathe generated |
+| [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
+| [A graph spreads over its chart](#a-graph-spreads-over-its-chart) | charts | apps with a `<GraphChart>` whose `graph` sets `repulsion` or `gravity` |
+| [Server code has the values of the `.env` files](#server-code-has-the-values-of-the-env-files) | zero, zero-cli | Zero apps with an `.env` file |
+| [An app that only mounts takes over no query data](#an-app-that-only-mounts-takes-over-no-query-data) | query, vite-plugin | apps that call `mount()` on pages rendered by `@pyreon/server` in another project |
+| [Each part of a page needs a place in `index.html`](#each-part-of-a-page-needs-a-place-in-indexhtml) | server, zero | apps whose `index.html` or `template` differs from the default one |
+| [Libraries with compiled output are built again](#libraries-with-compiled-output-are-built-again) | compiler, runtime-dom | authors of component libraries that publish compiled Pyreon output |
+| [A value in a native text is `null` or `undefined`](#a-value-in-a-native-text-is-null-or-undefined) | i18n, native-compiler | iOS and Android apps that hand `t()` a value which can be both |
+| [Smaller changes](#smaller-changes-in-062) | each line names its own | apps that use what a line names |
+
+### Components in 0.62
+
+#### `onMount` runs when the content is in the page
+
+**What changed.** First all components of the new content are set up, then the content is inserted, then the hooks run, children before their parents. So an element can take the focus in `onMount`, and it has its size:
+
+```tsx
+onMount(() => {
+  input.current?.focus()
+  width.set(box.current!.getBoundingClientRect().width)
+})
+```
+
+There is no timer in between. The hooks run before the browser paints and before `mount()` returns, so tests with fake timers need no change. The hooks of an async component run when it has loaded, and those inside `<Suspense>` when the content is shown. On iOS and Android nothing changes.
+
+**By hand:**
+
+- **A component that reads what another one sets in `onMount`.** The body of every new component runs before the first hook now. Set the value in the body, or keep it in a signal and read that in the JSX:
+
+  ```tsx
+  const names: string[] = []
+
+  function Summary() {
+    return <p>{names.length} fields</p>
+  }
+
+  // before: a Summary behind two fields says "0 fields"
+  function Field(props: { name: string }) {
+    onMount(() => {
+      names.push(props.name)
+    })
+
+    return <input name={props.name} />
+  }
+
+  // after
+  function Field(props: { name: string }) {
+    names.push(props.name)
+
+    return <input name={props.name} />
+  }
+  ```
+
+- **A component that starts something in its body and ends it in the function that `onMount` returns.** Content can be removed before its hooks have run, for example when the hook of a component before it hides it. Then `onMount` does not run, and nothing is returned. `onUnmount` runs in every case:
+
+  ```tsx
+  const feed = openFeed()
+
+  // before
+  onMount(() => () => feed.close())
+
+  // after
+  onUnmount(() => feed.close())
+  ```
+
+#### An error in an update reaches the `<ErrorBoundary>`
+
+**What changed.** An `<ErrorBoundary>` shows its `fallback` also when a text, a condition, an attribute, a list or an `effect()` below it fails in a later update, and so does the `errorComponent` of a route. In a compat layer, a class component with `getDerivedStateFromError` or `componentDidCatch`, `useErrorBoundary()` and `onErrorCaptured()` hear of these errors, too. Without a boundary nothing changes.
+
+**By hand:** look at what your error monitoring lists with the phase `effect`. These are the places that show a fallback now. Ask for the value first there, or put a smaller `<ErrorBoundary>` around the part:
+
+```tsx
+// before: after user.set(null) the boundary shows its fallback
+<h1>{user().name}</h1>
+
+// after
+<h1>{user()?.name}</h1>
+```
+
+The handler of `setErrorHandler()` does not get an error that a boundary shows. `registerErrorHandler()` gets it, with the component `ErrorBoundary` and the phase `render`.
+
+#### `onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`
+
+The codemod `core-update-hooks` lists each use with the file, the line and what takes its place. It rewrites nothing, because only you know what the callback is for. **By hand:**
+
+- **`onUpdate()`** ran after an `effect()` of the component had run again. Do the work in the `effect()` itself. What needs the page as it is after the change waits for `nextTick()` of `@pyreon/reactivity`:
+
+  ```tsx
+  // before
+  effect(() => {
+    messages()
+  })
+  onUpdate(() => list.current?.lastElementChild?.scrollIntoView())
+
+  // after
+  onMount(() => {
+    effect(() => {
+      messages()
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
+  })
+  ```
+
+- **`onErrorCaptured()`** heard of errors while a component was created. Put an `<ErrorBoundary>` around the part, which also takes the errors of an update. To report errors and show nothing, use `registerErrorHandler()`.
+- **`addUpdateHook()` and `notifyEffectRan()`** of a scope from `effectScope()` are gone too. Use an `effect()` in the scope. The type check finds these places.
+
+`onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay. The type `LifecycleHooks` has no `update` and no `error` now.
+
+### Routing in 0.62
+
+#### A lazy page and its data arrive together
+
+**What changed.** On the first visit to a page made with `lazy()`, its code loads beside its data, and the page you are on stays until both are there. Then the address, the title and the page change together, and `await router.push(…)` resolves.
+
+When the code does not load, the page shows the `error` of `lazy()`, else the nearest `errorComponent`, else a short text.
+
+**By hand,** in two cases:
+
+- **Your app shows something of its own while the place of a page is empty.** Pass it as `loading`, or put it into `_loading.tsx` in a Zero app. The page then opens when its data is there, and `loading` shows until the code arrives:
+
+  ```tsx
+  lazy(() => import('./pages/BookPage'), { loading: Spinner })
+  ```
+
+  Or show in the layout that a page is on its way: [`useTransition()`](/docs/router#route-transitions) is `true` until it is there.
+- **The `onError` of your router returns `false`.** It is called for code that does not load too, and `false` keeps the visitor on the page they are on, as it does for a loader.
+
+#### Guards and middleware run in one order
+
+**What changed.** Every navigation runs its steps in this order: `beforeLeave` of the routes that are left, the global guards, then each matched route from the parent down, first its `middleware` and then its `beforeEnter`. The first step that refuses ends the navigation. It is the same for a link, Back, the first page and the server, and on iOS and Android.
+
+The codemod `router-guard-order` changes nothing and lists the places to read. **By hand:**
+
+- **A global guard that reads what a step of a route loads.** It finds nothing on the first navigation, so one that refuses only when it finds something lets the visitor through. Load the value in a global guard in front of it. It gets `(to, from)` there, not a context:
+
+  ```ts
+  // before
+  createRouter({
+    routes: [{ path: '/app', component: App, middleware: loadTeam }],
+    beforeEach: [() => (team()?.isLocked ? '/locked' : true)],
+  })
+
+  // after
+  createRouter({
+    routes: [{ path: '/app', component: App }],
+    beforeEach: [loadTeam, () => (team()?.isLocked ? '/locked' : true)],
+  })
+  ```
+
+- **A `beforeEnter` of a parent that checks what a child loads.** Move the check into the child, behind the step that loads: `middleware: [loadTeam, () => !team()?.isLocked]`.
+- **A global guard that counts visits** also runs for a page that the route then refuses. Count in `afterEach`, and count the first page when the app starts, because `afterEach` does not run for it.
+- **`beforeLeave` of a layout, and `onBeforeRouteLeave()` in one,** ask when the layout is left, not for another page inside it. A new value of a path param of the layout leaves it too: `/teams/1` to `/teams/2` ([every case](/docs/router#guard-execution-order)). To ask for every page, use a global guard:
+
+  ```ts
+  createRouter({
+    routes,
+    beforeEach: [(to, from) => (from.path.startsWith('/edit') && isDirty() ? confirmLeave() : true)],
+  })
+  ```
+
+- **Two `<RouterView>` in one component** show the same page. To put a list and one of its entries beside each other, give the second view to the component of the list:
+
+  ```tsx
+  // routes: { path: '/mail', component: List, children: [{ path: ':id', component: Message }] }
+
+  // before
+  const App = () => <div class="columns"><RouterView /><RouterView /></div>
+
+  // after
+  const App = () => <RouterView />
+  const List = () => <div class="columns"><MailList /><RouterView /></div>
+  ```
+
+- **A test of `beforeLeave` without a `<RouterView>`** goes to the page first: `await router.push('/form')`.
+
+### Styles in 0.62
+
+#### The state groups of a theme give CSS
+
+**What changed.** A rocketstyle component without a `.styles()` writes the `hover`, `focus`, `active`, `disabled` and `readOnly` groups of its theme as rules for [these states](/docs/rocketstyle#pseudo-states). A component with a `.styles()` of its own, or on a base with one, keeps the CSS it has.
+
+**By hand:** look for these groups in components without a `.styles()`, and remove a group whose look you do not want. A `.styles()` that you wrote only for the groups can stay: the result looks the same.
+
+#### Every CSS property has a theme key
+
+**What changed.** A theme writes every CSS property, about 200 more than in 0.61, such as `scrollMarginTop`, `mask`, `fill` and `zoom`. A plain number for `letterSpacing`, `textIndent`, `flexBasis`, `outlineOffset` and other lengths gets a unit. A key with a hyphen is written as it is, so a theme can set a CSS variable: `'--gap': '8px'`.
+
+**By hand:**
+
+- **A value of your own that has the name of a CSS property,** for example `mask`, `fill`, `stroke`, `marker`, `offset`, `page` or `zoom`, is written as CSS, too. Give it a name that is no property:
+
+  ```ts
+  // before
+  base.theme({ marker: 'red' }).styles((css) => css`li::before { color: ${({ $rocketstyle }) => $rocketstyle.marker}; }`)
+
+  // after
+  base.theme({ markerColor: 'red' }).styles((css) => css`li::before { color: ${({ $rocketstyle }) => $rocketstyle.markerColor}; }`)
+  ```
+
+- **A theme that already sets one of the new properties, or a plain number for one of these lengths,** has this look on the page now. Remove what you do not want.
+- **A look in `.states()`, `.multiple()` or `.params()` that has only values of your own** is a type error if you [connected the list of names](/docs/rocketstyle#check-the-property-names). Add the names of these values to `StylesDefault`.
+
+### Animations in 0.62
+
+#### Content that leaves with an animation rests
+
+**What changed.** From the start of a leave to its end, nothing runs in the content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()`. A card whose user is gone fades out with the name on it. When the leave is cancelled, what has missed a change runs once.
+
+**By hand:**
+
+- **An `effect()` that has to run while its content leaves:** move it out of that content, or do the work in `onBeforeLeave` of `<Transition>`, in kinetic `onLeave`.
+- **A reactive class on the child that sets the direction of the animation:** put it into `name`, which is read when a phase starts.
+
+  ```tsx
+  // before
+  <Transition name="slide" show={() => open()}>
+    <div class={isForward() ? 'to-left' : 'to-right'}>…</div>
+  </Transition>
+
+  // after
+  <Transition name={isForward() ? 'slide-left' : 'slide-right'} show={() => open()}>
+    <div>…</div>
+  </Transition>
+  ```
+
+### State and data in 0.62
+
+#### `useUrlState` takes what `defineSearch` made
+
+A plain schema or function is a type error now, and an error in development. **By hand:** write `defineSearch(…)` around it. The type check finds every place.
+
+```ts
+// before
+const { q, page } = useUrlState(z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }))
+
+// after
+const search = defineSearch(z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }))
+const { q, page } = useUrlState(search)
+```
+
+`defineSearch` comes from `@pyreon/router`, or from `@pyreon/url-state` in an app without a router. `useUrlState('page', 1)` and `useUrlState({ page: 1 })` stay as they are, and so does a call that already gets the `search` of a route.
+
+#### The key of a query has the body in it
+
+**What changed.** Two `.query()` calls of `@pyreon/http` that send different bodies each keep their own answer, and a search whose body reads a signal is sent again when the signal changes. On iOS and Android the key is the method and the URL.
+
+**By hand,** only if you use `.query()` or `.key()` with `json`, `form`, `multipart` or a text as `body`:
+
+- **A value that is new each time,** such as `Date.now()`, gives a new key each time, and no stored answer is found. Send it as a header, or give the key yourself:
+
+  ```ts
+  search.query({ json: { text, sentAt: Date.now() } }, { key: () => [...search.key.prefix, { text }] })
+  ```
+
+- **A secret or a very large body:** the key goes where the answer goes, into the devtools, a persisted cache and the HTML of a page from the server. Send it with a mutation, or give the key yourself.
+- **A key that you write or compare by hand:** use `search.key({ json })`. `search.key.prefix` still matches every search.
+- **Answers that a browser keeps between visits:** those of a query with a body are loaded once more.
+- **A client that Lathe generated:** run `lathe generate` again.
+
+#### `throwOnError` gives the error to a boundary
+
+**What changed.** With this option in `useQuery`, `useInfiniteQuery`, `useQueries` or `useMutation`, the nearest `<ErrorBoundary>` shows the error, and its `reset` loads again: [Errors for a Boundary](/docs/query#errors-for-a-boundary).
+
+**By hand:** look for `throwOnError`, also in the `defaultOptions` of your `QueryClient`. Remove it where a component should stay on the page when its request fails. To give up the page only while there is nothing to show, pass a function:
+
+```tsx
+useQuery(() => ({
+  queryKey: ['orders'],
+  queryFn: fetchOrders,
+  throwOnError: (error, query) => query.state.data === undefined,
+}))
+```
+
+### Charts in 0.62
+
+#### A graph spreads over its chart
+
+The nodes of a `<GraphChart>` with the force layout take about half of the chart or more, whatever its size, on the web, iOS and Android.
+
+**By hand,** only if the `graph` of a chart sets `repulsion` or `gravity`. With a `repulsion` left in, the graph is smaller than before, unless it reaches the edges. The middle of the chart pulls more strongly now: in a chart of 600 px, five times as strongly.
+
+- If the two are there to spread the nodes, remove them.
+- To keep the nodes about as close together as you set them with `repulsion`, set `gravity` too: the value you had, or `0.05` if you had none, times the side of the chart in px, divided by 3,000. `repulsion` keeps its value:
+
+  ```tsx
+  // before, in a chart of 600 × 600 px
+  <GraphChart nodes={nodes} links={links} graph={{ layout: 'force', repulsion: 1_000_000 }} />
+
+  // after
+  <GraphChart nodes={nodes} links={links} graph={{ layout: 'force', repulsion: 1_000_000, gravity: 0.01 }} />
+  ```
+
+### Builds in 0.62
+
+#### Server code has the values of the `.env` files
+
+**What changed.** On your machine, loaders, API routes, actions, middleware and prerendered pages read the values of `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local` from `process.env`, with `zero dev`, `zero build`, `zero preview` and `vite`. A variable of your shell wins. A deployed server has what its host sets.
+
+**By hand:**
+
+- Look at what these files set, `.env.production` too: a page that `zero build` prerenders has these values now.
+- If your `vite.config.ts` has the block `Object.assign(process.env, loadEnv(…))`, remove it with its import. With the block, a changed value needs a new start of the dev server.
+
+#### An app that only mounts takes over no query data
+
+An app that never calls `hydrateRoot` leaves out the code that takes over the query data of a page from the server. Every app with `@pyreon/server` or `@pyreon/zero` among its dependencies keeps it.
+
+**By hand,** only if your app calls `mount()` on pages that `@pyreon/server` renders in another project: add `@pyreon/server` to the `package.json` of the app, or start it with `hydrateRoot`. Otherwise the page loads its queries again.
+
+#### Each part of a page needs a place in `index.html`
+
+**What changed.** Dev, the build and the server follow one rule for a comment of Pyreon that is missing. The head tags go before `</head>`, the page inside the element with `id="app"`, in place of what it holds, and the scripts before `</body>`. When a part has no place, the build or `createHandler` stops with an error that names the comment to add.
+
+**By hand,** only if your `index.html`, or the `template` of `createHandler`, differs from the default one:
+
+- With neither `<!--pyreon-app-->` nor an element with `id="app"`, add `<div id="app"><!--pyreon-app--></div>`.
+- With neither `<!--pyreon-head-->` nor a `<head>` or `<body>` tag, add `<head></head>`.
+- Move a comment inside the `<html>` or `<body>` tag behind the tag. The attributes come from `useHead({ htmlAttrs, bodyAttrs })`.
+- Without `<!--pyreon-app-->`, the page takes the place of a loading text inside `#app`. Only an app with `mode: 'spa'` keeps the text.
+
+#### Libraries with compiled output are built again
+
+This is only for authors of a library that publishes compiled Pyreon output. **By hand:** build it with the `@pyreon/compiler` of this release and publish a new version. A library that publishes its JSX source needs no step.
+
+In an app on 0.62, older output of a component that is a part of a drawing, such as `<g>` or `<path>`, throws "Compiled by an older @pyreon/compiler". One that is a link in an `<svg>` becomes an HTML link, which a browser does not draw there, and the development build warns. If you meet one of the two in an app, raise the library that the component comes from.
+
+### iOS and Android in 0.62
+
+#### A value in a native text is `null` or `undefined`
+
+`t()` fills a text on iOS and Android as on the web: `null` reads `null`, and a placeholder without a value stays. Swift and Kotlin have one word for both, so a value that can be `null` and `undefined` is a compile error in the native build. **By hand:** give it one of the two.
+
+```tsx
+// before
+t('hello', { nick: user.nick })
+
+// after
+t('hello', { nick: user.nick ?? null })
+```
+
+### Smaller changes in 0.62
+
+- **Sortable lists:** an item that is picked up with the keyboard goes back to its place when the focus leaves it, as it does with Escape.
+- **A form in a component of a compat layer** (React, Preact, Vue, Solid, Svelte) lasts as long as the component, and keeps its first `initialValues`. Where they come from a state that changes, give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself.
+- **Tests that compare images of charts** need new images of areas with negative values, of bars with only negative values, of bars with `showValues`, of heatmaps, of charts with slanted names, of graphs with the force layout, and of graphs and maps with names.
+- **Calendars and toasts on a small screen:** in a month narrower than 560 px a week is 16 px higher, so that the "+N more" line has the height of its text. The variable `--pyreon-calendar-more-size` sets the height of this line. A toast shows its whole text, and its buttons are larger. If you compare images of them, take new ones.
+- **A rocketstyle component with `provider: true`** follows its own mouse and focus in its `.styles()`. If yours reads `$rocketstate.pseudo.hover`, `focus` or `pressed`, this CSS appears now. `focus` is also on after a click, so write a focus ring with `&:focus-visible`, or in the `focus` group of the theme.
+- **CSS files of your own beside styled components:** this is about a page from the server, or prerendered, that links the stylesheet of its route, a layout or an island and comes without a rule of `@pyreon/styler`. The rules that the styler adds there in the browser stand in front of the linked stylesheets now, and no longer at the end of the head. Where one of them and a rule of yours have the same specificity, yours wins, as on a page that comes with rules from the server. If a component looks different, give one of the two rules a more specific selector.
+- **`extendCss()` of `@pyreon/unistyle` with a callback** returns the result of the `css` tag. Inside a template nothing changes. Where your code reads it as text, write `String(extendCss(…))`.
+- **`value()` of `@pyreon/unistyle`** writes the unit that you name: `value(32, 16, 'em')` is `2em`, and `value(50, 16, '%')` is `50%`. If you pass a unit other than `rem` or `px`, look at the result.
+- **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
+- **`onPress` of a `<Button>` from `@pyreon/primitives`** is called without an argument on the web, as its type says. Use a plain `<button onClick={…}>` where you need the event.
+- **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
+- **What a visitor typed or chose before the page was hydrated** stays, and the field gets its `input` and `change` events then. The compiler takes care of it. An app without the compiler, or one whose only fields have a tag that is known when it runs, such as `<Dynamic component={kind} />`, calls `trackVisitorChanges()` of `@pyreon/runtime-dom` once before `hydrateRoot()`. A library built without the compiler calls it at the top of the module that holds the field.
+- **`useSearch()` of a feature** follows `page`, `pageSize` and `enabled`, as `useList()` does. If you pass one of them, check that its value is the one you want.
+- **`columnOverrides` in `useTable()` of a feature:** an option that the table does not know is a type error. Write a `size` for your own markup as `meta: { size: 120 }`, and read `column.columnDef.meta`. To resize columns, build the table with [`useTable` of `@pyreon/table`](/docs/table#column-sizing-and-resizing).
+- **A type made from `RouteRecord`:** it is a type alias, and its `component` can be `undefined`, because [a route can be a group](/docs/router#a-group-of-routes). Write `type AdminRoute = RouteRecord & { … }` in place of `interface AdminRoute extends RouteRecord { … }`.
+- **`useHead()` in a `<Suspense>` that a page hands to its layout:** in stream mode this content is sent later, and so are the head tags it sets after an `await`. Set the title of the page outside the `<Suspense>`.
+- **A project made with `create-zero`:** if the "GitHub" button on its start page leads to `github.com/pyreon/zero`, change the link in `src/routes/index.tsx` to `https://github.com/pyreon/pyreon`.
+- **The import of a font file with `?font`** gives a descriptor. Code that reads the import as an address, `url(${display})`, reads `display.src`. A `@font-face` rule that you wrote for this file can go.
+- **Scripts that call `create-zero` with `--preset`:** the preset sets the mode and the deployment target, too. `--preset minimal` makes a client-only app for a static host. For an app with a server, add `--mode ssr-stream --adapter vercel`.
+- **`mode: 'auto'`** builds a server when something in `src/` needs one: an API route, a server action or a server island. To get files only, write `mode: 'ssg'`. With `adapter: 'static'` the pages alone decide, as before.
+- **Numbers in translated texts** on iOS and Android read as on the web: `5 m` for 20 / 4, without `.0`.
+- **A server entry of your own, `pyreon({ ssr: { entry } })`, in an app with a Vite `base`:** in dev the URL of a request starts with the base, as in production. Give the handler the same one: `createHandler({ base: '/app' })`. `appType: 'custom'` in the Vite config can go.
+- **A component library of your own on `@pyreon/ui-core`, `elements`, `rocketstyle`, `attrs`, `unistyle` or `coolgrid`:** `@pyreon/ui-core` needs `@pyreon/runtime-dom` beside it. Add it to the peer dependencies of your library, next to `@pyreon/core`. An app has it already.
+- **Tools that call `migrateToPlain`:** `'forward-reference'` is no longer one of the reasons to leave a signal as it is, so remove a comparison with it. A signal that one function declares twice with `var` is left as it is: give the second one its own name.
+- **Plugins of the native compiler** that return IR of their own make identifiers and elements with `madeIdentifier()` and `madeElement()`, and copy IR with `cloneIr()` in place of `structuredClone()`.
+
+### What you can remove in 0.62
+
+Parts of a project that are not needed any more:
+
+- A layout that only returns `<RouterView />`, there to give several pages one guard, loader or error page. A route with `children` [needs no `component`](/docs/router#a-group-of-routes).
+- An import of the stylesheet of a page in the client entry, there to style the page from the first paint. Import it in the page or its layout: the HTML of a page links what they import.
+- A `useHead()` in an island that only repeats the description or a link of the page around it. An island changes only the tags that it sets itself.
+- An import of the stylesheet of an island in a page, there to style the island before its script runs. A page links the stylesheets of the islands that it shows.
+
+Your app works with these lines, and also without them:
+
+- A function as the `trigger` of an `<Overlay>` that only hands its props to a button. `trigger={<button>Open</button>}` gets them, too.
+- A `queueMicrotask()` in `onMount` that waited until the content was in the page.
+- Styles in the layout that are only there for the time in which the code of a `lazy()` part loads. The part of a page from the server keeps its own.
+- A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
+- A cast that you needed because a type is an `interface`, as in `useForm<User>()`, or for `mergeProps(defaults, props)`, `ref={box.set}` and the result of `keyframes` in `css`.

@@ -94,6 +94,9 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
     ["kotlinJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
   ],
+  'native/compiler/src/type-names.ts': [
+    ['raw : JSON.stringify(rebase(', 'TypeScript text: the path of an `import` in the source that is compiled next, never emitted code'],
+  ],
   'native/compiler/src/effect-names.ts': [['${JSON.stringify(held.at.expr)}`', STRUCTURAL]],
   'native/compiler/src/infer-type.ts': [
     ['JSON.stringify(elemType) !== JSON.stringify(t)', STRUCTURAL],
@@ -125,7 +128,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/parse-theme.ts': [['skipped key ${JSON.stringify(name)}', DIAGNOSTIC]],
   'native/compiler/src/request-headers.ts': [
     ['method ${JSON.stringify(method)} is not one', DIAGNOSTIC],
-    ['(\\`JSON.stringify(value)\\`)', DIAGNOSTIC],
+    ['(`JSON.stringify(value)`)', DIAGNOSTIC],
   ],
   'native/compiler/src/verbatim-call-warning.ts': [['`JSON.stringify(x)` and a typed', DIAGNOSTIC]],
   'fundamentals/dnd/src/native-plugin/drag-drop.ts': [['JSON.stringify(source) !== JSON.stringify(type)', STRUCTURAL]],

@@ -356,6 +356,15 @@ function resolveSlowCaller(
 }
 
 /**
+ * A signal or computed that a template subscribes to. `isBinding` is required here: without it the run counts as a listener
+ * of the application, which does not rest with content that leaves, and whose errors no boundary shows.
+ */
+export interface DirectSource {
+  _v?: unknown
+  direct?: (run: () => void, isBinding: true) => () => void
+}
+
+/**
  * Text binding for a component PROP read — `<span>{props.value}</span>`.
  * `makeReactiveProps` installs the compiler's reactive-prop thunk as the
  * property GETTER, so the getter is reachable by descriptor even though a
@@ -399,7 +408,7 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
       return _noopDispose
     }
   }
-  const g = d !== undefined ? (d.get as ({ _v?: unknown; direct?: (fn: () => void) => () => void } & (() => unknown)) | undefined) : undefined
+  const g = d !== undefined ? (d.get as (DirectSource & (() => unknown)) | undefined) : undefined
   if (g !== undefined && typeof g.direct === 'function') return _bindText(g, node)
 
   return bindPolymorphicText(() => (props as Record<string, unknown>)[key] as VNodeChild, node, parent)
@@ -461,7 +470,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
 }
 
 export function _bindText(
-  source: { _v?: unknown; direct?: (fn: () => void, isBinding?: true) => () => void },
+  source: DirectSource,
   node: Text,
   caller?: () => unknown,
   receiver?: object,
@@ -601,7 +610,7 @@ export function _setText(node: Text, value: unknown): void {
  *   callable (`Date`). Fast path ignores it — see {@link resolveSlowCaller}.
  */
 export function _bindDirect(
-  source: { _v?: unknown; direct?: (fn: () => void, isBinding?: true) => () => void },
+  source: DirectSource,
   updater: (value: unknown) => void,
   caller?: () => unknown,
   receiver?: object,

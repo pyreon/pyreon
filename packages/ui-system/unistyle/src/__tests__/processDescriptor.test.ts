@@ -10,6 +10,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: any[]) => {
     result += strings[i]
     if (i < vals.length) result += String(vals[i] ?? '')
   }
+
   return result
 }
 
@@ -17,11 +18,9 @@ const mockCalc = (...params: any[]) => {
   const val = params.find((p) => p != null)
   if (val == null) return null
   if (typeof val === 'string') return val
+
   return `${val / 16}rem`
 }
-
-const mockEdge = (_property: string, _values: any) => null
-const mockBorderRadius = (_props: any) => null
 
 const t = (overrides: Partial<InnerTheme> = {}): InnerTheme => overrides as InnerTheme
 
@@ -35,8 +34,6 @@ describe('processDescriptor', () => {
         t({ display: 'flex' }),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('display: flex;')
     })
@@ -47,8 +44,6 @@ describe('processDescriptor', () => {
         t({ display: null as any }),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('')
     })
@@ -59,8 +54,6 @@ describe('processDescriptor', () => {
         t({}),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('')
     })
@@ -75,8 +68,6 @@ describe('processDescriptor', () => {
         t({ width: 32 } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('width: 2rem;')
     })
@@ -87,8 +78,6 @@ describe('processDescriptor', () => {
         t({ width: '50%' } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('width: 50%;')
     })
@@ -107,8 +96,6 @@ describe('processDescriptor', () => {
         t({ width: 16 } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('width: 1rem;')
     })
@@ -122,8 +109,6 @@ describe('processDescriptor', () => {
         t({ fullScreen: true } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toContain('position: fixed')
       expect(result).toContain('top: 0')
@@ -136,8 +121,6 @@ describe('processDescriptor', () => {
         t({}),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('')
     })
@@ -149,8 +132,6 @@ describe('processDescriptor', () => {
         t({ backgroundImage: 'url.png' } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       // Result is a css`` template result — normalize whitespace
       const normalized = String(result).replace(/\s+/g, ' ').trim()
@@ -164,8 +145,6 @@ describe('processDescriptor', () => {
         t({ keyframe: 'fadeIn', animation: '0.3s ease' } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('animation: fadeIn 0.3s ease;')
     })
@@ -177,8 +156,6 @@ describe('processDescriptor', () => {
         t({ hideEmpty: true } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toContain('&:empty')
       expect(result).toContain('display: none')
@@ -191,8 +168,6 @@ describe('processDescriptor', () => {
         t({ clearFix: true } as any),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toContain('&::after')
       expect(result).toContain('clear: both')
@@ -205,118 +180,36 @@ describe('processDescriptor', () => {
         t({}),
         mockCss,
         mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
       )
       expect(result).toBe('')
     })
   })
 
-  describe('edge kind', () => {
-    it('delegates to shorthand function', () => {
-      const d: PropertyDescriptor = {
-        kind: 'edge',
-        property: 'margin',
-        keys: {
-          full: 'margin' as keyof InnerTheme,
-          x: 'marginX' as keyof InnerTheme,
-          y: 'marginY' as keyof InnerTheme,
-          top: 'marginTop' as keyof InnerTheme,
-          left: 'marginLeft' as keyof InnerTheme,
-          bottom: 'marginBottom' as keyof InnerTheme,
-          right: 'marginRight' as keyof InnerTheme,
-        },
-      }
-      const customEdge = () => 'margin: 1rem;'
-      const result = processDescriptor(
-        d,
-        t({ margin: 16 } as any),
-        mockCss,
-        mockCalc,
-        customEdge as any,
-        mockBorderRadius as any,
-      )
-      expect(result).toBe('margin: 1rem;')
+  describe('side kind', () => {
+    const x: PropertyDescriptor = {
+      kind: 'side',
+      css: ['padding-left', 'padding-right'],
+      key: 'paddingX',
+      unit: 'rem',
+      narrower: ['paddingLeft', 'paddingRight'],
+    }
+
+    it('writes what it sets, one declaration each', () => {
+      expect(processDescriptor(x, t({ paddingX: 16 }), mockCss, mockCalc)).toBe('padding-left: 1rem;padding-right: 1rem;')
     })
 
-    it('returns empty string when shorthand returns null', () => {
-      const d: PropertyDescriptor = {
-        kind: 'edge',
-        property: 'padding',
-        keys: {
-          full: 'padding' as keyof InnerTheme,
-          x: 'paddingX' as keyof InnerTheme,
-          y: 'paddingY' as keyof InnerTheme,
-          top: 'paddingTop' as keyof InnerTheme,
-          left: 'paddingLeft' as keyof InnerTheme,
-          bottom: 'paddingBottom' as keyof InnerTheme,
-          right: 'paddingRight' as keyof InnerTheme,
-        },
+    it('zero is a value, and an empty one writes nothing', () => {
+      expect(processDescriptor(x, t({ paddingX: 0 }), mockCss, mockCalc)).toBe('padding-left: 0rem;padding-right: 0rem;')
+      for (const none of [undefined, null, '', false]) {
+        expect(processDescriptor(x, t({ paddingX: none as never }), mockCss, mockCalc)).toBe('')
       }
-      const result = processDescriptor(
-        d,
-        t({}),
-        mockCss,
-        mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
-      )
-      expect(result).toBe('')
-    })
-  })
-
-  describe('border_radius kind', () => {
-    it('delegates to borderRadius function', () => {
-      const d: PropertyDescriptor = {
-        kind: 'border_radius',
-        keys: {
-          full: 'borderRadius' as keyof InnerTheme,
-          top: 'borderRadiusTop' as keyof InnerTheme,
-          bottom: 'borderRadiusBottom' as keyof InnerTheme,
-          left: 'borderRadiusLeft' as keyof InnerTheme,
-          right: 'borderRadiusRight' as keyof InnerTheme,
-          topLeft: 'borderRadiusTopLeft' as keyof InnerTheme,
-          topRight: 'borderRadiusTopRight' as keyof InnerTheme,
-          bottomLeft: 'borderRadiusBottomLeft' as keyof InnerTheme,
-          bottomRight: 'borderRadiusBottomRight' as keyof InnerTheme,
-        },
-      }
-      const customBR = () => 'border-radius: 4px;'
-      const result = processDescriptor(
-        d,
-        t({ borderRadius: 4 } as any),
-        mockCss,
-        mockCalc,
-        mockEdge as any,
-        customBR as any,
-      )
-      expect(result).toBe('border-radius: 4px;')
     })
 
-    it('returns empty string when borderRadius returns null', () => {
-      const d: PropertyDescriptor = {
-        kind: 'border_radius',
-        keys: {
-          full: 'borderRadius' as keyof InnerTheme,
-          top: 'borderRadiusTop' as keyof InnerTheme,
-          bottom: 'borderRadiusBottom' as keyof InnerTheme,
-          left: 'borderRadiusLeft' as keyof InnerTheme,
-          right: 'borderRadiusRight' as keyof InnerTheme,
-          topLeft: 'borderRadiusTopLeft' as keyof InnerTheme,
-          topRight: 'borderRadiusTopRight' as keyof InnerTheme,
-          bottomLeft: 'borderRadiusBottomLeft' as keyof InnerTheme,
-          bottomRight: 'borderRadiusBottomRight' as keyof InnerTheme,
-        },
-      }
-      const result = processDescriptor(
-        d,
-        t({}),
-        mockCss,
-        mockCalc,
-        mockEdge as any,
-        mockBorderRadius as any,
-      )
-      expect(result).toBe('')
+    it('a line width is in px, and a colour has no unit', () => {
+      const width: PropertyDescriptor = { kind: 'side', css: ['border-width'], key: 'borderWidth', unit: 'px', narrower: [] }
+      const color: PropertyDescriptor = { kind: 'side', css: ['border-color'], key: 'borderColor', narrower: [] }
+      expect(processDescriptor(width, t({ borderWidth: 1 }), mockCss, mockCalc)).toBe('border-width: 1px;')
+      expect(processDescriptor(color, t({ borderColor: 'red' }), mockCss, mockCalc)).toBe('border-color: red;')
     })
   })
 })

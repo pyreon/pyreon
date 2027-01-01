@@ -2328,6 +2328,22 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
+        "name": "right",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "height",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
         "name": "fontSize",
         "type": {
           "kind": "typeRef",
@@ -2376,23 +2392,44 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
           "name": "Double",
           "args": []
         }
+      },
+      {
+        "name": "names",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
+        }
       }
     ],
     "external": true
   },
   {
-    "name": "LabelSample",
+    "name": "NameLine",
     "fields": [
       {
-        "name": "widest",
+        "name": "names",
         "type": {
-          "kind": "typeRef",
-          "name": "Double",
-          "args": []
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
         }
       },
       {
-        "name": "need",
+        "name": "widths",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "typeRef",
+            "name": "Double",
+            "args": []
+          }
+        }
+      },
+      {
+        "name": "room",
         "type": {
           "kind": "typeRef",
           "name": "Double",
@@ -10916,6 +10953,12 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
+        "name": "shortLabel",
+        "type": {
+          "kind": "string"
+        }
+      },
+      {
         "name": "labelAt",
         "type": {
           "kind": "typeRef",
@@ -12307,6 +12350,21 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
           "kind": "typeRef",
           "name": "PyreonChartRect",
           "args": []
+        }
+      },
+      {
+        "name": "rowNames",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
+        }
+      },
+      {
+        "name": "everyRow",
+        "type": {
+          "kind": "number"
         }
       },
       {

@@ -129,7 +129,7 @@ export function Other() {
       { file: 'D.tsx', code: 'data class CardRow(val d: String)' },
       { file: 'E.tsx', code: 'data class Other(val d: String)' },
     ])
-    expect(props.map(({ warning }) => warning)).toEqual([expect.stringContaining('It is made for a component of the same name in each of them')])
+    expect(props.map(({ warning }) => warning)).toEqual([expect.stringContaining('Give the type of that prop a name of its own, or rename the component or the type of that name')])
   })
 
   // Review of #4994: `check` used the files it REPORTS on as the build's input set, so `--source=App.tsx` or a

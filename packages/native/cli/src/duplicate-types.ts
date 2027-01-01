@@ -30,7 +30,7 @@ export function duplicateTypeWarnings(target: TargetLanguage, outputs: readonly 
 
     return [{
       file: files[1]!,
-      warning: `\`${name}\` is declared by ${by.size} files (${files.join(', ')}), and an app's files compile into one ${unit}, so the native build fails with a redeclaration. ${madeFor === undefined ? 'It is made for a component of the same name in each of them: rename one' : `It is made for \`${madeFor}\`, which each of them declares (a store or model of that id, or a schema or feature of that name): give one another id or name`}`,
+      warning: `\`${name}\` is declared by ${by.size} files (${files.join(', ')}), and an app's files compile into one ${unit}, so the native build fails with a redeclaration. ${madeFor === undefined ? 'Native code makes a type for a prop with an inline type, and names it after the component and the prop (`CardItem` for `item` of `Card`). Give the type of that prop a name of its own, or rename the component or the type of that name' : `It is made for \`${madeFor}\`, which each of them declares (a store or model of that id, or a schema or feature of that name): give one another id or name`}`,
     }]
   })
 }

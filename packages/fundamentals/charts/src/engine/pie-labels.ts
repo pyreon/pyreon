@@ -9,6 +9,7 @@
 // type whose in-place member write does not reach the array.
 
 import type { ArcGeometry } from './arc'
+import { startOf } from './layout'
 import type { Double, Pt, Rect } from './types'
 
 export interface PieLabelOptions {
@@ -358,7 +359,7 @@ export function truncateLabel(text: string, width: Double, size: Double, measure
         } else more = false
       }
     }
-    line = line.slice(0, sub)
+    line = startOf(line, sub)
     lineW = measure(line, size)
   }
   return line
