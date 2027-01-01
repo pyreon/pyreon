@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 
 /**
  * Flag library / component code that iterates JSX children at the VNode
@@ -134,6 +135,7 @@ function exprKey(node: any): string | null {
   ) {
     return exprKey(node.expression)
   }
+
   return null
 }
 
@@ -151,6 +153,7 @@ function rootIdent(node: any): string | null {
   ) {
     return rootIdent(node.expression)
   }
+
   return null
 }
 
@@ -196,6 +199,7 @@ function matchArrayIsArrayChildrenTernary(
   const altElems = alt.elements ?? []
   if (altElems.length !== 1) return null
   if (exprKey(altElems[0]) !== testArgKey) return null
+
   return { key: testArgKey }
 }
 
@@ -205,6 +209,8 @@ export const noIterateChildrenWithoutResolve: Rule = {
     category: 'reactivity',
     description:
       'Library code that iterates `props.children` at the VNode level (`cloneVNode(children, …)`, `(Array.isArray(children) ? children : [children]).map/filter(…)`, or `children.props`) must first unwrap a possible compiler-emitted accessor function — call `resolveChildren(…)` or `typeof X === "function" ? X() : X` at the body entry. Without it, the Pyreon compiler\'s prop-inlining wrap silently produces `{type: undefined}` → `<undefined>` DOM tags.',
+    // Pyreon's compiler does not see the JSX of a layer, so nothing is wrapped there.
+    notInCompat: COMPAT_LAYERS,
     severity: 'error',
     fixable: false,
   },
@@ -219,6 +225,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         if (frame.unwrappedSources.has(key)) return true
         if (frame.safeIdents.has(root)) return true
       }
+
       return false
     }
 
@@ -237,6 +244,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         const target = stack[i]!.boundIterationTargets.get(name)
         if (target !== undefined) return target
       }
+
       return null
     }
 
@@ -280,6 +288,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         if (frame.unwrappedSources.has(key)) return true
         if (frame.safeIdents.has(root)) return true
       }
+
       return false
     }
 
@@ -297,6 +306,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
         (litSide?.type === 'Literal' && litSide.value) ||
         (litSide?.type === 'StringLiteral' && litSide.value)
       if (litValue !== 'function') return null
+
       return exprKey(typeofSide.argument)
     }
 
@@ -339,6 +349,7 @@ export const noIterateChildrenWithoutResolve: Rule = {
           scope.safeIdents.add(name)
           const sourceKey = exprKey(init.arguments[0])
           if (sourceKey) scope.unwrappedSources.add(sourceKey)
+
           return
         }
 

@@ -336,13 +336,13 @@ describe('the first load', () => {
     expect(o.shows()).toBe('PAGE 1')
   })
 
-  it('a loader whose redirect() is refused: nothing of the page', async () => {
+  it('a loader whose redirect() is refused: the error state, and nothing of the page', async () => {
     const loader = vi.fn(async () => redirect('/login'))
     const o = open({ loader }, '/a')
     o.router.beforeEach((to) => to.path !== '/login')
     await o.router.isReady()
     await settle()
-    expect(o.shows()).toBe('')
+    expect(o.shows()).toBe('This page could not be loaded. Reload the page to try again.')
     expect(loader).toHaveBeenCalledTimes(1)
   })
 })

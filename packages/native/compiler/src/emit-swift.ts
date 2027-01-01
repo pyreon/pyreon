@@ -3473,13 +3473,19 @@ function inlineValueConstsInStmts(stmts: StatementIR[]): StatementIR[] {
  * an absent element is "", a Double prints as JavaScript prints it, a nested array is its own elements joined by ",".
  */
 function swiftElementText(t: TypeIR, v: string): string {
-  if (absentSpelling(t) !== null) return `pyreonOptionalText(${v}, "")`
+  const optional = absentSpelling(t) !== null
+  const present = unwrapOptionalType(t)
+  // A string union is an enum here, and its text is its raw value: an interpolation would print the name of the case.
+  const text = present.kind === 'typeRef' && _enumNames.has(present.name) ? enumRawValue(v, optional) : v
+  if (optional) return `pyreonOptionalText(${text}, "")`
+  if (text !== v) return text
   const n = normalizeNumericAlias(t)
   if (n.kind === 'string') return v
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return swiftArrayText(n, v)
 
-  return `String(${v})`
+  // `String(…)` has no form for a struct, an interpolation takes every value.
+  return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `"\\(${v})"`
 }
 
 /** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */
@@ -6052,8 +6058,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const argT = inferType(arg, _activeInferCtx)
         if (isFloatTypeIR(argT)) return `pyreonNumberString(${text})`
         if (argT.kind === 'array') return swiftArrayText(argT, asReceiver(arg, text))
+        // A struct has no `String(…)` of its own.
+        const isStruct = ['typeRef', 'object'].includes(normalizeNumericAlias(argT).kind)
 
-        return `String(${text})`
+        return `String(${isStruct ? 'describing: ' : ''}${text})`
       }
       if (
         e.callee.kind === 'member' &&

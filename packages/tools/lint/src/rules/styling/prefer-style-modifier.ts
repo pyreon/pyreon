@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { COMPAT_LAYERS } from '../../utils/compat-layer'
 import { extractImportInfo } from '../../utils/imports'
 import { isProjectDependency } from '../../utils/project-deps'
 import {
@@ -91,6 +92,8 @@ export const preferStyleModifier: Rule = {
       'In @pyreon/elements projects, give a component a named `.multiple()` modifier instead of passing `css` to it; `css` is the escape hatch for a selector or an at-rule.',
     severity: 'warn',
     requiresDependency: '@pyreon/elements',
+    // Emotion and Chakra UI have a `css` prop of their own.
+    notInCompat: COMPAT_LAYERS,
     fixable: false,
     schema: { exemptPaths: 'string[]' },
   },

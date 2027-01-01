@@ -300,16 +300,28 @@ describe('a node of the compiler', () => {
     const repo = resolve(import.meta.dirname, '../../../../..')
     const files = globSync(['packages/*/*/native-golden/*.tsx', 'packages/native/compiler/src/{fixtures,golden-fixtures}/*.tsx', 'examples/native-*/src/**/*.tsx'], { cwd: repo })
     const missing = new Set<string>()
+    const stopped = new Set<string>()
+    /** What the emitters get. Nothing, when the build stops before them: the golden file holds the message of such a source. */
+    const given = (file: string, target: TargetLanguage): Named[] => {
+      try {
+        return namedNodes(readFileSync(join(repo, file), 'utf8'), target, join(repo, file))
+      } catch (error) {
+        if (!String(error).includes('[Pyreon] ')) throw error
+        stopped.add(file)
+
+        return []
+      }
+    }
     let names = 0
     for (const file of files) {
-      const source = readFileSync(join(repo, file), 'utf8')
       for (const target of TARGETS) {
-        const nodes = namedNodes(source, target, join(repo, file)).filter((n) => n.kind !== 'member')
+        const nodes = given(file, target).filter((n) => n.kind !== 'member')
         names += nodes.length
         for (const node of nodes) if (bindingOf(node) === undefined) missing.add(`${file}: ${node.kind === 'identifier' ? node.name : `<${node.tag}>`}`)
       }
     }
     expect([...missing]).toEqual([])
+    expect([...stopped].filter((file) => !file.includes('/native-golden/'))).toEqual([])
     expect(names).toBeGreaterThan(10_000)
   })
 })

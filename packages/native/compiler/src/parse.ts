@@ -23,6 +23,7 @@ import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
+import { constantKey, constantValue } from './constant-value'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
@@ -156,11 +157,15 @@ interface ParseCtx {
   resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
   staticExprs?: Map<string, AnyNode>
+  /** The same ones by the place of their name: a parameter further in can have the name of a constant. */
+  staticExprsAt?: Map<number, AnyNode>
   /**
    * Every other name the current component binds (its parameters, `let` / `var`, destructured names, local functions):
    * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
    */
   scopeShadows?: Set<string>
+  /** The props of the component that is being read. */
+  propNames?: ReadonlySet<string> | undefined
   /** What each name of the file stands for (`binding.ts`). */
   names: ParsedNames
   /** The module items the file imports from its siblings, under the names it has for them. */
@@ -678,7 +683,9 @@ function parsePyreonClassic(
     ctx.hookFieldAliases.clear()
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
+    ctx.staticExprsAt = new Map()
     ctx.scopeShadows = new Set()
+    ctx.propNames = undefined
     // Loud-warning: surface top-level declaration kinds PMTC silently
     // DROPS (no emit → the body references an undefined symbol on the
     // target — a confusing real-compiler error the parse-only gate can't
@@ -3321,6 +3328,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
   const propsWarnMark = ctx.warnings.length
   const { props, propsParamName } = parseProps(fn.params as AnyNode[] | undefined, ctx)
+  ctx.propNames = new Set(props.map((prop) => prop.name))
   for (const param of (fn.params as AnyNode[] | undefined) ?? []) collectPatternNames(param, ctx.scopeShadows ?? new Set())
 
   // Round-3 audit fix: an untyped `props` parameter (no `: { … }`
@@ -3389,10 +3397,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     if (stmt.type === 'VariableDeclaration') {
       for (const declarator of stmt.declarations as AnyNode[]) {
         if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && declarator.init) {
-          ctx.staticExprs?.set(
-            declarator.id.name as string,
-            unwrapTypeLayers(declarator.init as AnyNode),
-          )
+          const init = unwrapTypeLayers(declarator.init as AnyNode)
+          ctx.staticExprs?.set(declarator.id.name as string, init)
+          ctx.staticExprsAt?.set(declarator.id.start as number, init)
         } else if (ctx.scopeShadows !== undefined) {
           collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
@@ -4634,6 +4641,16 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
 
       return expr as AstNode | undefined
     },
+    constantValue: (node) =>
+      constantValue(node, {
+        component: ctx.staticExprs,
+        file: ctx.moduleStaticExprs,
+        ownNames: () => new Set([...(ctx.programAst === undefined ? [] : declarationsAround(ctx.programAst, call).keys()), ...(ctx.propNames ?? [])]),
+        refuse: (name) =>
+          facade.fail(
+            `${String(call.callee?.name)}()${declName === '' ? '' : ` \`${declName}\``}: a constant of the file that it uses reads \`${name}\`, and this component has a \`${name}\` as well, which iOS and Android would read instead. Give one of them another name.`,
+          ),
+      }) as AstNode | undefined,
     unwrap: (node) => unwrapTypeLayers(node as AnyNode | undefined) as AstNode | undefined,
     propKey: (prop) => staticPropKey(prop as AnyNode | undefined),
     hasDynamicKey: (prop) => hasDynamicKey(prop as AnyNode | undefined),
@@ -9588,7 +9605,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // read misses). A native struct/data-class needs static field names, so
         // a computed key has no faithful lowering → a NAMED warning (never the
         // silent wrong field).
-        if (p.type === 'Property' && p.computed === true) {
+        const constant = p.type === 'Property' && p.computed === true ? constantKey(p, ctx.staticExprsAt) : undefined
+        if (p.type === 'Property' && p.computed === true && constant === undefined) {
           ctx.warnings.push(
             `[${locOf(p, ctx)}] Computed object keys (\`{ [expr]: … }\`) aren't supported in native (PMTC) — a struct/data-class needs static field names. Use static keys, or build a dictionary with \`new Map()\`.`,
           )
@@ -9600,9 +9618,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // name check the name themselves (a permission map, for instance, is
         // read as data and never becomes a struct).
         const literalKey =
-          p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
+          constant ??
+          (p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
             ? (p.key.value as string)
-            : undefined
+            : undefined)
         if (p.type === 'Property' && (p.key?.name || literalKey !== undefined)) {
           _objectLiteralDepth++
           let parsedValue: ExprIR
@@ -9612,7 +9631,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             _objectLiteralDepth--
           }
           fields.push({
-            name: (p.key.name as string | undefined) ?? literalKey!,
+            name: literalKey ?? (p.key.name as string),
             value: parsedValue,
             // Source ORDER against the spreads — the half the IR dropped.
             afterSpreads: spreads.length,
