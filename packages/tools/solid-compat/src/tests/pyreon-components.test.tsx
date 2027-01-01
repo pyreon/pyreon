@@ -98,7 +98,7 @@ describe('a marked component in the JSX of a Solid app', () => {
   it('gets several children as a list', () => {
     const [n, setN] = createSignal({ click: () => {} })
     const Counts = nativeCompat((props: { children?: VNodeChild }) => h('div', null, () => (props.children as VNodeChild[]).length))
-    stop = render(() => <><Counts><b onClick={n().click} />{n().click.name}</Counts><Counts>a{n().click.name}</Counts></>, page)
+    stop = render(() => <><Counts><button onClick={n().click} />{n().click.name}</Counts><Counts>a{n().click.name}</Counts></>, page)
     setN({ click: () => {} })
     expect(text()).toBe('<div>2</div><div>2</div>')
   })

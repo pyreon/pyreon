@@ -56,7 +56,7 @@ describe('no-signal-in-props — callee must resolve to a signal (LT-5)', () => 
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-lint-compat-')))
     try {
       writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [layer]: '*' } }))
-      const src = `const s = signal(0); const A = () => <Comp value={s()} />`
+      const src = `import { signal } from '@pyreon/reactivity'; const s = signal(0); const A = () => <Comp value={s()} />`
       const found = (file: string) => lintFile(join(dir, file), src, [noSignalInProps], ON).diagnostics.map((d) => d.ruleId)
       expect(found('App.tsx')).toEqual(expected)
       expect(found('App.test.tsx')).toEqual([R])

@@ -23,5 +23,5 @@ export function isCompiledByPyreon(filePath: string, source: string): boolean {
 export function keepsPropsLive(filePath: string, source: string): boolean {
   const file = filePath.replace(/\\/g, '/')
 
-  return isCompiledByPyreon(file, source) || (!TEST_FILE.test(file) && isProjectDependency(file, '@pyreon/solid-compat'))
+  return isCompiledByPyreon(file, source) || (!TEST_FILE.test(file) && projectLayers(file).includes('solid'))
 }

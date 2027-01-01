@@ -71,7 +71,8 @@ export function solidReads(module: ModuleSyntax, isDev: boolean): SolidReads {
   const rule = new Rule(namespaces, onceMarks(code))
   const text = new Wraps(code)
   for (const jsx of found) {
-    const part = isComponent(jsx) ? (pyreons.has(ownerOf(jsx)) ? 'place' : 'live') : undefined
+    const component = pyreons.has(ownerOf(jsx)) ? 'place' : 'live'
+    const part = isComponent(jsx) ? component : undefined
     if (jsx.type === 'JSXElement') attributes(jsx, part, rule, text, scopeOf.get(jsx) as Scope)
     children(jsx, part, rule, text)
   }
