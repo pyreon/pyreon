@@ -95,6 +95,7 @@ beforeEach(() => {
   // It is for the process that renders, and never in the config.
   vi.stubEnv('PORT', '4321')
 })
+
 afterAll(() => {
   vi.unstubAllEnvs()
   rmSync(folder, { recursive: true, force: true })

@@ -194,7 +194,7 @@ A `define` for the browser alone, such as `global: 'window'`, belongs under `env
 
 Two settings are often written for the browser only, and the server takes them with care:
 
-- **`define` of the whole `process.env`** (`'process.env': {}`) stays out of the server, which would lose `PORT` and every other variable of its host. A single name, such as `'process.env.API_URL'`, counts on both sides.
+- **`define` of the whole `process.env`** (`'process.env': {}`) stays out of a built server, which would lose `PORT` and every other variable of its host. A single name, such as `'process.env.API_URL'`, counts on both sides.
 - **`experimental.renderBuiltUrl`** can answer with code, as in `{ runtime: 'window.toCdn("a.png")' }`. Code that is the same for both sides is for the browser, and the page from the server has Vite's default address there. To give the server another one, look at `ssr` in the second argument.
 
 Two groups of settings stay with the browser and the dev server:
