@@ -195,30 +195,32 @@ function nativeSpelling(attr: Attribute): Attribute {
 /** What the emitters get, and what the build says. An attribute with a message only is left out. */
 type Lowered = { readonly attr?: Attribute; readonly problem?: string | undefined }
 
+/** What the build says about a `role` that iOS and Android do not have; no answer for one that they have. */
+function foreignRole(attr: Attribute, ctx: JsxRewriteContext): Lowered | undefined {
+  const foreign = attr.kind === 'attr' && attr.name === 'role' ? foreignRoles(attr.value, ctx) : []
+  if (attr.kind !== 'attr' || foreign.length === 0) return undefined
+  const roles = foreign.map((role) => `\`role="${role}"\``).join(' and ')
+  const problem = `${roles} ${foreign.length > 1 ? 'have' : 'has'} no form on iOS and Android, so they leave it out. They have \`button\`, \`heading\` and \`img\`.`
+
+  // The other role of a choice still arrives.
+  return ctx.writtenValue(attr.value) === undefined ? { attr: nativeSpelling(attr), problem } : { problem }
+}
+
+/** Whether an attribute without a reading of its own is for the page alone, or for the compiler. */
+const isForThePage = (name: string): boolean => name.startsWith('data-') || ['id', 'class', 'key', 'children'].includes(name)
+
 function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx: JsxRewriteContext): Lowered {
   const readings: Readonly<Record<string, Reading>> = { ...(WITHOUT_SHARED.has(primitive) ? {} : SHARED), ...ATTRIBUTES[primitive] }
   const known = Object.keys(readings)
   const name = writtenName(attr, known)
-  const written = attr.kind === 'attr' ? ctx.writtenValue(attr.value) : undefined
-  const native = nativeSpelling(attr)
-  const foreign = name === 'role' && attr.kind === 'attr' ? foreignRoles(attr.value, ctx) : []
-  if (foreign.length > 0) {
-    const roles = foreign.map((role) => `\`role="${role}"\``).join(' and ')
-    const problem = `${roles} ${foreign.length > 1 ? 'have' : 'has'} no form on iOS and Android, so they leave it out. They have \`button\`, \`heading\` and \`img\`.`
-
-    // The other role of a choice still arrives.
-    return written === undefined ? { attr: native, problem } : { problem }
-  }
-  const nativeName = WEB_NAMES[name] ?? name
-  if (readings[nativeName] === 'missing') {
-    return { problem: `iOS and Android do not have \`${name}\` here yet, so they leave it out.` }
-  }
-  if (readings[nativeName] === 'literal' && written === undefined) {
+  const foreign = foreignRole(attr, ctx)
+  if (foreign !== undefined) return foreign
+  const reading = readings[WEB_NAMES[name] ?? name]
+  if (reading === 'missing') return { problem: `iOS and Android do not have \`${name}\` here yet, so they leave it out.` }
+  if (reading === 'literal' && (attr.kind !== 'attr' || ctx.writtenValue(attr.value) === undefined)) {
     return { problem: `\`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
   }
-  if (readings[nativeName] !== undefined || name.startsWith('data-') || name === 'id' || name === 'class' || name === 'key' || name === 'children' || arrivesUntyped(primitive, name, el)) {
-    return { attr: native }
-  }
+  if (reading !== undefined || isForThePage(name) || arrivesUntyped(primitive, name, el)) return { attr: nativeSpelling(attr) }
   // A hook of a package can hand out a `ref`, and the plugin of that package lowers it.
   if (name === 'ref' && attr.kind === 'attr' && attr.value.kind !== 'arrow') return { attr }
   const advice = instead(primitive, name, WITHOUT_SHARED.has(primitive) ? known : [...known, ...Object.keys(WEB_NAMES)])
