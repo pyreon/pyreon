@@ -271,7 +271,7 @@ Parameter names may contain letters, digits, `_` and `-`: `[post-id].tsx` reads 
 
 A directory has each of them once, whatever the extension. `_layout.ts` beside `_layout.tsx`, or `_404.tsx` beside `_not-found.tsx`, stops the build and shows as an error in `zero dev`; the message names both files. Keep one of them.
 
-A `_layout.tsx` is a frame, not a page. The address of its folder is a page when the folder has an `index.tsx`; an empty one is enough. Without it the address is not found, as any other without a file, and in development the console names the missing file. Before 0.63 it showed the empty layout. The `index.tsx` can stand in a route group of the folder as well.
+A `_layout.tsx` is a frame, not a page. The address of its folder is a page when the folder has an `index.tsx`; a page that returns `null` is enough. Without it the address is not found, as any other without a file, and in development the console names the missing file. Before 0.63 it showed the empty layout. The `index.tsx` can stand in a route group of the folder as well.
 
 :::warning{title="Don't double-mount the layout"}
 fs-router emits `_layout.tsx` as a **parent route**. Do **not** also pass it via `createApp({ layout })` / `startClient({ layout })` — that mounts the layout twice. `createApp` detects this collision and ignores the explicit `layout` with a dev warning, but the correct shape is to never pass it.

@@ -155,7 +155,7 @@ export function islandsOnlyPages(start: () => () => void): IslandsOnlyPages {
     },
     guard: (to, from) => {
       if (isServer) return undefined
-      if ((to.meta as { hydrate?: unknown }).hydrate !== 'islands' || to.path === from.path) return undefined
+      if (to.meta.hydrate !== 'islands' || to.path === from.path) return undefined
 
       return _asDocument(`${to.path}${stringifyQuery(to.query)}${to.hash ? `#${to.hash}` : ''}`)
     },

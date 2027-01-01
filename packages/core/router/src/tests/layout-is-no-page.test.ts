@@ -150,7 +150,7 @@ it('development says once which layout has no page', () => {
   expect(said()).toBe(1)
   expect(warn.mock.calls[0]![0]).toBe(
     '[Pyreon Router] "/docs" is not found: the layout at "/docs" has no page for its own address. ' +
-      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. An empty one is enough.',
+      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. A page that returns `null` is enough.',
   )
 
   resolveRoute('/de/more', routes)

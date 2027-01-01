@@ -394,7 +394,7 @@ export default function Post() {
 
 A zero page whose only interactive parts are islands can skip the app entirely: `export const hydrate = 'islands'` on the route (or its `_layout`) makes it static HTML plus its islands, with no router, no route code and no loader-data blob in the browser. The islands then hydrate from the auto-registry, which the client entry passes in (`startClientLazy({ routes: () => import('virtual:zero/routes'), islands })`). An island there is its own root, so one that reads context (a theme) gets its providers from `islandRoot`. See [Zero → Islands-only pages](/docs/zero#islands-only-pages-export-const-hydrate-islands).
 
-Without zero, a route declares `meta: { hydrate: 'islands' }` and `createHandler` renders it the same way. Tell `@pyreon/server`'s `startClient` what to run on such a page instead of the app:
+Without zero, a route declares `meta: { hydrate: 'islands' }`, in a table with its type (`const routes: RouteRecord[] = [...]`), and `createHandler` renders it the same way. Tell `@pyreon/server`'s `startClient` what to run on such a page instead of the app:
 
 ```ts
 /// <reference types="@pyreon/server/islands-registry" />
