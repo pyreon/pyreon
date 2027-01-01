@@ -240,14 +240,20 @@ fun testObservableWorkRunsOnMain() {
     }
 }
 
+private class Arrival(val method: String, val path: String, val headers: Map<String, String>, val body: String) {
+    override fun toString(): String = "$method $path $body".trim()
+}
+
 /**
- * A server on a real socket, for the default transport. It reads every request to its end and writes down its path
- * and body. `/break` closes the connection then, without an answer; every other path answers with one NDJSON line.
+ * A server on a real socket, for the default transport. It reads every request to its end and writes it down.
+ * `/break` closes the connection then, without an answer. `/to/<status>?<url>` redirects, `/bye/<status>?<url>`
+ * redirects and closes the connection without having said so, `/chain/<n>` redirects n times. Every other path
+ * answers with one NDJSON line.
  */
 private class SocketServer : AutoCloseable {
     private val listener = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     val origin = "http://127.0.0.1:${listener.localPort}"
-    val arrived = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val arrived = java.util.concurrent.CopyOnWriteArrayList<Arrival>()
 
     init {
         kotlin.concurrent.thread(isDaemon = true) {
@@ -267,12 +273,23 @@ private class SocketServer : AutoCloseable {
                 if (b < 0) return
                 head.append(b.toChar())
             }
-            val length = Regex("(?i)content-length: *(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
-            val body = String(input.readNBytes(length), Charsets.UTF_8)
+            val headers = head.trim().lines().drop(1).associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+            val body = String(input.readNBytes(headers["content-length"]?.toInt() ?: 0), Charsets.UTF_8)
             val (method, path) = head.split(" ")
-            arrived.add("$method $path $body".trim())
+            arrived.add(Arrival(method, path, headers, body))
             if (path == "/break") return
-            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n1\n".toByteArray())
+            val parts = path.substringBefore('?').split('/')
+            val left = if (parts[1] == "chain") parts[2].toInt() else 0
+            val answer = when {
+                left > 0 -> "307 Redirect\r\nLocation: /chain/${left - 1}\r\nContent-Length: 0\r\n\r\n"
+                parts[1] == "to" || parts[1] == "bye" -> {
+                    val location = if ('?' in path) "Location: ${path.substringAfter('?')}\r\n" else ""
+                    "${parts[2]} Redirect\r\n${location}Content-Length: 0\r\n\r\n"
+                }
+                else -> "200 OK\r\nContent-Length: 2\r\n\r\n1\n"
+            }
+            socket.getOutputStream().write("HTTP/1.1 $answer".toByteArray())
+            if (parts[1] == "bye") return
         }
     }
 
@@ -290,7 +307,7 @@ private fun sentToBreak(body: String?, start: (PyreonStream<Int>, PyreonStreamRe
         start(second, PyreonStreamRequest("POST", "${server.origin}/break", body = body))
         awaitStatus(second, "closed", "error")
         check(second.status.value == "error") { "a broken connection ends in: ${second.status.value}" }
-        server.arrived.filter { "/break" in it }
+        server.arrived.filter { it.path == "/break" }.map { "$it" }
     }
 
 /**
@@ -314,6 +331,71 @@ fun testBodyIsSentOnce() {
     check(again == List(3) { "POST /break {}" }) { "an SSE request with two reconnects: $again" }
 }
 
+/** A redirect gives what `fetch` gives: one row per kind, all of them run before the test says which are wrong. */
+fun testRedirects() {
+    val wrong = ArrayList<String>()
+    val sent = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer t", "X-Own" to "own")
+    /** Opens one stream at [path] and compares how it ends and what reached the target. */
+    fun row(method: String, path: String, expected: String, target: (Arrival) -> Boolean = { it.path == "/target" }) =
+        SocketServer().use { server ->
+            val s = PyreonStream<Int>()
+            val body = if (method == "GET") null else "{}"
+            s.startNdjson(PyreonStreamRequest(method, server.origin + path, sent, body)) { it.toInt() }
+            awaitStatus(s, "closed", "error")
+            val ends = if (s.status.value == "closed") "${s.events.value}" else "${s.error.value?.message}"
+            val got = server.arrived.filter(target).joinToString { a ->
+                listOf(a.method, a.body, a.headers["content-type"], a.headers["authorization"], a.headers["x-own"])
+                    .joinToString(" ") { if (it.isNullOrEmpty()) "-" else it }
+            }
+            val first = server.arrived.count { it.path == path }
+            val actual = "$ends after $first: $got"
+            if (actual != expected) wrong.add("$method $path\n    expected $expected\n    got      $actual")
+        }
+
+    val asGet = "[1] after 1: GET - - Bearer t own"
+    for (status in listOf(301, 302, 303)) row("POST", "/to/$status?/target", asGet)
+    for (status in listOf(307, 308)) row("POST", "/to/$status?/target", "[1] after 1: POST {} application/json Bearer t own")
+    for (status in listOf(301, 302, 307, 308)) row("PUT", "/to/$status?/target", "[1] after 1: PUT {} application/json Bearer t own")
+    row("PUT", "/to/303?/target", asGet)
+    for (status in listOf(301, 302, 303, 307, 308)) {
+        row("GET", "/to/$status?/target", "[1] after 1: GET - application/json Bearer t own")
+    }
+    // The server closes the connection behind its answer, or in the middle of the second request: each arrives once.
+    for (status in listOf(302, 307)) row("POST", "/bye/$status?/target", if (status == 302) asGet else "[1] after 1: POST {} application/json Bearer t own")
+    SocketServer().use { server ->
+        val s = PyreonStream<Int>()
+        s.startNdjson(PyreonStreamRequest("POST", "${server.origin}/to/307?/break", body = "{}")) { it.toInt() }
+        awaitStatus(s, "closed", "error")
+        val got = "${s.status.value} ${server.arrived}"
+        if (got != "error [POST /to/307?/break {}, POST /break {}]") wrong.add("a connection that breaks after a 307: $got")
+    }
+    // Not a redirect: no address, or a status that `fetch` does not follow. 401 is one that `HttpURLConnection` would answer itself.
+    row("POST", "/to/302", "HTTP 302 after 1: ")
+    row("POST", "/to/300?/target", "HTTP 300 after 1: ")
+    row("POST", "/to/401", "HTTP 401 after 1: ")
+    row("POST", "/to/307?ftp://127.0.0.1/target", "a redirect to ftp: after 1: ")
+    row("POST", "/chain/20", "[1] after 1: POST {} application/json Bearer t own") { it.path == "/chain/0" }
+    row("POST", "/chain/21", "more than 20 redirects after 1: ") { it.path == "/chain/0" }
+    SocketServer().use { other ->
+        row("POST", "/to/307?${other.origin}/target", "[1] after 1: ")
+        val got = other.arrived.map { "$it ${it.headers["authorization"]} ${it.headers["x-own"]}" }
+        if (got != listOf("POST /target {} null own")) wrong.add("another origin: $got")
+    }
+    check(wrong.isEmpty()) { "${wrong.size} redirect(s) differ from fetch:\n" + wrong.joinToString("\n") }
+}
+
+/** What a socket without TLS cannot show. */
+fun testRedirectsBetweenHttpAndHttps() {
+    fun next(from: String, to: String) =
+        PyreonStreamHop(java.net.URL(from), "POST", mapOf("authorization" to "Bearer t", "cookie" to "a=1", "x-own" to "own"), "{}")
+            .next(307, to)
+    check(next("https://a.example/x", "http://a.example/y") == null) { "https to http is not followed" }
+    val up = next("http://a.example/x", "https://a.example/y")
+    check(up?.headers == mapOf("x-own" to "own") && up.body == "{}") { "http to https is another origin: ${up?.headers}" }
+    val same = next("https://a.example/x", "https://A.example:443/y")
+    check(same?.headers?.keys == setOf("authorization", "cookie", "x-own")) { "the default port is the same origin: ${same?.headers}" }
+}
+
 fun main() {
     testGrammar()
     testDecoder()
@@ -327,5 +409,7 @@ fun main() {
     testIdle()
     testObservableWorkRunsOnMain()
     testBodyIsSentOnce()
+    testRedirects()
+    testRedirectsBetweenHttpAndHttps()
     println("[PyreonStreamTest] all checks passed")
 }
