@@ -89,3 +89,44 @@ describe('optional (`?`) helper parameters', () => {
     expect(r.ok ? [] : [r.error]).toEqual([])
   })
 })
+
+describe('a default that reads a parameter or the component', () => {
+  const app = (helper: string, call: string): string => `
+    const a = 100
+    ${helper}
+    export function Card(props: { a: number }) {
+      const inner = (a: number, b: number = props.a): number => a + b
+      return <Text>{String(inner(1)) + String(${call})}</Text>
+    }
+  `
+  const ONE = app('function add(a: number, b: number = a): number { return a + b }', 'add(1)')
+
+  it('is the first line of a Swift body: a Swift signature knows neither', () => {
+    const { code } = transform(ONE, { target: 'swift' })
+    expect(code).toContain('func add(_ a: Int, _ b: Int? = nil) -> Int { let b = b ?? a; return pyreonAdd(a, b) }')
+    expect(code).toContain('func inner(_ a: Int, _ b: Int? = nil) -> Int { let b = b ?? self.a; return pyreonAdd(a, b) }')
+  })
+
+  it('stays in the Kotlin signature, and is not the constant or the prop of that name', () => {
+    const { code } = transform(ONE, { target: 'kotlin' })
+    expect(code).toContain('fun add(a: Long, b: Long = a): Long')
+    expect(code).toContain('fun inner(a: Long, b: Long = __pyreonProp_a): Long')
+  })
+
+  it('a default of the file, or of a callback inside it, stays in the Swift signature', () => {
+    const { code } = transform(app('function add(c: number, b: number = a, d: number[] = [1].map((c) => c)): number { return c + b + d.length }', 'add(1)'), { target: 'swift' })
+    expect(code).toMatch(/func add\(_ c: Int, _ b: Int = a, _ d: \[Int\] = \[1\]\.map/)
+  })
+
+  it('an async function and a body of several statements take it too', () => {
+    const { code } = transform(app("function add(a: number, b: number = a): number { if (a > 1) return b; return a }\n async function later(a: number, b: number = a) { console.log(b) }", 'add(1)'), { target: 'swift' })
+    expect(code).toMatch(/func add\(_ a: Int, _ b: Int\? = nil\) -> Int \{\n\s+let b = b \?\? a\n/)
+    expect(code).toMatch(/func later\(_ a: Int, _ b: Int\? = nil\) \{[^]*?let b = b \?\? a\n/)
+  })
+
+  it('stops the iOS build where the parameter may be `null`, which Swift cannot tell from a call without it', () => {
+    const source = app('function add(a: number, b: number | null = a): number { return a + (b ?? 0) }', 'add(1)')
+    expect(() => transform(source, { target: 'swift' })).toThrow(/default value of `b` in `add`.*Take the `null` out of its type/)
+    expect(transform(source, { target: 'kotlin' }).code).toContain('b: Long? = a')
+  })
+})

@@ -55,9 +55,9 @@ Reactive attributes use `attr={() => …}`. If an attr's type in `packages/core/
 
 ### Looking a binding up by its NAME in an emitter
 
-A set such as `_signalNames.has(e.name)` answers for every binding of that spelling, so a parameter, a loop variable or a callback's local that is spelled like a signal, a prop or a module constant is emitted as the outer one. It builds and gives another value: `(id) => id + props.id` added `id` to itself, `const size = props.n * 2` beside `(size) => size + 1` computed with the constant.
+A set such as `_signalNames.has(e.name)` answers for every binding of that spelling, so a parameter, a loop variable or a callback's local that is spelled like a signal, a prop or a module constant is emitted as the outer one. Swift and Kotlin build that and say nothing: `(id) => id + props.id` becomes `id + id`.
   - Ask with the identifier NODE (`ownerHere(e.name, e)`, `isNearerName(e, ctx)`, `declByName(name, ref)`): `scope-resolve.ts` knows the binding of each one.
-  - A set of locals kept during the emit is not enough: it misses a local whose type is unknown and keeps names of a scope that has ended.
+  - A set of locals kept during the emit is not enough: it misses a local whose type is unknown and keeps names of a scope that has ended. The TYPES of the locals are such a set (`ctx.locals`): a list of statements enters it with `enterList`, which hides what the list declares itself, and a local whose type is unknown hides the outer one (`bindLocal`).
   - The test is one rule over all combinations, not a list of known cases: give the OUTER binding another name, and nothing in the output may change but that name (`nearest-binding-pairs.test.ts`).
 
 ---

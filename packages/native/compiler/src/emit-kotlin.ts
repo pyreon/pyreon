@@ -180,10 +180,10 @@ import {
   synthStructName,
   untypeableLiteralConsequence,
   untypeableTupleLabel,
+  exprReferencesIdent,
 } from './expr-utils'
 import { guardedName } from './guard-reach'
 import {
-  arrowParamTypes,
   nilCoalesceTernary,
   buildArraySpreadConcat,
   buildInferenceCtx,
@@ -206,6 +206,11 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -220,7 +225,6 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -228,7 +232,7 @@ import {
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import { enterSubmit } from './enter-submit'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
@@ -2907,6 +2911,14 @@ function kotlinReceiverText(e: Extract<ExprIR, { kind: 'call' }>, obj: string, i
   return `${obj}?.let { ${name} -> ${withKotlinLocals([[name, type]], () => emitKotlinExpr(written.text, indent))} }`
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
+/** The parameter types of a callback whose call reads a name of them outside it: they hold in its body only. */
+const _typesInCallback = new WeakMap<ExprIR, LocalNames>()
+
 /**
  * Run `fn` with the given names typed in the inference context, restoring
  * them after — see emit-swift's `withSwiftLocals`.
@@ -2920,13 +2932,16 @@ function withKotlinLocals<T>(
     had: _kotlinExprInferCtx.locals.has(name),
     prev: _kotlinExprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) if (t !== undefined) _kotlinExprInferCtx.locals.set(name, t)
+  for (const [name, t] of bindings) bindLocal(_kotlinExprInferCtx, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const sv of saved.reverse()) {
       if (sv.had) _kotlinExprInferCtx.locals.set(sv.name, sv.prev!)
       else _kotlinExprInferCtx.locals.delete(sv.name)
@@ -3102,12 +3117,13 @@ function emitKotlinStmtLines(
   stmts: readonly StatementIR[],
   indent: number,
   ctx: KotlinCtx,
+  names?: LocalNames,
 ): string[] {
   // A local declared in a NESTED list (a loop body, a switch case) is typed as
   // it is declared, scoped to the list — the callers seed only a body's
   // top-level locals. Mirror of the Swift side.
   const saved = _kotlinExprInferCtx.locals
-  _kotlinExprInferCtx.locals = new Map(saved)
+  enterList(stmts, _kotlinExprInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -3177,13 +3193,7 @@ function emitKotlinStmtLinesScoped(
       return out
     }
     out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`)
-    if (s.kind === 'let' && !_kotlinExprInferCtx.locals.has(s.name)) {
-      const t = inferType(s.expr, _kotlinExprInferCtx)
-      const typed = localBindingType(s, t, _kotlinExprInferCtx)
-      // Any known type, not only an optional one: every type-gated lowering of a nested local
-      // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-      if (typed.kind !== 'unknown') _kotlinExprInferCtx.locals.set(s.name, typed)
-    }
+    if (s.kind === 'let') bindLet(s, _kotlinExprInferCtx)
   }
 
   return out
@@ -3989,13 +3999,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // The item carries the iterated array's element type in the body, so a
       // narrowing guard over `item.field` can see that it is optional. Mirror
       // of the Swift for-of.
-      const iterT = inferType(s.iterable, _kotlinExprInferCtx)
-      const hadItem = _kotlinExprInferCtx.locals.has(s.item)
-      const prevItem = _kotlinExprInferCtx.locals.get(s.item)
-      if (iterT.kind === 'array') _kotlinExprInferCtx.locals.set(s.item, iterT.element)
-      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
-      if (hadItem) _kotlinExprInferCtx.locals.set(s.item, prevItem!)
-      else _kotlinExprInferCtx.locals.delete(s.item)
+      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx, namesOfStatement(s, _kotlinExprInferCtx)).join('\n')
       const lbl2 = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
 
       return `${lbl2}for (${kotlinIdent(s.item)} in ${iter}) {\n${lines}\n${pad}}`
@@ -4048,12 +4052,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // The counter is an Int local in the body's scope — registering it
       // lets type-gated lowerings coerce (`Tick(value = i)` into a Double
       // field, `bh * i` against a Double). Mirror of the Swift count-loop.
-      const hadI = _kotlinExprInferCtx.locals.has(s.item)
-      const prevI = _kotlinExprInferCtx.locals.get(s.item)
-      _kotlinExprInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
-      if (hadI) _kotlinExprInferCtx.locals.set(s.item, prevI!)
-      else _kotlinExprInferCtx.locals.delete(s.item)
+      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx, namesOfStatement(s, _kotlinExprInferCtx)).join('\n')
       // Kotlin `downTo` is inclusive-only — an exclusive descending bound
       // (`i > n`) shifts to `downTo (n + 1)`.
       const range =
@@ -4128,7 +4127,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const cancel = containsAwait(s.body)
           ? `${pad}  if (${binder} is kotlin.coroutines.cancellation.CancellationException) throw ${binder}\n`
           : ''
-        const catchLines = emitKotlinStmtLines(s.catchBody!, indent + 2, ctx).join('\n')
+        const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+        const catchLines = emitKotlinStmtLines(s.catchBody!, indent + 2, ctx, names).join('\n')
         out += ` catch (${binder}: Exception) {\n${cancel}${catchLines}\n${pad}}`
       }
       if (s.finallyBody !== undefined) {
@@ -4499,6 +4499,7 @@ function emitKotlinIndexedBody(
   indexName?: string,
 ): string {
   const bindIdx = indexName === undefined ? '' : `val ${indexName} = ${KOTLIN_INDEX_PARAM}.toLong()`
+  const typed = _typesInCallback.get(cb) ?? []
   if (cb.stmts !== undefined && cb.stmts.length > 0) {
     const stmtCtx: KotlinCtx = {
       synthesizedDataClasses: [],
@@ -4506,14 +4507,19 @@ function emitKotlinIndexedBody(
       lambdaLabel: label,
     }
     const pad = ' '.repeat(indent + 2)
-    const savedLocals = seedHandlerLocals(cb.stmts, _kotlinExprInferCtx)
-    const lines = emitKotlinStmtLines(cb.stmts, indent + 2, stmtCtx).join('\n')
-    _kotlinExprInferCtx.locals = savedLocals
+    const stmts = cb.stmts
+    const lines = withKotlinLocals(typed, () => {
+      const savedLocals = seedHandlerLocals(stmts, _kotlinExprInferCtx)
+      const written = emitKotlinStmtLines(stmts, indent + 2, stmtCtx).join('\n')
+      _kotlinExprInferCtx.locals = savedLocals
+
+      return written
+    })
 
     return `\n${bindIdx === '' ? '' : `${pad}${bindIdx}\n`}${lines}\n${' '.repeat(indent)}`
   }
 
-  return ` ${bindIdx === '' ? '' : `${bindIdx}; `}${emitKotlinExpr(cb.body, indent)} `
+  return ` ${bindIdx === '' ? '' : `${bindIdx}; `}${withKotlinLocals(typed, () => emitKotlinExpr(cb.body, indent))} `
 }
 
 /** The Kotlin lambda parameter an index callback receives (an `Int`), rebound
@@ -4776,21 +4782,16 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
   if (e.kind === 'call' && !_kotlinSeededCalls.has(e)) {
     const bindings = kotlinCallbackParamBindings(e)
     if (bindings.length > 0) {
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _kotlinExprInferCtx.locals.has(n),
-        prev: _kotlinExprInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) _kotlinExprInferCtx.locals.set(n, t)
+      const [callback, ...others] = e.args
+      const outside = e.callee.kind === 'member' ? [e.callee.object, ...others] : others
+      // `xs.slice(x + 1).map((x) => …)`: the `x` in front of the callback is another one.
+      const isReadOutside = bindings.some(([name]) => outside.some((part) => exprReferencesIdent(part, name)))
+      if (isReadOutside) _typesInCallback.set(callback!, bindings)
       _kotlinSeededCalls.add(e)
       try {
-        return emitKotlinExpr(e, indent)
+        return withKotlinLocals(isReadOutside ? [] : bindings, () => emitKotlinExpr(e, indent))
       } finally {
         _kotlinSeededCalls.delete(e)
-        for (const x of saved.reverse()) {
-          if (x.had) _kotlinExprInferCtx.locals.set(x.n, x.prev!)
-          else _kotlinExprInferCtx.locals.delete(x.n)
-        }
       }
     }
   }
@@ -12211,10 +12212,13 @@ function withKotlinArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: Typ
   // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
   // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
   // conversion method").
-  const seeded = arrowParamTypes(e)
   const paramCtx = _kotlinExprInferCtx
+  const typed = _typesInCallback.get(e) ?? []
+  const seeded = [...typed, ...paramsOf(e, new Set([..._namesGivenTypes, ...typed.map(([name]) => name)]))]
   const restore = seeded.map(([n]) => [n, paramCtx.locals.has(n), paramCtx.locals.get(n)] as const)
-  for (const [n, t] of seeded) paramCtx.locals.set(n, t)
+  for (const [n, t] of seeded) bindLocal(paramCtx, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] as const
   const returned = result ?? (e.returnAnnot?.kind === 'unknown' ? undefined : e.returnAnnot)
   _returnsFromTypedFunctionKotlin = returned !== undefined
@@ -12222,6 +12226,7 @@ function withKotlinArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: Typ
   try {
     return emit()
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] = outer
     for (const [n, had, prev] of restore.reverse()) {
       if (had) paramCtx.locals.set(n, prev!)

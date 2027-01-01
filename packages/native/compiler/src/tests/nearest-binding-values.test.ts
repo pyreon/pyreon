@@ -184,6 +184,25 @@ function Named(props: { compact: number; effect: number }) {
 }
 export function CaseNamed() { return <Named compact={1} effect={2} /> }
 
+// A default value sees the parameters before the props, the constants and the signals of their names.
+function next(a: number, b: number = a + 1, c: number = b * 2): number { return a + b + c }
+function above(width: number, top: number = width): number { return top - width }
+function more(picked: number, step: number = picked): number { return picked * 10 + step }
+function either(mode: Mode, other: Mode = mode): string { return mode + other }
+function ran(n: number, run: (x: number) => number = (x) => x + n): number { return run(1) }
+type Mode = 'grid' | 'list'
+function Started(props: { a: number; text?: string }) {
+  const by = signal(3)
+  const add = (a: number, b: number = props.a): number => a + b
+  const plus = (n: number, step: number = by() + props.a): number => n + step
+  const named = (text: string, last: string | undefined = props.text): string => text + (last ?? '-')
+
+  return <Stack><Text>{[add(1), add(1, 1), plus(1), plus(1, 1)].join(',')}</Text><Text>{named('x') + named('x', 'y')}</Text><Button onPress={() => { by.set(5) }}>x</Button></Stack>
+}
+export function CaseDefaults() {
+  return <Stack><Text>{[next(1), next(1, 1), next(1, 1, 1), above(1), above(1, 3), more(4), more(4, 1), ran(5), ran(5, (x) => x * 7)].join(',')}</Text><Text>{either('grid') + either('grid', 'list')}</Text><Started a={100} text="z" /><Started a={100} /></Stack>
+}
+
 // What the file declares beside the members of a model with the same names: a model reads its own through \`self\`.
 const rate = 100
 const shown = signal(7)
@@ -222,6 +241,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
       CaseCertain: ['abfour none'],
       CaseNamed: ['316|3'],
+      CaseDefaults: ['7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,104,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,106,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,106,2|xzxy|101,2,106,2|x-xy'],
       CaseModel: ['114', '124', '232'],
       CaseHanded: ['2,3 9'],
     })
