@@ -8,24 +8,19 @@
  * (`useNativeModule<{ ping(): void }>('Sdk')`).
  */
 
-import { topLevelDeclarators } from './plugin-ast'
-
 type AnyNode = Record<string, any> & { type?: string }
 
 /** The types the components of the file give their props: as written, or the body of the alias or interface they name. */
 function propsTypes(statements: readonly AnyNode[]): Set<AnyNode> {
   const declared = new Map<string, AnyNode>()
   const written: AnyNode[] = []
-  const add = (name: unknown, fn: AnyNode | undefined): void => {
-    const type = fn?.params?.[0]?.typeAnnotation?.typeAnnotation as AnyNode | undefined
-    if (type !== undefined && /^[A-Z]/.test(String(name))) written.push(type)
-  }
   for (const stmt of statements) {
     const declaration = (stmt.declaration ?? stmt) as AnyNode
     if (declaration.type === 'TSInterfaceDeclaration') declared.set(declaration.id.name as string, declaration.body)
     if (declaration.type === 'TSTypeAliasDeclaration') declared.set(declaration.id.name as string, declaration.typeAnnotation)
-    if (declaration.type === 'FunctionDeclaration') add(declaration.id?.name, declaration)
-    for (const { id, init } of topLevelDeclarators(stmt)) add(id.name, init)
+    // A component written as an arrow function is a function declaration by now (`component-forms.ts`).
+    const type = declaration.type === 'FunctionDeclaration' && /^[A-Z]/.test(declaration.id?.name) ? declaration.params[0]?.typeAnnotation?.typeAnnotation : undefined
+    if (type) written.push(type)
   }
 
   return new Set(written.map((type) => declared.get(type.typeName?.name as string) ?? type))

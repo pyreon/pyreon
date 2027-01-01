@@ -1,9 +1,7 @@
 // `{ send(text: string): void }` and `{ send: (text: string) => void }` are one type of props to TypeScript, so they are one
 // component natively. The method was left out of it without a message, and its call stayed (#5929).
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { createModuleIndex } from '../module-index'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
@@ -51,6 +49,11 @@ export default function Form(props: FormProps) { return ${SEND} }`,
     method: 'send?(text: string): void',
     property: 'send?: (text: string) => void',
   },
+  'a name in quotes': {
+    file: `export function Form(props: { METHOD }) { return ${SEND} }`,
+    method: `'send'(text: string): void`,
+    property: `'send': (text: string) => void`,
+  },
   'one that returns a value': {
     file: `export function Price(props: { amount: number; METHOD }) { return <Text>{props.format(props.amount)}</Text> }`,
     method: 'format(amount: number): string',
@@ -70,21 +73,32 @@ export function App(props: { title: string }) { return <Form send={(text) => con
   },
 }
 
-const root = mkdtempSync(join(tmpdir(), 'pyreon-method-props-'))
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+/** What `App.tsx` with `app` compiles to in an app that has `other.tsx` with `other` too. */
+function acrossFiles(other: string, app: string, target: Target): { code: string; warnings: readonly string[] } {
+  const files: Record<string, string> = { '/app/other.tsx': IMPORTS + other, '/app/App.tsx': IMPORTS + app }
+  const moduleIndex = createModuleIndex({ readModule: (path) => files[path], compiledModules: Object.keys(files) })
 
-/** A component whose type of props is in another file, with `member` in it. */
-function acrossFiles(member: string, target: Target): { code: string; warnings: readonly string[] } {
-  const dir = mkdtempSync(join(root, 'app-'))
-  mkdirSync(join(dir, 'src'))
-  writeFileSync(join(dir, 'src/types.ts'), `export interface FormProps { title: string; ${member} }\n`)
-  const file = join(dir, 'src/Form.tsx')
-  const source = `${IMPORTS}import type { FormProps } from './types'
-export function Form(props: FormProps) { return <Stack><Text>{props.title}</Text>${SEND}</Stack> }`
-  writeFileSync(file, source)
-
-  return transform(source, { target, filename: file })
+  return transform(files['/app/App.tsx']!, { target, filename: '/app/App.tsx', moduleIndex })
 }
+
+/** The type of the props in one file and their component in the other. */
+const ofAnotherFile = (member: string, target: Target): { code: string; warnings: readonly string[] } =>
+  acrossFiles(
+    `export interface FormProps { title: string; ${member} }`,
+    `import type { FormProps } from './other'
+export function Form(props: FormProps) { return <Stack><Text>{props.title}</Text>${SEND}</Stack> }`,
+    target,
+  )
+
+/** A component that renders through a prop, and a file that gives it a function without types. */
+const renderedByAnotherFile = (member: string, target: Target): { code: string; warnings: readonly string[] } =>
+  acrossFiles(
+    `export interface Row { title: string; isDone: boolean }
+export function First(props: { row: Row; ${member} }) { return <Stack>{props.children(props.row)}</Stack> }`,
+    `import { First } from './other'
+export function App() { return <First row={{ title: 'a', isDone: true }}>{(row) => <Text>{row.isDone ? row.title : '-'}</Text>}</First> }`,
+    target,
+  )
 
 const compile = (file: string, member: string, target: Target): { code: string; warnings: readonly string[] } => transform(IMPORTS + file.replace('METHOD', member), { target })
 
@@ -106,10 +120,17 @@ describe.each(TARGETS)('%s: a method in the props is a function property', (targ
   }, 300_000)
 
   it('a type of another file', () => {
-    const { code, warnings } = acrossFiles('send(text: string): void', target)
-    expect(code).toBe(acrossFiles('send: (text: string) => void', target).code)
+    const { code, warnings } = ofAnotherFile('send(text: string): void', target)
+    expect(code).toBe(ofAnotherFile('send: (text: string) => void', target).code)
     expect(warnings).toEqual([])
     expect(code).toContain(target === 'swift' ? 'send: (String) -> Void' : 'send: (String) -> Unit')
+  })
+
+  it('a component of another file that renders through one', () => {
+    const { code, warnings } = renderedByAnotherFile('children(row: Row): VNodeChild', target)
+    expect(code).toBe(renderedByAnotherFile('children: (row: Row) => VNodeChild', target).code)
+    expect(warnings).toEqual([])
+    expect(code).toContain('row.isDone')
   })
 
   it('the methods of the app’s own native class are not props', () => {
