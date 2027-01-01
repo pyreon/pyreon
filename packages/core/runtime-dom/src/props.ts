@@ -207,8 +207,7 @@ type RefObject = { current: Element | null }
 
 /**
  * The live half of a DYNAMIC spread, `<div {...make()}>`: `_liveSpread` starts
- * it from the element's ref. Code compiled before 0.60 calls it as `_bindSpread`
- * from a template.
+ * it from the element's ref.
  *
  * A dynamic spread source can return a different props object when its own
  * dependencies change, so applying must RE-RUN. A `renderEffect` re-runs

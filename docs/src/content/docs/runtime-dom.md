@@ -1805,7 +1805,6 @@ In production builds, duplicate `key` values in keyed lists emit a one-time cons
 | `_applyProps`                           | Apply an object spread on a template's root element, wiring `ref` in addition to what `applyProps` does                                              |
 | `_liveSpread`                           | An element with a call in a spread (`{...getInputProps()}`): the call is read again when a signal it read changes, and names come and go with it     |
 | `_lateNode`                             | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted, as `_tpl` with flag `1` does                     |
-| `_bindSpread`                           | The same for a template's root element, in code compiled before 0.60                                                                                 |
 | `_rsCollapse` family                    | The `@pyreon/rocketstyle` build-time collapse variants                                                                                               |
 | `mountChild`                            | The general mount dispatcher these compiled helpers build on                                                                                        |
 

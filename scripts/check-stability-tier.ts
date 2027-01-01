@@ -416,7 +416,6 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_applyProps',
     '_bindDirect',
     '_bindProp',
-    '_bindSpread',
     '_bindText',
     '_cond',
     '_customSpread',
@@ -433,7 +432,6 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_rsCollapseDyn',
     '_rsCollapseDynH',
     '_rsCollapseH',
-    '_selectWait', // Modules compiled before 0.60; the compiler now emits `trackSelectOptions`.
     '_setAttr',
     '_setAttrStatic',
     '_setChild',

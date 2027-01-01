@@ -6,7 +6,8 @@
  */
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { _bindSpread, _setAttr, hydrateRoot, mount } from '../index'
+import { _setAttr, hydrateRoot, mount } from '../index'
+import { bindSpread } from '../props'
 
 const MARKUP = '<i>other</i>'
 
@@ -36,7 +37,7 @@ export const REPLACING_PROP_WRITES: Record<string, (container: HTMLElement, name
   },
   'a spread that runs again': (container, name) => {
     const value = signal<string | undefined>(undefined)
-    _bindSpread(ownElement(container), () => ({ [name]: value() }) as never)
+    bindSpread(ownElement(container), () => ({ [name]: value() }) as never)
     value.set(MARKUP)
   },
   hydration: (container, name) => {

@@ -39,10 +39,9 @@ export { KeepAlive } from './keep-alive'
 export { bindPolymorphicText, mountChild } from './mount'
 export type { SanitizeFn } from './props'
 // The compiler emits these calls for the modules that need them; an app without
-// the compiler makes them itself. `_selectWait` is the name that modules
-// compiled before 0.60 import.
+// the compiler makes them itself.
 export { trackInputLimits } from './input-limits'
-export { trackSelectOptions, trackSelectOptions as _selectWait } from './select-wait'
+export { trackSelectOptions } from './select-wait'
 export { trackVisitorChanges } from './visitor-changes'
 export {
   applyAttrProp as _setAttr,
@@ -58,7 +57,6 @@ export {
   // must wire a spread `ref` (the h()/hydrate paths do it separately). See
   // `applyPropsWithRef`. A live spread (`{...make()}`) goes to `_liveSpread`.
   applyPropsWithRef as _applyProps,
-  bindSpread as _bindSpread,
   // The "adjust foreign attributes" resolver. Exported so the parity test can
   // assert the table against the real HTML parser rather than restate it.
   foreignAttrNamespace,
