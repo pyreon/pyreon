@@ -5,7 +5,7 @@
  * `_live(() => value)` for a prop, which the component gets as a getter.
  */
 import { _child, type ComponentFn, h, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
-import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
+import { _compatProps, _isAppChild, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
 import { REACTIVE_PROP } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
@@ -35,8 +35,13 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
   if (known) return known as unknown as ComponentFn<P>
   const run = (given: P): VNodeChild => {
     const props = _compatProps(given)
-    const body = (): VNodeChild =>
-      process.env.NODE_ENV !== 'production' ? inBody(component, () => component(props)) : component(props)
+    const make = (): VNodeChild => component(props)
+    const body = (): VNodeChild => {
+      // A function among the children of the app, which `component` calls: an expression of the page, asked again for each signal.
+      if (_isAppChild(component)) return make
+
+      return process.env.NODE_ENV !== 'production' ? inBody(component, make) : make()
+    }
 
     return ownChild(runBody(isHeld() ? () => runHeld(body) : body))
   }

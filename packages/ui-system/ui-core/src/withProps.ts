@@ -11,9 +11,9 @@
  * There are two ways to do it, so that an app pays for what it uses: `withProps` for any props, `withAttributes` for a
  * ref and attributes. They share the rule and `attach`, which knows the three forms.
  */
-import type { ClassValue, NativeItem, VNode, VNodeChild } from '@pyreon/core'
+import type { ClassValue, NativeItem, VNodeChild } from '@pyreon/core'
 import { _rp, _wrapSpread, cx, h, makeReactiveProps, mergeProps, normalizeStyleValue, onMount, toKebabCase } from '@pyreon/core'
-import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
+import { _createVNode, _hostVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { renderEffect } from '@pyreon/reactivity'
 import { _applyProps, _setStyle, delegatedPropName } from '@pyreon/runtime-dom'
 import { _declareRootDecoration, _isHydrationActive } from '@pyreon/runtime-dom/internal'
@@ -205,9 +205,9 @@ const attach = (content: unknown, added: Props, { merge, bind }: Way): VNodeChil
 
     return withRootAttrs ? withRootAttrs.call(content, added, true) : (content as VNodeChild)
   }
-  const { type, children, key } = content as VNode
+  // An element of React and the like has its own names for props and events. What the renderer gets for them is merged.
+  const { type, children, key, props: own } = _hostVNode(content)
   if (typeof type === 'symbol') return content
-  const own = content.props as Props
   if (type === BoundItem) return _createVNode(type, { ...own, added: merge(own.added as Props, added) }, children, key)
   const props = _wrapSpread(merge(own, added))!
   if (children.length > 0 && !('children' in own)) delete props.children

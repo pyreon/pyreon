@@ -523,6 +523,27 @@ describe('Element — reactive layout props (class swap, same element)', () => {
     expect(root.textContent).toContain('body')
   })
 
+  it('another value in a slot, or another layout, leaves the content as it is', async () => {
+    const text = signal('a')
+    const direction = signal<'inline' | 'rows'>('inline')
+    const root = mountInDom(
+      h(Element as never, {
+        beforeContent: _rp(() => text()),
+        afterContent: _rp(() => h('i', null, text())),
+        direction: _rp(() => direction()),
+        children: h('input', null),
+      }) as VNode,
+    )
+    await flush()
+    const field = query<HTMLInputElement>(root, 'input')
+    text.set('b')
+    direction.set('rows')
+    await flush()
+    expect(root.textContent).toBe('bb')
+    expect(getComputedStyle(root.firstElementChild!).flexDirection).toBe('column')
+    expect(query(root, 'input')).toBe(field)
+  })
+
   it('static control: plain layout props keep the interned one-shot path', async () => {
     const root = mountInDom(
       h(Element, {

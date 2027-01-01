@@ -16,7 +16,7 @@
 
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, onUnmount, reportError } from '@pyreon/core'
-import { _compatProps, _compatRuns, _setAppComponent, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { _compatProps, _compatRuns, _runBody, _setAppComponent, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { _isFlowControl } from '@pyreon/core/internal'
 import { getContextOwner, runUntracked, runWithContextOwner, signal } from '@pyreon/reactivity'
 import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
@@ -232,9 +232,8 @@ function wrapCompatComponent(vueComponent: Function): ComponentFn {
       beginRender(ctx, firstHook)
       let result: VNodeChild
       try {
-        // runUntracked prevents .value signal reads from being tracked by the accessor —
-        // only the version signal should trigger re-renders
-        result = runUntracked(fn)
+        // .value signal reads are not tracked by the accessor — only the version signal should trigger re-renders
+        result = _runBody(vueComponent, fn)
       } catch (error) {
         endRender()
         const from = ctx.inSetup ? 'setup function' : 'render function'

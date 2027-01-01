@@ -1,13 +1,9 @@
 import { isNativeCompat } from '@pyreon/core/compat'
 import { describe, expect, it } from 'vitest'
-import Container from '../Container/component'
-import Row from '../Row/component'
+import { Col, Container, Row } from '..'
 
 describe('native-compat markers — @pyreon/coolgrid', () => {
-  it('Container is marked native', () => {
-    expect(isNativeCompat(Container)).toBe(true)
-  })
-  it('Row is marked native', () => {
-    expect(isNativeCompat(Row)).toBe(true)
+  it.each(Object.entries({ Col, Container, Row }))('%s is marked native', (_name, component) => {
+    expect(isNativeCompat(component)).toBe(true)
   })
 })

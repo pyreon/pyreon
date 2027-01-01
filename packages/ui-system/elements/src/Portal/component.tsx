@@ -11,7 +11,7 @@
  */
 
 import type { VNodeChild } from '@pyreon/core'
-import { h, Portal as CorePortal } from '@pyreon/core'
+import { h, nativeCompat, Portal as CorePortal } from '@pyreon/core'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -60,8 +60,12 @@ const name = `${PKG_NAME}/Portal` as const
 // took Portal-only to 2.36KB). `Object.assign` returns the SAME function
 // (identity, call sites, stack traces unchanged); the PURE marker makes the
 // branding droppable exactly when this component is unused.
-export default /* @__PURE__ */ Object.assign(Component, {
-  displayName: name,
-  pkgName: PKG_NAME,
-  PYREON__COMPONENT: name,
-})
+//
+// `nativeCompat`: see Element.
+export default /* @__PURE__ */ nativeCompat(
+  /* @__PURE__ */ Object.assign(Component, {
+    displayName: name,
+    pkgName: PKG_NAME,
+    PYREON__COMPONENT: name,
+  }),
+)
