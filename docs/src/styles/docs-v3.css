@@ -1237,7 +1237,9 @@
    breaking `RouteRecord[]` into one letter per line. */
 .dx-prose :where(td, th) :where(code), .dx :where(.prop-table, .compat-matrix) :where(td, th) :where(code) { overflow-wrap: normal; word-break: normal; }
 .dx-prose :where(td), .dx :where(.prop-table, .compat-matrix) :where(td) { min-width: 10ch; }
-.dx-prose :where(td:first-child), .dx :where(.prop-table) :where(td:first-child) { white-space: nowrap; }
+/* The first cell names its row: a name in code stays on one line, a sentence or a link wraps, so that the
+   columns beside it stay in view. In a prop table it is always the name of a prop. */
+.dx-prose :where(td:first-child) :where(code), .dx :where(.prop-table) :where(td:first-child) { white-space: nowrap; }
 .dx-anchor {
   margin-left: .35em;
   color: var(--dx-fog) !important;
