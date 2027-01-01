@@ -61,7 +61,7 @@ const FILES: Record<string, string> = {
   'account/settings.tsx': PLAIN,
   '(staff)/_layout.tsx': LAYOUT,
   '(staff)/audit.tsx': PLAIN,
-  // A layout with no page under it: the router serves its URL with it alone.
+  // A layout with no page under it: its not-found page stands in it.
   'empty/_layout.tsx': LAYOUT,
   'empty/_404.tsx': PLAIN,
 }
@@ -95,6 +95,7 @@ const PAGES: Record<string, string[]> = {
   '/account/settings': ['_layout.tsx', 'account/_layout.tsx', 'account/settings.tsx'],
   '/audit': ['_layout.tsx', '(staff)/_layout.tsx', '(staff)/audit.tsx'],
   '/empty': ['_layout.tsx', 'empty/_layout.tsx'],
+  '/empty/unknown': ['_layout.tsx', 'empty/_layout.tsx'],
 }
 
 /** Page URL → the files whose pattern matches it too: their middleware also runs. */

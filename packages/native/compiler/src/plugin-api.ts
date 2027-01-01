@@ -76,7 +76,6 @@ export type {
   ExtExprSpec,
   ExtItemSpec,
   FieldValidators,
-  ItemBindings,
   CallExprRecognizer,
   CallExprSite,
   MethodCallRecognizer,

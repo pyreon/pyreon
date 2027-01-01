@@ -790,8 +790,8 @@ export interface ZeroConfig {
     splitChunks?: boolean
     /**
      * Prerendered pages that need no middleware, as patterns of their paths:
-     * `*` is one segment, `**` any depth, as in the keys of `routeRules`. With
-     * `i18n`, `/docs` names `/de/docs` too.
+     * names, `*` for one segment and `**` for any depth, as in the keys of
+     * `routeRules`. With `i18n`, `/docs` names `/de/docs` too.
      *
      * Middleware runs for a request, and a prerendered page is sent from its
      * file. So the build stops at a prerendered page with a `middleware` in its

@@ -157,10 +157,6 @@ const submit = (decl: ExtDecl, ctx: EmitContext): readonly string[] => {
 
 export const formDecl: DeclEmitter = {
   legacyKind: 'form',
-  rename(decl, renames) {
-    const d = formOf(decl)
-    if (d.schemaName !== undefined) d.schemaName = renames.get(d.schemaName) ?? d.schemaName
-  },
   lifecycle: { stableHost: true, earlyOrder: 0, swift: submit, kotlin: submit },
   // `form.values()`: an object of the initial values' keys, each a string that is never nil natively (a read lowers to
   // `values["k"] ?? ""`), so a reader such as a schema literal knows it holds a value without reading emitted text.

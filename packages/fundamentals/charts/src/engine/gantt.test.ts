@@ -49,6 +49,19 @@ describe('layoutGantt', () => {
     expect(l.plot.x).toBeLessThanOrEqual(box.w * 0.2 + 0.001)
     expect(l.rows[0]!.rect.x).toBeCloseTo(l.plot.x, 5)
   })
+  it('names longer than their column end in an ellipsis before the bars, and the task keeps its name', () => {
+    const name = 'Customers who came back within a month'
+    const long = tasks.map((t) => (t.id === 'b' ? { ...t, name } : t))
+    for (const rows of [long, long.map((t) => ({ ...t, group: undefined }))]) {
+      const l = layoutGantt(rows, { ...box, w: 320 })
+      const row = l.rows[1]!
+      expect(row.shortLabel).toMatch(/^Customers.*\.\.\.$/)
+      expect(row.labelAt.x + approxTextWidth(row.shortLabel, 12)).toBeLessThan(l.plot.x)
+      expect([row.label, row.task.name]).toEqual([name, name])
+      expect(l.rows[0]!.shortLabel).toBe('Design')
+      expect(layoutGantt(rows, { ...box, w: 1200 }).rows[1]!.shortLabel).toBe(name)
+    }
+  })
   it('picks a tick unit by span and aligns ticks to calendar boundaries', () => {
     const day = ganttTicks(daysFromCivil(2024, 1, 3) + 0.5, daysFromCivil(2024, 1, 6), 'day')
     expect(day.map((t) => t.label)).toEqual(['4 Jan', '5 Jan', '6 Jan'])
