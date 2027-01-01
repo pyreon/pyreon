@@ -12,6 +12,7 @@ const IMPORTS = `import { useNativeModule } from '@pyreon/hooks'
 import { Button, Stack, Text } from '@pyreon/primitives'
 import type { VNodeChild } from '@pyreon/core'
 `
+
 const SEND = `<Button onPress={() => props.send('a')}>Send</Button>`
 
 /** By name: a file with `METHOD` where the member is, the member as a method, and as a property. */
