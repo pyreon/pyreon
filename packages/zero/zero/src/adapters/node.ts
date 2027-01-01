@@ -480,8 +480,21 @@ async function respond(req, res) {
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
+// A port that the server does not get. node tells it as an event, and throws it
+// when nobody listens. That is not enough: an error that is thrown right after
+// an awaited file operation can be lost (seen on Node 26.1).
+const NO_PORT = {
+  EADDRINUSE: "Another program uses it. Stop that program, or set PORT to a free port.",
+  EACCES: "This user may not use it. Set PORT to a port from 1024 up, or give the process the right to use this one.",
+}
+function cannotListen(error) {
+  console.error("[Pyreon] The server cannot listen on port " + PORT + ". " + (NO_PORT[error.code] ?? ""), error)
+  process.exit(1)
+}
+server.once("error", cannotListen)
 // The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 server.listen(PORT, () => {
+  server.off("error", cannotListen)
   console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
 })
 ${schedulerBlock}`.trimStart()
