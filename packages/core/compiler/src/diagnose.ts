@@ -3285,6 +3285,16 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // Development only, once per layout: a layout without a child route at its
+    // own address has no page there.
+    pattern: /\[Pyreon Router\] "([^"\n]*)" is not found: the layout at "([^"\n]*)" has no page for its own address/,
+    diagnose: (m) => ({
+      cause: `${m[1] && m[1] !== '${}' ? `"${m[1]}"` : 'The address'} is the own address of a layout, and the layout has no page there, only pages below it. So the router shows the not-found page, with status 404 from a server.`,
+      fix: 'With @pyreon/zero, add an `index.tsx` beside the `_layout.tsx`; an empty one is enough. In a route table by hand, add a child with the path of the layout.',
+      fixCode: '// routes/app/index.tsx\nexport default () => <h1>Overview</h1>',
+    }),
+  },
+  {
     // #5146: on the client, steps (guards, middleware, loaders, afterEach) that
     // push() each other synchronously are stopped 11 step calls deep.
     pattern: /\[Pyreon\] (?:Navigation to "([^"\n]*)" stopped: guards or afterEach hooks kept starting navigations from one another|navigation loop stopped)/,
@@ -3341,6 +3351,15 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    pattern: /The first page "([^"]*)" was refused, and there is no page to stay on/,
+    diagnose: (m) => ({
+      cause: `A guard or route middleware refused ${m[1]}, the page the app was opened at (or the page its redirect led to). \`false\` means "stay where you are", and nothing was shown before it.`,
+      fix: "Return where to go instead of `false`: a path of the app, or the address of another site. When you want to say no on the page itself, give the route an `errorComponent`. HTML that the server sent stays on the page as it is; the app takes over with the next navigation.",
+      fixCode: "beforeEnter: () => isServer || isLoggedInLocally() || '/login'",
+      related: 'https://pyreon.dev/docs/router#a-first-page-that-is-refused',
+    }),
+  },
+  {
     // The initial navigation (deep link / reload / SSR request URL) runs the
     // router's guards. On the server a throw fails closed (the request
     // answers 500); a guard reading browser-only state throws there.
@@ -3350,7 +3369,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     diagnose: (m) => ({
       cause: m[2]
         ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
-        : `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
+        : `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> shows the route's error state.`,
       fix: "Make the guard decide explicitly on the server (import { isServer } from '@pyreon/reactivity'). Its SERVER answer gates both the page and the route's /_pyreon/data request: a guard that can only decide in the browser must PASS there (`isServer || isAdmin()`), and the data must be protected by the server loader or route middleware, which receive the request. `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML but makes a server loader unreachable by client navigation (403). A guard that throws because a service is down is answered with 500 on purpose.",
       related: 'Router guards run on the initial navigation (Vue Router model)',
     }),

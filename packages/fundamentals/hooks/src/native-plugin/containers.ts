@@ -3,6 +3,8 @@
 // to a nominal record, a typed generic, or a typed optional on a member or a method's return.
 //
 //   useWebSocket('wss://…')  → PyreonWebSocket     (the url is baked into `connect()`; a mount-time connect is synthesized)
+//   useGeolocation()         → PyreonGeolocation   (its fields are optional; the watch ends with the screen)
+//   useClipboard()           → PyreonClipboard     (Compose needs a Context and a scope)
 //   useDatabase()            → PyreonDatabase      (`insert('c', { id, fields })` → PyreonRecord; labelled Swift `get`/`delete`/`find`)
 //   useSecureStorage()       → PyreonSecureStorage (labelled Swift calls; `read` is optional; `{ accessibility }` → the class)
 //   useMap()                 → PyreonMapState      (labelled Swift `moveTo` / `removeMarker`; `selectedMarkerId` is optional)
@@ -12,6 +14,7 @@
 // `.value`). The web reads these fields by calling (`ws.lastMessage()`); `web-accessors.ts` turns that into the property read.
 
 import {
+  bindingOf,
   madeIdentifier,
   kotlinStr,
   swiftStr,
@@ -19,6 +22,7 @@ import {
   type CompilerPlugin,
   type DeclEmitter,
   type DeclIR,
+  type EmitContext,
   type EmitPreparation,
   type ExprIR,
   type ExtDecl,
@@ -28,12 +32,29 @@ import {
   type SwiftEmitContext,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
+import {
+  asDouble,
+  bothTypes,
+  call,
+  constructorOptions,
+  mapCopy,
+  mapValue,
+  optionArguments,
+  optionDecls,
+  optionsSpec,
+  plainType,
+  readOptions,
+  recognizeOptions,
+} from './hook-options'
+import { passedValue, writtenProperties, writtenValue } from './written-object'
 
 export const WEBSOCKET_TYPE = 'websocket'
 export const DATABASE_TYPE = 'database'
 export const SECURE_STORAGE_TYPE = 'secureStorage'
 export const MAP_TYPE = 'map'
 export const AUTH_TYPE = 'auth'
+export const GEOLOCATION_TYPE = 'geolocation'
+export const CLIPBOARD_TYPE = 'clipboard'
 
 const PLUGIN_NAME = '@pyreon/hooks'
 
@@ -54,7 +75,24 @@ const DB_RECORD: TypeIR = {
 
 const WEBSOCKET_FIELDS: ReadonlySet<string> = new Set(['lastMessage', 'messages', 'isConnected', 'error'])
 const MAP_FIELDS: ReadonlySet<string> = new Set(['camera', 'markers', 'selectedMarkerId'])
+const MARKER: TypeIR = { kind: 'typeRef', name: 'PyreonMapMarker', args: [] }
+
+const DOUBLE: TypeIR = { kind: 'number', float: true }
+/** The fields of the runtimes' camera and marker, for a value that is read somewhere else than on the map. */
+const MAP_VALUES: Readonly<Record<string, Readonly<Record<string, TypeIR>>>> = {
+  PyreonMapCamera: { latitude: DOUBLE, longitude: DOUBLE, zoom: DOUBLE },
+  PyreonMapMarker: { id: { kind: 'string' }, latitude: DOUBLE, longitude: DOUBLE, title: { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] } },
+}
+
+const MAP_TYPES: ReadonlyMap<string, TypeIR> = new Map([
+  ['camera', { kind: 'typeRef', name: 'PyreonMapCamera', args: [] }],
+  ['markers', { kind: 'array', element: MARKER }],
+  ['selectedMarker', nullable(MARKER)],
+  ['selectedMarkerId', nullable({ kind: 'string' })],
+])
+
 const AUTH_FIELDS: ReadonlySet<string> = new Set(['status', 'user', 'error'])
+const GEOLOCATION_FIELDS: ReadonlySet<string> = new Set(['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'])
 
 const urlOf = (d: ExtDecl): string => (d.payload as { url: string }).url
 
@@ -62,10 +100,12 @@ const urlOf = (d: ExtDecl): string => (d.payload as { url: string }).url
 // recognizers
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** When a socket connects on mount: always, never, or when the expression is not `false`. */
+type AutoConnect = boolean | ExprIR
+
 /**
- * `useWebSocket('wss://…', { autoConnect? })`: the url must be a string literal so it can be baked into the emitted connect
- * call. `autoConnect: false` (a boolean literal) turns off the connect-on-mount, as on the web; anything else in that slot
- * cannot be read at compile time and is named, keeping the web default (`true`).
+ * `useWebSocket('wss://…', options?)`: the url must be a string literal so it can be baked into the emitted connect call.
+ * `autoConnect` decides about the connect on mount, as on the web: `false` leaves it out, another expression is tested there.
  */
 export const recognizeWebSocket: CallRecognizer = (_call, ctx) => {
   const url = ctx.stringLiteralArg(0)
@@ -73,25 +113,27 @@ export const recognizeWebSocket: CallRecognizer = (_call, ctx) => {
     ctx.warn(`useWebSocket url argument must be a string literal; got ${(ctx.args[0] as { type?: string } | undefined)?.type ?? 'nothing'}.`)
     return null
   }
-  let autoConnect = true
-  const opts = ctx.unwrap(ctx.args[1]) as { type?: string; properties?: unknown[] } | undefined
-  if (opts !== undefined) {
-    const props = opts.type === 'ObjectExpression' ? ((opts.properties ?? []) as { type?: string; value?: unknown }[]) : undefined
-    const prop = props?.find((p) => (p.type === 'Property' || p.type === 'ObjectProperty') && ctx.propKey(p as never) === 'autoConnect')
-    const value = prop === undefined ? undefined : (ctx.unwrap(prop.value as never) as { type?: string; value?: unknown } | undefined)
-    if (props === undefined || (prop !== undefined && (value?.type !== 'Literal' || typeof value.value !== 'boolean'))) {
-      ctx.warn(
-        "useWebSocket options: `autoConnect` must be a boolean literal (`{ autoConnect: false }`) for the native connect-on-mount to follow it; this one is not, so the socket connects on mount (the web default).",
-      )
-    } else if (value !== undefined) {
-      autoConnect = value.value as boolean
-    }
-  }
+  const options = readOptions('useWebSocket', ctx.args[1], ctx)
+  const written = options.autoConnect
+  const value = writtenValue(written, ctx)
+  const autoConnect: AutoConnect =
+    written === undefined ? true : value?.type === 'Literal' && typeof value.value === 'boolean' ? value.value : ctx.expr(written)
 
-  return { type: WEBSOCKET_TYPE, payload: { url, autoConnect } }
+  return optionsSpec(WEBSOCKET_TYPE, 'useWebSocket', constructorOptions('useWebSocket', options, ctx), { hook: 'useWebSocket', url, autoConnect } as unknown as Record<string, never>)
 }
 
-export const recognizeDatabase: CallRecognizer = () => ({ type: DATABASE_TYPE })
+/** `useDatabase({ perUser: false })` is what both runtimes do: a native record belongs to the app, not to a user. */
+export const recognizeDatabase: CallRecognizer = (_call, ctx) => {
+  const { perUser } = readOptions('useDatabase', ctx.args[0], ctx)
+  const value = writtenValue(perUser, ctx)
+  if (perUser !== undefined && (value?.type !== 'Literal' || value.value !== false)) {
+    return ctx.fail(
+      `useDatabase() \`${ctx.declName}\`: on iOS and Android the option \`perUser\` can only be \`false\`. Their records stay when \`resetScope('user')\` runs, so delete them in the app's own sign-out.`,
+    )
+  }
+
+  return { type: DATABASE_TYPE }
+}
 
 /** The `accessibility` values of `useSecureStorage` — the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
 export const SECURE_ACCESSIBILITY: ReadonlySet<string> = new Set([
@@ -106,16 +148,14 @@ type RecognizerCtx = Parameters<CallRecognizer>[1]
 
 /** The `accessibility` literal of a `useSecureStorage` options argument: the class, `undefined` for the default, or `null` when it cannot be read. */
 function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined | null {
-  const opts = ctx.unwrap(arg as never) as { type?: string; properties?: unknown[] } | undefined
+  const opts = passedValue(arg, ctx)
   if (opts === undefined) return undefined
   if (opts.type !== 'ObjectExpression') return null
-  const props = (opts.properties ?? []) as { type?: string; value?: unknown }[]
-  const named = props.map((p) => (p.type === 'Property' || p.type === 'ObjectProperty' ? ctx.propKey(p as never) : undefined))
-  if (named.some((n) => n !== 'accessibility')) return null
-  const found = props.find((_p, i) => named[i] === 'accessibility')
-  const value = found === undefined ? undefined : (ctx.unwrap(found.value as never) as { type?: string; value?: unknown; name?: string } | undefined)
+  const props = writtenProperties(opts, call('useSecureStorage', ctx.declName), 'option', ctx)
+  if (props.some((p) => ctx.propKey(p) !== 'accessibility')) return null
+  const value = passedValue(props[0]?.value, ctx)
   // Absent, or `{ accessibility: undefined }`: the default, as on the web.
-  if (value === undefined || (value.type === 'Identifier' && value.name === 'undefined')) return undefined
+  if (value === undefined) return undefined
   const literal = value.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
 
   return literal !== undefined && SECURE_ACCESSIBILITY.has(literal) ? literal : null
@@ -123,24 +163,23 @@ function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined
 
 /**
  * `useSecureStorage({ accessibility? })`: the class must be one of the string literals, so it can be written into the
- * native constructor. Anything the compiler cannot read is named and the runtime default
- * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device.
+ * native constructor. A class that the compiler cannot read stops the build: the secret would be stored with another one than its
+ * author asked for.
  */
 export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
   const accessibility = readAccessibility(ctx.args[0], ctx)
   if (accessibility === null) {
-    ctx.warn(
-      `useSecureStorage options: write \`{ accessibility: '<class>' }\` with a string literal, one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}, ` +
-        "for the native store to use it; this one is not, so secrets are stored with the default 'afterFirstUnlockThisDeviceOnly'.",
+    return ctx.fail(
+      `${call('useSecureStorage', ctx.declName)}: write \`{ accessibility: '<class>' }\` in the call or as a constant of this file, with one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}. iOS and Android must know at build time how a secret is stored.`,
     )
-
-    return { type: SECURE_STORAGE_TYPE }
   }
 
   return accessibility === undefined ? { type: SECURE_STORAGE_TYPE } : { type: SECURE_STORAGE_TYPE, payload: { accessibility } }
 }
 
-export const recognizeMap: CallRecognizer = () => ({ type: MAP_TYPE })
+export const recognizeMap = recognizeOptions(MAP_TYPE, 'useMap')
+export const recognizeGeolocation = recognizeOptions(GEOLOCATION_TYPE, 'useGeolocation')
+export const recognizeClipboard = recognizeOptions(CLIPBOARD_TYPE, 'useClipboard')
 
 /** `useAuth<User>()`: generic over the app's user type. The no-generic form falls back to a placeholder type the emit handles. */
 export const recognizeAuth: CallRecognizer = (_call, ctx) => ({
@@ -157,12 +196,48 @@ const kotlinCtxDecl = (d: ExtDecl, ctx: { ident(name: string): string }, contain
   return [`val ${id}Ctx = LocalContext.current`, `val ${id} = remember { ${container}(${id}Ctx) }`]
 }
 
-export const websocketDecl: DeclEmitter = {
+const websocketDecls = optionDecls(WEBSOCKET_TYPE, 'PyreonWebSocket', {
   legacyKind: 'websocket',
-  swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonWebSocket()`,
-  kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonWebSocket() }`,
+  kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonWebSocket(${optionArguments(d, ctx).join(', ')}) }`,
   typing: { member: (_d, property) => (property === 'lastMessage' ? nullable({ kind: 'string' }) : property === 'error' ? OPTIONAL_ERROR : undefined) },
+})
+
+const GEOLOCATION_TYPES: Readonly<Record<string, TypeIR>> = {
+  latitude: nullable({ kind: 'number' }),
+  longitude: nullable({ kind: 'number' }),
+  accuracy: nullable({ kind: 'number' }),
+  error: OPTIONAL_ERROR,
 }
+
+/**
+ * Permission-gated, so `start()` stays the app's own call; a watch it started ends with the screen, as the web hook's cleanup
+ * ends it (`.onDisappear` on iOS, the factory's own disposal on Android). Android's factory installs the platform's
+ * LocationManager source; a source the app registered wins.
+ */
+const geolocationDecls = optionDecls(GEOLOCATION_TYPE, 'PyreonGeolocation', {
+  legacyKind: 'geolocation',
+  kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = rememberPyreonGeolocation(${optionArguments(d, ctx).join(', ')})`,
+  // `tailOrder` below the data libraries': after the platform services, where this modifier has always been.
+  lifecycle: { stableHost: true, tailOrder: 0, swift: (d, ctx) => [`.onDisappear { ${ctx.ident(d.name)}.stop() }`] },
+  typing: { member: (_d, property) => (Object.hasOwn(GEOLOCATION_TYPES, property) ? GEOLOCATION_TYPES[property] : undefined) },
+})
+
+/**
+ * Compose's clipboard needs a Context and a scope bound to the composition: `rememberCoroutineScope()` cancels the reset of
+ * `copied` when the screen goes. Neither can be read inside `remember { }`, so both are values beside it.
+ */
+const clipboardDecls = optionDecls(CLIPBOARD_TYPE, 'PyreonClipboard', {
+  legacyKind: 'clipboard',
+  kotlin: (d, ctx) => {
+    const id = ctx.ident(d.name)
+
+    return [
+      `val ${id}Ctx = LocalContext.current`,
+      `val ${id}Scope = rememberCoroutineScope()`,
+      `val ${id} = remember { PyreonClipboard(${[`${id}Ctx`, `${id}Scope`, ...optionArguments(d, ctx)].join(', ')}) }`,
+    ]
+  },
+})
 
 export const databaseDecl: DeclEmitter = {
   legacyKind: 'database',
@@ -206,13 +281,15 @@ export const secureStorageDecl: DeclEmitter = {
   typing: { methodReturn: (_d, method) => (method === 'read' ? nullable({ kind: 'string' }) : undefined) },
 }
 
-export const mapDecl: DeclEmitter = {
+const mapDecls = optionDecls(MAP_TYPE, 'PyreonMapState', {
   legacyKind: 'map',
-  swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonMapState()`,
-  kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonMapState() }`,
+  kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonMapState(${optionArguments(d, ctx).join(', ')}) }`,
   // No `error`: `PyreonMapState` holds camera / markers / selection, performs no I/O and cannot fail.
-  typing: { member: (_d, property) => (property === 'selectedMarkerId' ? nullable({ kind: 'string' }) : undefined) },
-}
+  typing: {
+    member: (_d, property) => MAP_TYPES.get(property),
+    resultTypes: Object.entries(MAP_VALUES).map(([name, fields]) => ({ name, member: (_args, property) => (Object.hasOwn(fields, property) ? fields[property] : undefined) })),
+  },
+})
 
 export const authDecl: DeclEmitter = {
   legacyKind: 'auth',
@@ -368,6 +445,17 @@ const stateFieldsReceiver = (fields: ReadonlySet<string>, labels?: Labels): Rece
   },
 })
 
+/** Whether `value` has a type that the app declares, or is a copy of such a value (`{ ...PRAGUE, zoom: 9 }`): never one of the runtime's. */
+function isOfTheApp(value: ExprIR, ctx: EmitContext): boolean {
+  const held = value.kind === 'paren' ? value.inner : value
+  if (held.kind === 'object') return (held.spreads ?? []).some((spread) => isOfTheApp(spread, ctx))
+  const constant = held.kind !== 'identifier' ? undefined : bindingOf(held)?.kind === 'app' ? ctx.constExpr(held.name) : ctx.component().valueConsts.get(held.name)
+  if (constant?.kind === 'object') return true
+  const type = ctx.inferType(held)
+
+  return type.kind === 'object' || (type.kind === 'typeRef' && ctx.rowFields(type).length > 0)
+}
+
 /**
  * `map.setCamera({ … })`, `map.addMarker({ … })`, `map.setMarkers([{ … }])` and `map.moveTo(lat, lng, zoom)`. The object
  * literals used to go down the generic path, which synthesizes an anonymous struct — never the runtime's nominal
@@ -375,55 +463,36 @@ const stateFieldsReceiver = (fields: ReadonlySet<string>, labels?: Labels): Rece
  * field by field; every coordinate and zoom is a `Double` on both runtimes, so a whole-number literal (`zoom: 13`) is
  * spelled as one (Kotlin rejects a `Long` there). A field the runtime type does not have is named, and the call declines.
  */
-const MAP_SHAPES: Readonly<Record<string, { type: string; fields: Readonly<Record<string, 'double' | 'string' | 'optional-string'>> }>> = {
-  camera: { type: 'PyreonMapCamera', fields: { latitude: 'double', longitude: 'double', zoom: 'double' } },
-  marker: { type: 'PyreonMapMarker', fields: { id: 'string', latitude: 'double', longitude: 'double', title: 'optional-string' } },
-}
-
-const DOUBLE: TypeIR = { kind: 'number', float: true }
-
-/** A coordinate or zoom as a `Double` on both targets: a whole-number literal gets its `.0` (Kotlin rejects a `Long`). */
-const asDouble = (e: ExprIR, ctx: SwiftEmitContext | KotlinEmitContext): string =>
-  e.kind === 'literal' && typeof e.value === 'number' && Number.isInteger(e.value) ? `${e.value}.0` : ctx.exprAs(DOUBLE, e)
-
-function mapValue(shape: 'camera' | 'marker', lit: ExprIR, ctx: SwiftEmitContext | KotlinEmitContext, swift: boolean): string | undefined {
-  if (lit.kind !== 'object') return undefined
-  const { type, fields } = MAP_SHAPES[shape]!
-  const unknown = lit.fields.filter((f) => !(f.name in fields))
-  if (unknown.length > 0) {
-    ctx.warn(`${type} has no field ${unknown.map((f) => `\`${f.name}\``).join(', ')}; the map call is left as written and will not compile.`)
-
-    return undefined
-  }
-  const args = Object.entries(fields).flatMap(([name, kind]) => {
-    const f = lit.fields.find((x) => x.name === name)
-    if (f === undefined) return kind === 'optional-string' ? [] : [`${name}${swift ? ':' : ' ='} ${kind === 'double' ? '0.0' : '""'}`]
-    const value = kind === 'double' ? asDouble(f.value, ctx) : ctx.expr(f.value)
-
-    return [`${name}${swift ? ':' : ' ='} ${value}`]
-  })
-
-  return `${type}(${args.join(', ')})`
-}
-
 function mapCall(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext, swift: boolean): string | undefined {
+  const unknown = (type: string, names: string): void => ctx.warn(`${type} has no field ${names}; the map call is left as written and will not compile.`)
   if (site.kind !== 'call') return undefined
   const method = methodOf(site)
   const args = site.expr.args
   const name = ctx.ident(site.receiver.name)
   if ((method === 'setCamera' || method === 'addMarker') && args.length === 1) {
-    const value = mapValue(method === 'setCamera' ? 'camera' : 'marker', args[0]!, ctx, swift)
+    const shape = method === 'setCamera' ? 'camera' : 'marker'
+    const written = mapValue(shape, args[0]!, ctx, unknown)
+    if (written === undefined && isOfTheApp(args[0]!, ctx)) {
+      const fields = shape === 'camera' ? '`latitude`, `longitude` and `zoom`' : '`id`, `latitude`, `longitude` and `title`'
+      throw new Error(`[Pyreon] ${site.receiver.name}.${method}(): write ${fields} in the call. An object of the app, or a copy of one, is no ${shape} on iOS and Android.`)
+    }
+
+    const value = written ?? mapCopy(shape, args[0]!, ctx)
 
     return value === undefined ? undefined : `${name}.${method}(${value})`
   }
   if (method === 'setMarkers' && args.length === 1 && args[0]!.kind === 'array') {
-    const items = (args[0] as Extract<ExprIR, { kind: 'array' }>).elements.map((el) => mapValue('marker', el, ctx, swift))
+    const items = (args[0] as Extract<ExprIR, { kind: 'array' }>).elements.map((el) => mapValue('marker', el, ctx, unknown) ?? (isOfTheApp(el, ctx) ? undefined : mapCopy('marker', el, ctx)))
     if (items.some((i) => i === undefined)) return undefined
 
     return swift ? `${name}.setMarkers([${items.join(', ')}])` : `${name}.setMarkers(listOf(${items.join(', ')}))`
   }
-  if (method === 'moveTo' && !swift && args.length >= 2 && args.length <= 3) {
-    return `${name}.moveTo(${args.map((a) => asDouble(a, ctx)).join(', ')})`
+  if (method === 'moveTo' && args.length >= 2 && args.length <= 3) {
+    const labels = swift ? ['latitude: ', 'longitude: ', 'zoom: '] : ['', '', '']
+    // A Swift number literal is a `Double` already.
+    const value = (a: ExprIR): string => (swift && a.kind === 'literal' ? ctx.expr(a) : asDouble(a, ctx))
+
+    return `${name}.moveTo(${args.map((a, i) => `${labels[i]}${value(a)}`).join(', ')})`
   }
 
   return undefined
@@ -437,6 +506,16 @@ export const mapReceiver: ReceiverLowering = {
 }
 
 export const authReceiver = stateFieldsReceiver(AUTH_FIELDS)
+export const geolocationReceiver = stateFieldsReceiver(GEOLOCATION_FIELDS)
+
+/** `clip.text()` and `clip.copied()` are plain properties of both containers. Until here they stay calls, which an effect watches. */
+const clipboardRead = (site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext): string | undefined => {
+  const read = zeroArgMethodOf(site)
+
+  return read === 'text' || read === 'copied' ? `${ctx.ident(site.receiver.name)}.${read}` : undefined
+}
+
+export const clipboardReceiver: ReceiverLowering = { swift: { expr: clipboardRead }, kotlin: { expr: clipboardRead } }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the implicit connect
@@ -451,6 +530,18 @@ const wsCall = (name: string, method: 'connect' | 'close'): Statement => ({
   kind: 'expr',
   expr: { kind: 'call', callee: { kind: 'member', object: madeIdentifier(name), property: method }, args: [] },
 })
+
+/** The mount body: the connect, tested first when `autoConnect` is an expression (only `false` turns it off, as on the web). */
+function connectStatements(name: string, auto: AutoConnect): Statement[] {
+  if (auto === false) return []
+  const connect = wsCall(name, 'connect')
+  if (auto === true) return [connect]
+
+  const isOn: ExprIR = { kind: 'comparison', op: '!=', left: auto, right: { kind: 'literal', value: false }, strict: true }
+
+  // oxlint-disable-next-line unicorn/no-thenable -- `then` is what the compiler calls the branch of an `if`
+  return [{ kind: 'if', cond: isOn, then: [connect] }]
+}
 
 /**
  * The web `useWebSocket(url)` connects during setup unless `autoConnect: false`, and closes the socket when the component
@@ -467,11 +558,11 @@ export const connectOnMount: EmitPreparation = (input) => {
   for (const c of input.components) {
     if (c.decls.some((d) => syntheticLifecycle.has(d))) continue
     for (const d of c.decls) {
-      if (d.kind !== 'ext' || d.plugin !== PLUGIN_NAME || d.type !== WEBSOCKET_TYPE) continue
-      const auto = (d.payload as { autoConnect?: boolean }).autoConnect !== false
+      if (d.kind !== 'ext' || d.plugin !== PLUGIN_NAME || plainType(d.type) !== WEBSOCKET_TYPE) continue
+      const auto = (d.payload as unknown as { autoConnect: AutoConnect }).autoConnect
       const lifecycle: DeclIR = {
         kind: 'on-mount',
-        body: auto ? [wsCall(d.name, 'connect')] : [],
+        body: connectStatements(d.name, auto),
         cleanup: [wsCall(d.name, 'close')],
       }
       syntheticLifecycle.add(lifecycle)
@@ -488,21 +579,27 @@ export const containerPlugin = {
     useSecureStorage: recognizeSecureStorage,
     useMap: recognizeMap,
     useAuth: recognizeAuth,
+    useGeolocation: recognizeGeolocation,
+    useClipboard: recognizeClipboard,
   },
-  destructureCalls: ['useWebSocket', 'useSecureStorage', 'useDatabase', 'useMap', 'useAuth'],
+  destructureCalls: ['useWebSocket', 'useSecureStorage', 'useDatabase', 'useMap', 'useAuth', 'useGeolocation', 'useClipboard'],
   decls: {
-    [WEBSOCKET_TYPE]: websocketDecl,
+    ...websocketDecls,
     [DATABASE_TYPE]: databaseDecl,
     [SECURE_STORAGE_TYPE]: secureStorageDecl,
-    [MAP_TYPE]: mapDecl,
+    ...mapDecls,
     [AUTH_TYPE]: authDecl,
+    ...geolocationDecls,
+    ...clipboardDecls,
   },
   receivers: {
-    [WEBSOCKET_TYPE]: websocketReceiver,
+    ...bothTypes(WEBSOCKET_TYPE, websocketReceiver),
     [DATABASE_TYPE]: databaseReceiver,
     [SECURE_STORAGE_TYPE]: secureStorageReceiver,
-    [MAP_TYPE]: mapReceiver,
+    ...bothTypes(MAP_TYPE, mapReceiver),
     [AUTH_TYPE]: authReceiver,
+    ...bothTypes(GEOLOCATION_TYPE, geolocationReceiver),
+    ...bothTypes(CLIPBOARD_TYPE, clipboardReceiver),
   },
   prepareEmit: connectOnMount,
 } satisfies Pick<CompilerPlugin, 'calls' | 'destructureCalls' | 'decls' | 'receivers' | 'prepareEmit'>

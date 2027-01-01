@@ -72,6 +72,11 @@ export interface ResolvedRoute<
   P extends Record<string, string | undefined> = Record<string, string>,
   Q extends Record<string, string> = Record<string, string>,
 > {
+  /**
+   * The address without base, query and hash, as you read it: `/café`, in one
+   * form for every way to write it. A space and signs such as `/`, `?`, `%`,
+   * `<` and `"` in a name stay escapes: `/a%20b`, `%2F` for a slash.
+   */
   path: string
   params: P
   query: Q
@@ -152,12 +157,12 @@ export interface LoaderAnswer {
  * `notFound()` page is looked up above that one (#5114): `i` for a step of record
  * i, 0 for a global guard; none for a `beforeLeave`. `threw.nth`: its place among
  * the steps of its record, or among the global guards, so above 0 an earlier one
- * of them ran.
+ * of them ran. `cancel.pos` is the same place, of the step that said `false`.
  */
 export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
-  | { action: 'cancel'; by?: string | undefined }
+  | { action: 'cancel'; by?: string | undefined; pos?: number | undefined }
   | { action: 'redirect'; target: string }
   | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
@@ -171,9 +176,15 @@ export interface GuardNotFoundHost {
   readonly href: string
   /** Run the global guards this navigation has not asked yet, for the page as `to`. */
   runGlobals(to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
-  /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
-  page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
+  /** The closest not-found page for `to` that belongs only to layouts among `above`, `null` when there is none (`notFoundAt`). */
+  page(to: ResolvedRoute, above: readonly RouteRecord[]): ResolvedRoute | null
 }
+
+/**
+ * @internal A step that threw, or one of a layout around the not-found page of
+ * an address without a page that said `false` (the browser's first page only).
+ */
+export type Refusal = Extract<GuardStepOutcome, { action: 'threw' | 'cancel' }>
 
 /**
  * The router's `guardNotFound` option, from `guardNotFoundPages()` (#5114):
@@ -184,14 +195,16 @@ export type GuardNotFoundPages = (
   host: GuardNotFoundHost,
   to: ResolvedRoute,
   from: ResolvedRoute,
-  threw: Extract<GuardStepOutcome, { action: 'threw' }>,
+  refusal: Refusal,
 ) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
 
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
   readonly path: string
-  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). */
+  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). `/#1` is the second closest above `/`. */
   readonly at: string
+  /** A static build makes this page: nobody has asked the guards of its layouts yet. */
+  readonly isNew?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -374,13 +387,15 @@ export interface RouteMiddlewareContext {
   to: ResolvedRoute
   /** The route being navigated from. */
   from: ResolvedRoute
-  /** Shared data — middleware can accumulate state here for downstream middleware/components. */
+  /** Values for the next middleware and for `useMiddlewareData()`. The router never sends them to the browser. */
   data: Record<string, unknown>
 }
 
 /**
  * Route middleware function. Called before the `beforeEnter` of its route,
- * after the global guards and the steps of the parent routes.
+ * after the global guards and the steps of the parent routes. For the first page
+ * of a server-rendered app it runs on the server and again in the browser, so a
+ * second run must change nothing.
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
@@ -397,6 +412,12 @@ export type RouteMiddleware = (
  * Async blockers are supported (e.g. to show a confirmation dialog).
  */
 export type BlockerFn = (to: ResolvedRoute, from: ResolvedRoute) => boolean | Promise<boolean>
+
+/** A blocker as the router holds it. @internal */
+export interface HeldBlocker extends BlockerFn {
+  /** Called by `destroy()`: the browser does not ask it any more when the page is left. */
+  _end?: () => void
+}
 
 export interface Blocker {
   /** Unregister this blocker so future navigations proceed freely. Idempotent. */
@@ -476,7 +497,8 @@ export interface LoaderContextBase {
    * replaces it; reading it back still marks.
    *
    * @example
-   * loader: ({ request }) => {
+   * // src/routes/account.server.ts, with zero. A `loader` also runs in the browser, where `request` is undefined.
+   * export const serverLoader = ({ request }: LoaderContext) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
    *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')
@@ -578,6 +600,13 @@ interface RouteFields<TPath extends string> {
   /** Child routes, rendered inside this route's component via `<RouterView />`, or in its place when it has none. */
   children?: RouteRecord[]
   /**
+   * The component is only the frame of the `children`, as a `_layout.tsx` of
+   * `@pyreon/zero` is: this record's own address is a page only when a child has
+   * it, and else not found. Without it a record with a component is a page at its
+   * own address as well.
+   */
+  layout?: boolean
+  /**
    * Data loader — runs before navigation commits, in parallel with sibling loaders.
    * The result is accessible via `useLoaderData()` inside the route component.
    * Receives an AbortSignal that fires if a newer navigation supersedes this one.
@@ -673,6 +702,11 @@ interface RouteFields<TPath extends string> {
    * detects a `_404.tsx` / `_not-found.tsx` file under this layout.
    */
   notFoundComponent?: ComponentFn
+  /**
+   * Route meta of the page that `notFoundComponent` shows, over the meta of its
+   * layouts, as `meta` of a page is.
+   */
+  notFoundMeta?: RouteMeta
   /**
    * Component rendered while this route's loader is running.
    * Only shown after `pendingMs` (default: 0) to avoid flash on fast loads.
@@ -1169,12 +1203,16 @@ export interface RouterInstance extends Router {
   _loadSearches: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
   _reloadForStaleChunk: (path: string) => boolean
-  /** Why the first navigation failed, if it did: RouterView shows the error state of the route at `path`, else at the current one. */
-  _initialError: Signal<{ error: unknown; path?: string } | null>
+  /**
+   * Why the first navigation failed, if it did: RouterView shows the error state of the route at `path`, else at the current one.
+   * `isRefused`: its steps answered so, and none threw. HTML of the server stays on the page then (`_beforeHydration`).
+   * `undefined`: a step said `notFound()`, and the page for that is on its way.
+   */
+  _initialError: Signal<{ error: unknown; path?: string; isRefused?: boolean } | null | undefined>
   /** AbortController for the loaders of the page, also of its refreshes — aborted when a newer navigation reaches its own */
   _abortController: AbortController | null
   /** Registered navigation blockers */
-  _blockers: Set<BlockerFn>
+  _blockers: Set<HeldBlocker>
   /** The global guard that is asked behind the steps of the records, too (`_askAgain`). */
   _askAgain?: NavigationGuard
   /**
@@ -1209,8 +1247,9 @@ export interface RouterInstance extends Router {
   _loadersApproved: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
-   * cancelled / redirected it on the server. `RouterView` renders nothing
-   * while it is set, so a guarded deep link never shows its content first.
+   * cancelled / redirected it on the server. `RouterView` renders nothing of
+   * the route while it is set (`_initialError` once it is refused), so a
+   * guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
   /**
@@ -1223,7 +1262,8 @@ export interface RouterInstance extends Router {
   _cancel(): void
   /**
    * Load the page at the current path in the state of the first load, its error
-   * page included: for `resetScope()`, which took it away, and for `_enter()`.
+   * page included: for `resetScope()`, which took it away, for `_enter()`, and
+   * when a navigation has ended since with nothing shown.
    * Never rejects.
    */
   _visit(): Promise<NavigationResult>
@@ -1233,7 +1273,7 @@ export interface RouterInstance extends Router {
    * every navigation.
    */
   _enter(): void
-  /** Set while nothing is shown (after `resetScope()`, or by `_enter()`): called when a navigation has ended and none runs. */
+  /** Set by `resetScope()` while nothing is shown: called when a navigation has ended and none runs. */
   _onIdle?: (() => void) | undefined
   /** How many `<RouterProvider>` show this router: the last one that leaves destroys it. */
   _providers: number

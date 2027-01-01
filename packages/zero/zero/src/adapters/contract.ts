@@ -115,6 +115,8 @@ export const NETLIFY_ADAPTER_OUTPUT = Object.freeze({
   edgeFunctionsDir: 'netlify/edge-functions',
   /** The edge function: `<edgeFunctionsDir>/<name>/<name>.js`. */
   edgeFunctionName: 'ssr-edge',
+  /** The same function for what is not GET or HEAD at the address of a prerendered page. */
+  edgePostFunctionName: 'ssr-edge-post',
   /** Scheduled-function filename prefix: `<functionsDir>/<prefix><slug>.mjs`. */
   scheduledFunctionPrefix: 'cron-',
 })

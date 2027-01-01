@@ -49,7 +49,7 @@ describe('user-component invocation — spread expansion', () => {
   it('a spread onto a NON-user tag never reaches the expander — it warns once, up front', () => {
     // `isUserComponent` is false, so the spread arm in the attr loop is
     // skipped entirely and the single top-of-`emitSwiftJsx` warning covers it.
-    const { warnings } = sw(APP(`<Unknown {...bag} />`))
+    const { warnings } = sw(`declare function Unknown(): null\n${APP(`<Unknown {...bag} />`)}`)
     expect(warnings.some((w) => w.includes('spread is not lowered to native'))).toBe(true)
     expect(warnings.some((w) => w.includes('spread could not be expanded'))).toBe(false)
   })
