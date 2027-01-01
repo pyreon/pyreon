@@ -36,11 +36,9 @@ export type DoctorFormat = 'text' | 'json' | 'gha'
 
 export interface DoctorOptions {
   fix: boolean
-  /** Legacy boolean — interpreted as `format = 'json'` if true. */
-  json: boolean
   ci: boolean
   cwd: string
-  /** Explicit format override (wins over `json` boolean). */
+  /** How the report is printed. Default `'text'`. */
   format?: DoctorFormat | undefined
   /** Enable slow gates (audit-types, bundle-budgets). */
   full?: boolean | undefined
@@ -58,12 +56,6 @@ export interface DoctorOptions {
   auditMinRisk?: 'high' | 'medium' | 'low' | undefined
 }
 
-const resolveFormat = (options: DoctorOptions): DoctorFormat => {
-  if (options.format) return options.format
-  if (options.json) return 'json'
-  return 'text'
-}
-
 const resolveOnly = (options: DoctorOptions): GateName[] | undefined =>
   options.only && options.only.length > 0 ? options.only : undefined
 
@@ -79,7 +71,7 @@ export const doctor = async (options: DoctorOptions): Promise<number> => {
   }
 
   const report = await runDoctor(orchestratorOpts)
-  const format = resolveFormat(options)
+  const format = options.format ?? 'text'
 
   if (format === 'json') {
     await writeOut(renderJson(report))

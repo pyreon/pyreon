@@ -15,7 +15,7 @@ export async function doctor(root: string | undefined, options: DoctorOptions) {
     const cwd = resolve(root ?? '.')
     const errorCount = await runDoctor({
       fix: options.fix ?? false,
-      json: options.json ?? false,
+      format: options.json ? 'json' : 'text',
       ci: options.ci ?? false,
       // `zero doctor` prints "audit-types (enable with --full)" in its Skipped
       // list; without forwarding this the flag was unreachable (and cac threw

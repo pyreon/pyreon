@@ -87,7 +87,7 @@ describe('loadPatternRegistry — synthetic tmp dir', () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'pyreon-mcp-patterns-'))
-    mkdirSync(join(tmp, 'docs', 'patterns'), { recursive: true })
+    mkdirSync(join(tmp, 'docs/src/content/docs/patterns'), { recursive: true })
   })
   afterEach(() => {
     rmSync(tmp, { recursive: true, force: true })
@@ -107,7 +107,7 @@ describe('loadPatternRegistry — synthetic tmp dir', () => {
 
   it('falls back to the first heading as title when frontmatter lacks one', () => {
     writeFileSync(
-      join(tmp, 'docs/patterns/no-title.md'),
+      join(tmp, 'docs/src/content/docs/patterns/no-title.md'),
       `---
 summary: Has summary but no title
 ---
@@ -123,7 +123,7 @@ Body text.`,
 
   it('falls back to the slug when neither frontmatter nor heading has a title', () => {
     writeFileSync(
-      join(tmp, 'docs/patterns/slug-only.md'),
+      join(tmp, 'docs/src/content/docs/patterns/slug-only.md'),
       'Body with no title.',
     )
     const r = loadPatternRegistry(tmp)
@@ -133,7 +133,7 @@ Body text.`,
 
   it('parses inline-array seeAlso: [a, b, c]', () => {
     writeFileSync(
-      join(tmp, 'docs/patterns/inline.md'),
+      join(tmp, 'docs/src/content/docs/patterns/inline.md'),
       `---
 title: Inline
 seeAlso: [one, two, three]
@@ -147,7 +147,7 @@ Body.`,
 
   it('parses block-style seeAlso with YAML bullets', () => {
     writeFileSync(
-      join(tmp, 'docs/patterns/block.md'),
+      join(tmp, 'docs/src/content/docs/patterns/block.md'),
       `---
 title: Block
 seeAlso:
@@ -162,9 +162,9 @@ Body.`,
   })
 
   it('skips README.md and index.md (reserved doc filenames)', () => {
-    writeFileSync(join(tmp, 'docs/patterns/README.md'), '# Should be skipped')
-    writeFileSync(join(tmp, 'docs/patterns/index.md'), '# Also skipped')
-    writeFileSync(join(tmp, 'docs/patterns/real.md'), '# Real pattern')
+    writeFileSync(join(tmp, 'docs/src/content/docs/patterns/README.md'), '# Should be skipped')
+    writeFileSync(join(tmp, 'docs/src/content/docs/patterns/index.md'), '# Also skipped')
+    writeFileSync(join(tmp, 'docs/src/content/docs/patterns/real.md'), '# Real pattern')
     const r = loadPatternRegistry(tmp)
     expect(r.patterns.map((p) => p.name)).toEqual(['real'])
   })

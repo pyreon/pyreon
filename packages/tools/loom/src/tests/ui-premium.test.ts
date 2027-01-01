@@ -196,7 +196,7 @@ describe('prefs', () => {
     expect(resolveDark('garbage', false)).toBe(true)
   })
 
-  it('reads the SHARED pyreon-theme key, falling back to the legacy loom:theme', () => {
+  it('reads the SHARED pyreon-theme key, and no key of its own', () => {
     const env = (store: Record<string, string>) => ({
       hash: '',
       matches: () => false,
@@ -204,9 +204,7 @@ describe('prefs', () => {
     })
     expect(THEME_KEY).toBe('pyreon-theme')
     expect(prefsFrom(env({ 'pyreon-theme': 'light' })).dark).toBe(false)
-    expect(prefsFrom(env({ 'loom:theme': 'light' })).dark).toBe(false)
-    // The shared key wins over the legacy one.
-    expect(prefsFrom(env({ 'pyreon-theme': 'dark', 'loom:theme': 'light' })).dark).toBe(true)
+    expect(prefsFrom(env({ 'loom:theme': 'light' })).dark).toBe(true)
     expect(storedTheme(env({}).storage)).toBeNull()
   })
 

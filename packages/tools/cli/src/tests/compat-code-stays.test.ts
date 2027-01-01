@@ -109,7 +109,7 @@ const COMMANDS = {
     return report.findings.filter((found: { source: string }) => found.source === 'react').map((found: { code: string }) => found.code)
   },
   'pyreon doctor': async (cwd: string, fix: boolean): Promise<string[]> => {
-    const report = await said(() => doctor({ cwd, fix, ci: true, json: true, only: ['react-patterns'] }))
+    const report = await said(() => doctor({ cwd, fix, ci: true, format: 'json', only: ['react-patterns'] }))
 
     return report.gates.flatMap((gate: { findings: { code: string }[] }) => gate.findings.map((found) => found.code))
   },

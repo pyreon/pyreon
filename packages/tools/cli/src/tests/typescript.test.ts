@@ -103,7 +103,7 @@ describe('loadTs', () => {
       for (const done of rest) if (typeof done === 'function') done()
       return true
     })
-    expect(await doctor({ cwd: dir, only: ['doc-claims'], ci: true, json: true, fix: false })).toBeGreaterThan(0)
+    expect(await doctor({ cwd: dir, only: ['doc-claims'], ci: true, format: 'json', fix: false })).toBeGreaterThan(0)
     expect(out).toContain('doc-claims/gate-failed')
     expect(out).toContain('has no parser API')
     expect(out).not.toContain('Nothing was changed')

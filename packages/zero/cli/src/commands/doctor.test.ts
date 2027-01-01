@@ -33,7 +33,7 @@ describe('zero doctor — --full forwarding', () => {
     await doctor('.', { fix: true, json: true, ci: false, full: true })
     expect(runDoctor.mock.calls[0]![0]).toMatchObject({
       fix: true,
-      json: true,
+      format: 'json',
       ci: false,
       full: true,
     })

@@ -93,7 +93,7 @@ describe('--ci returns the count of findings that should block a merge', () => {
     workspace(CLEAN)
     duplicateLock()
     return capture(() =>
-      doctor({ fix: false, json: true, ci: true, cwd, only: ['check-dedup'] }),
+      doctor({ fix: false, format: 'json', ci: true, cwd, only: ['check-dedup'] }),
     ).then(({ value }) => {
       expect(value).toBeGreaterThan(0)
     })
@@ -103,7 +103,7 @@ describe('--ci returns the count of findings that should block a merge', () => {
     workspace(CLEAN)
     put('bun.lock', JSON.stringify({ packages: { '@pyreon/core': ['@pyreon/core@1.0.0', {}, {}, 's'] } }))
     return capture(() =>
-      doctor({ fix: false, json: true, ci: true, cwd, only: ['check-dedup'] }),
+      doctor({ fix: false, format: 'json', ci: true, cwd, only: ['check-dedup'] }),
     ).then(({ value }) => {
       expect(value).toBe(0)
     })
@@ -117,7 +117,7 @@ describe('--ci returns the count of findings that should block a merge', () => {
     workspace(DIRTY) // pyreon-patterns reports this as a WARNING
     duplicateLock() // check-dedup reports a duplicate as an ERROR
     return capture(() =>
-      doctor({ fix: false, json: true, ci: true, cwd, only: ['check-dedup', 'pyreon-patterns'] }),
+      doctor({ fix: false, format: 'json', ci: true, cwd, only: ['check-dedup', 'pyreon-patterns'] }),
     ).then(({ value, out }) => {
       const report = JSON.parse(out) as {
         findings: Array<{ severity: string; category: string }>
@@ -137,7 +137,7 @@ describe('--ci returns the count of findings that should block a merge', () => {
     // an unaudited tree as healthy, which is worse than no gate: the
     // green is what stops anyone looking.
     return capture(() =>
-      doctor({ fix: false, json: true, ci: true, cwd, only: ['pyreon-patterns'] }),
+      doctor({ fix: false, format: 'json', ci: true, cwd, only: ['pyreon-patterns'] }),
     ).then(({ value, out }) => {
       expect(value).toBe(1)
       expect(out, 'and say what to check').toContain('measured nothing')
@@ -152,7 +152,7 @@ describe('--ci returns the count of findings that should block a merge', () => {
     // would mean one of the two contracts is wrong.
     workspace(DIRTY)
     return capture(() =>
-      doctor({ fix: false, json: true, ci: false, cwd, only: ['pyreon-patterns'] }),
+      doctor({ fix: false, format: 'json', ci: false, cwd, only: ['pyreon-patterns'] }),
     ).then(({ value, out }) => {
       const report = JSON.parse(out) as { findings: unknown[] }
       expect(report.findings.length, 'the fixture must find something').toBeGreaterThan(0)
@@ -179,7 +179,7 @@ describe('--only selects exactly the listed gates', () => {
     // The control for the assertions below: each of them means "only
     // this one", which is only meaningful if the default is more.
     workspace(CLEAN)
-    return capture(() => doctor({ fix: false, json: true, ci: false, cwd })).then(({ out }) => {
+    return capture(() => doctor({ fix: false, format: 'json', ci: false, cwd })).then(({ out }) => {
       expect(gatesIn(out).length).toBeGreaterThan(1)
     })
   })
@@ -187,7 +187,7 @@ describe('--only selects exactly the listed gates', () => {
   for (const gate of ['audit-tests', 'islands-audit', 'ssg-audit', 'content-audit', 'native-audit'] as const) {
     it(`--only ${gate} narrows the run to ${gate}`, () => {
       workspace(CLEAN)
-      return capture(() => doctor({ fix: false, json: true, ci: false, cwd, only: [gate] })).then(({ out }) => {
+      return capture(() => doctor({ fix: false, format: 'json', ci: false, cwd, only: [gate] })).then(({ out }) => {
         expect(gatesIn(out)).toEqual([gate])
       })
     })
@@ -196,7 +196,7 @@ describe('--only selects exactly the listed gates', () => {
   it('selects every gate listed in --only rather than taking the first', () => {
     workspace(CLEAN)
     return capture(() =>
-      doctor({ fix: false, json: true, ci: false, cwd, only: ['ssg-audit', 'native-audit'] }),
+      doctor({ fix: false, format: 'json', ci: false, cwd, only: ['ssg-audit', 'native-audit'] }),
     ).then(({ out }) => {
       expect(gatesIn(out).sort()).toEqual(['native-audit', 'ssg-audit'])
     })

@@ -18,7 +18,7 @@ function writeFile(dir: string, relPath: string, content: string): void {
 }
 
 function defaults(cwd: string): DoctorOptions {
-  return { fix: false, json: false, ci: false, cwd }
+  return { fix: false, ci: false, cwd }
 }
 
 /**
@@ -80,7 +80,7 @@ describe('doctor() end-to-end', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['react-patterns'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')
@@ -93,6 +93,20 @@ describe('doctor() end-to-end', () => {
     expect(parsed.grade).toMatch(/^[A-F]$/)
     expect(Array.isArray(parsed.findings)).toBe(true)
     expect(Array.isArray(parsed.gates)).toBe(true)
+  })
+
+  it('`json: true` is no option any more: `format` alone says how the report is printed', async () => {
+    const cwd = makeTmpDir()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const stdout = stdoutToConsoleLog()
+    const before = { ...defaults(cwd), json: true, only: ['react-patterns' as const] }
+    await doctor(before)
+    const out = log.mock.calls.map((c) => c[0]).join('\n')
+    log.mockRestore()
+    stdout.mockRestore()
+    fs.rmSync(cwd, { recursive: true, force: true })
+
+    expect(out).toContain('Score:')
   })
 
   it('--ci returns 0 when no error findings (something WAS measured)', async () => {
@@ -168,7 +182,7 @@ describe('doctor() end-to-end', () => {
     )
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const stdout = stdoutToConsoleLog()
-    await doctor({ ...defaults(cwd), json: true, only: ['react-patterns'] })
+    await doctor({ ...defaults(cwd), format: 'json', only: ['react-patterns'] })
     const out = log.mock.calls.map((c) => c[0]).join('')
     log.mockRestore()
     stdout.mockRestore()
@@ -203,7 +217,7 @@ describe('doctor() end-to-end', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['audit-tests'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')

@@ -188,8 +188,9 @@ export function parseArgs(argv: readonly string[]): CliArgs {
             '--pm is not a flag: the package manager is the one that ran `create` (npm/bun/pnpm/yarn create …). ' +
               'For the import strategy use --packages meta|individual.',
           )
-        case 'packages':
         case 'package-strategy':
+          throw new Error('--package-strategy is not a flag: use --packages meta|individual.')
+        case 'packages':
           out.packageStrategy = pickEnum(
             consumeValue(),
             PKG_STRATEGY_VALUES,

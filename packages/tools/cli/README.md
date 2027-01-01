@@ -279,7 +279,7 @@ import type { DoctorOptions, DoctorReport, GateName, ContextOptions, ProjectCont
 const exitCode = await doctor({
   cwd: process.cwd(),
   fix: false,
-  json: false,
+  format: 'text', // or 'json', 'gha'
   ci: true,
   full: false,
   only: ['lint', 'react-patterns'] as GateName[],

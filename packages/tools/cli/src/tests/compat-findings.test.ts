@@ -53,7 +53,7 @@ async function said(cwd: string, run: () => Promise<number>): Promise<{ report: 
 }
 
 async function doctorCi(cwd: string): Promise<{ errors: number; codes: string[] }> {
-  const { report, result } = await said(cwd, () => doctor({ cwd, fix: false, ci: true, json: true, only: ['lint', 'react-patterns', 'pyreon-patterns'] }))
+  const { report, result } = await said(cwd, () => doctor({ cwd, fix: false, ci: true, format: 'json', only: ['lint', 'react-patterns', 'pyreon-patterns'] }))
   const codes: string[] = report.gates.flatMap((gate: any) => gate.findings.map((found: any) => found.code))
 
   // The project has no test and no Vitest config, which `doctor` says.

@@ -17,8 +17,6 @@ import type { ModelInit } from './model'
  * all read and write it, so choosing light in one is light in all of them.
  */
 export const THEME_KEY = 'pyreon-theme'
-/** Loom's own key before it joined the shared one — still read as a fallback. */
-export const LEGACY_THEME_KEY = 'loom:theme'
 /** Below this the detail panel becomes a drawer (closed by default). */
 export const MOBILE_QUERY = '(max-width: 760px)'
 /** Below this the package list becomes a drawer — the design's 860 px step. */
@@ -39,11 +37,9 @@ export function resolveDark(stored: string | null, prefersLight: boolean): boole
   return !prefersLight
 }
 
-/** The stored choice: the shared key, else Loom's legacy one. */
+/** The stored choice. */
 export function storedTheme(storage: StorageLike | undefined): string | null {
-  const shared = safeGet(storage, THEME_KEY)
-  if (shared === 'dark' || shared === 'light') return shared
-  return safeGet(storage, LEGACY_THEME_KEY)
+  return safeGet(storage, THEME_KEY)
 }
 
 /** `#pkg=@pyreon/core` → `@pyreon/core`. Anything else → undefined. */
