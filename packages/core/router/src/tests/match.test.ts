@@ -8,6 +8,7 @@ import {
   parseQueryMulti,
   resolveRoute,
   stringifyQuery,
+  resolveLoaderNotFound,
 } from '../match'
 // Importing from components.tsx triggers the module-load side-effect that
 // registers DefaultChromeLayout with match.ts (via _setDefaultChromeLayout).
@@ -732,6 +733,19 @@ describe('resolveRoute — notFoundComponent fallback', () => {
     expect(r.matched[r.matched.length - 1]?.path).toBe('__pyreon_not_found_leaf__')
   })
 
+  it('reads `notFoundMeta` over the meta of its layouts, also for a page without a layout', () => {
+    const own = { title: 'Not here' }
+    const inLayout: RouteRecord[] = [
+      { path: '/', component: Layout, meta: { title: 'Shop', requiresAuth: false }, notFoundComponent: NotFoundPage, notFoundMeta: own, children: [{ path: '/', component: Home }] },
+    ]
+    const alone: RouteRecord[] = [{ path: '/', component: Home, meta: { title: 'Home' }, notFoundComponent: NotFoundPage, notFoundMeta: own }]
+
+    expect(resolveRoute('/unknown', inLayout).meta).toEqual({ title: 'Not here', requiresAuth: false })
+    expect(resolveRoute('/', inLayout).meta).toEqual({ title: 'Shop', requiresAuth: false })
+    expect(resolveRoute('/unknown', alone).meta).toEqual(own)
+    expect(resolveLoaderNotFound(resolveRoute('/', inLayout), inLayout).meta).toEqual({ title: 'Not here', requiresAuth: false })
+  })
+
   it('preserves query string on the synthetic 404 resolution', () => {
     const routes: RouteRecord[] = [
       {
@@ -871,16 +885,15 @@ describe('resolveRoute — notFoundComponent fallback', () => {
   })
 })
 
-// ─── PR-S9: notFoundComponent trie ───────────────────────────────────────────
+// ─── PR-S9: the search for a notFoundComponent ──────────────────────────────
 //
-// The trie-backed findNotFoundFallback is O(URL segments) per lookup,
-// vs the prior O(routes-in-tree) walk. The tests below assert (a) the
-// trie produces byte-identical results to the old walk across the
+// A lookup costs the same however many routes there are (the first form
+// walked them all). The tests below assert (a) the results of that walk across the
 // representative shapes (nested layouts, dynamic prefixes, page-level
 // fallback, root layout), and (b) the cache wires through `_indexCache`
 // (cached after first build for a given routes tree).
 
-describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
+describe('resolveRoute — PR-S9 notFoundComponent', () => {
   const NotFoundRoot = () => null
   const NotFoundDE = () => null
   const NotFoundDeep = () => null
@@ -993,7 +1006,7 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
     expect(r.isNotFound).toBeUndefined()
   })
 
-  it('caches the trie via _indexCache (build once per RouteRecord[])', () => {
+  it('caches the search via _indexCache (build once per RouteRecord[])', () => {
     const routes = [
       {
         path: '/',
@@ -1003,12 +1016,12 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
       },
     ]
 
-    // First 404 resolution builds the index + trie
+    // First 404 resolution builds the index
     const r1 = resolveRoute('/missing-1', routes)
     expect(r1.isNotFound).toBe(true)
 
     // Subsequent resolutions reuse the cached index — same routes
-    // identity, same trie. Asserting via behavior: the resolution must
+    // identity, same index. Asserting via behavior: the resolution must
     // produce the SAME synthetic chain shape on repeated calls (same
     // notFoundComponent reference at the leaf).
     const r2 = resolveRoute('/missing-2', routes)
@@ -1019,7 +1032,7 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
     expect(r2.matched.length).toBe(r3.matched.length)
   })
 
-  it('PR-S9: lookup cost does NOT grow with tree size (trie, not O(N) walk)', () => {
+  it('PR-S9: lookup cost does NOT grow with tree size (no O(N) walk)', () => {
     // The bug class is "resolution scaled linearly with the NUMBER OF RECORDS".
     // The previous version of this test asserted a wall-clock budget for a
     // fixed tree, which could not state that invariant: it fails on a loaded
@@ -1027,8 +1040,8 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
     // load) and, worse, a fast machine can complete a genuinely O(N) walk
     // inside the budget — so it passed exactly when the hardware was quick.
     //
-    // Instead: hold the lookup COUNT fixed and grow the TREE. A trie keyed on
-    // URL segments is ~flat as the record count grows; an O(N) walk is linear
+    // Instead: hold the lookup COUNT fixed and grow the TREE. A lookup by
+    // path is ~flat as the record count grows; an O(N) walk is linear
     // in it. The ratio is measured in-process back to back, so contention and
     // CPU speed cancel.
     const sectionNames = ['posts', 'users', 'admin', 'blog', 'docs']
@@ -1087,8 +1100,8 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
         // The default bound (scale*3 = 24) only separates linear from
         // quadratic. This invariant is STRONGER: lookup cost must be ~FLAT in
         // tree size, so a regression to an O(N) walk would land near 8 — under
-        // the default bound and therefore undetected. Measured ratio on a trie
-        // is ~1.0 (8x more records, same cost), so 3 leaves ample headroom for
+        // the default bound and therefore undetected. Measured ratio on the trie
+        // it once was: ~1.0 (8x more records, same cost), so 3 leaves ample headroom for
         // constant-factor noise while still failing a linear walk.
         maxRatio: 3,
         label: 'resolveRoute vs tree size',
@@ -1099,7 +1112,7 @@ describe('resolveRoute — PR-S9 notFoundComponent trie', () => {
     // Sanity: the measurement was real, not a 0ms/0ms ratio.
     expect(result.baseMs).toBeGreaterThan(0)
 
-    // Behavioural half — the trie must still return the right fallback.
+    // Behavioural half — the search must still return the right fallback.
     const routes = treeFor(8)
     const r = resolveRoute('/l3/admin/nope', routes)
     expect(r.matched[r.matched.length - 1]?.component).toBe(NotFoundDeep)

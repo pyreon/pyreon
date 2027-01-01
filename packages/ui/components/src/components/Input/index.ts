@@ -81,15 +81,15 @@ const Input = el
     })),
     underline: fieldVariant((field) => ({
       borderWidth: 0,
-      borderWidthBottom: 2,
-      borderStyleBottom: 'solid',
-      borderColorBottom: field.fieldBorder,
+      borderBottomWidth: 2,
+      borderBottomStyle: 'solid',
+      borderBottomColor: field.fieldBorder,
       borderRadius: 0,
       paddingLeft: 0,
       paddingRight: 0,
       focus: {
         boxShadow: 'none',
-        borderColorBottom: field.fieldFocus,
+        borderBottomColor: field.fieldFocus,
       },
     })),
   }))
@@ -177,15 +177,15 @@ export const Textarea = el
     })),
     underline: fieldVariant((field) => ({
       borderWidth: 0,
-      borderWidthBottom: 2,
-      borderStyleBottom: 'solid',
-      borderColorBottom: field.fieldBorder,
+      borderBottomWidth: 2,
+      borderBottomStyle: 'solid',
+      borderBottomColor: field.fieldBorder,
       borderRadius: 0,
       paddingLeft: 0,
       paddingRight: 0,
       focus: {
         boxShadow: 'none',
-        borderColorBottom: field.fieldFocus,
+        borderBottomColor: field.fieldFocus,
       },
     })),
   }))

@@ -9,6 +9,7 @@
  * destructure is lowered to a container (`__pyDestr0.value`) or to a nameless declaration, so the parser records the
  * names it bound (`recordPatternNames`) and the name each read was written with (`recordWrittenName`).
  */
+import { ownName } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { irSideTable } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR } from './types'
@@ -130,7 +131,11 @@ function namesOf(d: DeclIR): readonly string[] {
 /** The names `c` owns and who owns each; a body-level declaration hides a destructured prop of the same name, as in JS. */
 export function componentScope(c: ComponentIR, isSnapshot: (d: DeclIR) => boolean): ComponentScope {
   const owners = new Map<string, ComponentReadOwner>()
-  for (const p of c.props) owners.set(p.name, c.propsParamName === undefined ? 'prop' : 'hidden')
+  for (const { name } of c.props) {
+    if (c.propsParamName === undefined) owners.set(name, 'prop')
+    // The module's value may be an own name, which native code writes as the prop's.
+    else for (const hidden of [name, ownName(name, true)]) owners.set(hidden, 'hidden')
+  }
   if (c.propsParamName !== undefined) owners.set(c.propsParamName, 'prop')
   for (const d of c.decls) for (const name of namesOf(d)) owners.set(name, isSnapshot(d) ? 'snapshot' : 'local')
   const derived = new Map<string, Code>()

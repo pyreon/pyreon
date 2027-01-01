@@ -30,7 +30,7 @@ describe('Kotlin', () => {
 
   it('lowers to the runtime pyreonRound, a Double as PMTC infers (java.lang.Math.round is a Long and turns NaN into 0, #4258)', () => {
     expect(out.warnings).toEqual([])
-    expect(out.code).toContain('pyreonRound(((value).toDouble() / (max).toDouble()) * 100L)')
+    expect(out.code).toContain('pyreonRound(((value).toDouble() / (max_).toDouble()) * 100L)')
     expect(out.code).toContain('pyreonRound(2.5) * 0.5')
   })
 

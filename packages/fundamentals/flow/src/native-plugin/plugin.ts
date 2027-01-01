@@ -104,10 +104,8 @@ const flowElements: readonly ElementLowering[] = [
     emit: { swift: (e, ctx) => emitSwiftFlowElement(e, ctx), kotlin: (e, ctx) => emitKotlinFlowElement(e, ctx) },
   },
   {
-    // `<FlowWebView>` is also imported under an alias (`import { FlowWebView as Hosted } from '@pyreon/flow/webview'`).
     module: '@pyreon/flow',
     tags: ['FlowWebView'],
-    aliasable: true,
     emit: { swift: (e, ctx) => emitSwiftFlowWebViewElement(e, ctx), kotlin: (e, ctx) => emitKotlinFlowWebViewElement(e, ctx) },
   },
 ]

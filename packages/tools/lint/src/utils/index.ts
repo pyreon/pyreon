@@ -41,6 +41,19 @@ export { LineIndex } from './source'
 /** Supported JS/TS file extensions for linting. */
 export const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.mjs'])
 
+export function getExtension(filePath: string): string {
+  const lastDot = filePath.lastIndexOf('.')
+  return lastDot === -1 ? '' : filePath.slice(lastDot)
+}
+
+type OxcLang = 'jsx' | 'tsx' | 'ts' | 'js' | 'dts'
+
+export function getLang(ext: string): OxcLang {
+  if (ext === '.tsx' || ext === '.jsx') return 'tsx'
+  if (ext === '.ts' || ext === '.mts') return 'ts'
+  return 'js'
+}
+
 /** Check if a file path has a supported JS/TS extension. */
 export function hasJsExtension(filePath: string): boolean {
   const ext = filePath.slice(filePath.lastIndexOf('.'))

@@ -11,6 +11,9 @@ export const noRawSetInterval: Rule = {
     description: 'Suggest wrapping setInterval/setTimeout in onMount for automatic cleanup.',
     severity: 'info',
     fixable: false,
+    // The advice is Svelte's own way too. The other frameworks have another one: an
+    // effect with a cleanup, `onUnmounted` or `onCleanup`.
+    notInCompat: ['react', 'preact', 'vue', 'solid'],
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
@@ -48,6 +51,7 @@ export const noRawSetInterval: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

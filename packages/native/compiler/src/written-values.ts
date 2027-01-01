@@ -8,6 +8,7 @@
 import { type Binding, bindingOf, madeIdentifier } from './binding'
 import { substituteIdentifier } from './expr-utils'
 import { hiddenName, namedIn } from './named-callbacks'
+import { authorsNames } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { cloneIr, irSideTable, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR } from './types'
@@ -270,7 +271,7 @@ function settle({ file, read }: Reading): void {
     for (const [decl, list] of read) {
       const { name } = decl as { name: string }
       const isOfFile = list === file.moduleDecls || list === file.helperFns
-      if ((isOfFile && file.exported.has(name)) || everythingIn(file).some((part) => part !== decl && namedIn(part, name) !== undefined)) continue
+      if ((isOfFile && file.exported.has(authorsNames(name))) || everythingIn(file).some((part) => part !== decl && namedIn(part, name) !== undefined)) continue
       list.splice(list.indexOf(decl), 1)
       read.delete(decl)
       isDone = false

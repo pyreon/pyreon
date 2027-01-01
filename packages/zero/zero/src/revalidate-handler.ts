@@ -1,3 +1,4 @@
+import { _logFailure } from '@pyreon/core/internal'
 import type { ApiContext } from './api-routes'
 import { _onDemandLookupOf } from './on-demand-lookup'
 import { readRevalidateSecret, REVALIDATE_SECRET, renamedSecretHint } from './revalidate-secret'
@@ -173,7 +174,7 @@ export function revalidateHandler(options: RevalidateHandlerOptions): (ctx: ApiC
       accepted = wasAccepted(outcome, prerendered)
       purge = typeof outcome === 'object' && 'dropped' in outcome ? outcome : undefined
     } catch (error) {
-      console.error(`[Pyreon] revalidateHandler: \`onRevalidate\` failed for ${pathname}`, error)
+      _logFailure(`[Pyreon] revalidateHandler: \`onRevalidate\` failed for ${pathname}`, error)
 
       return new Response('Revalidation failed', { status: 500 })
     }

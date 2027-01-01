@@ -211,11 +211,11 @@ one number.
 ```
 
 Categories move to the Y axis and bars grow rightward — and the left gutter
-sizes itself from the widest CATEGORY label, because long category names are
-the reason horizontal bars exist. The value axis keeps your `format`. Bar
-marks only: a horizontal line or scatter is a transposed coordinate system,
-not a flipped bar chart, so non-bar marks are skipped rather than drawn
-misleadingly.
+sizes itself from the widest CATEGORY label, up to 40 percent of the width,
+because long category names are the reason horizontal bars exist. The value axis
+keeps your `format`. Bar marks only: a horizontal line or scatter is a
+transposed coordinate system, not a flipped bar chart, so non-bar marks are
+skipped rather than drawn misleadingly.
 
 ### Heatmap
 
