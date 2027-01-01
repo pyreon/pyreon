@@ -9193,9 +9193,14 @@ fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, opt
         out.add(PyreonDrawCmd(kind = "circle", fill = withAlpha(fill, 0.25), center = at, radius = r * 1.7))
       }
       out.add(PyreonDrawCmd(kind = "circle", fill = fill, center = at, radius = r))
-      if (options?.showLabels == true && progress >= 1.0 && p.name != null) {
-        val dx = nameOffset(m((p.name ?: ""), fontSize), at.x, r + 3.0, layout.box)
-        out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = p.name, at = PyreonChartPt(x = at.x + dx, y = at.y), size = fontSize, align = if (dx < 0.0) "end" else "start", baseline = "middle"))
+      if (options?.showLabels == true && progress >= 1.0) {
+        when (val name = p.name) {
+          null -> {}
+          else -> {
+            val dx = nameOffset(m((p.name ?: ""), fontSize), at.x, r + 3.0, layout.box)
+            out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = name, at = PyreonChartPt(x = at.x + dx, y = at.y), size = fontSize, align = if (dx < 0.0) "end" else "start", baseline = "middle"))
+          }
+        }
       }
     }
     return out
@@ -10013,8 +10018,13 @@ fun renderSingleAxis(layout: SingleAxisLayout, options: SingleAxisOptions? = nul
     }
     for (p in layout.points) {
       out.add(PyreonDrawCmd(kind = "circle", fill = p.color, center = p.at, radius = p.radius * progress))
-      if (options?.showLabels == true && progress >= 1.0 && p.name != null) {
-        out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = p.name, at = PyreonChartPt(x = p.at.x, y = p.at.y - p.radius - 4.0), size = fontSize, align = "middle", baseline = "bottom"))
+      if (options?.showLabels == true && progress >= 1.0) {
+        when (val name = p.name) {
+          null -> {}
+          else -> {
+            out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = name, at = PyreonChartPt(x = p.at.x, y = p.at.y - p.radius - 4.0), size = fontSize, align = "middle", baseline = "bottom"))
+          }
+        }
       }
     }
     return out
@@ -10431,12 +10441,14 @@ fun renderTitle(text: String, subtitle: String?, box: PyreonChartRect, opts: Tit
       cmds.add(PyreonDrawCmd(kind = "text", fill = opts.color, text = text, at = PyreonChartPt(x = x, y = y), size = opts.fontSize, align = align, baseline = "top"))
       y = y + opts.fontSize
     }
-    if (subtitle != null && subtitle != "") {
-      if (text != "") {
-        y = y + gap / 2.0
+    if (subtitle != null) {
+      if (subtitle != "") {
+        if (text != "") {
+          y = y + gap / 2.0
+        }
+        cmds.add(PyreonDrawCmd(kind = "text", fill = subColor, text = subtitle, at = PyreonChartPt(x = x, y = y), size = subSize, align = align, baseline = "top"))
+        y = y + subSize
       }
-      cmds.add(PyreonDrawCmd(kind = "text", fill = subColor, text = subtitle, at = PyreonChartPt(x = x, y = y), size = subSize, align = align, baseline = "top"))
-      y = y + subSize
     }
     return TitleLayout(cmds = cmds, height = y - box.y + gap)
   }
