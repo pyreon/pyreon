@@ -126,6 +126,23 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
     // descriptors (`const { children, ...restHtml } = …` is the same
     // value-copy footgun as the split above).
     const [childHolder, restHtml] = splitProps(htmlPropsWithChildren, ['children'])
+
+    if (config.mode === 'group') {
+      // Before the children are read, and in a function: in a Solid app this body runs once, and they are a live prop.
+      return (
+        <GroupRenderer
+          key={runs++}
+          config={config}
+          htmlProps={restHtml}
+          appear={appearAtMount}
+          timeoutMs={timeoutLive}
+          callbacks={callbacks}
+        >
+          {() => childHolder.children as VNode[]}
+        </GroupRenderer>
+      )
+    }
+
     const children = childHolder.children
 
     if (config.mode === 'collapse') {
@@ -159,22 +176,6 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
         >
           {children as VNode[]}
         </StaggerRenderer>
-      )
-    }
-
-    if (config.mode === 'group') {
-      // Read in a function: in a Solid app this body runs once, and the children are a live prop.
-      return (
-        <GroupRenderer
-          key={runs++}
-          config={config}
-          htmlProps={restHtml}
-          appear={appearAtMount}
-          timeoutMs={timeoutLive}
-          callbacks={callbacks}
-        >
-          {() => childHolder.children as VNode[]}
-        </GroupRenderer>
       )
     }
 

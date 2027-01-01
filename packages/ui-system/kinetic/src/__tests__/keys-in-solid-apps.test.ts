@@ -2,6 +2,7 @@
 import { createSignal } from '@pyreon/solid-compat'
 import { _live } from '@pyreon/solid-compat/internal'
 import { jsx } from '@pyreon/solid-compat/jsx-runtime'
+import type { Ref } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { kinetic } from '../index'
@@ -9,7 +10,8 @@ import { kinetic } from '../index'
 let end = (): void => {}
 afterEach(() => end())
 
-const Item = (props: { name: string }) => jsx('li', { children: props.name })
+/** A row that is a component hands its `ref` on to the element that is animated, in every framework. */
+const Item = (props: { name: string; ref?: Ref<HTMLElement> }) => jsx('li', { ref: props.ref, children: props.name })
 
 it.each([
   ['elements', (name: string) => jsx('li', { children: name }, name)],
