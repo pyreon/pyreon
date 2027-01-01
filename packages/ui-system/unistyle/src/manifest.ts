@@ -152,7 +152,7 @@ const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#
 // → padding: var(--gap); color: #222; --gap: 8px;`,
       mistakes: [
         'Giving a CSS variable a plain number and expecting a length — `"--gap": 8` writes `--gap: 8`, because a variable can hold a plain number; write `"8px"`',
-        'Misspelling a key — nothing is written for a key that is no CSS property; the console names it in development, and `ITheme` refuses it',
+        'Misspelling a key — nothing is written for a key that is no CSS property. `ITheme` refuses it',
       ],
       seeAlso: ['enrichTheme', 'extendCss'],
     },

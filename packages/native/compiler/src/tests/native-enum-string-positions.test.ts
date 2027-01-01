@@ -63,6 +63,42 @@ describe('an enum value read as a string gives the web’s text on both targets 
   }, 300_000)
 })
 
+// ── 1a. A list of enum values: its text is its raw values, joined ──
+const LIST_CORPUS = `type Mode = 'list-view' | 'grid'
+function joined(xs: Mode[]): string { return xs.join(' / ') }
+function template(xs: Mode[]): string { return \`all: \${xs}\` }
+function text(xs: Mode[]): string { return String(xs) }
+function some(xs: (Mode | undefined)[]): string { return xs.join('-') }
+export function c_list_join(): string { return joined(['list-view', 'grid']) }
+export function c_list_template(): string { return template(['grid', 'list-view']) }
+export function c_list_String(): string { return text(['list-view']) }
+export function c_list_absent(): string { return some(['list-view', undefined, 'grid']) }
+`
+
+describe('a list of enum values reads as the web’s text on both targets (executed)', () => {
+  const web = runWeb(LIST_CORPUS)
+
+  it('the corpus is what it claims on the web', () => {
+    expect(web).toEqual(['list-view / grid', 'all: grid,list-view', 'list-view', 'list-view--grid'])
+  })
+
+  it.runIf(canRunSwift())('Swift prints exactly what the web prints', () => {
+    expect(runSwift(LIST_CORPUS)).toEqual(web)
+  }, 300_000)
+
+  it.runIf(canRunKotlinLite())('Kotlin prints exactly what the web prints', () => {
+    expect(runKotlinLite(LIST_CORPUS)).toEqual(web)
+  }, 300_000)
+
+  it('a signal of a list in a text child reads the raw values on iOS', () => {
+    const { code } = transform(
+      `type Mode = 'list-view' | 'grid'\nexport function App() { const xs = signal<Mode[]>(['list-view']); return <Text>{\`all: \${xs()}\`}</Text> }`,
+      { target: 'swift' },
+    )
+    expect(code).toContain('xs.map { $0.rawValue }.joined(separator: ",")')
+  })
+})
+
 // ── 1b. A JSON payload: an enum field is its raw string, as the web sends it ──
 const JSON_CORPUS = `type Mode = 'list-view' | 'grid'
 type Req = { mode: Mode; q: string }

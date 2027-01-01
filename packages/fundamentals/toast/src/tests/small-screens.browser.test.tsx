@@ -63,6 +63,46 @@ describe('toasts on a small screen', () => {
     expect(box.left).toBeCloseTo(320 - box.right, 0)
   })
 
+  describe('with a stylesheet of the app', () => {
+    const sheet = document.createElement('style')
+    const rule = (css: string): void => {
+      sheet.textContent = css
+      document.head.prepend(sheet)
+    }
+
+    afterEach(() => {
+      sheet.remove()
+      document.documentElement.removeAttribute('dir')
+    })
+
+    it.each([
+      ['top-left', 26],
+      ['bottom-center', 70],
+      ['top-right', 94],
+    ] as const)('%s: its width and its margin win, and the side stays', async (position, begin) => {
+      rule('.pyreon-toast-container { width: 200px; margin: 10px; }')
+      const { left, width } = (await show('Saved', position)).getBoundingClientRect()
+      expect([left, width]).toEqual([begin, 200])
+    })
+
+    it('a width in a layer wins too', async () => {
+      rule('@layer app { .pyreon-toast-container { width: 200px; } }')
+      expect((await show('Saved')).getBoundingClientRect().width).toBe(200)
+    })
+
+    it.each(POSITIONS)('%s: a limit wider than the screen leaves the toast on it, in both directions', async (position) => {
+      rule('section { max-width: 480px; }')
+      for (const dir of ['ltr', 'rtl']) {
+        document.documentElement.dir = dir
+        const { left, right } = (await show(SENTENCE, position)).getBoundingClientRect()
+        expect(left).toBeGreaterThanOrEqual(0)
+        expect(right).toBeLessThanOrEqual(320)
+        dispose()
+        _reset()
+      }
+    })
+  })
+
   it('a long text is there as a whole', async () => {
     const element = await show(`${SENTENCE} `.repeat(5))
     expect(element.scrollHeight).toBe(element.clientHeight)
@@ -73,7 +113,8 @@ describe('toasts on a small screen', () => {
     const element = await show(`${SENTENCE} `.repeat(30))
     const box = element.getBoundingClientRect()
     const text = (): DOMRect => query(document, '.pyreon-toast__message').getBoundingClientRect()
-    expect([box.top, box.bottom]).toEqual([16, 624])
+    // The last step of the way in can leave a millionth of a pixel.
+    expect([Math.round(box.top), Math.round(box.bottom)]).toEqual([16, 624])
     expect(text().top).toBeGreaterThanOrEqual(box.top)
     element.scrollTop = element.scrollHeight
     expect(text().bottom).toBeLessThanOrEqual(box.bottom)

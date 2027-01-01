@@ -6,6 +6,7 @@ export const noNestedEffect: Rule = {
     id: 'pyreon/no-nested-effect',
     category: 'reactivity',
     description: 'Warn against nesting effect() inside another effect().',
+    about: ['effect'],
     severity: 'warn',
     fixable: false,
     plainLowered: true,
@@ -29,6 +30,7 @@ export const noNestedEffect: Rule = {
         }
       },
     }
+
     return callbacks
   },
 }

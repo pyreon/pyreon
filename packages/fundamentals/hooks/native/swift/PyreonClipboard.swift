@@ -65,7 +65,14 @@ public final class PyreonClipboard {
 
     private var resetTask: _Concurrency.Task<Void, Never>?
 
-    public init() {}
+    /// How long `copied` stays true after a copy, in nanoseconds.
+    let timeout: UInt64
+
+    /// - Parameter timeoutMs: how long `copied` stays true after a copy, in milliseconds; 2000 when `nil`.
+    public init(timeoutMs: Double? = nil) {
+        let milliseconds = timeoutMs ?? 2000
+        timeout = milliseconds.isNaN ? 0 : UInt64(min(max(milliseconds, 0), 2_147_483_647)) * 1_000_000
+    }
 
     /// Round-2 audit fix (Class I — orphaned Task timer): cancel any
     /// in-flight reset Task when this Clipboard is deallocated. Pre-
@@ -106,8 +113,8 @@ public final class PyreonClipboard {
         // `MainActor.run { self?.copied = false }` captured the weak `self` var in
         // a concurrently-executing closure — a warning on every iOS build, and an
         // error in the Swift 6 language mode.
-        resetTask = _Concurrency.Task { @MainActor [weak self] in
-            try? await _Concurrency.Task.sleep(nanoseconds: 2_000_000_000)
+        resetTask = _Concurrency.Task { @MainActor [weak self, timeout] in
+            try? await _Concurrency.Task.sleep(nanoseconds: timeout)
             if _Concurrency.Task.isCancelled { return }
             self?.copied = false
         }

@@ -22,6 +22,15 @@ describe('diagnoseError — a guard that throws on the initial navigation', () =
     )
     expect(d?.cause).toContain('A navigation guard threw on the client')
   })
+
+  it('explains a first page that is refused', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] The first page "/orders" was refused, and there is no page to stay on. Return where to go instead, from the guard or route middleware: return \'/login\'.',
+    )
+    expect(d?.cause).toContain('refused /orders')
+    expect(d?.fix).toContain('errorComponent')
+    expect(d?.fixCode).toContain("'/login'")
+  })
 })
 
 describe('diagnoseError — guards and the data endpoint', () => {
