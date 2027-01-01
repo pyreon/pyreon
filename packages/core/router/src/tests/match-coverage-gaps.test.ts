@@ -78,7 +78,7 @@ describe('resolveRoute — general lane (encoded / double-slash paths)', () => {
   })
 })
 
-describe('resolveRoute — not-found trie specificity (nested notFoundComponent)', () => {
+describe('resolveRoute — not-found specificity (nested notFoundComponent)', () => {
   const routes: RouteRecord[] = [
     {
       path: '/',

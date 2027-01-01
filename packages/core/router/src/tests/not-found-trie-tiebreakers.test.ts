@@ -1,5 +1,5 @@
 /**
- * Which 404 wins — the not-found trie's depth/specificity tiebreakers.
+ * Which 404 wins — the depth/specificity tiebreakers of the not-found search.
  *
  * `findNotFoundFallback` decides which `notFoundComponent` renders for an
  * unmatched URL, and inside which layout chain. Its tiebreakers ("deeper chain
@@ -13,12 +13,11 @@
  * Both look like a content mistake rather than a routing bug, which is what
  * makes them expensive to trace.
  *
- * These drive the PUBLIC `resolveRoute`, not the trie internals — the
+ * These drive the PUBLIC `resolveRoute`, not the internals — the
  * tiebreak is only meaningful through the chain a caller actually receives.
  *
- * The trie was introduced as a performance rewrite of a full route-tree walk
- * (PR-S9), on the stated promise that it "preserves the same tiebreaker
- * semantics". Nothing checked that promise.
+ * The search was a walk of the whole route tree first, then a trie, and is a
+ * map by path now. Each was to keep these rules, and only these tests say so.
  */
 import { resolveRoute } from '../match'
 import type { RouteRecord } from '../types'
@@ -121,14 +120,14 @@ describe('not-found tiebreak — on equal depth, the more specific path wins', (
 })
 
 describe('not-found tiebreak — two routes claiming the SAME url path', () => {
-  // Both of these resolve to the full path `/admin`, so they land on the same
-  // trie node and one must displace the other. The rule is the deeper CHAIN
+  // Both of these resolve to the full path `/admin`, so they have the same
+  // place in the map and one must displace the other. The rule is the deeper CHAIN
   // wins — a nested `/` > `admin` layout (chain of 2) beats a top-level
   // `/admin` (chain of 1), because the deeper chain carries more chrome.
   //
   // This is the INSERT-side half of the tiebreak, and it is distinct from the
   // lookup-side one: implemented as plain last-write-wins the lookup specs all
-  // still pass, so only a same-node collision can catch it.
+  // still pass, so only two records of one path can catch it.
   const Nested = () => null
   const TopLevel = () => null
 
@@ -162,7 +161,7 @@ describe('not-found tiebreak — two routes claiming the SAME url path', () => {
   })
 })
 
-describe('not-found tiebreak — walking off the end of the trie', () => {
+describe('not-found tiebreak — an address longer than every path', () => {
   const routes: RouteRecord[] = [
     {
       path: '/shop',
@@ -173,7 +172,7 @@ describe('not-found tiebreak — walking off the end of the trie', () => {
   ]
 
   test('a URL that diverges deep keeps the nearest ancestor 404', () => {
-    // The trie walk breaks at the first unknown segment; everything found
+    // Nothing is known from the first unknown segment on; what is found
     // before that point must still count.
     expect(notFoundLeaf('/shop/unknown/deeper/still', routes)).toBe(RootNF)
   })
@@ -234,10 +233,9 @@ describe('not-found tiebreak — layout beats page', () => {
 })
 
 describe('not-found tiebreak — the PAGE track has its own tiebreakers', () => {
-  // The trie keeps two independent tracks. Everything above exercises the
-  // LAYOUT one; `node.page` is a separate insert branch and a separate lookup
-  // branch, reached only when no layout candidate exists — the layout-less
-  // app shape, where the fallback synthesizes chrome instead.
+  // Everything above is about layouts. A page counts only when no layout is
+  // a candidate — the layout-less app shape, where the fallback synthesizes
+  // chrome instead.
   //
   // Same two rules, same failure: the wrong 404 renders, silently.
   async function leafWithChrome(path: string, routes: RouteRecord[]): Promise<unknown> {

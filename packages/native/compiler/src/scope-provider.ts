@@ -16,7 +16,7 @@
  * owner (load-time error naming both). The value is opaque to the compiler.
  */
 
-import type { ElementClaimGuard } from './element-lowering'
+import { type ElementClaims, elementClaims } from './element-lowering'
 import type { JsxElementIR } from './types'
 
 /** What a provider receives when its element is entered. */
@@ -54,12 +54,8 @@ export interface RegisteredScopeProvider {
 }
 
 /** One compiler instance's scope providers. */
-export interface ScopeRegistry {
+export interface ScopeRegistry extends ElementClaims<ScopeProvider> {
   readonly entries: readonly RegisteredScopeProvider[]
-  /** The provider that claims `tag` when `guard` accepts `(tag, module)`, or `undefined`. */
-  find(tag: string, guard: ElementClaimGuard, importedAs?: string): ScopeProvider | undefined
-  /** True when some provider claims `name` (the parser then records where it was imported from). */
-  hasTag(name: string): boolean
 }
 
 /**
@@ -73,40 +69,13 @@ export function createScopeRegistry(
     readonly scopes?: readonly ScopeProvider[] | undefined
   }[],
 ): ScopeRegistry {
-  const entries: RegisteredScopeProvider[] = []
-  const claimed = new Map<string, string>()
-  const tags = new Set<string>()
-  for (const plugin of plugins) {
-    for (const provider of plugin.scopes ?? []) {
-      for (const tag of provider.tags) {
-        const key = `${provider.module}\0${tag}`
-        const existing = claimed.get(key)
-        if (existing !== undefined) {
-          throw new Error(
-            `[Pyreon] colour-scope provider for <${tag}> from ${provider.module} is claimed by both "${existing}" and "${plugin.name}". ` +
-              `A (module, tag) pair has exactly one scope provider — remove one of the two plugins from this app.`,
-          )
-        }
-        claimed.set(key, plugin.name)
-        tags.add(tag)
-      }
-      entries.push({ provider, owner: plugin.name })
-    }
-  }
-  return Object.freeze<ScopeRegistry>({
-    entries,
-    find(tag, guard, importedAs) {
-      for (const { provider } of entries) {
-        if (provider.tags.includes(tag) && guard(tag, provider.module)) return provider
-      }
-      if (importedAs !== undefined && importedAs !== tag) {
-        for (const { provider } of entries) {
-          if (provider.tags.includes(importedAs) && guard(tag, provider.module, importedAs))
-            return provider
-        }
-      }
-      return undefined
-    },
-    hasTag: (name) => tags.has(name),
-  })
+  const entries = plugins.flatMap(({ name, scopes }) => (scopes ?? []).map((provider): RegisteredScopeProvider => ({ provider, owner: name })))
+  const claims = elementClaims(
+    entries.map(({ provider, owner }) => ({ owner, claim: provider })),
+    (tag, module, [first, second]) =>
+      `colour-scope provider for <${tag}> from ${module} is claimed by both "${first}" and "${second}". ` +
+      `A (module, tag) pair has exactly one scope provider — remove one of the two plugins from this app.`,
+  )
+
+  return Object.freeze<ScopeRegistry>({ entries, find: claims.find })
 }

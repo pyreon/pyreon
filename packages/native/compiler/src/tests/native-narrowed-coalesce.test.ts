@@ -181,7 +181,7 @@ describe('the class: `x?.field ?? fallback` after `x` is narrowed', () => {
     expect(swift).toContain('return ((data.items)).count')
     expect(swift).toContain('return ((data.opt ?? [])).count')
     // Not narrowed: the optional chain and its fallback are untouched.
-    expect(fn(swift, 'plain')).toContain('((data?.items ?? [])).count')
+    expect(fn(swift, 'plain_')).toContain('((data?.items ?? [])).count')
   })
 
   it('Kotlin keeps the smart-cast form, and the fallback where it can be taken', () => {

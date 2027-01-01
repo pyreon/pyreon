@@ -117,7 +117,7 @@ The renderer walks the VNode tree recursively and handles each node type:
 | Component function              | Called with props, output rendered recursively              |
 | Async component                 | Awaited, then rendered recursively                          |
 | `For` list                      | Items rendered with hydration markers (`<!--pyreon-for-->`) |
-| Reactive accessor `() => value` | Called synchronously to snapshot the current value          |
+| Reactive accessor `() => value` | Called once for the current value; a keyed list as a `For`   |
 
 ### Context Isolation
 
@@ -1189,7 +1189,11 @@ All text content and attribute values within Suspense templates go through the s
 
 ## For List Key Markers
 
-`<For>` SSR output carries every item's key, so the client-side hydrator can match server-rendered items with their reactive counterparts by key rather than by position, and adopt the existing DOM instead of rebuilding it.
+The HTML of a `<For>` carries the key of every item, so hydration finds the rows of the server by their keys and keeps their elements instead of building them again. A `.map()` whose rows have a `key` is written in the same way when its list can change (`{items().map(…)}`).
+
+:::warning{title="Keys are in the HTML"}
+Everybody who gets the page can read the keys. Use an id, and nothing private.
+:::
 
 When the rows render a single element each — the common case, such as a table or a list, whether the row is written as an element or as a component that renders one — the keys travel once, space-separated, on the closing marker:
 
@@ -1211,7 +1215,9 @@ A row of any other shape (a fragment, an accessor such as the `() => cond() ? <A
 <!--/pyreon-for:apple-->
 ```
 
-Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never close the comment or contain the space that separates the list. Hydration verifies every key before adopting anything and re-renders the list if they don't match. It also still accepts the older format, with a marker before every row.
+Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never close the comment or contain the space that separates the list. Hydration keeps every row whose key is in the browser's list, with its elements and what a visitor typed into them, also when the browser has the rows in another order, a new one, or one less. Rows that the server did not send are built, and those that the browser does not have are removed. It also still accepts the older format, with a marker before every row.
+
+A `.map()` gets no markers, and its rows are built again in the browser, when one of its keys is neither a string nor a number, or a row has no key.
 
 ---
 
@@ -1234,6 +1240,7 @@ Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never clos
 | `_esc` / `_escSole`                             | Serialize ONE text-position hole value; `_escSole` additionally elides hydration-range markers for a sole-child hole |
 | `_ssrAttr` / `_ssrAttrGen` / `_ssrAttrUrl`      | Serialize ONE dynamic attribute fragment (name-tag-aware / generic / URL-guarded variants) |
 | `_ssrChildren` / `_ssrItem` / `_ssrForKeyed`    | List-rendering fast paths (a `.map()`/`<For>` row, and the keyed-`<For>` marker variant) |
+| `_ssrMapKeyed` / `_ssrRows`                     | The same for a keyed `.map()`: as a template, and for the value of an accessor (a list whose rows all have a key is written as a `<For>`) |
 | `_ssrNode`                                      | Render a nested VNode from within a fast-path hole                              |
 | `_ssrDeferred`                                  | An element that is rendered where it is placed: it holds a component, or is the only child of one |
 | `decodeKeyFromMarker`                           | Decode a `<For>` key back out of its SSR marker comment                         |

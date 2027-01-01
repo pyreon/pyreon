@@ -72,7 +72,7 @@ describe('an island with a HeadProvider on a static page', () => {
     end = undefined
     expect(sent.map((el) => el.isConnected)).toEqual([true, true, false, false])
     expect([html.lang, html.className, html.dataset.theme]).toEqual(['cs', 'base', undefined])
-    // Nothing of the island is left.
-    expect(html.getAttributeNames().sort()).toEqual(['class', 'data-pyreon-head-attrs', 'data-pyreon-head-class', 'lang'])
+    // Nothing of the island is left. `light` was the only class name that a head had added.
+    expect(html.getAttributeNames().sort()).toEqual(['class', 'data-pyreon-head-attrs', 'lang'])
   })
 })

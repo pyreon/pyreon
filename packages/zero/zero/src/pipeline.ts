@@ -15,6 +15,7 @@
 import { _contextOfRequest, _holdEventStream, _noteAppMiddleware, _openHandlerScope, type HandlerScope } from '@pyreon/runtime-server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
+import { _readPath } from '@pyreon/router/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import {
   _alsoForUrl,
@@ -832,7 +833,7 @@ function createRouteActionStep(entries: readonly RouteMiddlewareEntry[], config:
  * URL pattern matcher supporting :param and :param* segments.
  *
  * Rules:
- * - Static segments must match exactly
+ * - Static segments are compared as the router reads them
  * - `:param` matches a single path segment
  * - `:param*` matches all remaining segments (must be last, and path must
  *   have matched all preceding segments)
@@ -859,8 +860,9 @@ export function matchPattern(pattern: string, path: string): boolean {
     // Dynamic segment matches any single segment
     if (pp.startsWith(':')) continue
 
-    // Static segment must match exactly
-    if (pp !== pathParts[i]) return false
+    // A name: compared as the router reads it
+    const part = pathParts[i]!
+    if (pp !== part && _readPath(pp, true) !== _readPath(part)) return false
   }
 
   // All pattern parts consumed — path must also be fully consumed

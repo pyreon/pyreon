@@ -64,8 +64,8 @@ describe('computed keys are never read as the identifier name', () => {
     expect(r.code).not.toContain('"EV"')
   })
 
-  it('useCounter: a computed option key is named and the declaration is not lowered', () => {
-    const r = swift(app(`import { useCounter } from '@pyreon/hooks'`, `  const min = 'min'\n  const c = useCounter(0, { [min]: 0 })`))
+  it('useCounter: a computed option key that changes is named and the declaration is not lowered', () => {
+    const r = swift(app(`import { useCounter } from '@pyreon/hooks'`, `  let min = 'min'; const other = () => { min = 'max' }\n  const c = useCounter(0, { [min]: 0 })`))
     expect(warn(r)).toContain('useCounter() `c`: option `[min]` is not a numeric literal')
   })
 
@@ -140,11 +140,10 @@ export function S() {
     expect(r.code).not.toContain('"/api/users/1"')
   })
 
-  it('useFetch init: a computed header key is named', () => {
-    const r = swift(
-      app(`import { useFetch } from '@pyreon/query'`, `  const h = 'x-a'\n  const q = useFetch<{ ok: boolean }>('https://x', { headers: { [h]: 'b' } })`),
-    )
-    expect(warn(r)).toContain(`useFetch headers: the computed key \`[h]\` ${DYN}`)
+  it('useFetch init: a computed header key is the constant it names, and one that changes stops the build', () => {
+    const fetchWith = (h: string) => swift(app(`import { useFetch } from '@pyreon/query'`, `  ${h}\n  const q = useFetch<{ ok: boolean }>('https://x', { headers: { [h]: 'b' } })`))
+    expect(fetchWith(`const h = 'x-a'`).code).toContain('headers: ["x-a": "b"]')
+    expect(() => fetchWith(`let h = 'x-a'; const other = () => { h = 'x-b' }`)).toThrow('write each header by name. The name `[h]` is only known while the app runs.')
   })
 
   it('createFlow defaultEdgeOptions: a computed key rejects the object (it used to pass the unhandled-key check)', () => {

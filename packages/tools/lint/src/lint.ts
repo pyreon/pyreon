@@ -50,8 +50,10 @@ function matchesPatterns(
     for (const pattern of include) {
       if (filePath.includes(pattern)) return true
     }
+
     return false
   }
+
   return true
 }
 
@@ -141,6 +143,8 @@ export function resolveLintConfig(
       config.rules[id] = severity
     }
   }
+
+  config.named = [...Object.keys(fileConfig?.rules ?? {}), ...Object.keys(overrides.ruleOverrides ?? {})]
 
   // CLI rule options overrides (`--rule-options id='{json}'`). Merged
   // on top of any options already configured for the rule. If the rule

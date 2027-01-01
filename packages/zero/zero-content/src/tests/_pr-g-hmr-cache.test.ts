@@ -109,13 +109,13 @@ describe('PR-G — H12 — processor reuse', () => {
 
   it('callout plugin context is correctly threaded per-file (no cross-file warning leak)', async () => {
     _resetProcessorCacheForTesting()
-    // First file uses an unknown callout name — generates a warning.
-    const a = await compileMarkdown(':::warng\nBody\n:::\n', '/abs/a.md')
-    expect(a.warnings.length).toBeGreaterThan(0)
-    // Second file (same cached processor) is clean — must NOT inherit
-    // the prior file's warnings array.
+    // The first file has a block that nothing knows, and one that never ends.
+    const a = await compileMarkdown(':::warng\nBody\n:::\n\n:::tip\n## One\n\n## Two\n', '/abs/a.md')
+    expect(a.unknownBlocks).toEqual(['warng'])
+    expect(a.warnings).toHaveLength(1)
+    // The second one (same cached processor) is clean and gets nothing of it.
     const b = await compileMarkdown('# Clean\n', '/abs/b.md')
-    expect(b.warnings).toEqual([])
+    expect([b.unknownBlocks, b.warnings]).toEqual([[], []])
   })
 
   it('processor cache survives a reset call (rebuilds lazily)', async () => {

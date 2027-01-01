@@ -142,7 +142,6 @@ export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, 
               stylesheets: ofModule,
               // Also when that is an empty list: the browser has those rules already, and a copy would come after the page's own.
               ofIsland: (file) => inClient?.of(file) ?? ofModule(file),
-              noAppPages: true,
               nonce: client.nonce,
             }),
           )
