@@ -3,7 +3,7 @@
  * component. Each case is one source, written with `h()` and compiled by both halves of the compiler, for the browser
  * and for the server.
  */
-import { h, onMount, onUnmount } from '@pyreon/core'
+import { createContext, h, onMount, onUnmount, provide, useContext } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
 import { effect, onCleanup, type Signal, signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
@@ -307,6 +307,57 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     await settled()
     expect(runs).toBe(1)
   })
+
+  it.each([
+    ['<List>{Step}</List>', (text: string) => `<b>${text}</b>`],
+    ['<List><i/>{Step}</List>', (text: string) => `<i></i><b>${text}</b>`],
+    ['<List wrapComponent="li">{Step}</List>', (text: string) => `<li><b>${text}</b></li>`],
+    ['<Util className="hot">{Step}</Util>', (text: string) => `<b class="hot">${text}</b>`],
+  ])('a function that changes a signal it has read shows the new value: %s', async (source, page) => {
+    const step = signal(0)
+    const ended: number[] = []
+
+    const Step = () => {
+      const now = step()
+      onCleanup(() => ended.push(now))
+      if (now % 2 === 0) step.set(now + 1)
+
+      return h('b', null, now)
+    }
+    const root = setup(source, { Step })
+    await settled()
+    expect(html(root)).toBe(page('1'))
+    step.set(2)
+    await settled()
+    expect(html(root)).toBe(page('3'))
+    expect(ended).toEqual([0, 1, 2])
+  })
+
+  it.each(['<List>{Given}</List>', '<List itemProps={{ at: 1 }}><i/>{Given}</List>', '<List wrapComponent="li">{Given}</List>', '<Util className="hot">{Given}</Util>'])(
+    'what a function provides is for its child only, and the value of now: %s',
+    async (source) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const Place = createContext('outside')
+      const turn = signal(0)
+      const Reader = (_props: Props) => h('b', null, useContext(Place))
+
+      const Given = () => {
+        provide(Place, `given ${turn()}`)
+
+        return h('p', null, h(Reader, null))
+      }
+      const scope = { Given, Reader, turn }
+      const around = `<>${source}${child('turn() === 0 ? null : <Reader />')}</>`
+      const shown = (root: Element) => [...root.querySelectorAll('b')].map((b) => b.textContent)
+      const root = setup(around, scope)
+      expect(shown(root)).toEqual(['given 0'])
+      turn.set(1)
+      await settled()
+      expect(shown(root)).toEqual(['given 1', 'outside'])
+      const onServer = written === 'client, JS' ? 'server, JS' : written === 'client' ? 'server' : 'h()'
+      expect(shown(page(await renderToString(h(compile(`const App = () => ${around}`, scope, onServer), null))))).toEqual(['given 1', 'outside'])
+    },
+  )
 
   it('children win over data, and children that are nothing do not', async () => {
     const some = signal<string | null>(null)
