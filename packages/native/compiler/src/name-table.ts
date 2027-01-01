@@ -16,7 +16,12 @@ type Node = any
 type Space = 'value' | 'type'
 
 /** Where a name is declared. `as` is the name in the file that was read: a later step can rename `id`. */
-export type Declaration = { readonly id: Node; readonly as: string } & (
+export type Declaration = {
+  readonly id: Node
+  readonly as: string
+  /** Only a type, or a member of an enum, which the rest of the file reads by its key. */
+  readonly only?: 'type' | 'key' | undefined
+} & (
   /** By an import: `name` is the exported name, `default`, or `*` for the whole module. */
   | { readonly kind: 'import'; readonly module: string; readonly name: string }
   /** At the top level of the file. `by` is what declares it: a function, a class, a type, or one declarator of a `const`. */
@@ -40,6 +45,10 @@ export interface NameTable {
   /** What `name` means at the top level of the file. */
   top(name: string, space: Space): Declaration | undefined
   readonly references: readonly Reference[]
+  /** Every declaration of the file, with each place that declares it: an overload has several. */
+  readonly declarations: ReadonlyMap<Declaration, readonly Node[]>
+  /** What the name at `node` is written in, where a name of its own could not stand for it: a call it is the callee of, a member it is the object of, a shorthand property. */
+  around(node: object): Node | undefined
 }
 
 interface Scope {
@@ -64,6 +73,9 @@ function newScope(parent?: Scope, ownsVars = false): Scope {
 
   return scope
 }
+
+/** A function: declared, declared for its types alone, or a value. */
+export const FUNCTIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'TSDeclareFunction', 'FunctionExpression', 'ArrowFunctionExpression'])
 
 /** The nodes a `var` inside does not leave. */
 const OWNS_VARS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassDeclaration', 'ClassExpression', 'TSModuleDeclaration'])
@@ -105,12 +117,16 @@ export function nameTable(program: Node): NameTable {
     references,
     at: (node) => byNode.get(node),
     top: (name, space) => builder.root[space].get(name),
+    declarations: builder.declarations,
+    around: (node) => builder.around.get(node),
   }
 }
 
 /** Collects the scopes and the references in one walk. A name is looked up after it: a declaration holds above its line too. */
 class TableBuilder {
   readonly root = newScope(undefined, true)
+  readonly declarations = new Map<Declaration, Node[]>()
+  readonly around = new Map<Node, Node>()
   private readonly asked: Asked[] = []
 
   file(program: Node): void {
@@ -130,11 +146,19 @@ class TableBuilder {
 
   private declare(id: Node, scope: Scope, spaces: readonly Space[], by: Node, isConst = false): void {
     if (id?.type !== 'Identifier') return
+    const only = by.type === 'TSEnumMember' ? 'key' : spaces.includes('value') ? undefined : 'type'
     for (const space of spaces) {
       const names = scope[space]
+      const first = names.get(id.name)
       // A function beside a namespace of its name, or an overload: the first declaration stands for all.
-      if (!names.has(id.name)) names.set(id.name, scope === this.root ? { kind: 'top', id, as: id.name, by, isConst } : { kind: 'local', id, as: id.name })
+      if (first !== undefined) this.declarations.get(first)?.push(id)
+      else this.add(names, id, scope === this.root ? { kind: 'top', id, as: id.name, only, by, isConst } : { kind: 'local', id, as: id.name, only })
     }
+  }
+
+  private add(names: Map<string, Declaration>, id: Node, declaration: Declaration): void {
+    names.set(id.name, declaration)
+    this.declarations.set(declaration, [id])
   }
 
   /** Every name the pattern `node` binds (`a` and `b` in `{ a, x: [b] }`). */
@@ -176,8 +200,8 @@ class TableBuilder {
       case 'ImportDeclaration':
         for (const specifier of node.specifiers) {
           const declaration: Declaration = { kind: 'import', id: specifier.local, as: specifier.local.name, module: node.source.value, name: importedName(specifier) }
-          scope.value.set(specifier.local.name, declaration)
-          scope.type.set(specifier.local.name, declaration)
+          this.add(scope.value, specifier.local, declaration)
+          this.add(scope.type, specifier.local, declaration)
         }
     }
   }
@@ -324,6 +348,7 @@ class TableBuilder {
       case 'ObjectPattern':
         for (const property of node.properties) {
           if (property.computed) this.visit(property.key, scope)
+          if (property.shorthand) this.around.set(property.value.left ?? property.value, property)
           this.pattern(property.type === 'RestElement' ? property : property.value, scope)
         }
     }
@@ -344,6 +369,7 @@ class TableBuilder {
       case 'ObjectPattern':
         for (const property of node.properties) {
           if (property.computed) this.visit(property.key, scope)
+          if (property.shorthand) this.around.set(property.value.left ?? property.value, property)
           this.target(property.type === 'RestElement' ? property : property.value, scope)
         }
 
@@ -356,7 +382,10 @@ class TableBuilder {
   /** The name a type starts from: `Card`, `ns` in `ns.Card`, `value` in `typeof value`. */
   private typeName(node: Node, scope: Scope, space: Space): void {
     if (node?.type === 'Identifier') this.refer(node, scope, space)
-    else if (node?.type === 'TSQualifiedName') this.typeName(node.left, scope, space)
+    else if (node?.type === 'TSQualifiedName') {
+      this.around.set(node.left, node)
+      this.typeName(node.left, scope, space)
+    }
     else if (node?.type === 'MemberExpression') this.typeName(node.object, scope, space)
     else this.visit(node, scope)
   }
@@ -371,7 +400,10 @@ class TableBuilder {
 
   private tag(node: Node, scope: Scope): void {
     let root = node
-    while (root?.type === 'JSXMemberExpression') root = root.object
+    while (root?.type === 'JSXMemberExpression') {
+      this.around.set(root.object, root)
+      root = root.object
+    }
     // `<props.icon />` reads `props`, `<div />` reads nothing.
     if (root?.type === 'JSXIdentifier' && (root !== node || isComponentTag(root.name))) this.refer(root, scope, 'value')
   }
@@ -431,12 +463,18 @@ class TableBuilder {
     ExportNamedDeclaration: this.anyExport,
     ExportDefaultDeclaration: this.anyExport,
     LabeledStatement: (n, scope) => this.visit(n.body, scope),
+    CallExpression: (n, scope) => {
+      this.around.set(n.callee, n)
+      this.visitAll(childrenOf(n), scope)
+    },
     MemberExpression: (n, scope) => {
+      if (!n.computed) this.around.set(n.object, n)
       this.visit(n.object, scope)
       if (n.computed) this.visit(n.property, scope)
     },
     Property: (n, scope) => {
       if (n.computed) this.visit(n.key, scope)
+      if (n.shorthand) this.around.set(n.value, n)
       this.visit(n.value, scope)
     },
     VariableDeclarator: (n, scope) => {

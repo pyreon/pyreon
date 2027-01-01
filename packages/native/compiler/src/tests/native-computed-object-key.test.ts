@@ -7,9 +7,10 @@
 // a downstream `o.a` / `o[k]` read missed the field — a clean-PARSE mis-emit
 // (`swiftc -parse` accepts it; only `-typecheck`/device catches the wrong
 // field). A native struct/data-class needs static field names, so a computed
-// key has no faithful lowering → now a NAMED warning (never the silent wrong
-// field). Static keys, string-literal-free object literals, and object spreads
-// are untouched.
+// key that is only known at runtime has no faithful lowering → now a NAMED
+// warning (never the silent wrong field). A key that is a constant of the file
+// or of the component is that field. Static keys, string-literal-free object
+// literals, and object spreads are untouched.
 //
 // Bisect-verified by reverting the `p.computed === true` guard — the computed
 // key silently re-emits the variable name as the field.
@@ -18,8 +19,11 @@ import { describe, expect, it } from 'vitest'
 import { transform } from '../index'
 
 describe('computed object keys — NAMED warning (was a silent wrong-field mis-emit)', () => {
-  it('warns NAMED on both targets for `{ [k]: v }` (never the silent wrong field)', () => {
-    const src = `export function App() { const k = "a"; const o = { [k]: 1 }; return <Text>{String(o)}</Text> }`
+  it.each([
+    ['a prop', `export function App(props: { k: string }) { const k = props.k; const o = { [k]: 1 }; return <Text>{String(o)}</Text> }`],
+    ['a variable that changes', `export function App() { let k = "a"; k = "b"; const o = { [k]: 1 }; return <Text>{String(o)}</Text> }`],
+    ['a prop under the name of a constant', `const k = "z"\nexport function App(props: { k: string }) { const k = props.k; const o = { [k]: 1 }; return <Text>{String(o)}</Text> }`],
+  ])('warns NAMED on both targets for `{ [k]: v }`, k from %s (never the silent wrong field)', (_from, src) => {
     for (const target of ['swift', 'kotlin'] as const) {
       const out = transform(src, { target })
       expect(
@@ -30,6 +34,16 @@ describe('computed object keys — NAMED warning (was a silent wrong-field mis-e
       expect(out.code).not.toMatch(/\bk:\s*1\b/)
       expect(out.code).not.toMatch(/\bk\s*=\s*1\b/)
     }
+  })
+
+  it.each([
+    ['of the component', `export function App() { const k = "a"; const o = { [k]: 1 }; return <Text>{String(o.a)}</Text> }`],
+    ['of the file', `const k = "a"\nexport function App() { const o = { [k]: 1 }; return <Text>{String(o.a)}</Text> }`],
+  ])('a constant %s as the key is that field — no warning', (_where, src) => {
+    const [swift, kotlin] = (['swift', 'kotlin'] as const).map((target) => transform(src, { target }))
+    expect([...(swift!.warnings ?? []), ...(kotlin!.warnings ?? [])].filter((w) => w.includes('Computed object keys'))).toEqual([])
+    expect(swift!.code).toMatch(/let o = \w+\(a: 1\)/)
+    expect(kotlin!.code).toMatch(/val o = \w+\(a = 1L\)/)
   })
 
   it('static keys are untouched — no warning, fields emit', () => {

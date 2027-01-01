@@ -18,11 +18,14 @@
  * })
  * ```
  */
+import { _noteReported } from '@pyreon/core/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { oncePerRequest } from '@pyreon/server/internal-shared'
+import { _readPath } from '@pyreon/router/internal'
 import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
+import { readablePath } from './route-globs'
 import { _doesNotProtect } from './shared-cache-gate'
 
 export interface LoggerConfig {
@@ -156,6 +159,7 @@ function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean
     return
   }
   if (entry.reportedError !== undefined) {
+    _noteReported(entry.reportedError)
     // oxlint-disable-next-line no-console
     console.warn(line, entry.reportedError)
     return
@@ -208,7 +212,8 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
     // request, an action) shows middleware that page in `ctx.url`, but it is
     // logged as what it is.
     const sent = requestUrl(ctx)
-    if (skip.some((p) => sent.pathname.startsWith(p))) return
+    const path = readablePath(sent.pathname)
+    if (skip.some((p) => path.startsWith(_readPath(p, true)))) return
 
     const start = performance.now()
     const entry: LogEntry = {

@@ -24,7 +24,7 @@ import { _markConfigOwned, _takeOver } from './config-owned'
 import type { CspDirectives } from './csp-header'
 import { assertCspDirective, buildCspHeader } from './csp-header'
 import { onResponse } from './response-hooks'
-import { matchesServedPath, rulesWithKey } from './route-globs'
+import { keySegments, matchesServedPath, pagePath, readablePath, rulesWithKey } from './route-globs'
 import type { RouteRules } from './route-modes'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _headerOnly } from './shared-cache-gate'
@@ -151,6 +151,15 @@ export interface FrameHeaders {
   ancestors: string | null
 }
 
+/** The `frame` of a key of `routeRules`. */
+export interface FrameRule {
+  /** The key as {@link keySegments} reads it, for every comparison and for the files of the hosts. */
+  glob: string
+  /** The key as the app wrote it, for messages. */
+  key: string
+  frame: FrameHeaders
+}
+
 export interface SecurityPlan {
   /** Sent on every path. */
   common: readonly (readonly [name: string, value: string])[]
@@ -160,7 +169,7 @@ export interface SecurityPlan {
   cspReportOnly: string
   frame: FrameHeaders
   /** `routeRules` with a `frame`, most specific first. */
-  rules: readonly { glob: string; frame: FrameHeaders }[]
+  rules: readonly FrameRule[]
   /** `Strict-Transport-Security` (`null`: not sent). */
   hsts: string | null
   /** The route base without its trailing slash (`''` at the root). */
@@ -202,7 +211,8 @@ export function resolveSecurity(input: SecurityInput): SecurityPlan | null {
     ...resolveCsp(config.csp),
     frame: resolveFrame(config.frame ?? 'deny', 'security.frame'),
     rules: rules.map(({ glob, value }) => ({
-      glob,
+      glob: `/${keySegments(glob).join('/')}`,
+      key: glob,
       frame: resolveFrame(value, `routeRules[${JSON.stringify(glob)}].frame`),
     })),
     hsts: resolveHsts(config.hsts),
@@ -312,27 +322,10 @@ function resolveHsts(hsts: SecurityConfig['hsts']): string | null {
 
 /** The frame policy of a base-stripped path, written as the globs are. */
 export function frameOf(plan: SecurityPlan, path: string): FrameHeaders {
-  return plan.rules.find((rule) => matchesServedPath(rule.glob, path))?.frame ?? plan.frame
-}
+  if (plan.rules.length === 0) return plan.frame
+  const address = readablePath(path)
 
-/**
- * `pathname` as a person writes it in a glob: the canonical path, each segment
- * decoded. One that does not decode stays as it is, as the router leaves it. An
- * encoded `/` stays encoded: it is no segment boundary.
- */
-function readablePath(pathname: string): string {
-  if (!pathname.includes('%')) return _canonicalPathname(pathname)
-
-  return _canonicalPathname(pathname)
-    .split('/')
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment.replaceAll('%2F', '%252F'))
-      } catch {
-        return segment
-      }
-    })
-    .join('/')
+  return plan.rules.find((rule) => matchesServedPath(rule.glob, address))?.frame ?? plan.frame
 }
 
 /** How much a policy forbids. */
@@ -353,7 +346,7 @@ export function frameStrictness(frame: FrameHeaders): number {
  */
 export function frameAt(plan: SecurityPlan, pathname: string): FrameHeaders {
   if (plan.rules.length === 0) return plan.frame
-  let path = readablePath(pathname)
+  let path = pagePath(pathname)
   const base = plan.readableBase
   if (base !== '' && path === base) path = '/'
   else if (base !== '' && path.startsWith(`${base}/`)) path = path.slice(base.length)

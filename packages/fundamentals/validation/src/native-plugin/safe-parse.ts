@@ -1058,10 +1058,6 @@ export const safeParseExpr: ExprEmitter = {
   // The node this replaced hashed as `{ kind: 'schema-validate', schemaName, arg }`, so the names `moduleTag`
   // derives for synthesized structs do not move.
   legacyHash: (e) => ({ kind: 'schema-validate', schemaName: schemaNameOf(e), arg: e.args[0] }),
-  rename(e, renames) {
-    const to = renames.get(schemaNameOf(e))
-    if (to !== undefined) (e.payload as { schemaName: string }).schemaName = to
-  },
 }
 
 /**
@@ -1111,10 +1107,6 @@ function resultExpr(library: 'validate' | 'validation'): ExprEmitter {
         { name: resultType, member },
         { name: issueType, member: (_args, property) => issue(property) },
       ],
-    },
-    rename(e, renames) {
-      const to = renames.get(schemaNameOf(e))
-      if (to !== undefined) (e.payload as { schemaName: string }).schemaName = to
     },
   }
 }

@@ -233,6 +233,9 @@ export const chartsPlugin: CompilerPlugin<never> = Object.freeze({
         'MapChart',
         // A host's `visualMap={visualMap({ … })}` runs the engine's own builder at compile time (hosts.ts `chartVisualMap`).
         'visualMap',
+        // A mark's `fill={fillBy('field')}` / `fill={shadeBy('field', …)}` is data the engine colours from (hosts.ts `plotFillSpec`).
+        'fillBy',
+        'shadeBy',
         // Theme surface: the provider is a TRANSPARENT wrapper on native (its
         // children render; per-chart `theme` props do the theming there), and
         // `chartThemes` / `palettes` are compiler-known constants a `theme`

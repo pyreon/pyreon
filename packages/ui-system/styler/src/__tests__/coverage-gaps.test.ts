@@ -24,12 +24,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// ─── sheet.ts: a StyleSheet whose live `sheet` failed to bind ──────────────
+// ─── sheet.ts: a page whose policy refuses the `<style>` ───────────────────
 //
-// Mocks document.createElement so the new <style> reports `sheet: null`.
-// Drives `el.sheet ?? null` (right side) at mount, `if (this.sheet)`
-// (false) for the @layer injection, and the `else if (this.sheet)`
-// (false) fallthrough in insert/insertKeyframes/insertGlobal/injectRules.
+// Mocks document.createElement so the new <style> reports `sheet: null`, as the
+// browser does. `refused-styles.browser.test.ts` has real pages with a policy.
 function makeNullSheet(): StyleSheet {
   document.querySelectorAll('style[data-pyreon-styler]').forEach((e) => {
     e.remove()
@@ -40,10 +38,12 @@ function makeNullSheet(): StyleSheet {
     if (tag === 'style') {
       Object.defineProperty(el, 'sheet', { value: null, configurable: true })
     }
+
     return el
   }) as typeof document.createElement)
   const s = new StyleSheet()
   spy.mockRestore()
+
   return s
 }
 
@@ -69,38 +69,49 @@ function makeSSRSheet(options?: ConstructorParameters<typeof StyleSheet>[0]): St
     configurable: true,
     writable: true,
   })
+
   return s
 }
 
-describe('StyleSheet — live sheet unavailable (this.sheet === null)', () => {
-  it('mount with a null-sheet <style>: no @layer injected, insert is a no-op write', () => {
+describe('StyleSheet — the browser refuses its element', () => {
+  afterEach(() => {
+    document.adoptedStyleSheets = []
+  })
+
+  it('writes every kind of rule into one sheet without an element', () => {
     const s = makeNullSheet()
-    expect((s as unknown as { sheet: unknown }).sheet).toBeNull()
-    // insert: else-if (this.sheet) is false → className still returned, no DOM write
+    const [sheet] = document.adoptedStyleSheets
     const cls = s.insert('color: red')
-    expect(cls).toMatch(/^pyr-/)
-    expect(s.ruleCountForTest()).toBe(0) // sheet?.cssRules right-side ?? 0
+    s.insertKeyframes('spin', 'from{opacity:0}to{opacity:1}')
+    s.insertGlobal('body { margin: 0 }')
+    s.injectRules(['.pyr-x{color:red}'], 'k')
+    const text = [...sheet!.cssRules].map((rule) => rule.cssText).join('\n')
+    for (const part of [`.${cls}`, 'spin', 'body', '.pyr-x']) expect(text).toContain(part)
+    expect(s.ruleCountForTest()).toBe(sheet!.cssRules.length)
+    expect(document.adoptedStyleSheets).toHaveLength(1)
   })
 
-  it('insertKeyframes with no sheet: no DOM write, no throw', () => {
+  it('writes into the file of a static page', () => {
+    document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" data-pyreon-styler>')
+    const link = document.querySelector('link[data-pyreon-styler]')!
+    const file = new CSSStyleSheet()
+    file.insertRule('.pyr-served { color: blue }')
+    Object.defineProperty(link, 'sheet', { value: file })
     const s = makeNullSheet()
-    expect(() => s.insertKeyframes('spin', 'from{opacity:0}to{opacity:1}')).not.toThrow()
+    const cls = s.insert('color: red')
+    link.remove()
+    expect(s.has('pyr-served')).toBe(true)
+    expect([...file.cssRules].some((rule) => rule.cssText.includes(cls))).toBe(true)
+    expect(document.adoptedStyleSheets).toHaveLength(0)
   })
 
-  it('insertGlobal with no sheet: no DOM write, no throw', () => {
-    const s = makeNullSheet()
-    expect(() => s.insertGlobal('body { margin: 0 }')).not.toThrow()
-  })
-
-  it('injectRules with no sheet: early-return before insertRule', () => {
-    const s = makeNullSheet()
-    expect(() => s.injectRules(['.pyr-x{color:red}'], 'k')).not.toThrow()
-    expect(s.ruleCountForTest()).toBe(0)
-  })
-
-  it('ruleCountForTest returns 0 when sheet is null', () => {
-    const s = makeNullSheet()
-    expect(s.ruleCountForTest()).toBe(0)
+  it('a second sheet of the page has one of its own', () => {
+    const cls = makeNullSheet().insert('color: red')
+    const second = new StyleSheet()
+    expect(second.has(cls)).toBe(false)
+    expect(second.insert('color: red')).toBe(cls)
+    expect(second.ruleCountForTest()).toBeGreaterThan(0)
+    expect(document.adoptedStyleSheets).toHaveLength(2)
   })
 })
 
@@ -113,15 +124,18 @@ describe('StyleSheet — edge cases of taking over a server page', () => {
     const el = document.createElement('style')
     el.setAttribute('data-pyreon-styler', '')
     document.head.appendChild(el)
+
     return el
   }
 
-  it('existing <style> with a null sheet: nothing to take over', () => {
+  it('existing <style> with a null sheet: nothing to take over, and new rules have a place', () => {
     const el = freshTag()
     Object.defineProperty(el, 'sheet', { value: null, configurable: true })
-    // Construction finds the existing tag, takes `existing.sheet ?? null`
-    // (null side), so there are no rules to read.
-    expect(() => new StyleSheet()).not.toThrow()
+    const s = new StyleSheet()
+    expect(s.cacheSize).toBe(0)
+    s.insert('color: red')
+    expect(s.ruleCountForTest()).toBeGreaterThan(0)
+    document.adoptedStyleSheets = []
   })
 
   it('non-class top-level selector is skipped', () => {

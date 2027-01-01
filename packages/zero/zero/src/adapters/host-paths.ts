@@ -3,20 +3,75 @@
  * read back: `_headers` and `netlify.toml` (`*`, `:name`), `vercel.json`
  * (`path-to-regexp`) and Vercel's `routes` (regular expressions).
  */
+import { _readPath } from '@pyreon/router/internal'
 import { escapeRegExp, globSegments } from '../route-globs'
+import { requestedPath } from './static-files'
 
 // ─── Written ────────────────────────────────────────────────────────────────
 
+/** What `_readPath` keeps encoded, except for a `/`, as a person writes it. */
+export const writtenName = (name: string): string => name.replaceAll('%25', '%')
+
+/** `name` (from `_readPath`) as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
+const encodedNames = (name: string): string[] =>
+  // Both encode the `%` that `name` has for a sign it keeps encoded.
+  [requestedPath(`/${name}`).slice(1), encodeURIComponent(name)].map((form) => form.replaceAll('%25', '%'))
+
+/** `path` of `_headers` with `write` for each name in it. */
+const withNames = (path: string, write: (name: string) => string): string =>
+  path
+    .split('/')
+    .map((part) => (part === '' || part === '*' || part.startsWith(':') ? part : write(_readPath(part))))
+    .join('/')
+
+/** Writes a path in one form. */
+type WritePath = (path: string) => string
+
+/**
+ * The two forms of a path in a rule for Cloudflare: as a browser sends it, and with every sign encoded (`/@a` and `/%40a`). A
+ * rule is for the form it is written in. A `:` inside a name would be the start of a placeholder.
+ */
+export const CLOUDFLARE_FORMS: readonly WritePath[] = [0, 1].map(
+  (form) => (path) => withNames(path, (name) => (encodedNames(name)[form] as string).replaceAll(':', '%3A')),
+)
+
+/** A path of {@link splatPaths} in each of the {@link CLOUDFLARE_FORMS}. */
+export const cloudflareForms = (path: string): string[] => [...new Set(CLOUDFLARE_FORMS.map((write) => write(path)))]
+
+/** The path of a rule as Cloudflare reads it: as a URL. */
+export const cloudflareRulePath = (path: string): string => (path.startsWith('/') ? new URL(`http://host${path}`).pathname : path)
+
+/** The same for any other host: as it is written, and as a browser sends it. */
+export const WRITTEN_FORMS: readonly WritePath[] = [
+  (path) => withNames(path, writtenName),
+  (path) => withNames(path, (name) => encodedNames(name)[0] as string),
+]
+
+/** Whether every name of `path` is in the same one of the {@link WRITTEN_FORMS}, as in each address of a page. */
+export const isInOneForm: (path: string) => boolean = (path) => WRITTEN_FORMS.some((write) => write(path) === path)
+
+/** `text` for a regular expression, also for one in a `source` of `vercel.json`, where a `:` starts a parameter. */
+const literal = (text: string): string => escapeRegExp(text).replaceAll(':', '\\:')
+
+/** A name as part of a regular expression: each form a host may have it in. One rule is for all, so nothing is sent twice. */
+function nameSource(name: string): string {
+  const forms = [...new Set([writtenName(name), ...encodedNames(name)])].map(literal)
+
+  return forms.length === 1 ? (forms[0] as string) : `(?:${forms.join('|')})`
+}
+
 /**
  * A glob as `_headers` paths: `*` is a `:placeholder` (one segment), `**` is
- * any text, and nothing at all, which is a path of its own.
+ * any text, and nothing at all, which is a path of its own. The names are as a
+ * person reads them, or in one of the forms of {@link CLOUDFLARE_FORMS} and {@link WRITTEN_FORMS}.
  */
 export function splatPaths(base: string, glob: string): string[] {
-  const segments = globSegments(glob)
   const path = (parts: readonly string[]): string =>
     `${base}${parts.map((s, i) => `/${s === '**' ? '*' : s === '*' ? `:s${i}` : s}`).join('')}`
   const out = new Set<string>()
-  for (const parts of segments.includes('**') ? [segments, segments.filter((s) => s !== '**')] : [segments]) {
+  // Each `**` is there or not.
+  const all = globSegments(glob).reduce<string[][]>((forms, s) => forms.flatMap((form) => (s === '**' ? [[...form, s], form] : [[...form, s]])), [[]])
+  for (const parts of all) {
     const written = path(parts)
     if (written !== '') out.add(written)
     if (!written.endsWith('*')) out.add(`${written}/`)
@@ -25,19 +80,22 @@ export function splatPaths(base: string, glob: string): string[] {
   return [...out]
 }
 
+/** `*` in a regular expression: any name, but not the one of the file that the page above is served from. */
+const ANY_NAME = String.raw`(?!index\.html$)[^/]+`
+
 /**
  * A glob as a regular expression for the text after a path's first `/`: the
  * language of `matchesServedPath`. Written as `/(…)` it is a valid `source` of
  * `vercel.json`, which takes an expression in parentheses only.
  */
 export function globTail(base: string, glob: string): string {
-  const segments = [...globSegments(base), ...globSegments(glob)]
+  const segments = [...globSegments(_readPath(base)), ...globSegments(glob)]
   if (segments.length === 0) return '(?:index\\.html)?'
   const named = segments.findIndex((segment) => segment !== '**')
   if (named === -1) return '.*'
   const rest = segments
     .slice(named)
-    .map((segment) => (segment === '**' ? '(?:/[^/]+)*' : segment === '*' ? '/[^/]+' : `/${escapeRegExp(segment)}`))
+    .map((segment) => (segment === '**' ? '(?:/[^/]+)*' : segment === '*' ? `/${ANY_NAME}` : `/${nameSource(segment)}`))
     .join('')
 
   return `${named === 0 ? '' : '(?:[^/]+/)*'}${rest.slice(1)}(?:/(?:index\\.html)?|\\.html)?`
@@ -47,7 +105,11 @@ export function globTail(base: string, glob: string): string {
 
 const NEVER = /(?!)/
 
-/** A path of `_headers` or `netlify.toml`. */
+/** A path of `vercel.json` with its names as in the globs. A sign that was encoded is no part of an expression. */
+const decodedSource = (source: string): string =>
+  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(_readPath(encoded)))
+
+/** A path of `_headers` or `netlify.toml`, for addresses in the form it is written in. */
 export function splatPattern(path: string): RegExp {
   const parts = path.split(/(\*|:\w+)/)
 
@@ -70,7 +132,8 @@ function closing(source: string, open: number): number {
  * A `source` of `vercel.json`, or a `src` of its `routes`, which starts with
  * `^`. One this cannot read matches nothing.
  */
-export function vercelPattern(source: string): RegExp {
+export function vercelPattern(written: string): RegExp {
+  const source = decodedSource(written)
   let out = ''
   for (let i = 0; i < source.length && !source.startsWith('^'); ) {
     const slash = source[i] === '/' ? '/' : ''
@@ -110,23 +173,14 @@ export function vercelPattern(source: string): RegExp {
 export type Parts = readonly string[]
 
 /** One name, whichever. No name has a `/` in it. */
-const ONE = '/one'
+export const ONE = '/one'
 /** Any number of names, none too. */
-const NAMES = '/names'
+export const NAMES = '/names'
 /** Any text: one name or more, or only the `/` before it. */
 const REST = '/rest'
 
-/** `path` with its encoded names as a person writes them, as in the globs. */
-export const decodedPath = (path: string): string =>
-  path.replace(/[^/]*%[^/]*/g, (name) => {
-    try {
-      const text = decodeURIComponent(name)
-
-      return text.includes('/') ? name : text
-    } catch {
-      return name
-    }
-  })
+/** Whether a part is no name but one of the three above. */
+export const isWildcard = (part: string): boolean => part.startsWith('/')
 
 /** `path` split at each `/`, each part read by `read`; `null` when one cannot be. */
 function readParts(path: string, read: (part: string) => string | null): Parts | null {
@@ -140,15 +194,19 @@ function readParts(path: string, read: (part: string) => string | null): Parts |
 export const splatParts = (path: string): Parts | null =>
   readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : part))
 
-/** The glob {@link globTail} wrote `tail` for. */
+/** The forms of one name ({@link nameSource}), decoded. */
+const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^{}$()|[\]\\]|\\.)+)(?:\|\1)+\)`
+
+/** The glob {@link globTail} wrote `tail` for, which is decoded. */
 function globOfTail(tail: string): string | null {
   const glob = `/${tail === '.*' ? '**' : tail.replace(/\(\?:(?:index\\\.html\)|\/\(\?:index\\\.html\)\?\|\\\.html\))\?$/, '')}`
     .replace(/^\/\(\?:\[\^\/\]\+\/\)\*/, '/**/')
     .replaceAll('(?:/[^/]+)*', '/**')
-    .replaceAll('[^/]+', '*')
+    .replaceAll(ANY_NAME, '*')
+    .replace(new RegExp(SAME_NAMES, 'g'), '$1')
     .replace(/\\(.)/g, '$1')
 
-  return globTail('', glob) === tail ? glob : null
+  return decodedSource(globTail('', glob)) === tail ? glob : null
 }
 
 /** One part of a `source` of `vercel.json`. */
@@ -156,12 +214,14 @@ function readSourcePart(part: string): string | null {
   if (/^(?::\w+)?\(\.\*\)$/.test(part)) return REST
   if (/^:\w+$/.test(part)) return ONE
   if (/^:\w+\*$/.test(part)) return NAMES
+  const name = new RegExp(`^${SAME_NAMES}$`).exec(part)?.[1] ?? (/^(?:[^(){}:*+?\\]|\\.)*$/.test(part) ? part : null)
 
-  return /^(?:[^(){}:*+?\\]|\\.)*$/.test(part) ? part.replace(/\\(.)/g, '$1') : null
+  return name?.replace(/\\(.)/g, '$1') ?? null
 }
 
 /** A `source` of `vercel.json` or a `src` of its `routes`; `null` for one with an expression of its own. */
-export function vercelParts(source: string): readonly Parts[] | null {
+export function vercelParts(written: string): readonly Parts[] | null {
+  const source = decodedSource(written).replaceAll(`(${ANY_NAME})`, '')
   const src = /^\^(\/.*)\$$/.exec(source)?.[1]
   const parts =
     src === undefined
@@ -205,15 +265,16 @@ function hasOptionalGroup(source: string, at: number): boolean {
 
 /**
  * Of a path that cannot be read, the text all its URLs start with, and URLs
- * under it as parts: together they stand for more than the path is for.
+ * under it as parts: together they stand for more than the path is for. `read`
+ * is for the names in it.
  */
-export function startOf(path: string): { start: string; parts: readonly Parts[] } {
+export function startOf(path: string, read: (name: string) => string): { start: string; parts: readonly Parts[] } {
   const isRegExp = path.startsWith('^')
   const [, text = '', next = ''] = (isRegExp ? /^\^([^(:*^$.\\{?+[|]*)(.?)/ : /^([^(:*.\\{?+]*)(.?)/).exec(path) ?? []
   // What `?`, `{0,1}` and, in a regular expression, `*` stand behind may be missing. In a
   // `source` the `/` in front of a group is missing with it: `/a/:b?` is for `/a` too.
   const isOptional = next === '?' || next === '{' || (isRegExp ? next === '*' : text.endsWith('/') && hasOptionalGroup(path, text.length))
-  const start = isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text
+  const start = read(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
   const names = start.split('/').slice(1)
   const last = names.pop() ?? ''
   const cut = `${last}${ANY_SEGMENT}`
@@ -263,20 +324,24 @@ export function urlKinds(patterns: readonly Parts[], limit = 4000): string[] | n
   return urls
 }
 
-/** The paths both `a` and `b`, which have no `REST`, are for. */
-function common(a: Parts, b: Parts): Parts[] {
+/**
+ * The paths both `a` and `b`, which have no `REST`, are for. With `allows`: only where it says yes to what the two have in
+ * each place of the path.
+ */
+export function common(a: Parts, b: Parts, allows: (x: string, y: string) => boolean = () => true): Parts[] {
   const [x, ...restOfA] = a
   const [y, ...restOfB] = b
-  if (y === NAMES && x !== NAMES) return common(b, a)
+  if (y === NAMES && x !== NAMES) return common(b, a, (its, theirs) => allows(theirs, its))
   if (x === NAMES) {
-    const one = y === NAMES ? common(a, restOfB).map((parts) => [NAMES, ...parts]) : y === undefined || y === '' ? [] : common(a, restOfB).map((parts) => [y, ...parts])
+    const isTaken = y !== undefined && y !== '' && allows(x, y)
+    const one = isTaken ? common(a, restOfB, allows).map((parts) => [y, ...parts]) : []
 
-    return [...common(restOfA, b).map((parts) => (y === NAMES ? [NAMES, ...parts] : parts)), ...one]
+    return [...common(restOfA, b, allows).map((parts) => (y === NAMES ? [NAMES, ...parts] : parts)), ...one]
   }
   if (x === undefined || y === undefined) return x === y ? [[]] : []
   const name = x === y || (y === ONE && x !== '') ? x : x === ONE && y !== '' ? y : null
 
-  return name === null ? [] : common(restOfA, restOfB).map((parts) => [name, ...parts])
+  return name === null || !allows(x, y) ? [] : common(restOfA, restOfB, allows).map((parts) => [name, ...parts])
 }
 
 const listOf = (parts: Parts): string => parts.join('\n')
@@ -286,7 +351,9 @@ export function commonPaths(parts: Parts, glob: string, file: boolean): { globs:
   const names = parts.flatMap((part) => (part === REST ? [ONE, NAMES] : [part]))
   const forms = parts.at(-1) === REST ? [names, [...names, ''], [...parts.slice(0, -1), '']] : [names]
   const found = new Map<string, Parts>()
-  for (const a of forms) for (const b of globParts(glob, file)) for (const both of common(a, b)) if (both.length > 0) found.set(listOf(both), both)
+  // The name of the file is no name of a page: only the form that ends with it has it.
+  const isOther = (both: Parts, form: Parts): boolean => file && both.at(-1) === 'index.html' && form.at(-1) !== 'index.html'
+  for (const a of forms) for (const b of globParts(glob, file)) for (const both of common(a, b)) if (both.length > 0 && !isOther(both, b)) found.set(listOf(both), both)
   const globs: string[] = []
   for (const both of [...found.values()]) {
     const pages = globParts(globOf(both), file)
@@ -309,6 +376,13 @@ export function splatsOf(parts: Parts): string[] {
   return paths.filter((path) => path !== '')
 }
 
+/** A name in a `source` of `vercel.json`, in each form a host may have it in. */
+function nameOfSource(name: string): string {
+  const source = nameSource(name)
+
+  return source.startsWith('(?:') ? `(${source.slice(3)}` : name.replace(/[(){}:*+?\\]/g, '\\$&')
+}
+
 /** `parts` as a `source` of `vercel.json`. */
 export const sourceOfParts = (parts: Parts): string =>
-  `/${parts.map((part, i) => (part === ONE ? `:s${i}` : part === NAMES ? `:s${i}*` : part.replace(/[(){}:*+?\\]/g, '\\$&'))).join('/')}`
+  `/${parts.map((part, i) => (part === ONE ? `:s${i}(${ANY_NAME})` : part === NAMES ? `:s${i}*` : nameOfSource(part))).join('/')}`

@@ -28,9 +28,14 @@
  * something unknown, exported) stays analysed as code that may run during SSR.
  * A name bound more than once in the file is never treated as event-only, since
  * the references cannot be told apart by name.
+ *
+ * In a file of a compat layer the hooks of its framework count as well
+ * ({@link BrowserCalls}): what `useEffect` or `onMounted` gets runs in a browser
+ * only, and `const go = useCallback(() => …)` is a local function.
  */
 import { visitorKeys } from 'oxc-parser'
 import { getJSXAttribute } from './ast'
+import type { BrowserCalls } from './browser-calls'
 import { extractImportInfo } from './imports'
 
 const EVENT_PROP = /^on[A-Z]/
@@ -124,9 +129,10 @@ function portalNames(program: any): Set<string> {
 }
 
 /** `const x = …` / `function x() {}`: the bound identifier and its function (or null). */
-function declaredBinding(node: any): { id: any; fn: any | null } | null {
+function declaredBinding(node: any, calls: BrowserCalls | null): { id: any; fn: any | null } | null {
   if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier') {
-    const init = unwrap(node.init)
+    const value = unwrap(node.init)
+    const init = calls?.callback(value)[0] ?? value
 
     return { id: node.id, fn: isFunctionNode(init) ? init : null }
   }
@@ -191,9 +197,10 @@ interface Reference {
 
 /**
  * Compute the event-only function nodes of a program. One walk over the AST
- * plus a fixpoint over local function bindings.
+ * plus a fixpoint over local function bindings. `calls` are the hooks of the
+ * compat layer that runs the file.
  */
-export function collectEventOnlyFunctions(program: any): WeakSet<object> {
+export function collectEventOnlyFunctions(program: any, calls: BrowserCalls | null = null): WeakSet<object> {
   const eventOnly = new WeakSet<object>()
   /** name → function node; `null` when the name is bound more than once. */
   const bindings = new Map<string, any | null>()
@@ -209,12 +216,22 @@ export function collectEventOnlyFunctions(program: any): WeakSet<object> {
 
   const portals = portalNames(program)
 
+  const defer = (value: any): void => {
+    if (isFunctionNode(value)) eventOnly.add(value)
+    else if (value.type === 'Identifier') slotIdentifiers.add(value)
+  }
+
   const walk = (node: any, fns: any[]): void => {
     if (!node || typeof node.type !== 'string') return
 
     const slot = eventSlotValue(node, portals)
-    if (slot && isFunctionNode(slot)) eventOnly.add(slot)
-    else if (slot?.type === 'Identifier') slotIdentifiers.add(slot)
+    if (slot) defer(slot)
+    if (calls) {
+      for (const value of [...calls.browserOnly(node), ...calls.callback(node).slice(1)]) {
+        // A list of dependencies only names functions, it calls none.
+        for (const item of value.type === 'ArrayExpression' ? value.elements : [value]) if (item) defer(item)
+      }
+    }
 
     if (node.type === 'Identifier') {
       if (!notReferences.has(node)) {
@@ -226,7 +243,7 @@ export function collectEventOnlyFunctions(program: any): WeakSet<object> {
       return
     }
 
-    const binding = declaredBinding(node)
+    const binding = declaredBinding(node, calls)
     if (binding) {
       notReferences.add(binding.id)
       bind(binding.id.name, binding.fn)
