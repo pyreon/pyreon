@@ -13804,6 +13804,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
+// oxlint-disable-next-line max-lines-per-function -- a flat list with one line for each variable of the emitter
 function resetSwiftEmitState(): void {
   _judged = false
   _namesGivenTypes = NO_NAMES
