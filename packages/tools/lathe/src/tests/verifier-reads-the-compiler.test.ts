@@ -55,12 +55,18 @@ function textsIn(file: string): string[] {
   return texts
 }
 
-/** Wider than what the verifier reads, so that a new wording is asked about here. */
+/** Wider than what the verifier reads, so that a new wording is asked about here. "At build time" is no build that fails. */
 const SAYS_IT_FAILS =
-  /\b(?:not|cannot|never|\w+n't|fails?|refuses)\b(?:\W+\w+){0,3}\W+(?:build|compile|link)\b|\b(?:build|compile|link)\b(?:\W+\w+){0,2}\W+(?:fails?|breaks?)\b|\bfails when\b/i
+  /\b(?:not|cannot|never|\w+n't|fails?|refuses)\b(?:\W+\w+){0,3}\W+(?:build|compile|link)\b(?! time)|\b(?:build|compile|link)\b(?:\W+\w+){0,2}\W+(?:fails?|breaks?)\b|\bfails when\b/i
 
 /** Texts that `SAYS_IT_FAILS` finds and that are about something else. */
-const ABOUT_SOMETHING_ELSE: readonly string[] = []
+const ABOUT_SOMETHING_ELSE: readonly string[] = [
+  // Where an effect of another file lives.
+  'is not compiled by this build',
+  // Errors of the Kotlin compiler that the tests keep running.
+  'server did not compile',
+  'the Compose stubs did not compile',
+]
 
 describe('the verifier and the sentences of the native compiler', () => {
   const said = [join(PACKAGES, 'native/compiler/src'), ...pluginDirs()]

@@ -463,9 +463,8 @@ const UNDECODABLE_WHY =
  * declaration that must decode: a Swift `Codable` struct or class, a Kotlin
  * `@Serializable` class. Swift's `Any` is not `Codable`, and kotlinx.serialization
  * has no serializer for it, so the module does not build (#4974). The compiler
- * says nothing of a union of objects; a value of several kinds (free-form JSON,
- * `string | number`) it names itself, and the struct that holds one is neither
- * `Codable` nor `@Serializable`, so it is not read here.
+ * names such a field itself since 0.64, and the struct that holds one is neither
+ * `Codable` nor `@Serializable`. This finds them in what an older one wrote.
  *
  * Read off the EMITTED source, so it is exactly the compiler's decision: a union
  * the compiler collapses to one type (`string | uuid`, the same `$ref` twice, two
