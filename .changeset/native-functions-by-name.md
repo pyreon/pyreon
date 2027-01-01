@@ -14,4 +14,4 @@ Native: a function that is given by its name is called, as on the web.
 
 A function may also take less than it is given, wherever it stands: `names.map(() => 0)`, `names.reduce((all) => all + '!', '')`, `Array.from({ length: 3 }, () => 'x')`, `<Row onPick={() => close()} />` where `onPick` gives an id, `const label: (name: string) => string = () => 'x'`. iOS did not build any of them, Android not those that are given two values.
 
-Upgrade: a list that holds functions and other values (`[save, 3]`) is a compile error in a native build that names the line; keep the functions in a list of their own. So is a `Set` of functions on iOS. Neither worked before.
+A list that holds functions and other values (`[save, 3]`) is a compile error in a native build that names the line; keep the functions in a list of their own. So is a `Set` of functions on iOS. Neither worked before.
