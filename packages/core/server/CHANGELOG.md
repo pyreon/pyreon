@@ -1,5 +1,64 @@
 # @pyreon/server
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5880](https://github.com/pyreon/pyreon/pull/5880) [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `hydrate` and `meta` exports of a `_404.tsx` count as those of a page: `export const hydrate = 'islands'` keeps the not-found page as static HTML with its islands, and `route.meta` has its `meta`. A `hydrate` of a layout above it counts too. In a route table that is `notFoundMeta`, beside `notFoundComponent`.
+
+  - A link in the app to such a page loads its document.
+  - `dist/404.html` of such a page starts no app, except in an app with a dynamic `'spa'` route, whose addresses the host answers with the same file.
+  - In an app with `mode: 'spa'` the build refuses `hydrate = 'islands'` on it, as on every page there.
+
+  For your own server, `lazy.always` of `clientStyles` is gone: `notFoundMeta: { hydrate: 'islands' }` says it for the not-found page.
+
+  Upgrade: manual — remove `export const hydrate = 'islands'` from a `_404.tsx` that needs the app: one with a handler outside an island, or one that shows pages of a dynamic route that were not prerendered.
+
+- [#5888](https://github.com/pyreon/pyreon/pull/5888) [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the server's mode while the page hydrates and the mode of the browser before the next paint, so on a dark system the first render agrees with the HTML: elements stay, with their focus and what was typed in them. The same holds for a part that hydrates later, for example an island. On a system with the mode of the server nothing runs twice, and a page that is only mounted in the browser has the mode of the browser from the start.
+
+  On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
+
+  Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+  A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // once, when the component is created
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // follows
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+  In a zero app `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too; it was `light` there. An app without dark styles calls `colorMode.set('light')` when it starts.
+
+### Patch Changes
+
+- [#5885](https://github.com/pyreon/pyreon/pull/5885) [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page whose name has an accent, a space or a sign answers every way to write its address, on the server, after a reload and after a click: `routes/café.tsx` is `/café` and `/caf%C3%A9`, and `/docs/@acme` is also `/docs/%40acme`. Links, `useIsActive()`, `matchPath()`, tabs, the not-found page of a layout and the middleware of a route compare the same way. An API route has one address, the one a URL writes: `routes/api/café.ts` is `/api/caf%C3%A9`.
+
+  A slash or a percent sign that belongs to a name is written `%2F` or `%25` in the path of a route. Params are as before.
+
+- [#5850](https://github.com/pyreon/pyreon/pull/5850) [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A first page that a guard or route middleware refuses is never blank. `false` means "stay where you are", and on the first page there is no such place:
+
+  - In a client-only app `<RouterView>` shows the route's `errorComponent`, or a short message.
+  - On a page of the server, the server's HTML stays as it is, with links and forms that work, until a navigation has a page to show. Nothing of the refused page runs in the browser. When the server refused the page as well, the app starts and shows the error state in the empty place.
+
+  A click before the first page has been decided, one that a guard refuses or that fails, changes nothing about that page: its guards are asked again, and it shows. The server's page, and what was typed into it, stay as they are meanwhile.
+
+  It is the same when a redirect leads to a page that is refused. Development names the page once in the console and says to return a path instead, such as `'/login'`. A step that sends the browser elsewhere returns the address (`return 'https://login.example.com'`), and nothing shows on the way; one that calls `location.assign()` and returns `false` has refused the page.
+
+  Upgrade: manual — only for an app that takes its last `<RouterProvider>` off the page and shows the same router again later: when a `push()` beside it fails, because its guard throws, `onError` hears of it as before, and the page the router was on loads. It was the error page of the target.
+
+- Updated dependencies [[`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`c783bff`](https://github.com/pyreon/pyreon/commit/c783bff79c764687b7b5c34eeee57332619ed75c), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`b816c7d`](https://github.com/pyreon/pyreon/commit/b816c7da4615fe768d59b569f6672b3761f9fb5b), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`f890817`](https://github.com/pyreon/pyreon/commit/f890817423757eda1a23a5d19383bb1ed13597b7), [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`edc3f11`](https://github.com/pyreon/pyreon/commit/edc3f11cb6ab9a933279361add3ede9085a726e7), [`7423533`](https://github.com/pyreon/pyreon/commit/7423533c7f921f24b0e5c462756516bf92766ba0), [`ac14fa8`](https://github.com/pyreon/pyreon/commit/ac14fa8cb79bba51e544d9cf15e7349065f9cc86)]:
+  - @pyreon/router@0.63.0
+  - @pyreon/runtime-server@0.63.0
+  - @pyreon/runtime-dom@0.63.0
+  - @pyreon/core@0.63.0
+  - @pyreon/head@0.63.0
+  - @pyreon/reactivity@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes

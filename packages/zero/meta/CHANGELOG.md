@@ -1,5 +1,43 @@
 # @pyreon/meta
 
+## 0.63.0
+
+### Patch Changes
+
+- Updated dependencies [[`0ab52e0`](https://github.com/pyreon/pyreon/commit/0ab52e0f6dabcb54aad89d4360758df733dcf0d4), [`5456a1d`](https://github.com/pyreon/pyreon/commit/5456a1d3d4fa2e65e080788061e2459888f201d0), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb), [`e0985d2`](https://github.com/pyreon/pyreon/commit/e0985d21673f3492154735b07f17b1e2567771b8)]:
+  - @pyreon/flow@0.63.0
+  - @pyreon/charts@0.63.0
+  - @pyreon/hooks@0.63.0
+  - @pyreon/elements@0.63.0
+  - @pyreon/store@0.63.0
+  - @pyreon/ui-core@0.63.0
+  - @pyreon/feature@0.63.0
+  - @pyreon/form@0.63.0
+  - @pyreon/validation@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/unistyle@0.63.0
+  - @pyreon/rocketstyle@0.63.0
+  - @pyreon/styler@0.63.0
+  - @pyreon/query@0.63.0
+  - @pyreon/table@0.63.0
+  - @pyreon/url-state@0.63.0
+  - @pyreon/kinetic@0.63.0
+  - @pyreon/i18n@0.63.0
+  - @pyreon/state-tree@0.63.0
+  - @pyreon/storage@0.63.0
+  - @pyreon/virtual@0.63.0
+  - @pyreon/code@0.63.0
+  - @pyreon/permissions@0.63.0
+  - @pyreon/toast@0.63.0
+  - @pyreon/coolgrid@0.63.0
+  - @pyreon/dnd@0.63.0
+  - @pyreon/document@0.63.0
+  - @pyreon/hotkeys@0.63.0
+  - @pyreon/attrs@0.63.0
+  - @pyreon/machine@0.63.0
+  - @pyreon/rx@0.63.0
+  - @pyreon/kinetic-presets@0.63.0
+
 ## 0.62.0
 
 ### Minor Changes
