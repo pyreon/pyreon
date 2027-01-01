@@ -33,6 +33,7 @@ const rows: Row[] = [{ id: 'a' }]
 
 // Every measure-time crash the compiler names, whichever check wrote it. A refusal is marked.
 const CRASH = /infinity maximum (height|width)/
+
 const crashes = (src: string, target: 'swift' | 'kotlin', filename = 'S.tsx'): string[] => {
   try {
     return transform(src, { target, filename }).warnings.filter((w) => CRASH.test(w))
@@ -43,6 +44,7 @@ const crashes = (src: string, target: 'swift' | 'kotlin', filename = 'S.tsx'): s
     return [`REFUSED: ${message.slice(message.lastIndexOf('[Pyreon] ') + '[Pyreon] '.length)}`]
   }
 }
+
 const kotlinCrashes = (src: string): string[] => crashes(HEADER + src, 'kotlin')
 
 const FOR = `<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`
