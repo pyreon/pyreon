@@ -359,16 +359,12 @@ describe('Trans — additional', () => {
       },
     })
 
-    const vnode = result as any
-    expect(vnode.children.length).toBe(4) // "Read ", terms link, " and ", privacy link
-    expect(vnode.children[0]).toBe('Read ')
-    expect(vnode.children[1]).toEqual({ type: 'a', props: { href: '/terms' }, children: 'terms' })
-    expect(vnode.children[2]).toBe(' and ')
-    expect(vnode.children[3]).toEqual({
-      type: 'a',
-      props: { href: '/privacy' },
-      children: 'privacy',
-    })
+    expect(result).toEqual([
+      'Read ',
+      { type: 'a', props: { href: '/terms' }, children: 'terms' },
+      ' and ',
+      { type: 'a', props: { href: '/privacy' }, children: 'privacy' },
+    ])
   })
 
   it('returns plain text when translation has no tags and no components', () => {

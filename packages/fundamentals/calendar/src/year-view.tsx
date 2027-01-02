@@ -1,10 +1,12 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus, jsx-a11y/no-static-element-interactions -- the WAI-ARIA grid pattern: one tab stop for the whole year, the arrows move the focus by day and week across the months */
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatDate } from '@pyreon/format'
 import { computed } from '@pyreon/reactivity'
 import { dayLabel } from './labels'
 import { dayWeekday, followCursor, isRtl } from './month-view'
 import type { ViewProps } from './month-view'
+import { once, useOneCalendar } from './once'
 import type { PlainDate } from './types'
 import type { YearMonth } from './view-models'
 
@@ -14,8 +16,8 @@ export interface YearViewProps<Meta = unknown> extends ViewProps<Meta> {
 }
 
 function Cell<Meta>(props: { date: PlainDate | null; view: YearViewProps<Meta> }): VNodeChild {
-  const date = props.date
-  const calendar = props.view.calendar
+  const { date, view } = once(props)
+  const { calendar } = view
   if (date === null) return <div class="pcal-year-day" role="gridcell" data-empty="" aria-hidden="true" />
 
   const count = (): number => calendar.dayOccurrences(date).length
@@ -32,7 +34,7 @@ function Cell<Meta>(props: { date: PlainDate | null; view: YearViewProps<Meta> }
       tabIndex={() => (calendar.cursor().date === date ? 0 : -1)}
       onClick={() => {
         calendar.setCursor(date)
-        props.view.onDayClick?.(date)
+        view.onDayClick?.(date)
       }}
     >
       <span class="pcal-sr">{() => `${dayLabel(date, calendar.locale())}${count() > 0 ? `, ${calendar.messages().events(count())}` : ''}`}</span>
@@ -42,8 +44,17 @@ function Cell<Meta>(props: { date: PlainDate | null; view: YearViewProps<Meta> }
 }
 
 function MonthCard<Meta>(props: { month: YearMonth; view: YearViewProps<Meta> }): VNodeChild {
-  const calendar = props.view.calendar
-  const m = props.month
+  const { month: m, view } = once(props)
+  const { calendar } = view
+  const weeks = m.weeks.map((week) => {
+    const days = week.map((date) => <Cell date={date} view={view} />)
+
+    return (
+      <div class="pcal-year-week" role="row">
+        {days}
+      </div>
+    )
+  })
 
   return (
     <section class="pcal-year-month">
@@ -58,13 +69,7 @@ function MonthCard<Meta>(props: { month: YearMonth; view: YearViewProps<Meta> })
             ))
           }
         </div>
-        {m.weeks.map((week) => (
-          <div class="pcal-year-week" role="row">
-            {week.map((date) => (
-              <Cell date={date} view={props.view} />
-            ))}
-          </div>
-        ))}
+        {weeks}
       </div>
     </section>
   )
@@ -75,8 +80,9 @@ function MonthCard<Meta>(props: { month: YearMonth; view: YearViewProps<Meta> })
  * clicking a day (or Enter) calls `onDayClick`. One tab stop for the whole year, arrows by day and week across the months,
  * Home and End within the week, PageUp and PageDown by a month.
  */
-export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild {
-  const calendar = props.calendar
+export const YearView = /* @__PURE__ */ nativeCompat(function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild {
+  const view = useOneCalendar(props)
+  const { calendar } = view
   let root: HTMLElement | null = null
   const year = computed(() => calendar.year())
   followCursor(
@@ -102,7 +108,7 @@ export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild
         if (calendar.onKeyDown(e, 'month', { rtl: isRtl(root) })) e.preventDefault()
       }}
     >
-      {() => year().months.map((m) => <MonthCard month={m} view={props} />)}
+      {() => year().months.map((m) => <MonthCard month={m} view={view} />)}
     </div>
   )
-}
+})

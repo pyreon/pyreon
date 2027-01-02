@@ -3,6 +3,7 @@ import { setLocale, setTimeZone } from '@pyreon/ambient'
 import type { VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { signal } from '@pyreon/reactivity'
+import { query } from '@pyreon/test-utils'
 import type {} from '@vitest/browser-playwright'
 import { cdp, page } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,14 +61,14 @@ function make(options: Partial<CalendarOptions> & { list?: CalendarEvent[]; dir?
 }
 
 const point = (root: HTMLElement, date: string, minute: number, frac = 0.5): { x: number; y: number } => {
-  const cell = root.querySelector(`.pcal-slot[data-date="${date}"][data-minute="${minute}"]`) as HTMLElement
+  const cell = query(root, `.pcal-slot[data-date="${date}"][data-minute="${minute}"]`)
   const r = cell.getBoundingClientRect()
 
   return { x: r.left + r.width / 2, y: r.top + r.height * frac }
 }
 
 const dayPoint = (root: HTMLElement, selector: string, date: string): { x: number; y: number } => {
-  const r = (root.querySelector(`${selector}[data-date="${date}"]`) as HTMLElement).getBoundingClientRect()
+  const r = query(root, `${selector}[data-date="${date}"]`).getBoundingClientRect()
 
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 }
@@ -88,7 +89,7 @@ async function drag(from: { x: number; y: number }, to: { x: number; y: number }
   await sleep(40)
 }
 
-const block = (root: HTMLElement, id: string): HTMLElement => root.querySelector(`.pcal-block[data-key^="${id}:"]`) as HTMLElement
+const block = (root: HTMLElement, id: string): HTMLElement => query(root, `.pcal-block[data-key^="${id}:"]`)
 
 const centre = (el: HTMLElement): { x: number; y: number } => {
   const r = el.getBoundingClientRect()
@@ -220,7 +221,7 @@ describe('the all-day row and select by dragging', () => {
     await drag(from, [dayPoint(root, '.pcal-allday-cell', '2026-11-20')])
     expect(changes[0]).toMatchObject({ start: '2026-11-20', end: '2026-11-21', allDay: true })
     changes.length = 0
-    const trip = root.querySelector('.pcal-allday-event[data-key^="Trip:"]') as HTMLElement
+    const trip = query(root, '.pcal-allday-event[data-key^="Trip:"]')
     await drag(centre(trip), [point(root, '2026-11-19', 10 * 60, 0.1)])
     expect(changes[0]).toMatchObject({ start: '2026-11-19T10:00', end: '2026-11-19T11:00', allDay: false })
   })
@@ -350,7 +351,7 @@ describe('the keyboard', () => {
 })
 
 describe('the month, right to left, recurring events, touch', () => {
-  const monthEvent = (root: HTMLElement, id: string): HTMLElement => root.querySelector(`.pcal-event[data-key^="${id}:"]`) as HTMLElement
+  const monthEvent = (root: HTMLElement, id: string): HTMLElement => query(root, `.pcal-event[data-key^="${id}:"]`)
   const dayCentre = (root: HTMLElement, date: string): { x: number; y: number } => dayPoint(root, '.pcal-day', date)
 
   it('moves across days and weeks, keeping the time of day of a timed event', async () => {
@@ -374,7 +375,7 @@ describe('the month, right to left, recurring events, touch', () => {
     await mouse('mouseMoved', to.x, to.y)
     await sleep(20)
     const moved = call.getBoundingClientRect()
-    const target = (root.querySelector('.pcal-day[data-date="2026-11-25"]') as HTMLElement).getBoundingClientRect()
+    const target = query(root, '.pcal-day[data-date="2026-11-25"]').getBoundingClientRect()
     expect(moved.top).toBeGreaterThanOrEqual(target.top - 1)
     expect(moved.top).toBeLessThan(target.bottom)
     expect(moved.left).toBeGreaterThanOrEqual(target.left - 1)
@@ -397,7 +398,7 @@ describe('the month, right to left, recurring events, touch', () => {
   it('right to left: the end handle is on the left, and the drag lands on the day under the pointer', async () => {
     const { root, changes } = make({ view: 'month', dir: 'rtl', list: [ev('Trip', '2026-11-17', '2026-11-19')] })
     const bar = monthEvent(root, 'Trip').getBoundingClientRect()
-    expect((monthEvent(root, 'Trip').querySelector('.pcal-handle[data-edge="end"]') as HTMLElement).getBoundingClientRect().left).toBeLessThan(bar.left + 10)
+    expect(query(monthEvent(root, 'Trip'), '.pcal-handle[data-edge="end"]').getBoundingClientRect().left).toBeLessThan(bar.left + 10)
     await drag({ x: bar.left + 3, y: bar.top + bar.height / 2 }, [dayCentre(root, '2026-11-20')])
     expect(changes[0]).toMatchObject({ start: '2026-11-17', end: '2026-11-21' })
   })
@@ -571,7 +572,7 @@ describe('edges and leaks', () => {
 describe('auto-scroll, the month and the overflow label', () => {
   it('holding a drag near the bottom edge scrolls the grid, and the drop lands on the slot that is under the pointer then', async () => {
     const { root, changes } = make({ dayStart: '00:00', dayEnd: '24:00', list: [ev('Review', '2026-11-18T14:00', '2026-11-18T15:00')] })
-    const grid = root.querySelector('.pcal-timegrid') as HTMLElement
+    const grid = query(root, '.pcal-timegrid')
     grid.scrollTop = 350
     await sleep(40)
     const before = grid.scrollTop
@@ -611,7 +612,7 @@ describe('auto-scroll, the month and the overflow label', () => {
     setLocale('ar')
     const list = Array.from({ length: 6 }, (_, i) => ev(`E${i}`, '2026-11-18', '2026-11-19'))
     const { root } = make({ view: 'month', dir: 'rtl', list, locale: () => 'ar' })
-    const more = root.querySelector('.pcal-more') as HTMLElement
+    const more = query(root, '.pcal-more')
     expect(more.getAttribute('dir')).toBe('auto')
     expect(more.textContent).toMatch(/^[‎؜]?\+\d+$/)
     expect(getComputedStyle(more).unicodeBidi).toBe('isolate')

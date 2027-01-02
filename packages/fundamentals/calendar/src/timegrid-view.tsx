@@ -1,15 +1,16 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the WAI-ARIA grid pattern: the grid's keyboard is handled once on the grid element and its cells are the roving focus targets (exactly one has tabindex 0) */
-import { For } from '@pyreon/core'
+import { For, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { TimeGridDay, TimeGridModel } from './calendar-types'
 import { dayLabel } from './labels'
-import { occurrencesByKey, placedEvent } from './live-event'
+import { placedEvent, useOccurrences } from './live-event'
 import type { PlacedProps } from './live-event'
 import { Handles, colorStyle, dayWeekday, followCursor, isRtl, segmentStyle, usePointer } from './month-view'
 import type { ResolvedView, ViewProps } from './month-view'
 import type { EventOccurrence, EventSegment, TimedBlock } from './types'
 import { formatDate, formatTime } from '@pyreon/format'
+import { once, useOneCalendar } from './once'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 const timeText = (minute: number): string => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`
@@ -30,7 +31,7 @@ function Block<Meta>(props: PlacedProps<Meta, TimedBlock> & { slotStart: number 
   const placed = placedEvent(props)
   if (placed === null) return null
   const { key, place, event } = placed
-  const calendar = props.view.calendar
+  const { calendar } = once(props).view
   const { slot, from, to } = calendar.timeGrid()
 
   // the time drawn in the block follows the drag; only the block being dragged reads the target, so the others are not re-run by a move
@@ -100,11 +101,9 @@ interface GridContext<Meta> {
 
 /** One slot cell: the events that start in it, the now line when it is in it, and its state in the markup. */
 function SlotCell<Meta>(props: { ctx: GridContext<Meta>; day: TimeGridDay; minute: number }): VNodeChild {
-  const ctx = props.ctx
-  const day = props.day
-  const minute = props.minute
-  const calendar = ctx.view.calendar
-  const grid = ctx.grid
+  const { ctx, day, minute } = once(props)
+  const { grid, view } = ctx
+  const { calendar } = view
   const open = (): boolean | undefined => {
     if (day.business === null) return undefined
     const at = (minute - grid().from) / (grid().to - grid().from)
@@ -132,7 +131,7 @@ function SlotCell<Meta>(props: { ctx: GridContext<Meta>; day: TimeGridDay; minut
     >
       <span class="pcal-sr">{() => `${dayLabel(day.date, calendar.locale())}, ${formatTime(`${day.date}T${timeText(minute)}` as never, { locale: calendar.locale(), timeStyle: 'short' })}`}</span>
       <For each={() => day.blocks().filter((b) => b.startMinute >= minute && b.startMinute < minute + grid().slot)} by={(b: TimedBlock) => b.key}>
-        {(block: TimedBlock) => <Block first={block} find={() => day.blocks().find((b) => b.key === block.key)} slotStart={minute} occurrences={ctx.occurrences} view={ctx.view} />}
+        {(block: TimedBlock) => <Block first={block} find={() => day.blocks().find((b) => b.key === block.key)} slotStart={minute} occurrences={ctx.occurrences} view={view} />}
       </For>
       {() => {
         const offset = day.nowOffset()
@@ -147,9 +146,8 @@ function SlotCell<Meta>(props: { ctx: GridContext<Meta>; day: TimeGridDay; minut
 }
 
 function SlotRow<Meta>(props: { ctx: GridContext<Meta>; index: number }): VNodeChild {
-  const ctx = props.ctx
-  const index = props.index
-  const calendar = ctx.view.calendar
+  const { ctx, index } = once(props)
+  const { calendar } = ctx.view
   const minute = ctx.grid().from + index * ctx.grid().slot
 
   return (
@@ -165,8 +163,8 @@ function SlotRow<Meta>(props: { ctx: GridContext<Meta>; index: number }): VNodeC
 }
 
 function AllDayRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
-  const ctx = props.ctx
-  const calendar = ctx.view.calendar
+  const { ctx } = once(props)
+  const { calendar } = ctx.view
   const segments = computed(() => new Map(ctx.grid().allDay().lanes.flat().map((s) => [s.key, s])))
 
   return (
@@ -192,8 +190,8 @@ function AllDayRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
 }
 
 function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
-  const ctx = props.ctx
-  const calendar = ctx.view.calendar
+  const { ctx } = once(props)
+  const { calendar } = ctx.view
 
   return (
     <div class="pcal-head" role="row">
@@ -219,12 +217,12 @@ function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
  * ambient clock. The arrows move by slot and day, Home and End to the first and last slot, PageUp and PageDown by a week of
  * columns, Shift with them selects a range of slots, Enter selects, Escape clears.
  */
-export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
-  const calendar = props.calendar
+export const TimeGridView = /* @__PURE__ */ nativeCompat(function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
+  const view = useOneCalendar(props)
+  const { calendar } = view
   let root: HTMLElement | null = null
-  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
+  const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   const grid = computed(() => calendar.timeGrid())
-  const view = props
   const ctx: GridContext<Meta> = { view, grid: () => grid(), occurrences: () => occurrences() }
   followCursor(
     () => root,
@@ -269,4 +267,4 @@ export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VN
       </div>
     </div>
   )
-}
+})

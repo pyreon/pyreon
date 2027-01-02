@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { usesOwnJsx } from './own-jsx.mjs'
 
 /** Bump when the hashing scheme changes, to invalidate every stale manifest. */
 export const HASH_SCHEME_VERSION = 'v2'
@@ -181,11 +182,18 @@ function inlinedInto(files: Array<[string, Buffer]>, inlined: ReadonlyMap<string
  * Content hash of a package's build INPUTS: its src/** file contents +
  * package.json + tsconfig.json + its own build config (`vl-tools.config.mjs`,
  * which can set the lib chunking) + the source of the private packages that
- * the build writes into its lib/ + the global salt. Deterministic. Without
+ * the build writes into its lib/ + `ownJsx`, the version of our compiler, when the
+ * build compiles its JSX with it + the global salt. Deterministic. Without
  * the build config, a change to only that file left the old lib/ in place.
  */
-export function computePkgHash(pkgPath: string, salt: string, inlined: ReadonlyMap<string, string> = new Map()): string {
+export function computePkgHash(
+  pkgPath: string,
+  salt: string,
+  inlined: ReadonlyMap<string, string> = new Map(),
+  ownJsx = '',
+): string {
   const h = createHash('sha1').update(salt)
+  if (usesOwnJsx(pkgPath)) h.update(ownJsx)
   const source = readSource(pkgPath)
   updateWithFiles(h, source)
   for (const folder of inlinedInto(source, inlined)) {

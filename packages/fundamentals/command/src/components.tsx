@@ -1,6 +1,6 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the ARIA combobox and listbox pattern: a native <select> or <datalist> cannot hold grouped rows with highlighted text, subtitles and shortcuts */
-import { For, onMount, Portal, provide, Show } from '@pyreon/core'
-import type { VNodeChild } from '@pyreon/core'
+import { For, h, nativeCompat, onMount, Portal, provide, Show, splitProps } from '@pyreon/core'
+import type { Props, VNodeChild } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { lockScroll, showModal, trapTab } from './dialog'
 import { createPalette } from './palette'
@@ -24,9 +24,10 @@ export interface CommandListProps {
 }
 
 /** The listbox. Its groups and rows come from the palette; long lists are windowed. */
-export function CommandList(props: CommandListProps): VNodeChild {
+export const CommandList = /* @__PURE__ */ nativeCompat(function CommandList(props: CommandListProps): VNodeChild {
   const palette = usePalette()
-  const threshold = props.virtualizeAfter ?? 300
+
+  const rowHeight = (): number => props.rowHeight ?? 40
 
   const rows = (): number => palette.results().length + palette.groups().filter((g) => g.title !== undefined).length
   let scroller: HTMLElement | null = null
@@ -44,29 +45,29 @@ export function CommandList(props: CommandListProps): VNodeChild {
 
   return (
     <div
-      class={props.class ?? 'pcmd-list'}
-      style={`--pyreon-command-row: ${props.rowHeight ?? 40}px`}
+      class={() => props.class ?? 'pcmd-list'}
+      style={() => `--pyreon-command-row: ${rowHeight()}px`}
       ref={(el: HTMLElement | null) => {
         scroller = el
       }}
       {...palette.listProps}
     >
       {props.children ?? (
-        <Show when={() => rows() > threshold} fallback={<For each={() => palette.groups()} by={groupKey}>{(group) => <CommandGroup group={group} />}</For>}>
-          <Virtual palette={palette} rowHeight={props.rowHeight ?? 40} />
+        <Show when={() => rows() > (props.virtualizeAfter ?? 300)} fallback={<For each={() => palette.groups()} by={groupKey}>{(group) => <CommandGroup group={group} />}</For>}>
+          <Virtual palette={palette} rowHeight={rowHeight} />
         </Show>
       )}
     </div>
   )
-}
+})
 
 // ---------------------------------------------------------------- input and dialog
 
-export function CommandInput(props: { class?: string }): VNodeChild {
+export const CommandInput = /* @__PURE__ */ nativeCompat(function CommandInput(props: { class?: string }): VNodeChild {
   const palette = usePalette()
 
   return <input class={props.class ?? 'pcmd-input'} {...(palette.inputProps as Record<string, unknown>)} />
-}
+})
 
 export interface CommandPaletteProps extends PaletteOptions {
   /** A palette you made with `createPalette`. Without one, the component makes its own from the other props. */
@@ -96,7 +97,7 @@ function DefaultLayout(props: CommandPaletteProps): VNodeChild {
           <span aria-hidden="true">×</span>
         </button>
       </div>
-      <CommandList virtualizeAfter={props.virtualizeAfter ?? 300} rowHeight={props.rowHeight ?? 40} />
+      {h(CommandList, splitProps(props, ['virtualizeAfter', 'rowHeight'])[0])}
       <CommandEmpty />
       <CommandLoading />
       <CommandError retry />
@@ -113,7 +114,12 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     const el = dialog
     if (el === null) return undefined
     // The dialog is in <body>, away from where the palette was declared: it takes the direction of what had focus.
-    el.dir = props.dir ?? getComputedStyle((document.activeElement as HTMLElement | null) ?? document.documentElement).direction
+    const from = document.activeElement ?? document.documentElement
+    // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- `from` is known here only, before the dialog takes the focus
+    const direction = effect(() => {
+      // An element that has left the page meanwhile has no direction: then the dialog keeps the one it has.
+      el.dir = props.dir ?? (getComputedStyle(from).direction || el.dir)
+    })
     const release = lockScroll()
     const hide = showModal(el)
     el.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
@@ -131,6 +137,7 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     return () => {
       el.removeEventListener('close', onClose)
       el.removeEventListener('cancel', onCancel)
+      direction.dispose()
       hide()
       release()
     }
@@ -151,7 +158,7 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- pointer-only dismissal on the ::backdrop; the keyboard closes with Escape and the close button
     <dialog
-      class={props.class ?? 'pcmd'}
+      class={() => props.class ?? 'pcmd'}
       aria-label={() => palette.label()}
       ref={(el: HTMLDialogElement | null) => {
         dialog = el
@@ -161,8 +168,8 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
         if (event.target === dialog) palette.close()
       }}
     >
-      <div class={props.panelClass ?? 'pcmd-panel'}>
-        {props.children ?? <DefaultLayout {...props} />}
+      <div class={() => props.panelClass ?? 'pcmd-panel'}>
+        {props.children ?? h(DefaultLayout, props as CommandPaletteProps & Props)}
         <output class="pcmd-live" style={VISUALLY_HIDDEN} aria-live="polite" aria-atomic="true">
           {() => palette.announcement()}
         </output>
@@ -176,18 +183,13 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
  * `hotkey` you give). Closed, it renders nothing, on the server and the client alike. Import `@pyreon/command/style.css` for
  * a default look, or style the `pcmd-*` classes and `data-*` attributes.
  */
-export function CommandPalette(props: CommandPaletteProps): VNodeChild {
+export const CommandPalette = /* @__PURE__ */ nativeCompat(function CommandPalette(props: CommandPaletteProps): VNodeChild {
   // `let`, not `const`: the compiler inlines a `const` derived from props at every use, which would make a palette per use.
   // oxlint-disable-next-line prefer-const
   let palette = props.palette ?? createPalette(props)
   provide(PaletteContext, palette)
 
   // A function child: the dialog is only built while open. The server renders nothing for a Portal.
-  return (() =>
-    palette.isOpen() ? (
-      <Portal>
-        <PaletteDialog {...props} />
-      </Portal>
-    ) : null) as unknown as VNodeChild
-}
+  return (() => (palette.isOpen() ? <Portal>{h(PaletteDialog, props as CommandPaletteProps & Props)}</Portal> : null)) as unknown as VNodeChild
+})
 

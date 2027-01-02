@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the rows are ARIA options inside the combobox's listbox */
-import { For, onMount } from '@pyreon/core'
+import { For, h, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, effect, signal } from '@pyreon/reactivity'
 import { CommandItem } from './parts'
@@ -23,7 +23,7 @@ const rowKey = (row: Row): string => (row.kind === 'heading' ? `h|${row.at}|${ro
 
 export interface VirtualProps {
   palette: Palette
-  rowHeight: number
+  rowHeight: () => number
 }
 
 /**
@@ -36,7 +36,7 @@ export function Virtual(props: VirtualProps): VNodeChild {
   const rows = computed(() => flatten(props.palette.groups()))
   const range = signal({ start: 0, end: 20 })
 
-  const height = (): number => rows().length * props.rowHeight
+  const height = (): number => rows().length * props.rowHeight()
 
   let host: HTMLElement | null = null
 
@@ -45,8 +45,8 @@ export function Virtual(props: VirtualProps): VNodeChild {
     const el = host?.closest<HTMLElement>('[role="listbox"]') ?? null
     if (el === null) return undefined
     const update = (): void => {
-      const first = Math.floor(el.scrollTop / props.rowHeight) - OVERSCAN
-      const last = Math.ceil((el.scrollTop + el.clientHeight) / props.rowHeight) + OVERSCAN
+      const first = Math.floor(el.scrollTop / props.rowHeight()) - OVERSCAN
+      const last = Math.ceil((el.scrollTop + el.clientHeight) / props.rowHeight()) + OVERSCAN
       const next = { start: Math.max(0, first), end: Math.min(rows().length, Math.max(last, first + 1)) }
       const now = range.peek()
       if (now.start !== next.start || now.end !== next.end) range.set(next)
@@ -71,9 +71,10 @@ export function Virtual(props: VirtualProps): VNodeChild {
 
         return
       }
-      const top = at * props.rowHeight
+      const rowHeight = props.rowHeight()
+      const top = at * rowHeight
       if (top < el.scrollTop) el.scrollTop = top
-      else if (top + props.rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + props.rowHeight - el.clientHeight
+      else if (top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + rowHeight - el.clientHeight
       update()
     })
 
@@ -96,14 +97,19 @@ export function Virtual(props: VirtualProps): VNodeChild {
     >
       <For each={() => visible()} by={rowKey}>
         {(row) => {
-          const style = `position:absolute;inset-inline:0;top:${row.at * props.rowHeight}px;height:${props.rowHeight}px`
+          const style = (): string => `position:absolute;inset-inline:0;top:${row.at * props.rowHeight()}px;height:${props.rowHeight()}px`
 
           return row.kind === 'heading' ? (
             <div class="pcmd-heading" role="presentation" style={style}>
               {row.group.title}
             </div>
           ) : (
-            <CommandItem item={row.item} style={style} />
+            h(CommandItem, {
+              item: row.item,
+              get style() {
+                return style()
+              },
+            })
           )
         }}
       </For>

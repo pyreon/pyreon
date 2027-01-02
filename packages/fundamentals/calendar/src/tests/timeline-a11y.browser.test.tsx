@@ -6,6 +6,7 @@
 import { setLocale, setTimeZone } from '@pyreon/ambient'
 import type { VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import axe from 'axe-core'
 import type {} from '@vitest/browser-playwright'
 import { cdp, page, userEvent } from 'vitest/browser'
@@ -56,7 +57,7 @@ function timeline(n: number, extra: Partial<CalendarOptions> = {}) {
     </div>,
   )
 
-  return { calendar, root, grid: root.querySelector('[role=grid]') as HTMLElement }
+  return { calendar, root, grid: query(root, '[role=grid]') }
 }
 
 const violations = async (root: HTMLElement): Promise<string[]> => {
@@ -144,7 +145,7 @@ describe('the timeline in Chromium', () => {
     const { root } = timeline(5)
     await sleep()
     const active = (): HTMLElement => document.activeElement as HTMLElement
-    ;(root.querySelector('.before') as HTMLElement).focus()
+    query(root, '.before').focus()
     await userEvent.keyboard('{Tab}')
     expect(active().getAttribute('role')).toBe('gridcell')
     expect(active().dataset.date).toBe('2026-11-18')
@@ -200,7 +201,7 @@ describe('the timeline in Chromium', () => {
     await sleep()
     expect(grid.querySelector('.pcal-tl-row[data-resource="r1"]')).toBeNull()
     expect(grid.querySelectorAll('[tabindex="0"]').length).toBe(1)
-    ;(root.querySelector('.before') as HTMLElement).focus()
+    query(root, '.before').focus()
     await userEvent.keyboard('{Tab}')
     expect(active().getAttribute('role')).toBe('gridcell')
     expect(grid.contains(active())).toBe(true)
@@ -222,7 +223,7 @@ describe('the timeline in Chromium', () => {
   it("a focused cell's ring is painted above the opening-hours stripe", async () => {
     const { grid, root } = timeline(2)
     await sleep()
-    ;(root.querySelector('.before') as HTMLElement).focus()
+    query(root, '.before').focus()
     await userEvent.keyboard('{Tab}')
     const cell = document.activeElement as HTMLElement
     // Wednesday 18 November has opening hours: its cell has an open stripe over it
@@ -244,7 +245,7 @@ describe('the timeline in Chromium', () => {
   it('opening hours are drawn: the closed days are tinted and the open hours light', async () => {
     const { grid } = timeline(2)
     await sleep()
-    const row = grid.querySelector('.pcal-tl-row[data-resource="r1"]') as HTMLElement
+    const row = query(grid, '.pcal-tl-row[data-resource="r1"]')
     const closed = row.querySelector<HTMLElement>('[role=gridcell][data-business="closed"]')!
     expect(getComputedStyle(closed).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
     const open = row.querySelector<HTMLElement>('.pcal-tl-open')!

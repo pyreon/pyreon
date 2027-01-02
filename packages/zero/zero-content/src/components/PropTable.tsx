@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <PropTable> — props reference table (PR-K audit H2) ──────────────────
@@ -50,7 +50,7 @@ export interface PropTableProps {
   }
 }
 
-export function PropTable(props: PropTableProps): VNodeChild {
+export const PropTable = /* @__PURE__ */ nativeCompat(function PropTable(props: PropTableProps): VNodeChild {
   const labels = props.labels ?? {}
   const nameLabel = labels.name ?? 'Prop'
   const typeLabel = labels.type ?? 'Type'
@@ -99,4 +99,4 @@ export function PropTable(props: PropTableProps): VNodeChild {
       </table>
     </div>
   )
-}
+})

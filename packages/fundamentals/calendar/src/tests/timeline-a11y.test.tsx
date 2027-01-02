@@ -5,6 +5,7 @@
 import { setLocale, setTimeZone } from '@pyreon/ambient'
 import type { VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TimelineView, WeekView } from '../components'
 import { createCalendar } from '../index'
@@ -43,7 +44,7 @@ function timeline(n: number, extra: Partial<CalendarOptions> = {}, props: Record
   const resources = rooms(n)
   const calendar = createCalendar({ view: 'timeline', date: '2026-11-18', now: () => NOW, timeZone: () => 'UTC', locale: () => 'en-US', events: () => meetings(resources), resources: () => resources, businessHours: HOURS, ...extra } as CalendarOptions)
   const root = render(<TimelineView calendar={calendar} {...props} />)
-  const grid = root.querySelector('[role=grid]') as HTMLElement
+  const grid = query(root, '[role=grid]')
 
   return { calendar, root, grid }
 }
@@ -74,7 +75,7 @@ describe('the timeline grid is readable', () => {
     grid.scrollTop = 4000
     grid.dispatchEvent(new Event('scroll'))
     await flush()
-    const first = grid.querySelector('.pcal-tl-row') as HTMLElement
+    const first = query(grid, '.pcal-tl-row')
     const index = Number(first.getAttribute('aria-rowindex'))
     expect(index).toBeGreaterThan(2)
     expect(first.dataset.resource).toBe(`r${index - 1}`)
@@ -90,11 +91,11 @@ describe('the timeline grid is readable', () => {
   it('the columns line up: one gridcell per day per row under the day headers, the events of a day in its cell', async () => {
     const { grid } = timeline(3)
     await flush()
-    const head = grid.querySelector('[role=row]') as HTMLElement
+    const head = query(grid, '[role=row]')
     const body = grid.querySelectorAll('.pcal-tl-row')[1] as HTMLElement
     expect(head.querySelectorAll('[role=columnheader]')).toHaveLength(8)
     expect(body.querySelectorAll('[role=rowheader],[role=gridcell]')).toHaveLength(8)
-    const wednesday = body.querySelector('[role=gridcell][data-date="2026-11-18"]') as HTMLElement
+    const wednesday = query(body, '[role=gridcell][data-date="2026-11-18"]')
     expect(wednesday.querySelector('button.pcal-event')).not.toBeNull()
     expect(body.querySelectorAll('[role=gridcell]:not([data-date="2026-11-18"]) button.pcal-event')).toHaveLength(0)
   })
@@ -114,9 +115,9 @@ describe('the timeline grid is readable', () => {
     const calendar = createCalendar({ view: 'timeline', date: '2026-11-18', now: () => NOW, timeZone: () => 'UTC', events: () => [], resources: () => [] } as CalendarOptions)
     const root = render(<TimelineView calendar={calendar} />)
     await flush()
-    const grid = root.querySelector('[role=grid]') as HTMLElement
+    const grid = query(root, '[role=grid]')
     expect(grid.querySelector(':scope > p')).toBeNull()
-    const empty = grid.querySelector('.pcal-tl-empty') as HTMLElement
+    const empty = query(grid, '.pcal-tl-empty')
     expect(empty.closest('[role=row]')).not.toBeNull()
     expect(empty.getAttribute('role')).toBe('gridcell')
     expect(empty.textContent).toBe('No events')

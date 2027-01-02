@@ -12,7 +12,7 @@ import {
   SuspenseBoundaryContext,
   useContext as coreUseContext,
 } from '@pyreon/core'
-import { _hooksOfRun, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
+import { _hooksOfRun, _isAppChild, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
 import { _createVNode, _isFlowControl, _isVNode, _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
@@ -138,7 +138,7 @@ const givens = new WeakMap<Function, ComponentFn>()
  * called, or the last run counts.
  *
  * `given`: the framework mounts it (a page, a `lazy()` chunk, a slot), not JSX
- * of the app. Without a hook of the layer such a component runs once.
+ * of the app. Without a hook of the layer such a component runs once, but not one that stands for a value (`_isAppChild`).
  */
 export function wrapComponent(type: Function, reruns = 24, stop?: () => void, given = false): ComponentFn {
   const cache = given ? givens : wrappers
@@ -160,7 +160,7 @@ export function wrapComponent(type: Function, reruns = 24, stop?: () => void, gi
         startAfresh(x)
         x.self = true
       }
-    }, given && !classBody)
+    }, given && !classBody && !_isAppChild(type))
     // For error reports and the devtools.
     Object.defineProperty(wrapped, 'name', { value: nameOf(type, '') })
     cache.set(type, wrapped)

@@ -1,4 +1,4 @@
-import { Portal, useContext, type VNodeChild } from '@pyreon/core'
+import { nativeCompat, Portal, useContext, type VNodeChild } from '@pyreon/core'
 import { FlowLayersContext } from './flow-context'
 
 export interface BaseEdgeProps {
@@ -29,7 +29,7 @@ export interface BaseEdgeProps {
  *   return <BaseEdge path={edge().path} label="wire" labelX={edge().labelX} labelY={edge().labelY} />
  * }
  */
-export function BaseEdge(props: BaseEdgeProps): VNodeChild {
+export const BaseEdge = /* @__PURE__ */ nativeCompat(function BaseEdge(props: BaseEdgeProps): VNodeChild {
   return (
     <>
       <path
@@ -47,7 +47,7 @@ export function BaseEdge(props: BaseEdgeProps): VNodeChild {
       }
     </>
   )
-}
+})
 
 export interface EdgeTextProps {
   /** Centre of the text, in flow coordinates. */
@@ -64,7 +64,7 @@ export interface EdgeTextProps {
  * @example
  * <EdgeText x={labelX} y={labelY} label="yes" />
  */
-export function EdgeText(props: EdgeTextProps): VNodeChild {
+export const EdgeText = /* @__PURE__ */ nativeCompat(function EdgeText(props: EdgeTextProps): VNodeChild {
   return (
     <text
       class="pyreon-flow-edge-text"
@@ -77,7 +77,7 @@ export function EdgeText(props: EdgeTextProps): VNodeChild {
       {() => props.label}
     </text>
   )
-}
+})
 
 export interface ViewportPortalProps {
   children?: VNodeChild
@@ -95,8 +95,8 @@ export interface ViewportPortalProps {
  *   <ViewportPortal><div style="position: absolute; transform: translate(0px, -40px)">Start here</div></ViewportPortal>
  * </Flow>
  */
-export function ViewportPortal(props: ViewportPortalProps): VNodeChild {
+export const ViewportPortal = /* @__PURE__ */ nativeCompat(function ViewportPortal(props: ViewportPortalProps): VNodeChild {
   const layers = useContext(FlowLayersContext)
   if (!layers) return null
   return <Portal target={layers.edgeLabels}>{props.children}</Portal>
-}
+})

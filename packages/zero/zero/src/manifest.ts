@@ -985,7 +985,7 @@ import checkRaw from './check.svg?raw'
     {
       name: 'createIcon',
       kind: 'function',
-      signature: 'function createIcon(source: string | SvgComponent): (props: SvgAttributes) => VNodeChild',
+      signature: "function createIcon(source: string | SvgComponent): (props: Omit<IconProps, 'as' | 'svg'>) => VNodeChild",
       summary:
         "Builds a reusable icon component from a LOADED svg — a raw `<svg>…</svg>` markup string (`?raw`) OR an imported SVG component (`?component`). The result is still just `<Icon>` (string → `svg` prop, component → `as` prop), so it's container-sizable + theme-aware with every prop passed through. A generated icon set is `createIcon`-per-glyph with zero per-icon boilerplate. Mirrors the `createLink`/`createImage` factory layer, minus a hook (icons have no composable behaviour).",
       example: `import { createIcon } from '@pyreon/zero'

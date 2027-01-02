@@ -128,9 +128,9 @@ describe('the published shape', () => {
       const found = imports(readFileSync(join(SRC, f), 'utf8'))
 
       expect(found.filter((s) => s.startsWith('node:')), f).toEqual([])
-      expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
+      expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core', '@pyreon/core/internal', '@pyreon/reactivity'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
       // The user's files and their saved state, for `resetScope()`; and what lasts over the runs of a React body.
-      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(['uploader.ts', 'resume.ts', 'picker.ts', 'drop.ts'].includes(f))
+      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(['uploader.ts', 'resume.ts', 'picker.ts', 'drop.ts', 'intake.ts'].includes(f))
     }
   })
 
@@ -197,7 +197,7 @@ describe('the published shape', () => {
     expect(all('index.js')).toEqual(['@pyreon/reactivity', '@pyreon/reactivity/internal'])
     expect(all('form.js')).toEqual(['@pyreon/reactivity'])
     expect(all('query.js')).toEqual([])
-    // The picker and the drop zone last over the runs of a React body.
-    expect(all('components.js')).toEqual(['@pyreon/core/jsx-runtime', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
+    // The picker and the drop zone last over the runs of a React body. Our compiler hands the props of an element on with a helper of core.
+    expect(all('components.js')).toEqual(['@pyreon/core', '@pyreon/core/internal', '@pyreon/core/jsx-runtime', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
   })
 })

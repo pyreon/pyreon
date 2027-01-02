@@ -1,5 +1,5 @@
-import { ErrorBoundary, h, onMount } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { ErrorBoundary, h, nativeCompat, onMount } from '@pyreon/core'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import type { Signal } from '@pyreon/reactivity'
@@ -110,11 +110,9 @@ export interface ExampleProps {
  * wrapper shows a thin (a11y-hidden) loading placeholder. Eager fallback
  * when IntersectionObserver is unavailable.
  */
-export function Example(props: ExampleProps): VNodeChild {
-  // Loaded component — null until the dynamic import resolves.
-  const Loaded = signal<ComponentFn | null>(null)
-  // Error state — non-null if resolution OR load failed.
-  const error = signal<string | null>(null)
+export const Example = /* @__PURE__ */ nativeCompat(function Example(props: ExampleProps): VNodeChild {
+  // The loaded component, or the text that says why there is none. Null until the dynamic import resolves.
+  const loaded = signal<ComponentFn | string | null>(null)
 
   // Resolve the shared signal at SETUP (not inside the reactive
   // child accessor). If share is set, get or create it now; pass to
@@ -128,36 +126,47 @@ export function Example(props: ExampleProps): VNodeChild {
   // viewport proximity (lazy-mount).
   let rootEl: Element | null = null
 
-  // Resolve + dynamically import the example chunk, then mount it. Called
-  // once, either immediately (eager fallback) or when the wrapper nears
-  // the viewport (lazy path).
-  const beginLoad = (): void => {
-    const loader = resolveExample(props.file)
+  // The wrapper is near the viewport.
+  const near = signal(false)
+
+  // Resolve + dynamically import the example chunk, then mount it: once the wrapper is near, and again for another `file`.
+  // An older file that arrives late is dropped.
+  const load = (file: string, show: (result: ComponentFn | string) => void): void => {
+    const loader = resolveExample(file)
     if (loader === null) {
-      error.set(
-        `Example "${props.file}" not found in the registered glob. ` +
+      show(
+        `Example "${file}" not found in the registered glob. ` +
           `Did you call registerExamples(import.meta.glob('./examples/**/*.tsx')) at app startup?`,
       )
       return
     }
     void loadExampleComponent(loader).then((Comp) => {
-      if (Comp === null) {
-        error.set(
-          `Example "${props.file}" loaded but has no default export ` +
+      show(
+        Comp ??
+          `Example "${file}" loaded but has no default export ` +
             `(or the default isn't a function). Examples must ` +
             `\`export default function MyExample(props) { ... }\`.`,
-        )
-        return
-      }
-      Loaded.set(Comp)
+      )
     }).catch((e: unknown) => {
       // The page names the cause; the console keeps the stack.
       console.error('[@pyreon/zero-content] Example load failed:', e)
-      error.set(
-        `Example "${props.file}" failed to load: ${e instanceof Error ? e.message : String(e)}`,
-      )
+      show(`Example "${file}" failed to load: ${e instanceof Error ? e.message : String(e)}`)
     })
   }
+
+  effect(() => {
+    if (!near()) return
+    const { file } = props
+    let isLate = false
+
+    onCleanup(() => {
+      isLate = true
+    })
+    loaded.set(null)
+    load(file, (result) => {
+      if (!isLate) loaded.set(result)
+    })
+  })
 
   onMount(() => {
     // Lazy-mount: defer each example's dynamic import until its wrapper is
@@ -172,14 +181,14 @@ export function Example(props: ExampleProps): VNodeChild {
     // runtimes / SSR-ish environments) or the wrapper wasn't captured —
     // never leave an example unmounted.
     if (typeof IntersectionObserver === 'undefined' || rootEl === null) {
-      beginLoad()
+      near.set(true)
       return undefined
     }
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           io.disconnect()
-          beginLoad()
+          near.set(true)
         }
       },
       { rootMargin: '400px 0px' },
@@ -191,32 +200,25 @@ export function Example(props: ExampleProps): VNodeChild {
   return h(
     'div',
     {
-      class: props.class ?? 'pyreon-example',
-      'data-example-file': props.file,
+      class: () => props.class ?? 'pyreon-example',
+      'data-example-file': () => props.file,
       ref: (el: Element | null) => {
         rootEl = el
       },
     },
-    props.title !== undefined
-      ? h(
-          'div',
-          { class: 'pyreon-example__title' },
-          props.title,
-        )
-      : null,
+    () => (props.title === undefined ? null : h('div', { class: 'pyreon-example__title' }, props.title)),
     h(
       'div',
       { class: 'pyreon-example__surface' },
       () => {
-        const err = error()
-        if (err !== null) {
+        const Comp = loaded()
+        if (typeof Comp === 'string') {
           return h(
             'pre',
             { class: 'pyreon-example__error', role: 'alert' },
-            err,
+            Comp,
           )
         }
-        const Comp = Loaded()
         if (Comp === null) {
           // Decorative shimmer skeleton — hidden from the a11y tree.
           // `aria-hidden` (a global state, valid on any element) keeps it
@@ -256,4 +258,4 @@ export function Example(props: ExampleProps): VNodeChild {
       },
     ),
   )
-}
+})

@@ -211,6 +211,7 @@ export interface GutterMarker {
 // ─── Component props ─────────────────────────────────────────────────────────
 
 export interface CodeEditorProps {
+  /** The editor to show. Read once: it is mounted into the element. For another one, make another `<CodeEditor>`. */
   instance: EditorInstance
   style?: string
   class?: string
@@ -314,6 +315,7 @@ export interface TabbedEditorInstance {
 }
 
 export interface TabbedEditorProps {
+  /** The tabs and their editor. Read once, like the `instance` of a `<CodeEditor>`. */
   instance: TabbedEditorInstance
   style?: string
   class?: string

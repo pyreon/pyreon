@@ -1,7 +1,7 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
-import { _appComponent } from '@pyreon/core/internal'
+import { createUniqueId, cx, For, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNode, type VNodeChild } from '@pyreon/core'
+import { _appComponent, _childInLayer } from '@pyreon/core/internal'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import {
   getEdgePath,
@@ -301,6 +301,26 @@ function nearestHandle<T>(
 
 type NodeTypeMap = Record<string, (props: NodeComponentProps<any>) => VNodeChild>
 
+/** The components of the app for its nodes, or for its edges. */
+interface Types<T> {
+  first: () => T
+  newest: () => T
+}
+
+function typesOf<T>(newest: () => T): Types<T> {
+  let first: { types: T } | undefined
+
+  return { newest, first: () => (first ??= { types: untrack(newest) }).types }
+}
+
+/**
+ * What `make` draws with the components of the app. `<Flow>` reads them once. In an app that comes from React or Preact an
+ * object in the JSX, `nodeTypes={{ task: (p) => … }}`, is a new one with each render: there each node takes the newest one,
+ * so only the nodes of a new component start anew, and the rest of the flow stays.
+ */
+const withTypes = <T,>(types: Types<T>, make: (types: T) => VNode): VNode =>
+  (_childInLayer(() => make(types.newest()), (value) => value as VNode) as VNode | null) ?? make(types.first())
+
 /**
  * Default node renderer — simple labeled box.
  *
@@ -436,7 +456,7 @@ const emptyDrag: DragState = {
 function EdgeLayer(props: {
   instance: FlowInstance
   connectionState: () => ConnectionState
-  edgeTypes?: EdgeTypeMap
+  edgeTypes: Types<EdgeTypeMap | undefined>
   /** False under `config.disableKeyboardA11y` — edges drop out of the tab order. */
   keyboardA11y: boolean
   /** id of the visually-hidden keyboard instructions for edges. */
@@ -591,6 +611,9 @@ function EdgeLayer(props: {
             edgeId ? instance.isEdgeSelected(edgeId) : false
           // oxlint-enable prefer-const
 
+          // Not called in the JSX: the compiler makes an accessor of a call there, one more for each edge.
+          const chrome = edgeChrome(edgeId, liveEdge, geometry, isSelected)
+
           // Custom edge renderer — mount once with accessor props.
           // Source/target coordinate accessors and `selected` are
           // reactive; the user's CustomEdge factory runs exactly
@@ -601,92 +624,97 @@ function EdgeLayer(props: {
           // coordinate accessor falls back to 0 in that case so
           // the CustomEdge keeps rendering with stale numbers
           // instead of throwing.
-          const CustomEdge = initialEdge.type && _appComponent(edgeTypes?.[initialEdge.type])
-          if (CustomEdge) {
+          const { type } = initialEdge
+          const draw = (types?: EdgeTypeMap): VNode => {
+            const CustomEdge = type && _appComponent(types?.[type])
+            if (CustomEdge) {
+              return (
+                <g onClick={() => edgeId && instance.selectEdge(edgeId)}>
+                  <CustomEdge
+                    edge={initialEdge}
+                    sourceX={() => geometry()?.sourceX ?? 0}
+                    sourceY={() => geometry()?.sourceY ?? 0}
+                    targetX={() => geometry()?.targetX ?? 0}
+                    targetY={() => geometry()?.targetY ?? 0}
+                    sourcePosition={() => geometry()?.sourcePosition ?? Position.Right}
+                    targetPosition={() => geometry()?.targetPosition ?? Position.Left}
+                    selected={isSelected}
+                    labelX={() => geometry()?.labelX ?? 0}
+                    labelY={() => geometry()?.labelY ?? 0}
+                  />
+                  {chrome}
+                </g>
+              )
+            }
+
+            // The edge `stroke` + `stroke-width` live in the `style` (CSS), NOT in
+            // SVG presentation attributes: `var()` is INVALID in a presentation attr
+            // (`stroke="var(...)"` → value dropped → `stroke:none` → the edge line
+            // renders INVISIBLE). In `style` (CSS) `var()` resolves, so the line is
+            // themeable (the docs set `--pyreon-flow-edge` for dark) with the
+            // original `#999` / `#3b82f6` as fallbacks for existing consumers.
             return (
-              <g onClick={() => edgeId && instance.selectEdge(edgeId)}>
-                <CustomEdge
-                  edge={initialEdge}
-                  sourceX={() => geometry()?.sourceX ?? 0}
-                  sourceY={() => geometry()?.sourceY ?? 0}
-                  targetX={() => geometry()?.targetX ?? 0}
-                  targetY={() => geometry()?.targetY ?? 0}
-                  sourcePosition={() => geometry()?.sourcePosition ?? Position.Right}
-                  targetPosition={() => geometry()?.targetPosition ?? Position.Left}
-                  selected={isSelected}
-                  labelX={() => geometry()?.labelX ?? 0}
-                  labelY={() => geometry()?.labelY ?? 0}
+              <g>
+                <path
+                  d={() => geometry()?.path ?? ''}
+                  fill="none"
+                  marker-start={() => {
+                    const m = resolveEdgeMarkers(liveEdge(), defaultEndMarker(instance)).start
+                    return m ? `url(#${markerId(m)})` : undefined
+                  }}
+                  marker-end={() => {
+                    const m = resolveEdgeMarkers(liveEdge(), defaultEndMarker(instance)).end
+                    return m ? `url(#${markerId(m)})` : undefined
+                  }}
+                  class={() =>
+                    `pyreon-flow-edge-path ${liveEdge().animated ? 'pyreon-flow-edge-animated' : ''}`
+                  }
+                  style={() =>
+                    `stroke: ${isSelected() ? 'var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6))' : 'var(--pyreon-flow-edge, #999)'}; stroke-width: ${isSelected() ? 2 : 1.5}px; pointer-events: stroke; cursor: pointer; ${liveEdge().style ?? ''}`
+                  }
+                  role="button"
+                  aria-label={() => edgeName(liveEdge())}
+                  aria-describedby={keyboardA11y ? edgeDescId : undefined}
+                  {...{
+                    // SVG attribute names are case-sensitive and the runtime
+                    // always `setAttribute`s on SVG, so the JSX `tabIndex` prop
+                    // would land as an unrecognised `tabIndex` attribute —
+                    // the lowercase spelling is the only one a browser honours.
+                    tabindex: () => edgeTabIndex(liveEdge()),
+                  }}
+                  onClick={() => {
+                    if (edgeId) instance.selectEdge(edgeId)
+                    instance._emit.edgeClick(liveEdge())
+                  }}
+                  onKeyDown={(e: KeyboardEvent) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    if (edgeId) instance.selectEdge(edgeId, e.shiftKey)
+                  }}
                 />
-                {edgeChrome(edgeId, liveEdge, geometry, isSelected)}
+                {chrome}
+                {() => {
+                  const e = liveEdge()
+                  const g = geometry()
+                  if (!e.label || !g) return null
+
+                  return (
+                    <text
+                      x={String(g.labelX)}
+                      y={String(g.labelY)}
+                      text-anchor="middle"
+                      dominant-baseline="central"
+                      style="font-size: 11px; fill: var(--pyreon-flow-edge-label, #666); pointer-events: none;"
+                    >
+                      {e.label}
+                    </text>
+                  )
+                }}
               </g>
             )
           }
 
-          // The edge `stroke` + `stroke-width` live in the `style` (CSS), NOT in
-          // SVG presentation attributes: `var()` is INVALID in a presentation attr
-          // (`stroke="var(...)"` → value dropped → `stroke:none` → the edge line
-          // renders INVISIBLE). In `style` (CSS) `var()` resolves, so the line is
-          // themeable (the docs set `--pyreon-flow-edge` for dark) with the
-          // original `#999` / `#3b82f6` as fallbacks for existing consumers.
-          return (
-            <g>
-              <path
-                d={() => geometry()?.path ?? ''}
-                fill="none"
-                marker-start={() => {
-                  const m = resolveEdgeMarkers(liveEdge(), defaultEndMarker(instance)).start
-                  return m ? `url(#${markerId(m)})` : undefined
-                }}
-                marker-end={() => {
-                  const m = resolveEdgeMarkers(liveEdge(), defaultEndMarker(instance)).end
-                  return m ? `url(#${markerId(m)})` : undefined
-                }}
-                class={() =>
-                  `pyreon-flow-edge-path ${liveEdge().animated ? 'pyreon-flow-edge-animated' : ''}`
-                }
-                style={() =>
-                  `stroke: ${isSelected() ? 'var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6))' : 'var(--pyreon-flow-edge, #999)'}; stroke-width: ${isSelected() ? 2 : 1.5}px; pointer-events: stroke; cursor: pointer; ${liveEdge().style ?? ''}`
-                }
-                role="button"
-                aria-label={() => edgeName(liveEdge())}
-                aria-describedby={keyboardA11y ? edgeDescId : undefined}
-                {...{
-                  // SVG attribute names are case-sensitive and the runtime
-                  // always `setAttribute`s on SVG, so the JSX `tabIndex` prop
-                  // would land as an unrecognised `tabIndex` attribute —
-                  // the lowercase spelling is the only one a browser honours.
-                  tabindex: () => edgeTabIndex(liveEdge()),
-                }}
-                onClick={() => {
-                  if (edgeId) instance.selectEdge(edgeId)
-                  instance._emit.edgeClick(liveEdge())
-                }}
-                onKeyDown={(e: KeyboardEvent) => {
-                  if (e.key !== 'Enter' && e.key !== ' ') return
-                  e.preventDefault()
-                  if (edgeId) instance.selectEdge(edgeId, e.shiftKey)
-                }}
-              />
-              {edgeChrome(edgeId, liveEdge, geometry, isSelected)}
-              {() => {
-                const e = liveEdge()
-                const g = geometry()
-                if (!e.label || !g) return null
-
-                return (
-                  <text
-                    x={String(g.labelX)}
-                    y={String(g.labelY)}
-                    text-anchor="middle"
-                    dominant-baseline="central"
-                    style="font-size: 11px; fill: var(--pyreon-flow-edge-label, #666); pointer-events: none;"
-                  >
-                    {e.label}
-                  </text>
-                )
-              }}
-            </g>
-          )
+          return type ? withTypes(edgeTypes, draw) : draw()
         }}
       </For>
       {/*
@@ -740,7 +768,7 @@ function EdgeLayer(props: {
 
 function NodeLayer(props: {
   instance: FlowInstance
-  nodeTypes: NodeTypeMap
+  nodeTypes: Types<NodeTypeMap>
   draggingNodeId: () => string
   /** False under `config.disableKeyboardA11y` — nodes drop out of the tab order. */
   keyboardA11y: boolean
@@ -922,24 +950,26 @@ function NodeLayer(props: {
         const isSelected = (): boolean => instance.isNodeSelected(id)
         const isDragging = (): boolean => draggingNodeId() === id
 
-        const NodeComponent = _appComponent(
-          (initialNode.type && nodeTypes[initialNode.type]) || nodeTypes.default!,
-        )
-        // A typo'd `type` renders the default node and nothing says so — the
-        // same silent-fallback shape as an unknown handle id. Once per type.
-        if (
-          process.env.NODE_ENV !== 'production' &&
-          initialNode.type &&
-          !nodeTypes[initialNode.type] &&
-          !warnedNodeTypes.has(initialNode.type)
-        ) {
-          warnedNodeTypes.add(initialNode.type)
-          console.warn(
-            `[Pyreon] <Flow>: node "${initialNode.id}" has type "${initialNode.type}" but nodeTypes has no such key (known: ${Object.keys(nodeTypes)
-              .sort()
-              .map((k) => `"${k}"`).join(', ')}) — rendering the default node.`,
-          )
-        }
+        const inside = withTypes(nodeTypes, (types) => {
+          const NodeComponent = _appComponent((initialNode.type && types[initialNode.type]) || types.default!)
+          // A typo'd `type` renders the default node and nothing says so — the
+          // same silent-fallback shape as an unknown handle id. Once per type.
+          if (
+            process.env.NODE_ENV !== 'production' &&
+            initialNode.type &&
+            !types[initialNode.type] &&
+            !warnedNodeTypes.has(initialNode.type)
+          ) {
+            warnedNodeTypes.add(initialNode.type)
+            console.warn(
+              `[Pyreon] <Flow>: node "${initialNode.id}" has type "${initialNode.type}" but nodeTypes has no such key (known: ${Object.keys(types)
+                .sort()
+                .map((k) => `"${k}"`).join(', ')}) — rendering the default node.`,
+            )
+          }
+
+          return <NodeComponent id={id} data={() => node().data} selected={isSelected} dragging={isDragging} />
+        })
 
         // Measure the rendered node so edge geometry anchors to the REAL size
         // (not the 150×40 fallback). Mirrors the container `ref` idiom: observe
@@ -1099,12 +1129,7 @@ function NodeLayer(props: {
               }
             }}
           >
-            <NodeComponent
-              id={id}
-              data={() => node().data}
-              selected={isSelected}
-              dragging={isDragging}
-            />
+            {inside}
           </div>
         )
       }}
@@ -1232,10 +1257,10 @@ export interface FlowComponentProps {
  * </Flow>
  * ```
  */
-export function Flow(props: FlowComponentProps): VNodeChild {
+export const Flow = /* @__PURE__ */ nativeCompat(function Flow(props: FlowComponentProps): VNodeChild {
   // The app's explicit colour mode, when it set one; see `colorMode`.
   const appMode = useProvidedColorMode()
-  const { instance, children, edgeTypes, connectionLine } = props
+  const { instance, children, connectionLine } = props
 
   // Make the instance available to child components (MiniMap / Controls)
   // so `<Flow instance={flow}><MiniMap /></Flow>` works without passing
@@ -1258,12 +1283,13 @@ export function Flow(props: FlowComponentProps): VNodeChild {
   }
   provide(FlowLayersContext, layers)
 
-  const nodeTypes: NodeTypeMap = {
+  const nodeTypes = typesOf<NodeTypeMap>(() => ({
     default: DefaultNode,
     input: DefaultNode,
     output: DefaultNode,
     ...props.nodeTypes,
-  }
+  }))
+  const edgeTypes = typesOf(() => props.edgeTypes)
 
   // ── Drag state ─────────────────────────────────────────────────────────
 
@@ -2310,7 +2336,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
               edgeDescId={edgeDescId}
               connectionLine={connectionLine}
               onReconnectStart={handleReconnectStart}
-              {...(edgeTypes != null ? { edgeTypes } : {})}
+              edgeTypes={edgeTypes}
             />
             {/* Selection box + helper lines are mounted STATICALLY and only
                 their style/coordinate thunks are reactive (the P0 viewport-div
@@ -2377,4 +2403,4 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       </div>
     </div>
   )
-}
+})

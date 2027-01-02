@@ -1,4 +1,4 @@
-import { For, useContext, type VNodeChild } from '@pyreon/core'
+import { cx, For, nativeCompat, useContext, type VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import { getEffectiveDimensions } from '../edges'
 import type { FlowInstance, FlowNode, MiniMapProps } from '../types'
@@ -26,7 +26,7 @@ const MINIMAP_PADDING = 40
  * </Flow>
  * ```
  */
-export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNodeChild {
+export const MiniMap = /* @__PURE__ */ nativeCompat(function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNodeChild {
   // Resolve the instance from an explicit prop, else the <Flow> context.
   // `let`, NOT `const` — LOAD-BEARING. The compiler's reactive-props inlining
   // re-invokes a prop-derived `const`'s initializer at every use site, so a
@@ -208,9 +208,9 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
 
   return (
     <div
-      class="pyreon-flow-minimap"
+      class={cx(['pyreon-flow-minimap', props.class])}
       style={() =>
-        `position: absolute; bottom: 10px; right: 10px; width: ${widthOf()}px; height: ${heightOf()}px; border: 1px solid var(--pyreon-flow-panel-border, var(--pyreon-border, #ddd)); background: var(--pyreon-flow-panel-bg, var(--pyreon-bg, #fff)); border-radius: 4px; overflow: hidden; z-index: 5; cursor: pointer;`
+        `position: absolute; bottom: 10px; right: 10px; width: ${widthOf()}px; height: ${heightOf()}px; border: 1px solid var(--pyreon-flow-panel-border, var(--pyreon-border, #ddd)); background: var(--pyreon-flow-panel-bg, var(--pyreon-bg, #fff)); border-radius: 4px; overflow: hidden; z-index: 5; cursor: pointer; ${props.style ?? ''}`
       }
       onClick={handleClick}
       onPointerDown={handlePointerDown}
@@ -287,4 +287,4 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
       </svg>
     </div>
   )
-}
+})
