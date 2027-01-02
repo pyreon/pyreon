@@ -71,6 +71,13 @@ export function nativeModelType(name: string, type: IrType, models: ReadonlyMap<
   return view(declared, ctx, name, false)
 }
 
+/** Is `null` one of the values of a viewed type? */
+export function mayBeNull(view: IrType): boolean {
+  if (view.kind === 'union') return view.options.some(mayBeNull)
+
+  return view.kind === 'nullable' || view.kind === 'null'
+}
+
 function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrType {
   switch (type.kind) {
     case 'ref': {
