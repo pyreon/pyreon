@@ -42,6 +42,7 @@
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
+import { withoutThis } from './method-props-desugar'
 import { collectConstStringLists, indexedConstListCases } from './const-type'
 import { applyEdits, type Edit, writtenName } from './source-trace'
 import { AS_WRITTEN, createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail, type SourceView } from './module-index'
@@ -1166,8 +1167,10 @@ function componentRenderSlots(path: string, source: string, exportName: string):
   const out = new Map<string, (string | undefined)[]>()
   for (const m of members) {
     const params = callbackParams(m)
-    if (params === undefined) continue
-    out.set(m.key.name as string, params.map((p) => typeText(p.typeAnnotation?.typeAnnotation as Node, source)))
+    const name = (m.key?.name ?? m.key?.value) as string
+    // Of several signatures the component has the first one (`method-props-desugar.ts`).
+    if (params === undefined || out.has(name)) continue
+    out.set(name, params.map((p) => typeText(p.typeAnnotation?.typeAnnotation as Node, source)))
   }
 
   return out
@@ -1203,8 +1206,9 @@ function propsMembers(t: Node, body: readonly Node[]): Node[] | undefined {
 
 /** The parameters of a callback prop (`render: (row: Row) => VNodeChild`, optional or `| undefined` too, or the method `render(row: Row): VNodeChild`). */
 function callbackParams(m: Node): Node[] | undefined {
-  if (m.type === 'TSMethodSignature' && m.kind === 'method' && m.key?.type === 'Identifier') return m.params as Node[]
-  if (m.type !== 'TSPropertySignature' || m.key?.type !== 'Identifier') return undefined
+  if (m.computed === true) return undefined
+  if (m.type === 'TSMethodSignature' && m.kind === 'method') return withoutThis(m.params as Node[])
+  if (m.type !== 'TSPropertySignature') return undefined
   // A function type inside a union is parenthesised (`((row: Row) => VNodeChild) | undefined`), and the parser keeps
   // the parens as a node: without seeing through them, an optional callback prop was never typed.
   const unparen = (t: Node): Node => (t?.type === 'TSParenthesizedType' ? unparen(t.typeAnnotation) : t)

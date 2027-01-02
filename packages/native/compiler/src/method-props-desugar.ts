@@ -3,7 +3,8 @@
  * to TypeScript. It becomes that here, in place, before anything reads the members of a type: natively a component has one
  * field for each prop, and a method was none, without a message.
  *
- * Read is what a component says about its parameter: the type written there, or the object type of this file it names.
+ * Read is what a component says about its parameter: the type written there, or the object type of this file it names,
+ * through other names (`type P = FormProps`) and `Readonly<…>` too.
  * Another type with methods stays as it is: it can describe what the app's own Swift or Kotlin class does
  * (`useNativeModule<{ ping(): void }>('Sdk')`).
  */
@@ -22,8 +23,14 @@ function propsTypes(statements: readonly AnyNode[]): Set<AnyNode> {
     const type = declaration.type === 'FunctionDeclaration' && /^[A-Z]/.test(declaration.id?.name) ? declaration.params[0]?.typeAnnotation?.typeAnnotation : undefined
     if (type) written.push(type)
   }
+  const objectType = (type: AnyNode, seen: ReadonlySet<AnyNode>): AnyNode => {
+    const name = type.typeName?.name as string
+    const next = (declared.get(name) ?? (name === 'Readonly' ? type.typeArguments?.params[0] : undefined)) as AnyNode | undefined
 
-  return new Set(written.map((type) => declared.get(type.typeName?.name as string) ?? type))
+    return next === undefined || seen.has(next) ? type : objectType(next, new Set([...seen, next]))
+  }
+
+  return new Set(written.map((type) => objectType(type, new Set())))
 }
 
 /** Every list of members in `type`: its own, and those of the types written inside of it. */
@@ -37,21 +44,28 @@ function memberLists(type: unknown, lists: AnyNode[][] = []): AnyNode[][] {
   return lists
 }
 
+/** The parameters that a call gives. `this`, written as the first one, is only for TypeScript. */
+export const withoutThis = (params: readonly AnyNode[]): AnyNode[] => params.filter((param) => param.name !== 'this')
+
 function toProperties(members: readonly AnyNode[], warnings: string[]): void {
   const seen = new Set<string>()
+  const repeated = new Set<string>()
   for (const member of members) {
     if (member.type !== 'TSMethodSignature' || member.kind !== 'method' || member.computed === true) continue
     const name = (member.key.name ?? member.key.value) as string
     if (seen.has(name)) {
-      warnings.push(`\`${name}(…)\` is declared more than once in one type. Native code has one signature for a function: the first one is used. Declare it once, with parameters that fit every call.`)
+      repeated.add(name)
       continue
     }
     seen.add(name)
     const { typeParameters, params, returnType, start, end } = member
     Object.assign(member, {
       type: 'TSPropertySignature',
-      typeAnnotation: { type: 'TSTypeAnnotation', typeAnnotation: { type: 'TSFunctionType', typeParameters, params, returnType, start, end }, start, end },
+      typeAnnotation: { type: 'TSTypeAnnotation', typeAnnotation: { type: 'TSFunctionType', typeParameters, params: withoutThis(params), returnType, start, end }, start, end },
     })
+  }
+  for (const name of repeated) {
+    warnings.push(`\`${name}(…)\` is declared more than once in one type. Native code has one signature for a function: the first one is used. Declare it once, with parameters that fit every call.`)
   }
 }
 

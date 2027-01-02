@@ -45,6 +45,18 @@ export default function Form(props: FormProps) { return ${SEND} }`,
     method: 'send(text: string): void',
     property: 'send: (text: string) => void',
   },
+  'an interface by another name, in Readonly': {
+    file: `interface FormProps { title: string; METHOD }
+type Props = FormProps
+export function Form(props: Readonly<Props>) { return <Stack><Text>{props.title}</Text>${SEND}</Stack> }`,
+    method: 'send(text: string): void',
+    property: 'send: (text: string) => void',
+  },
+  'one that says what its `this` is': {
+    file: `export function Form(props: { METHOD }) { return ${SEND} }`,
+    method: 'send(this: void, text: string): void',
+    property: 'send: (text: string) => void',
+  },
   'an optional one': {
     file: `export function Form(props: { METHOD }) { return <Button onPress={() => props.send?.('a')}>Send</Button> }`,
     method: 'send?(text: string): void',
@@ -101,6 +113,17 @@ export function App() { return <First row={{ title: 'a', isDone: true }}>{(row) 
     target,
   )
 
+/** A component that calls a function prop `pick` with a row, and a file that gives it one without types. */
+const pickedInAnotherFile = (member: string, target: Target): { code: string; warnings: readonly string[] } =>
+  acrossFiles(
+    `export interface Row { n: number }
+export function List(props: { row: Row; ${member} }) { return <Button onPress={() => props.pick(props.row)}>Pick</Button> }`,
+    `import { signal } from '@pyreon/reactivity'
+import { List } from './other'
+export function App() { const sum = signal(0); return <Stack><Text>{sum()}</Text><List row={{ n: 1 }} pick={(row) => sum.set(sum() + row.n)} /></Stack> }`,
+    target,
+  )
+
 const compile = (file: string, member: string, target: Target): { code: string; warnings: readonly string[] } => transform(IMPORTS + file.replace('METHOD', member), { target })
 
 describe.each(TARGETS)('%s: a method in the props is a function property', (target) => {
@@ -134,6 +157,22 @@ describe.each(TARGETS)('%s: a method in the props is a function property', (targ
     expect(code).toContain('row.isDone')
   })
 
+  it.each([
+    ['the first of two signatures', 'pick(row: Row): void; pick(row: string): void'],
+    ['a name in quotes', `'pick'(row: Row): void`],
+    ['a name in quotes, as a property', `'pick': (row: Row) => void`],
+    ['what its `this` is', 'pick(this: void, row: Row): void'],
+  ])('the file that gives the function reads %s', (_label, member) => {
+    const { code, warnings } = pickedInAnotherFile(member, target)
+    expect(code).toBe(pickedInAnotherFile('pick: (row: Row) => void', target).code)
+    expect(warnings).toEqual([])
+    expect(code).toContain('pyreonAdd(sum, row.n)')
+  })
+
+  it('a type that names itself is no endless one', () => {
+    expect(() => transform(`${IMPORTS}type Props = Readonly<Props>\nexport function Form(props: Props) { return ${SEND} }`, { target })).not.toThrow()
+  })
+
   it('the methods of the app’s own native class are not props', () => {
     const file = `interface Sdk { ping(): void }
 export function Scan() {
@@ -146,7 +185,7 @@ export function Scan() {
   })
 
   it('of two signatures with one name the first is used, and a warning says so', () => {
-    const { code, warnings } = transform(`${IMPORTS}export function Form(props: { send(text: string): void; send(text: number): void }) { return ${SEND} }`, { target })
+    const { code, warnings } = transform(`${IMPORTS}export function Form(props: { send(text: string): void; send(text: number): void; send(text: boolean): void }) { return ${SEND} }`, { target })
     expect(warnings).toEqual([expect.stringContaining('`send(…)` is declared more than once in one type.')])
     expect(code).toContain(target === 'swift' ? 'send: (String) -> Void' : 'send: (String) -> Unit')
     expect(code).not.toMatch(/send: \((?:Int|Double|Long)\)/)
