@@ -318,7 +318,7 @@ export function runtimeStructValue(
   const valueOf = (f: { name: string; value: ExprIR }): string =>
     valueFor({ where: `field \`${f.name}\` of ${at}`, emit }, typeOf(f.name), f.value)
   if (emit.target === 'kotlin') return `${struct.name}(${lit.fields.map((f) => `${f.name} = ${valueOf(f)}`).join(', ')})`
-  // Only effectful values are bound: a closure stays inline, where the parameter type gives its own parameters a type.
+  // A closure stays inline, where the parameter type gives its own parameters a type: passing one runs nothing.
   const values = inSourceOrder('swift', lit.fields.map((f) => ({ key: f.name, value: f.value })))
   const args = struct.fields.flatMap((s) => lit.fields.filter((f) => f.name === s.name).map((f) => `${f.name}: ${values.of(f.name, valueOf(f))}`))
 

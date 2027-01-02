@@ -45,22 +45,31 @@ const MARK = '\u0001'
 
 /** The conversions the emitters write around a value. They read what they are given and nothing else. */
 const CONVERSION =
-  /^(?:PyreonURL\.\w+|PyreonJ(?:SON|son)\.stringify|(?:.*\.)?(?:to(?:String|Double|Long)|trim|trimmingCharacters|(?:upper|lower)cased?)|String|Double|Int|mapOf|listOf|PyreonMultipartBody|pyreon(?:Add|Sub|Mul|NumberString))$/
+  /^(?:PyreonURL\.\w+|PyreonJ(?:SON|son)\.stringify|.*\.(?:to(?:String|Double|Long)|trim|trimmingCharacters|(?:upper|lower)cased?)|String|Double|Int|mapOf|listOf|PyreonMultipartBody|pyreon(?:Add|Sub|Mul|NumberString))$/
 
 /** `Item(id: name)`, `Item(id = name)`: a plain value being made. Its first argument has a label, which a function's has not. */
 const CONSTRUCTOR = /^_*[A-Z]\w*$/
 
+/** What a parenthesis that only groups comes after: nothing, a space, an operator, another bracket, or the quote of a text. */
+const GROUPING = /(?:^|[\s([{,:=+\-*/%<&|"\\])!*$/
+
 /**
- * Whether a value only reads. A signal reads as a bare name (`count`, `count.value`), so a value without a call has no
- * effect, and neither has one whose calls all convert or make a plain value (`String(count)`, `Item(id: name)`). A
- * closure may do anything.
+ * Whether a value only reads. The source cannot say: there a signal (`count()`) looks like a call of the app's own
+ * function. In the text a signal is a bare name (`count`, `count.value`), so a value without a call has no effect, and
+ * neither has one whose calls all convert or make a plain value (`String(count)`, `Item(id: name)`). Every other
+ * parenthesis is taken for a call, whatever stands before it: `pick?()`, `(pick)!()`, `makers[0]()`, a name in backticks.
+ * A closure may do anything.
  */
 function onlyReads(text: string): boolean {
   if (/(?<!\$)\{/.test(text)) return false
 
-  return [...text.matchAll(/([A-Za-z_][\w.]*|\))\((\w+(?::| =) )?/g)].every(
-    ([, callee, label]) => CONVERSION.test(callee!) || (label !== undefined && CONSTRUCTOR.test(callee!)),
-  )
+  return [...text.matchAll(/\(/g)].every(({ index }) => {
+    const before = text.slice(0, index)
+    if (GROUPING.test(before)) return true
+    const callee = /[\p{L}\p{N}_.]*$/u.exec(before)![0]
+
+    return CONVERSION.test(callee) || (CONSTRUCTOR.test(callee) && /^\(\w+(?::| =) /.test(text.slice(index)))
+  })
 }
 
 /** `source` lists the values in the order the source evaluates them. */

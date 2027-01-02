@@ -3,8 +3,11 @@
 // the emitted code is the order in which they run.
 
 import { describe, expect, it } from 'vitest'
+import { FIRST_PARTY_PLUGINS } from '../../../../../scripts/native-first-party-plugins'
+import { createCompiler } from '../compiler'
 import { inSourceOrder } from '../evaluation-order'
 import { madeIdentifier } from '../binding'
+import type { CompilerPlugin } from '../plugin-api'
 import type { ExprIR } from '../types'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -71,6 +74,7 @@ const HOOKS: readonly Row[] = [
   ['a list of map markers', "map.setMarkers([{ longitude: n1(), latitude: n2(), id: 'a' }])"],
   ['the camera of a map', 'map.setCamera({ zoom: n1(), longitude: n2(), latitude: n3() })'],
   ['a copy of the camera of a map', 'map.setCamera({ ...map.camera(), zoom: n1(), latitude: n2() })'],
+  ['a copy of a map marker', 'map.addMarker({ ...map.markers()[0]!, title: s1(), id: s2() })'],
   ['a record of the database', "db.insert('notes', { fields: { title: s1() }, id: s2() })"],
   ['a map marker without a title', 'map.addMarker({ longitude: n1(), latitude: n2(), id: s1() })'],
   ['a map marker whose title may be missing', 'map.addMarker({ title: place()?.name, longitude: n1(), latitude: n2(), id: s1() })'],
@@ -109,6 +113,94 @@ describe.each(TARGETS)('the values of an options object run in the order written
   })
 })
 
+// Every way a call can look in the emitted code: `pick?()`, `(pick)!()`, `makers[0]()`, a name in backticks.
+const MAKERS = `const makers: (() => string)[] = [() => 'a', () => 'b']
+function guard(): string { console.log('guard'); return 'a' }
+function protocol(): string { console.log('protocol'); return 'b' }
+function volné(): string { console.log('volné'); return 'a' }
+function celé(): string { console.log('celé'); return 'b' }
+`
+type Form = readonly [name: string, first: string, second: string, names: RegExp]
+const FORMS: readonly Form[] = [
+  ['a function that may be missing', "props.pick?.() ?? 'a'", "props.other?.() ?? 'b'", /\b(?:pick|other)\b/g],
+  ['a function known to be there', 'props.pick!()', 'props.other!()', /\b(?:pick|other)\b/g],
+  ['a function of a list', 'makers[0]!()', 'makers[1]!()', /makers\[\d\]/g],
+  ['a name that is a word of Swift', 'guard()', 'protocol()', /guard|protocol/g],
+  ['a name with a letter outside ASCII', 'volné()', 'celé()', /voln|cel/g],
+  ['a function chosen in the call', '(props.pick ?? guard)()', '(props.other ?? protocol)()', /\b(?:pick|other)\b/g],
+]
+const ACME: CompilerPlugin = {
+  name: '@acme/thing',
+  apiVersion: 2,
+  modules: ['@acme/thing'],
+  services: {
+    useAcme: {
+      swift: 'AcmeClient()',
+      kotlin: ['val {id} = remember { AcmeClient() }'],
+      methodParams: { configure: [{ type: { kind: 'typeRef', name: 'AcmeOptions', args: [] } }] },
+      structs: [{ name: 'AcmeOptions', fields: [{ name: 'name', type: { kind: 'string' } }, { name: 'size', type: { kind: 'string' } }] }],
+    },
+  },
+}
+const withAcme = createCompiler({ discovered: FIRST_PARTY_PLUGINS, plugins: [ACME] })
+
+const formsPanel = (call: string, at = 0): string =>
+  `export function Forms${at}(props: { pick?: () => string; other?: () => string }) {
+  const flow = createFlow({ nodes: [{ id: '1', position: { x: 0, y: 0 }, data: { label: 'A' } }], edges: [] })
+  const db = useDatabase()
+  return <Button onPress={() => { ${call} }}>x</Button>
+}
+`
+const FORM_CALLS = [
+  ['an edge without an id', (a: string, b: string) => `flow.addEdge({ target: ${a}, source: ${b} })`, 'addEdge('],
+  ['a record of the database', (a: string, b: string) => `db.insert('notes', { fields: { title: ${a} }, id: ${b} })`, 'insert('],
+] as const
+
+describe.each(TARGETS)('however a call is written, it runs once and in its turn, on %s', (target) => {
+  const order = (code: string, call: string, names: RegExp): string[] => {
+    const line = code.split('\n').find((l) => l.includes(call)) ?? ''
+
+    return [...line.slice(line.indexOf(call)).matchAll(names)].map((m) => m[0])
+  }
+
+  it.each(FORMS.flatMap(([name, a, b, names]) => FORM_CALLS.map(([what, write, call]) => [name, what, write(a, b), call, names] as const)))(
+    '%s, in %s',
+    (_name, _what, written, call, names) => {
+      const { code, warnings } = transform(`${TOP}${MAKERS}${formsPanel(written)}`, { target })
+      expect(warnings).toEqual([])
+      expect(order(code, call, names)).toEqual([...written.matchAll(names)].map((m) => m[0]))
+    },
+  )
+
+  it.each(FORMS)('%s, in the options of a service', (_name, a, b, names) => {
+    const source = `import { useAcme } from '@acme/thing'\n${TOP}${MAKERS}export function Panel(props: { pick?: () => string; other?: () => string }) {
+  const acme = useAcme()
+  return <Button onPress={() => { acme.configure({ size: ${a}, name: ${b} }) }}>x</Button>
+}`
+    expect(order(withAcme.transform(source, { target }).code, 'configure(', names)).toEqual([...`${a} ${b}`.matchAll(names)].map((m) => m[0]))
+  })
+})
+
+describe('a copy reads what it copies before it runs the new values', () => {
+  const emit = (call: string, target: 'swift' | 'kotlin'): string => transform(`${TOP}${hooksPanel([['', call]])}`, { target }).code
+
+  it.each([
+    ['a camera', 'map.setCamera({ ...map.camera(), zoom: n1(), latitude: n2() })', /map\.camera\b/],
+    ['a marker', "map.addMarker({ ...map.markers()[0]!, title: s1(), id: s2() })", /map\.markers\b/],
+  ])('%s', (_name, call, read) => {
+    for (const target of TARGETS) {
+      const code = emit(call, target)
+      const at = code.search(read)
+      expect(at, target).toBeGreaterThan(-1)
+      expect(at, target).toBeLessThan(code.slice(code.search(/Button\b/)).search(/\b[ns][12]\(\)/) + code.search(/Button\b/))
+    }
+  })
+
+  it('a copy whose new values are in the order of the runtime is written as before', () => {
+    expect(emit('map.setCamera({ ...map.camera(), latitude: n1(), zoom: n2() })', 'kotlin')).toContain('map.setCamera(map.camera.value.copy(latitude = n1(), zoom = n2()))')
+  })
+})
+
 describe('a call whose order makes no difference is written as before', () => {
   const emit = (call: string, target: 'swift' | 'kotlin'): string => transform(`${TOP}${flowPanel([['', call]])}`, { target }).code
   it.each([
@@ -121,7 +213,7 @@ describe('a call whose order makes no difference is written as before', () => {
 
   it('reading signals is not an effect', () => {
     const source = `${TOP}export function Board() {
-  const flow = createFlow({ nodes: [], edges: [] })
+  const flow = createFlow({ nodes: [{ id: '1', position: { x: 0, y: 0 }, data: { label: 'A' } }], edges: [] })
   const left = signal(1)
   const top = signal(2)
   const name = signal('a')
@@ -131,7 +223,12 @@ describe('a call whose order makes no difference is written as before', () => {
     flow.addEdge({ interactionWidth: top() + 1, target: name() + '!', source: top() > 1 ? 'a' : name() })
   }}>x</Button>
 }`
-    for (const target of TARGETS) expect(transform(source, { target }).code).not.toContain('__arg')
+    for (const target of TARGETS) {
+      const { code, warnings } = transform(source, { target })
+      expect(warnings).toEqual([])
+      expect(code).toContain('PyreonFlowEdge(')
+      expect(code).not.toContain('__arg')
+    }
   })
 })
 
@@ -158,12 +255,12 @@ describe('inSourceOrder', () => {
     )
   })
 
-  it.each(['"\\(count) \\(name)"', 'String(count)', '(count.value).toString()', '"${name}"', 'PyreonURL.encodePathParam(id)', 'if (n > 1L) "a" else "b"', 'PyreonJSON.stringify(Item(id: name))', 'Item(id = name.value)'])('%s only reads', (text) => {
+  it.each(['"\\(count) \\(name)"', 'String(count)', '(count.value).toString()', '"${name}"', 'PyreonURL.encodePathParam(id)', 'if (n > 1L) "a" else "b"', 'PyreonJSON.stringify(Item(id: name))', 'Item(id = name.value)', '!(a && b)', '(a ?? (b))', 'a > (b)', '-(count)', '"(" + name + ")"'])('%s only reads', (text) => {
     const values = inSourceOrder('swift', source)
     expect(values.call(`Point(a: ${values.of('a', text)}, b: ${values.of('b', text)})`)).not.toContain('__arg')
   })
 
-  it.each(['next()', 'rows.filter { it.on }', '"\\(next())"', '"${next()}"', 'String(next())', 'make()()', 'Next()', 'Item(id: next())'])('%s may have an effect', (text) => {
+  it.each(['next()', 'rows.filter { it.on }', '"\\(next())"', '"${next()}"', 'String(next())', 'make()()', 'Next()', 'Item(id: next())', 'pick?()', '(pick)!()', '(pick)!!()', '!pick!()', 'pick?.invoke()', '`guard`()', 'makers[0]()', 'celé()', 'next<Int>()', 'trim()', 'toString()', '{ next() }()'])('%s may have an effect', (text) => {
     const values = inSourceOrder('swift', source)
     expect(values.call(`Point(a: ${values.of('a', text)}, b: ${values.of('b', text)})`)).toContain('__arg')
   })
@@ -183,7 +280,8 @@ describe('inSourceOrder', () => {
 
 /** A component for each call: a compiler names only the first fault of a component. */
 const each = (rows: readonly Row[], panel: (calls: readonly Row[], at: number) => string): string => rows.map((row, i) => panel([row], i)).join('')
-const ALL = `${TOP}${each(FLOW, flowPanel)}${each(HOOKS, hooksPanel)}${each(CHARTS, chartsPanel)}`
+const FORM_PANELS = FORMS.flatMap(([, a, b]) => FORM_CALLS.map(([, write]) => write(a, b))).map(formsPanel).join('')
+const ALL = `${TOP}${MAKERS}${each(FLOW, flowPanel)}${each(HOOKS, hooksPanel)}${each(CHARTS, chartsPanel)}${FORM_PANELS}`
 
 describe('the emitted calls compile', () => {
   it.skipIf(!isSwiftcAvailable())('Swift, against the stubs', () => {
