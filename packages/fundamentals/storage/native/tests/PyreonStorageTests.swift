@@ -180,10 +180,26 @@ struct PyreonStorageTests {
         testNullable("yes", true, false) { PyreonNullableStorage(wrappedValue: true, "k", store: $0) }
         testNullable("tone", StoredTone.dark, .light) { PyreonNullableStorage(wrappedValue: .dark, "k", store: $0) }
 
-        // An update of the app that makes a stored type optional keeps what `@AppStorage` stored before it.
+        // An update of the app that makes a stored type optional keeps what `@AppStorage` stored before it, for each type.
+        // With a default of nil, and with one that is the type's own empty value.
         let store = freshStore()
-        AppStorage(wrappedValue: "", "k", store: store).wrappedValue = "kept"
-        eq(PyreonNullableStorage(wrappedValue: "a", "k", store: store).wrappedValue, "kept", "a value of @AppStorage is kept")
+        AppStorage(wrappedValue: "", "text", store: store).wrappedValue = "kept"
+        AppStorage(wrappedValue: "x", "empty", store: store).wrappedValue = ""
+        AppStorage(wrappedValue: 1, "whole", store: store).wrappedValue = 0
+        AppStorage(wrappedValue: 1.5, "part", store: store).wrappedValue = 0.25
+        AppStorage(wrappedValue: true, "yes", store: store).wrappedValue = false
+        AppStorage(wrappedValue: StoredTone.dark, "tone", store: store).wrappedValue = .light
+        eq(PyreonNullableStorage<String>(wrappedValue: nil, "text", store: store).wrappedValue, "kept", "a text from before")
+        eq(PyreonNullableStorage(wrappedValue: "a", "empty", store: store).wrappedValue, "", "an empty text from before")
+        eq(PyreonNullableStorage(wrappedValue: 7, "whole", store: store).wrappedValue, 0, "a zero from before")
+        eq(PyreonNullableStorage(wrappedValue: 7, "part", store: store).wrappedValue, 0.25, "a fraction from before")
+        eq(PyreonNullableStorage(wrappedValue: true, "yes", store: store).wrappedValue, false, "a false from before")
+        eq(PyreonNullableStorage<StoredTone>(wrappedValue: .dark, "tone", store: store).wrappedValue, StoredTone.light, "a string union from before")
+        // A whole number whose type has fractions after the update.
+        eq(PyreonNullableStorage<Double>(wrappedValue: 7, "whole", store: store).wrappedValue, 0, "a whole number, read as one with fractions")
+        // A string union that no longer has the stored member: the default.
+        store.set("grey", forKey: "tone")
+        eq(PyreonNullableStorage<StoredTone>(wrappedValue: .dark, "tone", store: store).wrappedValue, StoredTone.dark, "a member that is gone")
         // A default that is nil, and one that changed in an update: what was stored stays what it was.
         let none = freshStore()
         check(PyreonNullableStorage<Int>(wrappedValue: nil, "k", store: none).wrappedValue == nil, "a default of nil")
