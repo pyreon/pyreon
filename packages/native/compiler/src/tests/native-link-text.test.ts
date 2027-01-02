@@ -33,8 +33,11 @@ const link = (style: string, target: 'swift' | 'kotlin', warned?: readonly unkno
 const GREEN = 'Color(.sRGB, red: 0.000, green: 0.667, blue: 0.000, opacity: 1.000)'
 const LOCAL = 'CompositionLocalProvider(LocalContentColor provides '
 
-/** A style, the modifiers on iOS, and what stands around the box of the link on Android. */
-const ROWS: readonly [name: string, style: string, swift: string, kotlin: readonly string[]][] = [
+/** The color of a side without one is that of the text in the link: the tint on an iPhone, where it would be black around the link. */
+const open = (color: string): string => `.foregroundStyle(${color}.map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))`
+
+/** A style, the modifiers on iOS (with `inside`, those of what the link holds), and what stands around the box of the link on Android. */
+const ROWS: readonly [name: string, style: string, swift: string | { readonly inside: string; readonly around: string }, kotlin: readonly string[]][] = [
   ['a color', `{ color: '#00aa00' }`, `.foregroundColor(${GREEN})`, [`${LOCAL}Color(0xFF00AA00), LocalContentAlpha provides 1f)`]],
   [
     'a color that lets half of the light through',
@@ -61,11 +64,17 @@ const ROWS: readonly [name: string, style: string, swift: string, kotlin: readon
   [
     'a style that follows a signal, as the link to the page that is open has',
     `on() ? { fontWeight: 'bold', color: '#00aa00' } : { fontWeight: 'normal' }`,
-    `.foregroundStyle(((on) ? ${GREEN} : nil).map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary)).fontWeight(((on) ? .bold : .regular))`,
+    { inside: open(`((on) ? ${GREEN} : nil)`), around: '.fontWeight(((on) ? .bold : .regular))' },
     [
       `${LOCAL}(if (on) Color(0xFF00AA00) else LocalContentColor.current), LocalContentAlpha provides (if (on) 1f else LocalContentAlpha.current))`,
       'ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = (if (on) FontWeight.Bold else FontWeight.Normal)))',
     ],
+  ],
+  [
+    'a color or none',
+    `{ color: on() ? undefined : '#00aa00' }`,
+    { inside: open(`((on) ? nil : ${GREEN})`), around: '' },
+    [`${LOCAL}(if (on) LocalContentColor.current else Color(0xFF00AA00)), LocalContentAlpha provides (if (on) LocalContentAlpha.current else 1f))`],
   ],
   [
     'values that follow a signal',
@@ -93,7 +102,8 @@ const PLAIN_SWIFT = '{ Text("Home") }'
 const PLAIN_KOTLIN = 'Box(modifier = Modifier.clickable { navigate() }) { Text(text = "Home") }'
 
 describe('the text in a link', () => {
-  it.each(ROWS)('iOS: %s', (_name, style, swift) => expect(link(style, 'swift')).toBe(`${PLAIN_SWIFT}${swift}`))
+  it.each(ROWS)('iOS: %s', (_name, style, swift) =>
+    expect(link(style, 'swift')).toBe(typeof swift === 'string' ? `${PLAIN_SWIFT}${swift}` : `{ Group ${PLAIN_SWIFT}${swift.inside} }${swift.around}`))
   it.each(ROWS)('Android: %s', (_name, style, _swift, kotlin) =>
     expect(link(style, 'kotlin')).toBe(`{ navigate -> ${kotlin.map((call) => `${call} { `).join('')}${PLAIN_KOTLIN}${' }'.repeat(kotlin.length)} }`))
 
@@ -130,7 +140,9 @@ describe('the platforms take it', () => {
   const ALL = `<Stack>
     ${ROWS.map(([, style]) => `<Link to="/a" style={${style}}>Home</Link>`).join('\n    ')}
     <Link to="/a" style={{ color: '#00aa00', fontWeight: 'bold' }}><Heading>a</Heading><Icon name="check" /><Text color="danger" weight="medium">b</Text></Link>
+    <Link to="/a" style={{ color: on() ? '#00aa00' : undefined }}><Heading>a</Heading><Icon name="check" /><Text color="danger">b</Text>{on() && <Text>c</Text>}</Link>
     <Link to="/a" style={{ color: '#00aa00' }} />
+    <Link to="/a" style={{ color: on() ? '#00aa00' : undefined }} />
   </Stack>`
 
   it('Swift', () => expect(validateSwiftWithStubs(emitted(ALL, 'swift'))).toMatchObject({ ok: true }))
@@ -154,8 +166,8 @@ ${routerSource.replaceAll(/^import .*$/gm, '')}`
   it.runIf(isSwiftUIAvailable())('SwiftUI draws the text in the color and the font', { timeout: 180_000 }, () => {
     const WORDS = 'iiiiWWWWmmmm'
     const RED = '.foregroundColor(Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1))'
-    /** What stands in the link, its style, the same drawn as a text of SwiftUI, and the color of the `<Stack>` around the link. */
-    const drawn: readonly [name: string, content: string, style: string, as: string, around?: string][] = [
+    /** What stands in the link, its style, the same drawn as a text of SwiftUI, the color of the `<Stack>` around the link, and the style of its button. */
+    const drawn: readonly [name: string, content: string, style: string, as: string, around?: string | undefined, button?: string][] = [
       ['plain', WORDS, '{ padding: 0 }', ''],
       ['a color', WORDS, `{ color: '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0.667, blue: 0, opacity: 1))'],
       ['a size', WORDS, '{ fontSize: 30 }', '.font(.system(size: 30))'],
@@ -174,17 +186,21 @@ ${routerSource.replaceAll(/^import .*$/gm, '')}`
       ['a text with its own color', `<Text style={{ color: '#0000ff' }}>${WORDS}</Text>`, `{ color: '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0, blue: 1, opacity: 1))'],
       ['a text with its own slant', `<Text style={{ fontStyle: 'italic' }}>${WORDS}</Text>`, `{ fontStyle: 'normal' }`, '.italic()'],
       ['a text with its own size', `<Text size="lg">${WORDS}</Text>`, '{ fontSize: 30 }', '.font(.system(size: 20))'],
+      // Alone, where the button gives its text the tint, as one on an iPhone does.
+      ['alone with a tint, no color in the branch that is on', WORDS, `{ color: on() ? undefined : '#00aa00' }`, '', undefined, 'Tinted()'],
+      ['alone with a tint, a color in the branch that is on', WORDS, `{ color: on() ? '#00aa00' : undefined }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0.667, blue: 0, opacity: 1))', undefined, 'Tinted()'],
       ['a text with a size in a bold link', `<Text size="lg">${WORDS}</Text>`, `{ fontWeight: 'bold' }`, '.font(.system(size: 20, weight: .bold))'],
     ]
     const inStack = (jsx: string, color?: string): string => (color ? `<Stack style={{ color: '${color}' }}>${jsx}</Stack>` : jsx)
-    // A Mac draws a frame around a button, iOS does not: `.plain` leaves it out.
+    // A Mac draws a frame around a button, iOS does not: `.plain` leaves it out, and `Tinted` too.
     const program = `${LINK}
-@MainActor func drawn<V: View>(_ view: V) -> Data { ImageRenderer(content: view.buttonStyle(.plain).fixedSize()).cgImage!.dataProvider!.data! as Data }
+struct Tinted: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label.foregroundStyle(.tint) } }
+@MainActor func drawn<V: View>(_ view: V) -> Data { ImageRenderer(content: view.fixedSize()).cgImage!.dataProvider!.data! as Data }
 ${drawn.map(([, content, style, , around], i) => `enum Row${i} {\n${emitted(inStack(`<Link to="/a" style={${style}}>${content}</Link>`, around), 'swift')}\n}`).join('\n')}
 @main struct Main {
   @MainActor static func main() {
-    let named: [Data] = [${drawn.map(([, , , as]) => `drawn(Button(action: {}) { Text(verbatim: "${WORDS}")${as} })`).join(', ')}]
-    let written: [Data] = [${drawn.map((_row, i) => `drawn(Row${i}.App())`).join(', ')}]
+    let named: [Data] = [${drawn.map(([, , , as, , button = '.plain']) => `drawn(Button(action: {}) { Text(verbatim: "${WORDS}")${as} }.buttonStyle(${button}))`).join(', ')}]
+    let written: [Data] = [${drawn.map(([, , , , , button = '.plain'], i) => `drawn(Row${i}.App().buttonStyle(${button}))`).join(', ')}]
     for i in named.indices { print(named[i] == written[i] ? "same" : "different") }
     print(Set(named).count)
   }
@@ -197,7 +213,7 @@ ${drawn.map(([, content, style, , around], i) => `enum Row${i} {\n${emitted(inSt
       const lines = execFileSync(join(dir, 'rows'), { encoding: 'utf8' }).trim().split('\n')
       expect(Object.fromEntries(drawn.map(([name], i) => [name, lines[i]]))).toEqual(Object.fromEntries(drawn.map(([name]) => [name, 'same'])))
       // Rows that differ are drawn differently, or the comparison would say nothing.
-      expect(Number(lines.at(-1))).toBe(new Set(drawn.map(([, , , as]) => as)).size)
+      expect(Number(lines.at(-1))).toBe(new Set(drawn.map(([, , , as, , button]) => as || button)).size)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

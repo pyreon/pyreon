@@ -1360,15 +1360,17 @@ export function linkText(link: JsxElement, target: Target, emitCond: CondEmitter
   return { text, box: { ...link, attrs: link.attrs.map((a) => (a === style ? rest : a)) } }
 }
 
-/** SwiftUI: modifiers of the link. They stand in the environment, so a text in it with its own font or color keeps that. */
-export function swiftLinkText(text: LinkText): string {
-  // `.foregroundColor(nil)` is the color of the system. The first level of the style from around the link is the one that it stands in.
-  const color = text.isColorOpen
-    ? `.foregroundStyle(${text.color}.map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))`
-    : text.color && `.foregroundColor(${text.color})`
-
-  return [
-    color,
+/**
+ * SwiftUI: modifiers of the link. They stand in the environment, so a text in it with its own font or color keeps that. `inside`
+ * are modifiers of what the link holds.
+ */
+export function swiftLinkText(text: LinkText): { inside: string; around: string } {
+  // A side without a color has the one that the link gives its text: the tint on an iPhone, or the color from around the link.
+  // That is the first level of the style in the link. Around the link it is black there, and `.foregroundColor(nil)` loses the
+  // color from around the link.
+  const inside = text.isColorOpen ? `.foregroundStyle(${text.color}.map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))` : ''
+  const around = [
+    !text.isColorOpen && text.color && `.foregroundColor(${text.color})`,
     text.fontSize && `.font(${text.fontSize})`,
     text.fontWeight && `.fontWeight(${text.fontWeight})`,
     text.fontStyle && `.italic(${text.fontStyle})`,
@@ -1376,6 +1378,8 @@ export function swiftLinkText(text: LinkText): string {
   ]
     .filter(Boolean)
     .join('')
+
+  return { inside, around }
 }
 
 /**

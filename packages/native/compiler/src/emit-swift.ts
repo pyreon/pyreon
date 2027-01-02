@@ -12584,13 +12584,16 @@ function emitSwiftLink(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   const toExpr = emitSwiftExpr(unwrapAccessorArrow(toAttr.value), indent)
   const pad = ' '.repeat(indent + 2)
   const { text, box } = linkText(e, 'swift', (cond) => swiftCondition(cond, (x) => emitSwiftExpr(x, 0)))
-  const tail = swiftLinkText(text) + emitSwiftLayoutModifiers(box)
+  const { inside, around } = swiftLinkText(text)
+  const tail = around + emitSwiftLayoutModifiers(box)
   if (e.children.length === 0) {
     return `PyreonLink(${toExpr}) { }${tail}`
   }
-  const contentLines = e.children.map((c) => pad + emitSwiftChild(c, indent + 2)).join('\n')
+  const deeper = inside && '  '
+  const contentLines = e.children.map((c) => pad + deeper + emitSwiftChild(c, indent + 2 + deeper.length)).join('\n')
+  const content = inside ? `${pad}Group {\n${contentLines}\n${pad}}${inside}` : contentLines
 
-  return `PyreonLink(${toExpr}) {\n${contentLines}\n${' '.repeat(indent)}}${tail}`
+  return `PyreonLink(${toExpr}) {\n${content}\n${' '.repeat(indent)}}${tail}`
 }
 
 /**
