@@ -54,7 +54,7 @@ const REGISTRY: Record<string, string[]> = {
   'androidx.compose.foundation.text': ['KeyboardOptions', 'KeyboardActions', 'BasicTextField'],
   'androidx.compose.material': [
     'Text', 'Button', 'MaterialTheme', 'Switch', 'Icon', 'TextField', 'Card', 'Surface', 'Divider', 'CircularProgressIndicator', 'Typography',
-    'OutlinedButton', 'TextButton', 'ButtonDefaults',
+    'OutlinedButton', 'TextButton', 'ButtonDefaults', 'LocalContentColor', 'LocalContentAlpha', 'ProvideTextStyle',
   ],
   'androidx.compose.ui': ['Modifier', 'Alignment'],
   'androidx.compose.ui.unit': ['Dp', 'TextUnit', 'IntOffset', 'DpOffset'],
@@ -266,6 +266,8 @@ function primitiveMatrix(): Group {
     // Inline `style` lowers through style-to-native: typography, box, border, opacity.
     ...['left', 'center', 'right'].map((a) => `<Text style={{ textAlign: '${a}', fontSize: 14, fontStyle: 'italic', fontWeight: 600, color: '#336699' }}>x</Text>`),
     '<Stack style={{ backgroundColor: "#eee", borderRadius: 8, borderWidth: 1, borderColor: "#333", opacity: 0.5, padding: 8 }}><Text>x</Text></Stack>',
+    '<Link to="/a" style={{ color: "#336699", fontSize: 14, fontWeight: 600, fontStyle: "italic" }}>x</Link>',
+    '<Link to="/a" style={dyn() === "url" ? { color: "#336699", fontSize: 14 } : { opacity: 1 }}>x</Link>',
   ]
   extra.forEach((x, i) => cases.push(`export function X${i}() { return ${x} }`))
   const header = `import { signal } from '@pyreon/reactivity'\nimport { ${primitives.join(', ')} } from '@pyreon/primitives'\nconst dyn = signal<'text' | 'url'>('url')\n`

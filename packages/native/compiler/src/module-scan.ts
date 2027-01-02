@@ -120,6 +120,16 @@ export interface JsxRewriteContext {
     key: string,
     decls: { readonly head?: readonly DeclIR[]; readonly tail?: readonly DeclIR[] },
   ): void
+  /**
+   * Warn about the element. The compiler puts the file, the line and the column in front. What `<Web>` holds is not in the
+   * native app, so nothing is said about it. Do not name a platform: `check` shows a message that both have once.
+   */
+  report(message: string): void
+  /**
+   * The value of an attribute that the emitters read while they write the code: a literal, or the name of a constant of this
+   * file that is one. `undefined`: they see no value, and leave the attribute out.
+   */
+  writtenValue(value: ExprIR): string | number | boolean | undefined
 }
 
 /**
@@ -283,6 +293,7 @@ export function createScanRegistry(plugins: readonly ScanPlugin[]): ScanRegistry
           const value = resolve(name)
           if (value !== undefined && typeof value !== 'string')
             throw new Error(`[Pyreon] Plugin "${plugin.name}" constant "${name}" must resolve to a string or undefined.`)
+
           return value
         })
       }
@@ -294,6 +305,7 @@ export function createScanRegistry(plugins: readonly ScanPlugin[]): ScanRegistry
     for (const name of plugin.destructureCalls ?? []) destructureCalls.add(name)
     for (const name of plugin.componentOnlyCalls ?? []) componentOnlyCalls.add(name)
   }
+
   return Object.freeze({
     constants,
     scanners: Object.freeze(scanners),

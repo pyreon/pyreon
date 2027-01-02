@@ -132,3 +132,43 @@ describe('does NOT warn on legitimate object literals', () => {
     }
   }
 })
+
+// A `style` of a built-in element becomes modifiers, so an empty side of a choice is a side without a style: nothing is
+// written for it, and no value is Void.
+describe('an empty side of a choice between inline styles', () => {
+  const page = (body: string, before = '') => `import { signal } from '${R}'
+    import { Link, Stack, Text } from '${P}'
+    ${before}
+    export function C() { const on = signal(false); const big = signal(false); return (<Stack>${body}</Stack>) }`
+  const SILENT: Array<[string, string]> = [
+    ['the second side', `<Text style={on() ? { opacity: 0.5 } : {}}>x</Text>`],
+    ['the first side', `<Text style={on() ? {} : { opacity: 0.5 }}>x</Text>`],
+    ['a side in parentheses', `<Text style={on() ? { opacity: 0.5 } : ({})}>x</Text>`],
+    ['a choice in a choice', `<Stack style={on() ? { opacity: 0.5 } : big() ? { opacity: 0.8 } : {}}><Text>x</Text></Stack>`],
+    ['two empty sides', `<Text style={on() ? {} : big() ? { opacity: 0.5 } : {}}>x</Text>`],
+    ['a link', `<Link to="/a" style={on() ? { fontWeight: 'bold' } : {}}>x</Link>`],
+  ]
+  const WARNED: Array<[string, string, string?]> = [
+    ['a plain `style={{}}`', `<Text style={{}}>x</Text>`],
+    ['an empty object in the condition', `<Text style={isSet({}) ? { opacity: 0.5 } : {}}>x</Text>`, `const isSet = (a: { b?: number }) => a.b === 1`],
+    [
+      'a component of the app, which takes the choice as a value',
+      `<Card style={on() ? { color: '#ff0000' } : {}} />`,
+      `function Card(props: { style?: { color?: string } }) { return <Text>{props.style?.color}</Text> }`,
+    ],
+    [
+      'a component of the app with the name of a built-in element',
+      `<Image style={on() ? { color: '#ff0000' } : {}} />`,
+      `function Image(props: { style?: { color?: string } }) { return <Text>{props.style?.color}</Text> }`,
+    ],
+  ]
+  for (const target of ['swift', 'kotlin'] as const) {
+    it.each(SILENT)(`${target}: %s does not warn, and no Void is written`, (_, body) => {
+      expect(emptyObjWarnings(page(body), target)).toEqual([])
+      expect(transform(page(body), { target }).code).not.toMatch(/(?::|else) \(\)/)
+    })
+    it.each(WARNED)(`${target}: %s still warns, once`, (_, body, before) => {
+      expect(emptyObjWarnings(page(body, before), target)).toHaveLength(1)
+    })
+  }
+})

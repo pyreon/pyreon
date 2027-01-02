@@ -201,7 +201,7 @@ object LocalContext {
 enum class TextOverflow { Clip, Ellipsis, Visible }
 @Composable
 @Suppress("UNUSED_PARAMETER")
-fun Text(text: String, style: TextStyle = TextStyle(), color: Color? = null, fontSize: TextUnit = TextUnit(0f), fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, textAlign: TextAlign? = null, fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit(0f), maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip, modifier: Modifier = Modifier) {}
+fun Text(text: String, style: ComposeTextStyle = ComposeTextStyle(), color: Color? = null, fontSize: TextUnit = TextUnit(0f), fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, textAlign: TextAlign? = null, fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit(0f), maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip, modifier: Modifier = Modifier) {}
 
 // Compose runtime \`key\` (androidx.compose.runtime): identity for an eager <For> row.
 @Composable
@@ -511,7 +511,9 @@ val Double.dp: Dp get() = Dp(this.toFloat())
 // TextUnit + .sp — the font-size unit, emitted by Text typography
 // (fontSize = 24.sp). Mirrors androidx.compose.ui.unit.TextUnit.
 @JvmInline
-value class TextUnit(val value: Float)
+value class TextUnit(val value: Float) {
+  companion object { val Unspecified = TextUnit(Float.NaN) }
+}
 val Int.sp: TextUnit get() = TextUnit(this.toFloat())
 val Double.sp: TextUnit get() = TextUnit(this.toFloat())
 
@@ -745,6 +747,9 @@ object Modifier {
   // Mirrors the real signature EXACTLY (not a superset).
   @Suppress("UNUSED_PARAMETER")
   fun clearAndSetSemantics(properties: SemanticsPropertyReceiver.() -> Unit): Modifier = this
+  // androidx.compose.ui.Modifier.then, for a modifier that a condition decides.
+  @Suppress("UNUSED_PARAMETER")
+  infix fun then(other: Modifier): Modifier = this
   // PR-3.4 — alpha for KeepAlive visibility-preservation. Real
   // Compose ships it from androidx.compose.ui.draw; same call shape.
   @Suppress("UNUSED_PARAMETER")
@@ -826,7 +831,19 @@ fun Spacer(modifier: Modifier = Modifier) {}
 // on M2 — that exact stub-masking bug shipped once, caught only by a real
 // gradle assembleDebug of a Heading app.
 // (No backticks in this comment — it lives inside a template literal.)
-class TextStyle
+// Objects stand for its package: a link names it in full, as an app may have a TextStyle of its own.
+@Suppress("ClassName")
+object androidx { object compose { object ui { object text {
+  @Suppress("UNUSED_PARAMETER")
+  class TextStyle(fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, letterSpacing: TextUnit = TextUnit.Unspecified)
+} } } }
+typealias ComposeTextStyle = androidx.compose.ui.text.TextStyle
+// What a link hands down to the text in it.
+@Composable
+@Suppress("UNUSED_PARAMETER")
+fun ProvideTextStyle(value: ComposeTextStyle, content: @Composable () -> Unit) { content() }
+val LocalContentColor: ProvidableCompositionLocal<Color> = compositionLocalOf { Color(0) }
+val LocalContentAlpha: ProvidableCompositionLocal<Float> = compositionLocalOf { 1f }
 @Composable
 @Suppress("UNUSED_PARAMETER")
 fun OutlinedButton(onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier, colors: ButtonColorsStub = ButtonColorsStub(), content: @Composable () -> Unit) {}
@@ -847,19 +864,19 @@ object MaterialTheme {
     val error: Color = Color(0)
   }
   object typography {
-    val h1: TextStyle = TextStyle()
-    val h2: TextStyle = TextStyle()
-    val h3: TextStyle = TextStyle()
-    val h4: TextStyle = TextStyle()
-    val h5: TextStyle = TextStyle()
-    val h6: TextStyle = TextStyle()
-    val subtitle1: TextStyle = TextStyle()
-    val subtitle2: TextStyle = TextStyle()
-    val body1: TextStyle = TextStyle()
-    val body2: TextStyle = TextStyle()
-    val button: TextStyle = TextStyle()
-    val caption: TextStyle = TextStyle()
-    val overline: TextStyle = TextStyle()
+    val h1: ComposeTextStyle = ComposeTextStyle()
+    val h2: ComposeTextStyle = ComposeTextStyle()
+    val h3: ComposeTextStyle = ComposeTextStyle()
+    val h4: ComposeTextStyle = ComposeTextStyle()
+    val h5: ComposeTextStyle = ComposeTextStyle()
+    val h6: ComposeTextStyle = ComposeTextStyle()
+    val subtitle1: ComposeTextStyle = ComposeTextStyle()
+    val subtitle2: ComposeTextStyle = ComposeTextStyle()
+    val body1: ComposeTextStyle = ComposeTextStyle()
+    val body2: ComposeTextStyle = ComposeTextStyle()
+    val button: ComposeTextStyle = ComposeTextStyle()
+    val caption: ComposeTextStyle = ComposeTextStyle()
+    val overline: ComposeTextStyle = ComposeTextStyle()
   }
 }
 

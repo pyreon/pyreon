@@ -20,6 +20,7 @@ export function ProbeApp() {
   const trail = signal('M0 0 L10 10')
   const tab = signal('home')
   const picked = signal('')
+
   return (
     <Stack margin={4} marginX={2} marginY={1} padding={2} background="primary" radius="md">
       <Inline margin={2} gap={2}>
@@ -87,7 +88,7 @@ export function ProbeApp() {
           </Split>
         </Tab>
       </Tabs>
-      <Modal open={open()} onClose={() => open.set(false)} data-testid="probe-modal" accessibilityLabel="Dialog">
+      <Modal open={open()} onClose={() => open.set(false)} data-testid="probe-modal" accessibilityLabel="Dialog" aria-hidden={!open()} role={open() ? 'heading' : undefined}>
         <Text>modal body</Text>
       </Modal>
     </Stack>

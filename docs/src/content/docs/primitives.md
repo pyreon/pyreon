@@ -63,18 +63,37 @@ or a platform branch.
 
 ### Accessibility, test ids and HTML attributes
 
-Every primitive except `WebView` accepts these, and each target converts them:
+Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts these, and each target converts them:
 
 | Prop | Web | iOS | Android |
 | --- | --- | --- | --- |
-| `accessibilityLabel` | `aria-label` | `.accessibilityLabel(…)` | `semantics { contentDescription = … }` |
-| `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(true)` | `clearAndSetSemantics { }` |
-| `accessibilityRole` (`'button' \| 'image' \| 'header'`) | `role` | `.accessibilityAddTraits(.isButton / .isImage / .isHeader)` | `semantics { role = … }` / `heading()` |
+| `aria-label` or `accessibilityLabel` | `aria-label` | `.accessibilityLabel(…)` | `semantics { contentDescription = … }` |
+| `aria-hidden` or `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(…)` | `clearAndSetSemantics { }` |
+| `role` (`button`, `heading`, `img`) or `accessibilityRole` (`'button' \| 'image' \| 'header'`) | `role` | `.accessibilityAddTraits(.isButton / .isImage / .isHeader)` | `semantics { role = … }` / `heading()` |
 | `data-testid` | attribute | `.accessibilityIdentifier(…)` | `Modifier.testTag(…)` |
-| other `data-*`, `aria-*`, `id`, `class`, `style` | forwarded to the element | ignored | ignored |
+| `style` | inline style | the properties that SwiftUI has | the properties that Compose has |
+| other `data-*`, `id`, `class` | on the element | nothing | nothing |
+| other `aria-*`, other roles | on the element | nothing, with a warning | nothing, with a warning |
 
-Prefer the three `accessibility*` props over raw `aria-*`, because only they
-reach the native accessibility trees.
+Since 0.64 `aria-label`, `aria-hidden` and `role` work on all three targets, and
+`role` also replaces the one that `<Press>` and `<Toggle>` set on the web.
+Write whichever spelling you like: where an element has both, the one of the web
+wins on every target as long as it has a value. All three can be a signal read,
+and one that is `undefined` or `null` is not there: the element keeps the name
+it has by itself. On a `<Modal>` they are about the dialog, so they are there
+while it is open.
+
+`data-*`, `id` and `class` are for the tests, the scripts and the styles of a
+page. They do nothing on iOS and Android, and the build does not mention them.
+Every other attribute that a native app does not get is a warning with its line
+and what to write instead:
+
+```text
+src/App.tsx:12:7: <Text>: there is no attribute `onClick`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.
+src/App.tsx:18:7: <Stack>: there is no attribute `paddng`, so iOS and Android leave it out. Did you mean `padding`?
+```
+
+What stands inside `<Web>` is not part of a native app, and gets no warning.
 
 ### Transforms
 
@@ -729,6 +748,11 @@ export function Nav() {
   app's native router (`@pyreon/native-router-swift`, iOS 17+).
 - **Android**: `PyreonLink("/about") { navigate -> Box(Modifier.clickable { navigate() }) { … } }`
   from `@pyreon/native-router-kotlin`.
+- **The text in it**: `style={{ color: '#2563eb', fontWeight: 'bold' }}` on the
+  link reaches its text on all three platforms: `color`, `fontSize`,
+  `fontWeight`, `fontStyle` and `letterSpacing`. A `<Text>` in the link with a
+  color or a size of its own keeps it. On iOS and Android a color is `#hex`,
+  `rgb()` or `rgba()`, and the build names what it can't write.
 - **Not on native**: `external` is ignored on iOS and Android, and the compiler
   warns. The link still pushes the URL onto the in-app router. To open a
   website, keep `const linking = useLinking()` (from `@pyreon/hooks`) in the

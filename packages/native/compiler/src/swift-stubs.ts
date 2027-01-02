@@ -641,6 +641,9 @@ extension View {
   // rejects fails here too — <ColorModeProvider mode> pins the colorScheme key.
   public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View { self }
   public func accessibilityLabel(_ label: String) -> some View { self }
+  // PyreonAccessibility.swift. Mirrors the real signatures.
+  public func pyreonAccessibilityLabel<T>(_ label: T?) -> some View { self }
+  public func pyreonAccessibilityLabel(_ label: Double?) -> some View { self }
   public func accessibilityValue(_ value: String) -> some View { self }
   public func accessibilityElement(children: AccessibilityChildBehavior) -> some View { self }
   public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> some View { self }
@@ -654,6 +657,8 @@ extension View {
   public func contentShape<S: Shape>(_ shape: S) -> some View { self }
   public func onSubmit(_ action: @escaping () -> Void) -> some View { self }
   public func font(_ font: Font?) -> some View { self }
+  // On any view since iOS 16, so it may follow .lineLimit(1) of a <Text truncate>.
+  public func fontWeight(_ weight: Font.Weight?) -> some View { self }
   public func opacity(_ opacity: Double) -> some View { self }
   // A <Text truncate> emits .lineLimit(1).truncationMode(.tail). Both are
   // View extensions in real SwiftUI; the stub simply lacked them, which
@@ -705,6 +710,7 @@ extension View {
   // Pure pass-through modifiers (no load-bearing constraint — they carry faithful
   // ARGUMENT types so a wrong-typed arg is still caught, but always return some View).
   public func bold() -> some View { self }
+  public func italic(_ isActive: Bool = true) -> some View { self }
   public func tracking(_ tracking: Double) -> some View { self }
   public func frame(width: Double? = nil, height: Double? = nil) -> some View { self }
   public func frame(
@@ -725,6 +731,7 @@ extension View {
   // host, per the device-found SwiftUI identity rule); its closure is async, so
   // an emit that forgets \`await\` inside it fails here rather than on-device.
   public func foregroundColor(_ color: Color?) -> some View { self }
+  public func foregroundStyle<S: ShapeStyle>(_ style: S) -> some View { self }
   public func task(priority: TaskPriority = .userInitiated, _ action: @escaping () async -> Void) -> some View { self }
   // The id-keyed overload — SwiftUI cancels and RESTARTS the task when the
   // id changes, which is what useDebouncedValue's lowering rides on. Without
@@ -2152,6 +2159,11 @@ public struct Color: View {
   public static let primary = Color(red: 0, green: 0, blue: 0)
   public static let secondary = Color(red: 0.5, green: 0.5, blue: 0.5)
 }
+// A link whose style has a color in one branch only keeps the one from around it in the other.
+public protocol ShapeStyle {}
+extension Color: ShapeStyle {}
+public struct HierarchicalShapeStyle: ShapeStyle { public static let primary = HierarchicalShapeStyle() }
+public struct AnyShapeStyle: ShapeStyle { public init<S: ShapeStyle>(_ style: S) {} }
 // TaskPriority — only the cases \`.task(priority:)\` call sites can name.
 public struct TaskPriority {
   public static let userInitiated = TaskPriority(), high = TaskPriority()

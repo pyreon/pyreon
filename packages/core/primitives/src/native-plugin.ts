@@ -6,6 +6,8 @@ import type {
   CompilerPlugin,
   StructIR,
 } from '@pyreon/native-compiler/plugin-api'
+import { lowerAttributes } from './native-plugin/attributes'
+
 export const recognizeNativeModule: CallRecognizer = (_call, ctx) => {
   const name = ctx.declName
   const arg = ctx.args[0] as (AstNode & { value?: unknown }) | undefined
@@ -15,6 +17,7 @@ export const recognizeNativeModule: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `useNativeModule \`${name}\`: the module name must be a non-empty STRING LITERAL at the call site (e.g. useNativeModule<T>('Bluetooth')) — it is emitted verbatim as the Swift/Kotlin class name and PMTC resolves one file at a time, so an imported or computed name has no value here. Declaration skipped on native.`,
     )
+
     return null
   }
   // Emitted verbatim as a native TYPE name, so it must be a plain
@@ -25,10 +28,13 @@ export const recognizeNativeModule: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `useNativeModule \`${name}\`: module name "${moduleName}" is not a valid identifier — it is emitted directly as a Swift/Kotlin class name, so it must match /^[A-Za-z_][A-Za-z0-9_]*$/. Declaration skipped on native.`,
     )
+
     return null
   }
+
   return { type: 'native-module', payload: { moduleName } }
 }
+
 /**
  * `SelectOption` — the `<Select options>` element type — as the runtimes
  * declare it (`PyreonSelectOption`, aliased `SelectOption`, in
@@ -52,6 +58,7 @@ export const primitivesPlugin: CompilerPlugin = {
   apiVersion: 2,
   modules: ['@pyreon/primitives'],
   calls: { useNativeModule: recognizeNativeModule },
+  rewriteElement: lowerAttributes,
   runtimeTypes: Object.freeze(['SelectOption']),
   prepareIR(module: CompilerModule) {
     // Only for a file that imports the type, and never over a local declaration
@@ -83,4 +90,5 @@ export const primitivesPlugin: CompilerPlugin = {
     },
   },
 }
+
 export default primitivesPlugin

@@ -18,6 +18,7 @@ export function NavLinks() {
     <Stack>
       <Link to="/home">Home</Link>
       <Link to="/users/42">Profile</Link>
+      <Link to="/help" style={{ color: '#2563eb', fontSize: 14, fontWeight: 'bold' }}>Help</Link>
     </Stack>
   )
 }

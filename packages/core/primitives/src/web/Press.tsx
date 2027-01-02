@@ -104,7 +104,7 @@ export const Press = (props: PressProps): VNode => {
     {
       style,
       attrs: (bind) => ({
-        role: 'button',
+        role: bind('role', (role) => role ?? 'button'),
         tabIndex: bind('disabled', (disabled) => (disabled ? -1 : 0)),
         // ARIA attrs are strings, not booleans — set "true" explicitly.
         'aria-disabled': bind('disabled', (disabled) => (disabled ? 'true' : undefined)),
