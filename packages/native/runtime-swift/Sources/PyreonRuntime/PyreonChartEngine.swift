@@ -12231,9 +12231,11 @@ public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoi
         out.append(PyreonDrawCmd(kind: "circle", fill: withAlpha(fill, 0.25), center: at, radius: r * 1.7))
       }
       out.append(PyreonDrawCmd(kind: "circle", fill: fill, center: at, radius: r))
-      if options?.showLabels == true && progress >= 1.0 && p.name != nil {
-        let dx = nameOffset(m((p.name ?? ""), fontSize), at.x, r + 3.0, layout.box)
-        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: at.x + dx, y: at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
+      if options?.showLabels == true && progress >= 1.0 {
+        if let name = p.name {
+          let dx = nameOffset(m((p.name ?? ""), fontSize), at.x, r + 3.0, layout.box)
+          out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: name, at: PyreonChartPt(x: at.x + dx, y: at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
+        }
       }
     }
     return out
@@ -13048,8 +13050,10 @@ public func renderSingleAxis(_ layout: SingleAxisLayout, _ options: SingleAxisOp
     }
     for p in layout.points {
       out.append(PyreonDrawCmd(kind: "circle", fill: p.color, center: p.at, radius: p.radius * progress))
-      if options?.showLabels == true && progress >= 1.0 && p.name != nil {
-        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: p.at.x, y: p.at.y - p.radius - 4.0), size: fontSize, align: "middle", baseline: "bottom"))
+      if options?.showLabels == true && progress >= 1.0 {
+        if let name = p.name {
+          out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: name, at: PyreonChartPt(x: p.at.x, y: p.at.y - p.radius - 4.0), size: fontSize, align: "middle", baseline: "bottom"))
+        }
       }
     }
     return out
@@ -13466,12 +13470,14 @@ public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartR
       cmds.append(PyreonDrawCmd(kind: "text", fill: opts.color, text: text, at: PyreonChartPt(x: x, y: y), size: opts.fontSize, align: align, baseline: "top"))
       y = y + opts.fontSize
     }
-    if (subtitle.map { subtitle in subtitle != "" } ?? false) {
-      if text != "" {
-        y = y + gap / 2.0
+    if let subtitle {
+      if subtitle != "" {
+        if text != "" {
+          y = y + gap / 2.0
+        }
+        cmds.append(PyreonDrawCmd(kind: "text", fill: subColor, text: subtitle, at: PyreonChartPt(x: x, y: y), size: subSize, align: align, baseline: "top"))
+        y = y + subSize
       }
-      cmds.append(PyreonDrawCmd(kind: "text", fill: subColor, text: subtitle, at: PyreonChartPt(x: x, y: y), size: subSize, align: align, baseline: "top"))
-      y = y + subSize
     }
     return TitleLayout(cmds: cmds, height: y - box.y + gap)
   }

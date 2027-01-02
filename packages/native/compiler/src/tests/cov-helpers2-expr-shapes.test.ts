@@ -104,15 +104,29 @@ ${decl}
 
 describe('classifyNonBooleanLogicalOperand — one arm per operand TypeIR kind', () => {
   it.each([
-    ['string', `  const s = signal('a')`, `s() && true`, 'string'],
-    ['number', `  const n = signal(1)`, `n() && true`, 'number'],
-    ['array', `  const a = signal<number[]>([])`, `a() && true`, 'array'],
+    ['string', `  const s = signal('a')\n  const r = signal<Rec>({ a: 1 })`, `s() && r()`, 'string'],
+    ['number', `  const n = signal(1)\n  const r = signal<Rec>({ a: 1 })`, `n() && r()`, 'number'],
     ['map', `  const m = new Map<string, number>()`, `m && true`, 'map'],
     ['set', `  const st = new Set<number>()`, `st && true`, 'set'],
-    ['object', `  const o = signal<{ a: number }>({ a: 1 })`, `o() && true`, 'object'],
-    ['typeRef', `  const r = signal<Rec>({ a: 1 })`, `r() && true`, 'Rec'],
   ])('%s operand is named in the warning', (_k, decl, expr, named) => {
     expect(warns(logicalApp(decl, expr))).toContain(`non-boolean left operand (\`${named}\`)`)
+  })
+
+  it.each([
+    ['array', `  const a = signal<number[]>([])`, `a() && true`],
+    ['object', `  const o = signal<{ a: number }>({ a: 1 })`, `o() && true`],
+    ['typeRef', `  const r = signal<Rec>({ a: 1 })`, `r() && true`],
+  ])('a %s is never falsy, so `&&` gives the right operand', (_k, decl, expr) => {
+    expect(warns(logicalApp(decl, expr))).toBe('')
+    expect(sw(logicalApp(decl, expr))).toContain('var b: Bool { (true) }')
+  })
+
+  it.each([
+    ['string', `  const s = signal('a')`, `s() && true`, '((!(s).isEmpty ? true : s) as Any?)'],
+    ['number', `  const n = signal(1)`, `n() && true`, '((n != 0 ? true : n) as Any?)'],
+  ])('a %s or a boolean is a value of several kinds', (_k, decl, expr, value) => {
+    expect(warns(logicalApp(decl, expr))).toBe('')
+    expect(sw(logicalApp(decl, expr))).toContain(`var b: Any? { ${value} }`)
   })
 
   it('a BOOLEAN operand is silent (the default arm)', () => {
@@ -128,7 +142,7 @@ describe('classifyNonBooleanLogicalOperand — one arm per operand TypeIR kind',
   })
 
   it('the warning text is shared: Kotlin names the same operand kind', () => {
-    expect(warns(logicalApp(`  const s = signal('a')`, `s() && true`), 'kotlin')).toContain(
+    expect(warns(logicalApp(`  const s = signal('a')\n  const r = signal<Rec>({ a: 1 })`, `s() && r()`), 'kotlin')).toContain(
       'non-boolean left operand (`string`)',
     )
   })

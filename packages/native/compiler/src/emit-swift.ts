@@ -8,10 +8,11 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { argumentTypes, checkLiteral, placeType, placeTypeName } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
-import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
-import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
+import { computedTypeOf, swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
+import { accessorBody, blockOnValuePropWarning, returnExprs } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -20,11 +21,11 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
+import { nilKindsOf, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
-import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
-import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
+import { absentSpelling, asReceiver, childTextCall, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
+import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, walkScoped, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -45,9 +46,13 @@ import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { anyType, holdsFunctions, listElementType } from './function-types'
+import { asOperand, logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
+import { mixedValue, type MixedPlace } from './mixed-text'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
+import { comparesAny, keyOfSeveralKindsWarning, searchOfAny } from './same-value'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
 import { NO_FILE, type EffectFile } from './effect-names'
@@ -88,6 +93,7 @@ import {
   tailLifecycleDecls,
   swiftLifecycleLines,
   persistenceFor,
+  hasBareMembers,
   pluginDeclIsCallable,
   pluginDeclIsSnapshot,
   pluginDeclUsesRouter,
@@ -102,7 +108,6 @@ import {
 import { createPluginScope, type PluginScope } from './plugin-scope'
 import type { ServiceDescriptor } from './services'
 import {
-  hidesService,
   moduleFunctionTypes,
   outerFunctionType,
   runtimeStructNamed,
@@ -128,9 +133,11 @@ import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
 import { optionalTruthTest, swiftTruth, truthTest, type TruthTest } from './truthiness'
 import {
+  nextFreeName,
   buildComponentConstMap,
+  isLiteralOfParts,
   isReReadableExpr,
-  substituteIdentifier,
+  substituteMatching,
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
@@ -173,13 +180,13 @@ import {
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
-  computeThrowingFunctions,
   ERROR_MESSAGE_FN,
   ERROR_STRING_FN,
   exprCallsThrowing,
   isErrorObjectType,
   rethrowingCallbackArgs,
   statementsThrowUncaught,
+  ThrowingScopes,
   SWIFT_THROWN_PREAMBLE,
   uncaughtThrowWarning,
 } from './throw-lowering'
@@ -200,8 +207,9 @@ import {
   inferMapFromPairsType,
   inferReturnType,
   inferType,
+  isListOfNumbers,
+  methodReceiverType,
   mapFromPairsTypeProblem,
-  logicalOrValueKind,
   normalizeNumericAlias,
   inferTypeValue,
   objectLengthRangeForm,
@@ -210,10 +218,15 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
-  typeContainsFunction,
+  staysOutOfJson,
   typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
@@ -225,8 +238,9 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   annotatedBindingType,
+  isListOfWords,
+  keepsWrittenType,
   keepsWrittenOptional,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -234,19 +248,20 @@ import {
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
+import { enterSubmit } from './enter-submit'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import {
-  enumBranchesAsString,
   enumFromRawValue,
   enumRawValue,
-  enumWithStringFallback,
   isSignalRef,
   isStringKeyedIndex,
   knownNonMemberString,
+  listForPlace,
   nonMemberEnumWarning,
   stringMemberOfEnum,
 } from './enum-string'
+import { choiceAsText, defaultedAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
 import {
   memberCollisions,
   safeIdent,
@@ -268,7 +283,7 @@ import {
 } from './integer-field-coercion'
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { ANY, argumentFitWarning, fullyKnown, isAny, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -291,7 +306,9 @@ import {
   styleUsesPressedState,
   swiftTextTypographyModifiers,
 } from './style-to-native'
+import { receiverText } from './receiver-text'
 import { recordEmptyValue } from './record-dot-read'
+import { keyOfRowIsAny } from './row-key'
 import {
   deniedShowsFallback,
   type FlatRouteEntry,
@@ -333,7 +350,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
-import { authorsNames, nativeNames } from './own-names'
+import { authorsNames, nativeNames, spellingsOf } from './own-names'
 import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
@@ -352,10 +369,13 @@ import {
   unlowerableRenderValueWarning,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
+  usedSlot,
   type SlotProp,
+  type SlotUse,
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { ifsApart, shownApart, viewApart, type TestScope } from './several-tests'
 import { expressionWrites } from './write-sites'
 import {
   copiedReceiverWarning,
@@ -371,6 +391,8 @@ import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
+import { keepsUntypedCall } from './untyped-call'
+import { memberNames, selfCapture } from './closure-self'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -393,6 +415,7 @@ import type {
   DeclIR,
   EnumIR,
   ExprIR,
+  IdentifierIR,
   ModuleDeclIR,
   CrossFileFacts,
   RouteGuardIR,
@@ -423,12 +446,11 @@ let _enumTyping: EnumTyping | undefined
 
 /**
  * In an enum position, a module `const` holding one of that enum's literals (`export const Shelf = 'reading'` read as
- * `const s: Shelf = Shelf`) IS that case: the literal it names, not the String binding it is natively (#4972). A
- * local or state of the same name shadows it.
+ * `const s: Shelf = Shelf`) IS that case: the literal it names, not the String binding it is natively (#4972).
  */
-function constEnumCase(name: string): string | undefined {
-  if (_activeEnumType === undefined || _activeInferCtx.locals.has(name) || _signalNames.has(name)) return undefined
-  const value = _constStringMap.get(name)
+function constEnumCase(ref: IdentifierIR): string | undefined {
+  if (_activeEnumType === undefined || ownerHere(ref.name, ref) !== 'module') return undefined
+  const value = _constStringMap.get(ref.name)
   return typeof value === 'string' && _enumCases.get(_activeEnumType)?.has(value) === true ? value : undefined
 }
 
@@ -630,10 +652,22 @@ function swiftCaseName(enumName: string | undefined, value: string): string {
  * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
  */
 function emitAtStringPosition(emit: () => string): string {
+  return withoutEnumContext(() => withExpectedType(undefined, emit))
+}
+
+/**
+ * Whether the place has a type that says nothing about what a value there is read from: in `show(['a'].map((t) => of(t)))`
+ * the list holds texts, whatever `show` takes. A list of numbers does say it: where the place wants fractions, a whole
+ * number written in the list is one.
+ */
+const isPlaceOfResult = (): boolean => _activeEnumType !== undefined || (_expectedType !== undefined && !isListOfNumbers(_expectedType))
+
+/** A string literal in what `emit` writes is a text, whatever union stands around it. */
+function withoutEnumContext(emit: () => string): string {
   const prevEnum = _activeEnumType
   _activeEnumType = undefined
   try {
-    return withExpectedType(undefined, emit)
+    return emit()
   } finally {
     _activeEnumType = prevEnum
   }
@@ -729,7 +763,7 @@ let _returnsFromTypedFunction = false
  * inside the returned expression has its own return type.
  */
 function withEnumReturnCtx<T>(fn: () => T): T {
-  const rt = _currentReturnType
+  const rt = _currentReturnType === undefined ? undefined : unwrapOptionalType(_currentReturnType)
   const isEnum = rt !== undefined && rt.kind === 'typeRef' && _enumNames.has(rt.name)
   if (!isEnum) return fn()
   const prev = _activeEnumType
@@ -750,22 +784,30 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
   return u?.kind === 'typeRef' && u.args.length === 0 && _enumNames.has(u.name) ? t : undefined
 }
 
+type ConstIR = Extract<DeclIR, { kind: 'value' }>
+
+/** `value`, which is what the constant `d` holds. Its annotation names the struct of an object or a list literal. */
+function swiftConstValue(d: ConstIR, value: ExprIR, indent: number): string {
+  const steer = d.type !== undefined && (value.kind === 'object' || value.kind === 'array') ? d.type : undefined
+
+  return withExpectedType(steer, () => emitSwiftExpr(value, indent))
+}
+
 /**
  * A plain value const as a `let`. The written annotation steers an object/array literal to its named struct (see the
  * `let` statement emit for the two failure shapes it closes). An enum annotation does NOT retype the binding: `const
  * m: Mode = 'off'` is the String it was before #4972, and becomes the case where an enum-typed position reads it
  * (`swiftIntoEnum`). An enum value under a `string` annotation is its raw value.
  */
-function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
-  const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+function emitSwiftValueLet(d: ConstIR, indent: number): string {
+  const value = swiftConstValue(d, d.expr, indent)
 
-  return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${keepsWrittenType(d, _enumTyping) ? `: ${swiftType(d.type!)}` : ''} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
 const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undefined =>
-  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _activeInferCtx)
+  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => bindingAt(_componentScopes, name, ref, isLocalHere), _activeInferCtx)
 
 /**
  * `value` written into a position typed `expected` (a parameter, prop, struct field, `.set`, signal seed, array
@@ -775,7 +817,7 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
  * against `expected` as every typed position is, so a case literal is the case.
  */
 function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
-  const text = swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
+  const text = swiftIntoEnum(expected, value, indent) ?? swiftAtStringPosition(expected, value, withExpectedType(expected, () => emitSwiftExpr(value, indent)))
   // An always-absent value (`Never?`) where a typed optional is expected takes that type (nil-only.ts).
   if (expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined) return swiftAbsentAs(value, text)
 
@@ -791,15 +833,15 @@ function swiftEnumMapKey(obj: ExprIR, index: ExprIR, indent: number): string | u
 }
 
 /**
- * The value written by `target = value` where the target is an element (`r['a'] = 'list-view'`, `xs[0] = m`): against
- * the element's enum type, as an object literal, `new Map` and `.set` already write it. Undefined for any other write.
+ * The value written by `target = value`, for the type of the target: a record, a list, a case of an enum (`r['a'] =
+ * 'list-view'`), the text of one (`o.label = mode`, `s += mode`). Undefined where the target has no type.
  */
-function swiftElementWrite(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
-  if (op !== '=' || target.kind !== 'index') return undefined
-  const element = unwrapOptionalType(inferType(target, _activeInferCtx))
-  if (namedEnum(element, _enumTyping) === undefined) return undefined
+function swiftWrittenValue(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
+  const type = inferType(target, _activeInferCtx)
+  if (type.kind === 'unknown') return undefined
+  if (op === '=') return emitSwiftAgainst(target.kind === 'index' ? unwrapOptionalType(type) : type, value, indent)
 
-  return emitSwiftAgainst(element, value, indent)
+  return op === '+=' ? swiftAtStringPosition(type, value, emitSwiftExpr(value, indent)) : undefined
 }
 
 /**
@@ -850,26 +892,34 @@ function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: numb
  * Undefined when `sub` is not an enum.
  */
 function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
-  const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
-  if (fallback !== undefined) {
-    const sure = coalesceNeverFires(fallback.left, _activeInferCtx, _hiddenNames)
-    if (sure !== null) return enumRawValue(emitSwiftExpr(sure, 0), false)
+  const defaulted = defaultedAsText(sub, _activeInferCtx, _hiddenNames)
+  if (defaulted !== undefined) return emitAtStringPosition(() => emitSwiftExpr(defaulted, 0))
 
-    return `(${enumRawValue(emitSwiftExpr(fallback.left, 0), true)} ?? ${swiftStr(fallback.text)})`
-  }
-  if (enumTypeOfExpr(sub) === undefined) {
-    const branches = enumBranchesAsString(sub, enumTypeOfExpr)
-    return branches === undefined ? undefined : emitSwiftExpr(branches, 0)
-  }
-
-  return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
+  return enumTypeOfExpr(sub) === undefined ? undefined : enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
 }
 
-/** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
+/** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum, and of each element of a list. */
 function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
-  if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
+  const own = expected === undefined ? undefined : unwrapOptionalType(expected)
+  if (own?.kind === 'string') return swiftEnumRaw(value, emitted) ?? emitted
 
-  return swiftEnumRaw(value, emitted) ?? emitted
+  const list = own?.kind === 'array' ? listForPlace(value, own.element, (x) => inferType(x, _activeInferCtx), _enumTyping) : undefined
+
+  return list === undefined ? emitted : withExpectedType(own, () => emitSwiftExpr(list, 0))
+}
+
+/** A conditional or a `??` of a union of texts and a text, both sides in the one type the choice has (enum-beside-text.ts). */
+function swiftEnumOrText(e: ExprIR, indent: number): string | undefined {
+  const name = enumTypeOfExpr(e)
+  if (name !== undefined) return _activeEnumType === name ? undefined : withExpectedType({ kind: 'typeRef', name, args: [] }, () => emitSwiftExpr(e, indent))
+  const texts = choiceAsText(e, _activeInferCtx, _hiddenNames)
+
+  return texts === undefined ? undefined : emitAtStringPosition(() => emitSwiftExpr(texts, indent))
+}
+
+/** `e` where a control of the platform takes a String: `<Select value={mode()}>`. */
+function swiftTextExpr(e: ExprIR, indent: number): string {
+  return swiftAtStringPosition({ kind: 'string' }, e, emitSwiftExpr(e, indent))
 }
 
 /**
@@ -976,10 +1026,51 @@ function moduleFunctionNamesSwift(): Set<string> {
 let _scopeModuleFunctions: ReadonlySet<string> = new Set()
 /** What each name means where the active component writes it (scope-resolve.ts). */
 let _componentScopes: ComponentScopes | undefined
+/** The same for the code outside the components: helpers, constants, stores. */
+let _moduleScopes: ComponentScopes | undefined
+
+const isLocalHere = (name: string): boolean => _activeInferCtx.locals.has(name) || _exprInferCtx.locals.has(name)
+
+/** Whose name `name` is where the emit stands (`ownerOfName`). */
+const ownerHere = (name: string, ref?: IdentifierIR) => ownerOfName(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
+
+/** Who has the name that native code writes for the key `key` of `owner`: a key keeps the author's name, a binding can have an own one. */
+const ownerOfKey = (key: string, owner: IdentifierIR) => nearestOwner(spellingsOf(key).map((name) => ownerHere(name, owner)))
+
+/** Whether `ref` names a parameter or a local of a nested scope (`InferenceCtx.isNested`). */
+function isNestedName(ref: IdentifierIR): boolean {
+  const binding = (_componentScopes ?? _moduleScopes)?.find(ref)
+
+  return binding?.kind === 'local' && binding.own !== true
+}
+
+/** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
+const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
+
+/** Whether `ref` is a bare name that the code of a model has: none of the model's own, which are read through `self`. */
+const isBareInModel = (ref: IdentifierIR | undefined): boolean => _activeMemberReceiver !== undefined && ref !== undefined && isWritten(ref)
+
+/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isBareInModel(ref) && !isNestedName(ref)
+
+/** The parameter types of the file's function that `callee` names where it is written. */
+const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypes.get(callee.name) : undefined)
+
+/** The native service behind `ref`, when that is what the name stands for where it is written. */
+const serviceOf = (ref: IdentifierIR) => (isNestedName(ref) ? undefined : _serviceBindings.get(ref.name))
+
 /**
- * The active component's props when it reads them as `props.x`. Natively each is a stored property of the struct, so
- * inside it a bare `fmt` names the prop, and a module function of the same name is reached through its file-scope
- * alias (`swiftModuleCallableRef`).
+ * The prop that `props.x` reads, or the member that a model's `self.x` does: a property of the struct or the class,
+ * written with `self.` where a nearer binding has its name.
+ */
+function swiftOwnedRead(owner: IdentifierIR, name: string): string {
+  return `${ownerOfKey(name, owner) === 'module' ? '' : 'self.'}${swiftIdent(name)}`
+}
+
+/**
+ * The active component's props when it reads them as `props.x`, and a model's members, which it reads through `self`.
+ * Natively each is a property of the struct or the class, so inside it a bare `fmt` names that, and what the module
+ * declares under the name is reached through its file-scope alias (`swiftModuleCallableRef`).
  */
 let _activeMemberPropNames: ReadonlySet<string> = new Set()
 /** Module callables referenced through their alias in this file: each gets one `private let` at file scope. */
@@ -990,10 +1081,9 @@ let _swiftModuleAliases: Set<string> = new Set()
  * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
  * parameter or a loop variable that is not itself callable.
  */
-function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return isCallableLocal(name)
-  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
-  const binding = _componentScopes.resolve(name, ref)
+function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
+  if (!_functionNames.has(name) || (isBareInModel(ref) && !_scopeModuleFunctions.has(name))) return isCallableLocal(name)
+  const binding = bindingAt(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
 }
@@ -1005,8 +1095,22 @@ function isFunctionInScope(name: string, ref?: object): boolean {
  * signal is called inside its function and the signal is read outside it.
  */
 function isCallableLocal(name: string): boolean {
-  // A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both.
-  return typeIsFunctionOrOptionalFunction(_activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name))
+  return typeIsFunctionOrOptionalFunction(typeOfLocal(name))
+}
+
+/** The type of the innermost TYPED binding of `name`. A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both. */
+const typeOfLocal = (name: string): TypeIR | undefined => _activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name)
+
+/**
+ * The alias of a file-scope constant: a second name for the value, or for the variable where the value changes in place
+ * (a `let`, a map or a set, which are values in Swift).
+ */
+function swiftValueAlias(name: string): string {
+  const md = _moduleConsts.get(name)
+  const type = md === undefined || !isSwiftVar(md) ? undefined : md.type.kind === 'unknown' ? _moduleConstTypes.get(name) : md.type
+  if (type === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
+
+  return `private var ${moduleAliasName(name)}: ${swiftType(type)} { get { ${swiftIdent(name)} } set(pyreonValue) { ${swiftIdent(name)} = pyreonValue } }`
 }
 
 /**
@@ -1020,13 +1124,13 @@ function swiftModuleAlias(name: string): string {
   const fn = vh === undefined ? _helperDecls.get(name) : undefined
   if (fn !== undefined && fn.async !== true) {
     const ret = fn.returnType.kind === 'unknown' ? '' : ` -> ${swiftType(fn.returnType)}`
-    const throwing = _swiftThrowingFns.has(name)
+    const throwing = _swiftThrowingFns.hasHelper(name)
     const call = `${throwing ? 'try ' : ''}${swiftIdent(name)}(${fn.params.map((p) => swiftIdent(p.name)).join(', ')})`
     const discardable = nilOnlyKind(fn.returnType) !== undefined ? '@discardableResult ' : ''
 
     return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
   }
-  if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
+  if (vh === undefined) return swiftValueAlias(name)
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
 
@@ -1051,14 +1155,15 @@ function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifi
  * component (a stored property of the struct) has the same name. Swift resolves a bare name to the member first and
  * does not fall back to the free function, so `props.fmt + fmt()` emitted as `fmt + fmt()` failed to compile.
  */
-function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+function swiftModuleCallableRef(ref: IdentifierIR): string {
   // A helper or a module constant named like a SwiftUI `View` member (`hidden`, `padding`, `opacity`, …) is captured by
-  // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`).
+  // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`). One named `self` would be the
+  // struct itself, in backticks too.
   const native = nativeNames(ref.name)
   if (
-    (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
-    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
-    _componentScopes?.resolve(ref.name, ref).kind === 'module'
+    (_activeMemberPropNames.has(native) || (_componentScopes !== undefined && (SWIFTUI_VIEW_MEMBERS.has(native) || native === 'self'))) &&
+    (_scopeModuleFunctions.has(ref.name) || _moduleConsts.has(ref.name)) &&
+    ownerHere(ref.name, ref) === 'module'
   ) {
     _swiftModuleAliases.add(ref.name)
 
@@ -1073,12 +1178,12 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
 let _helperReturns: Map<string, TypeIR> = new Map()
 /** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
+/** The file-scope `const`s and `let`s by name, those a sibling exports included; rebuilt per file. */
+let _moduleConsts: ReadonlyMap<string, ModuleDeclIR> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
 let _helperParamTypes: Map<string, TypeIR[]> = new Map()
-/** Object-literal argument node → the struct its parameter names (populated at the call, read by the literal emit). */
-const _argExpectedTypes: WeakMap<object, TypeIR> = new WeakMap()
 /**
  * Names of ZERO-ARG functions in scope (file-scope helpers + component-scope
  * `const f = () => …` decls). Used ONLY by the text/child-interpolation path,
@@ -1102,10 +1207,10 @@ const _argExpectedTypes: WeakMap<object, TypeIR> = new WeakMap()
 let _zeroArgFnNames: Set<string> = new Set()
 /** File-scope half of `_zeroArgFnNames`, re-seeded per component. */
 let _zeroArgHelperNames: Set<string> = new Set()
-/** Per-component: the how many parameters each function in scope takes (`handler-call.ts`). */
-let _fnArities: Map<string, number> = new Map()
-/** File-scope half of `_fnArities`. */
-let _helperArities: Map<string, number> = new Map()
+/** Per-component: the parameters each function in scope takes (`handler-call.ts`). */
+let _fnParameters: FunctionParameters = new Map()
+/** File-scope half of `_fnParameters`. */
+let _helperParameters: FunctionParameters = new Map()
 /**
  * Per-component: set to true when the component declares any router
  * hook (`useNavigate()` / `useParams()`). When set, the View struct
@@ -1274,6 +1379,18 @@ let _moduleConstExprs: Map<string, ExprIR> = new Map()
  * after `_constStringMap`.
  */
 let _componentConstMap: Map<string, string | number | boolean> = new Map()
+/** The literal of the `const` that `ref` names: the module's, or one of the component's own. */
+function constLiteral(ref: IdentifierIR): string | number | boolean | undefined {
+  switch (ownerHere(ref.name, ref)) {
+    case 'module':
+      return _constStringMap.get(ref.name)
+    case 'own':
+      return _componentConstMap.get(ref.name)
+    case 'nested':
+      return undefined
+  }
+}
+
 /**
  * Component-scope `const` whose initializer is an OBJECT LITERAL → its field
  * names. The literal's struct (`__ObjN`) is synthesized at EMIT time, so
@@ -1290,11 +1407,13 @@ let _componentObjectConsts: Map<string, Set<string>> = new Map()
  * `private var n: Int { base + 5 }`) can't see it → `swiftc -typecheck`
  * fails with `cannot find 'base' in scope`. We fix that by INLINING the
  * value-const's expression into the computed's emitted body (`{ 10 + 5 }`),
- * via `substituteIdentifier`. Kotlin has no such bug — there the const
+ * via `substituteMatching`. Kotlin has no such bug — there the const
  * `val` and the `derivedStateOf` computed live in the same Composable
  * body (in scope), so this is a Swift-only inline.
  */
 let _componentValueConstExprs: Map<string, ExprIR> = new Map()
+/** The same constants as they are declared. */
+let _componentConsts: Map<string, ConstIR> = new Map()
 
 /**
  * The current component's inference ctx, exposed to `emitSwiftExpr` (which
@@ -1329,15 +1448,14 @@ function swiftIntoIntegerField(
 
 /** A spread override (`{ ...t, id: … }`) of the SOURCE struct's field, coerced into that field's type like an init argument. */
 function swiftSpreadOverride(source: ExprIR, f: { name: string; value: ExprIR }, indent: number): string {
-  const raw = emitSwiftExpr(f.value, indent)
   const st = inferType(source, _activeInferCtx)
   const base = st.kind === 'union' ? st.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : st
-  if (base?.kind !== 'typeRef') return raw
+  if (base?.kind !== 'typeRef') return emitSwiftExpr(f.value, indent)
   const def =
     _declaredStructs.find((s) => s.name === base.name) ?? _synthExprStructs.find((s) => s.name === base.name)
   const ft = def?.fields.find((x) => x.name === f.name)?.type
 
-  return swiftIntoIntegerField(base.name, f.name, ft, f.value, raw)
+  return swiftIntoIntegerField(base.name, f.name, ft, f.value, emitSwiftAgainst(ft, f.value, indent))
 }
 
 /**
@@ -1476,7 +1594,7 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, e.args, _exprInferCtx)
-    args = e.args.map((a) => emitSwiftExpr(a, c.indent))
+    args = e.args.map((a, i) => emitSwiftAgainst(argumentTypes(e)?.[i], a, c.indent))
   }
   const lowered = swiftInPlaceForm(c, args)
   if (lowered === undefined) return undefined
@@ -1550,7 +1668,7 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       if (cmp === undefined) return undefined
       const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
 
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftOrder(cmp, c.e, c.indent)}) < 0 })`, value: obj }
     }
     default:
       return undefined
@@ -1640,6 +1758,8 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
 function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string[] {
   const callee = e.callee
   const cb = e.args[0]
+  const valueTypes = argumentTypes(e)
+  if (valueTypes !== undefined) return e.args.map((a, i) => swiftTypedArgument(a, valueTypes[i], indent))
   markForEachBodyDiscarded(e, _discardedSwift)
   if (
     callee.kind === 'member' &&
@@ -1669,30 +1789,20 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     if (recvT.kind === 'array') {
       const seed = e.args[1]
       const accT = seed !== undefined ? inferType(seed, _activeInferCtx) : recvT.element
-      const bindings: [string, TypeIR][] = [
-        [cb.params[0]!, accT],
-        [cb.params[1]!, recvT.element],
-      ]
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _activeInferCtx.locals.has(n),
-        prev: _activeInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) {
-        if (t.kind !== 'unknown') _activeInferCtx.locals.set(n, t)
-      }
-      try {
-        return e.args.map((a) => emitSwiftExpr(a, indent))
-      } finally {
-        for (const x of saved.reverse()) {
-          if (x.had) _activeInferCtx.locals.set(x.n, x.prev!)
-          else _activeInferCtx.locals.delete(x.n)
-        }
-      }
+
+      return withSwiftLocals([[cb.params[0]!, accT], [cb.params[1]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
     }
   }
 
   return e.args.map((a) => emitSwiftExpr(a, indent))
+}
+
+/** What the comparator of `list.sort(…)` gives. Two elements of any type are read as such: `String(a) < String(b)`. */
+function emitSwiftOrder(comparator: Extract<ExprIR, { kind: 'arrow' }>, { callee }: Extract<ExprIR, { kind: 'call' }>, indent: number): string {
+  const type = callee.kind === 'member' ? unwrapOptionalType(inferType(callee.object, _activeInferCtx)) : undefined
+  const elements = type?.kind === 'array' && isAny(type.element) ? comparator.params.map((p): [string, TypeIR] => [p, type.element]) : []
+
+  return withSwiftLocals(elements, () => emitSwiftExpr(comparator.body, indent))
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -1701,13 +1811,17 @@ export function _peekSwiftEmitWarnings(): string[] {
   return _elementNames.inMessages(_emitWarnings)
 }
 
-/** A computed property's Swift type text, warned when it still contains `Any` (#5212). */
+/** Whether Swift has no type for a value of `type`, which is written `annotation`. A value of several kinds is an `Any?` on purpose. */
+const isUntyped = (annotation: string, type: TypeIR): boolean => swiftAnnotationIsUntyped(annotation) && !isAny(type) && !fullyKnown(type)
+
+/** A computed property's Swift type text, warned when it still contains `Any` (#5212) for a value nobody could type. */
 function untypedComputedCheck(
   d: { name: string; type?: TypeIR | undefined; expr?: ExprIR | undefined; body?: readonly StatementIR[] | undefined },
   annotation: string,
   ctx: InferenceCtx,
+  type: TypeIR,
 ): string {
-  if (swiftAnnotationIsUntyped(annotation)) {
+  if (isUntyped(annotation, type)) {
     const w = untypedComputedWarning(d.name, d.type, annotation, declaredTypeCanFill(d, ctx))
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
@@ -1743,8 +1857,8 @@ function swiftTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: n
     actual.element.float !== true
   )
     return `(${text}).map { Double($0) }`
-  // An enum into a `string` parameter is its raw value (enum-string.ts).
-  return swiftAtStringPosition(expected, arg, text)
+
+  return text
 }
 
 export function emitSwift(
@@ -1794,13 +1908,6 @@ export function emitSwift(
   // tested, which is why no wrong emit has been observed — but relying on
   // that is relying on an accident.
   _serviceBindings = new Map()
-  // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
-  // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
-  _swiftThrowingFns = computeThrowingFunctions(
-    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
-      (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
-    ),
-  )
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
   _needsSwiftSameReads = false
@@ -1821,7 +1928,7 @@ export function emitSwift(
   // type-gated lowering downstream of it went dark.
 
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
-  _helperArities = functionArities(typedHelpers)
+  _helperParameters = functionParameters(typedHelpers)
   _fontMap = fonts
   _constStringMap = new Map()
   for (const md of moduleDecls) {
@@ -1834,7 +1941,7 @@ export function emitSwift(
   }
   _moduleConstExprs = new Map()
   // Per module: a declaration from a previous file must not make this file's `x.dispatch(...)` lower.
-  _pluginScope = createPluginScope(undefined, moduleItems)
+  _pluginScope = createPluginScope(undefined, moduleItems, isNestedName)
   _moduleScope = _pluginScope
   for (const md of moduleDecls) {
     if (!md.mutable) _moduleConstExprs.set(md.name, md.initial)
@@ -1870,6 +1977,10 @@ export function emitSwift(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set()
+  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems, hasBareMembers })
+  // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
+  // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
+  _swiftThrowingFns.enterModule(typedHelpers)
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1913,6 +2024,7 @@ export function emitSwift(
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConsts = moduleConstsByName([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _activeInferCtx = buildInferenceCtx(
     moduleState,
@@ -1924,6 +2036,7 @@ export function emitSwift(
     moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // BOTH contexts: Swift keeps two (`_activeInferCtx` for the type-gated call
   // lowerings, `_exprInferCtx` for the condition + optional lowerings), and
@@ -1940,6 +2053,7 @@ export function emitSwift(
     moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag per transform.
   _needsSwiftKeepAliveWrapper = false
@@ -2153,10 +2267,9 @@ function _moduleStateDeclsVisible(): DeclIR[] {
   return _moduleStateAll.filter((d) => !_moduleStateShadow.has((d as { name: string }).name))
 }
 
-/** Whether `name` here reads the module state: declared there, and bound by no component, handler or helper local. */
-function isModuleStateRead(name: string): boolean {
-  if (!_moduleStateNames.has(name) || _moduleStateShadow.has(name)) return false
-  return !_activeInferCtx.locals.has(name) && !_exprInferCtx.locals.has(name)
+/** Whether `ref` reads the module state: declared there, and bound by no component, handler or helper local. */
+function isModuleStateRead(ref: IdentifierIR): boolean {
+  return _moduleStateNames.has(ref.name) && !_moduleStateShadow.has(ref.name) && ownerHere(ref.name, ref) === 'module'
 }
 
 /** The singleton holding the file's module-scope signals and computeds. */
@@ -2175,7 +2288,7 @@ function emitSwiftModuleState(state: DeclIR[]): string {
       // struct its value emit used, as a component computed does. `Any` (or a tuple) failed the first field read.
       const annotated =
         t.kind === 'unknown' || isInlineObjectAnnotation(t) ? annotateComputedLiteral(d.name, d.expr, _activeInferCtx) : null
-      lines.push(`    var ${swiftObservableIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx)} { ${value} }`)
+      lines.push(`    var ${swiftObservableIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx, t)} { ${value} }`)
     }
   }
   lines.push('    private init() {}', '}')
@@ -2237,6 +2350,8 @@ let _propSeedInits: Map<string, string> = new Map()
  * never fire on an ordinary component whose prop happens to share a name
  * with one of its signals. */
 let _activeMemberReceiver: string | undefined
+/** The names through which a store or a model reads its members, while its class is written. */
+let _classMemberNames: ReadonlySet<string> = new Set()
 
 /**
  * Emit a Swift `enum X: String { case a, b, c }`. The `: String` raw-
@@ -2297,7 +2412,7 @@ function emitSwiftStruct(s: StructIR): string {
   // plain struct instead: it still works as a value type everywhere
   // except JSON decode — which a type carrying functions can't do in ANY
   // language. Function-free structs keep Codable byte-identically.
-  const codable = s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs)) ? '' : ': Codable'
+  const codable = s.fields.some((f) => staysOutOfJson(f.type, _declaredStructs)) ? '' : ': Codable'
   // Two keys one Swift property spells (`'x-m'` and `xM`) cannot both be declared, and a struct is a public shape —
   // renaming one would change what code reads. Say which keys, rather than leave swiftc's "invalid redeclaration".
   for (const group of memberCollisions(s.fields.map((f) => f.name), swiftMemberKey)) {
@@ -2353,6 +2468,14 @@ function emitSwiftStruct(s: StructIR): string {
 }
 
 /**
+ * Whether a file-scope binding is a Swift `var`: a TS `let`, and a `PyreonMap` / `PyreonSet`. Those are value types: a
+ * `const` one is still written through `set` / `add` / `delete` / `clear`, which a Swift `let` rejects (#5169).
+ */
+function isSwiftVar(md: ModuleDeclIR): boolean {
+  return md.mutable || md.initial.kind === 'new-collection' || md.type.kind === 'map' || md.type.kind === 'set'
+}
+
+/**
  * Emit a module-level mutable / immutable binding at file scope.
  *
  *   source: let nextId = 1            →  private var nextId: Int = 1
@@ -2372,10 +2495,7 @@ function emitSwiftModuleDecl(md: ModuleDeclIR): string {
   // compile at all, and a view cannot be a stored value anyway.
   const vh = viewHelperFromModuleDecl(md)
   if (vh !== null) return emitSwiftViewHelper(vh, exported ? 'internal' : 'private', 0)
-  // A `PyreonMap` / `PyreonSet` is a value type: a file-scope `const` one is still written through `set` / `add` /
-  // `delete` / `clear`, which a Swift `let` rejects (#5169).
-  const collection = md.initial.kind === 'new-collection' || md.type.kind === 'map' || md.type.kind === 'set'
-  const kw = md.mutable || collection ? 'var' : 'let'
+  const kw = isSwiftVar(md) ? 'var' : 'let'
   const visibility = exported ? '' : 'private '
   const initial = emitSwiftAgainst(md.type, md.initial, 0)
   if (md.type.kind === 'unknown') {
@@ -2473,11 +2593,13 @@ function warnSwiftViewMemberCollision(c: ComponentIR): void {
 function emitSwiftComponent(c: ComponentIR): string {
   // A fresh plugin scope per component; the outer one is restored at the end (and a file start installs a new module scope).
   const outerPluginScope = _pluginScope
-  _pluginScope = createPluginScope(c.decls, _moduleItems)
+  _pluginScope = createPluginScope(c.decls, _moduleItems, isNestedName)
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
+  _swiftThrowingFns.enterComponent(c.decls)
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -2489,7 +2611,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Shape A: pass file-scope helper return types so the computeds pre-inference
   // resolves `computed(() => dbl(21))` to `Int`, not `Any` (assigning after the
   // build would be too late — the computed type is already cached).
-  _moduleStateShadow = shadowingNames(c.decls, c.props)
+  _moduleStateShadow = shadowingNames(c)
   // Before inference: a binding passed to a service argument takes the argument's type (#5105).
   typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
@@ -2502,6 +2624,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     _moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // Expose it to the object-literal emit so a non-literal field
   // (`{ id: count() }`) gets its struct-field type inferred.
@@ -2521,15 +2644,10 @@ function emitSwiftComponent(c: ComponentIR): string {
   // separate pre-existing concern). Immutable consts (`steps`, `factor`) still
   // inline. Inference seeding (infer-type.ts `valueConsts`) keeps ALL of them —
   // a mutated counter's TYPE is still correct; only INLINING is unsafe.
-  const mutatedVars = collectMutatedComponentVars(c.decls)
-  _componentValueConstExprs = new Map(
-    c.decls
-      .filter(
-        (d): d is Extract<DeclIR, { kind: 'value' }> =>
-          d.kind === 'value' && !mutatedVars.has(d.name),
-      )
-      .map((d) => [d.name, d.expr]),
-  )
+  const mutatedVars = writtenOwnNames(c.decls, _componentScopes)
+  _componentConsts = new Map(c.decls.filter((d): d is ConstIR => d.kind === 'value' && !mutatedVars.has(d.name)).map((d) => [d.name, withItsWords(d)]))
+  _componentValueConstExprs = new Map([..._componentConsts].map(([name, d]) => [name, d.expr]))
+  _membersOfConsts = new Map()
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
   // param) so the binary case can detect a mixed Int×Double operand pair and
   // coerce. Reset to empty after the component so non-component expr emits
@@ -2562,10 +2680,9 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
   _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
-  _fnArities = componentArities(c, _helperArities)
+  _fnParameters = componentParameters(c, _helperParameters)
   _serviceBindings = bindServices(c.decls)
   _asyncDeclsSwift = []
   // C4: reset router-usage tracking. Set during decl-pass if any
@@ -2657,7 +2774,11 @@ function emitSwiftComponent(c: ComponentIR): string {
   }
   // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }` as
   // a handler), never read bare: after the loop, so a function declared below the value is known.
-  for (const d of c.decls) if (d.kind === 'value' && bindsCallableHere(d.expr)) _functionNames.add(d.name)
+  for (const d of c.decls) {
+    if (d.kind !== 'value' || !bindsCallableHere(d.expr)) continue
+    _functionNames.add(d.name)
+    markFunction(d)
+  }
   const lines: string[] = []
   // `swiftIdent` backtick-escapes Swift-reserved keywords. Pyreon
   // user code commonly exports functions named `guard` (route guard
@@ -3023,11 +3144,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _needsSwiftSameReads ||= rings.length > 0
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
-    const savedLocals = seedHandlerLocals(d.body, _exprInferCtx)
-    const savedLocalsAct1 = seedHandlerLocals(d.body, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(d.body, 8).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedLocalsAct1
+    const bodyLines = withBodyLocals(d.body, () => emitSwiftStmtLines(d.body, 8).join('\n'))
     lines.push(`      .onAppear {`)
     lines.push(bodyLines)
     lines.push(`      }`)
@@ -3091,8 +3208,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     for (const line of swiftLifecycleLines(d, swiftEmitContext(2)))
       lines.push(line === '' ? '' : `      ${line}`)
   }
-  lines.push(`  }`)
-  lines.push(`}`)
+  lines.push(`  }`, ...swiftMembersOfConsts(inferCtx), `}`)
   if (optionalSlotNames.length > 0 && optionalSlotFallback === null) {
     if (isLayout)
       initParams.push({ name: 'content', decl: '@ViewBuilder content: @escaping () -> Content' })
@@ -3154,45 +3270,6 @@ function emitSwiftComponent(c: ComponentIR): string {
  * against a (malformed) cyclic const chain. Returns the expr unchanged
  * when there are no value-consts (zero cost for the common case).
  */
-/**
- * Collect every component-level identifier that is REASSIGNED (an `x++` / `x--`
- * update, or an `x = …` assignment) inside a handler / function / computed body.
- * These are non-const bindings (`let nextId = 1; nextId++`), so a value-const of
- * the same name must NOT be inlined (substituting its initial value breaks the
- * mutation). A generic deep-walk over the IR (any node with a `kind`; recurse
- * into every field) so no expr/statement shape is missed. A value-const's OWN
- * initializer is never walked (only body-bearing decls), so a plain `const x =
- * 5` is never spuriously flagged.
- */
-function collectMutatedComponentVars(decls: DeclIR[]): Set<string> {
-  const mutated = new Set<string>()
-  const visit = (node: unknown): void => {
-    if (node === null || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      for (const el of node) visit(el)
-      return
-    }
-    const n = node as { kind?: string; argument?: unknown; target?: unknown }
-    if (n.kind === 'update') {
-      const a = n.argument as { kind?: string; name?: string } | undefined
-      if (a?.kind === 'identifier' && typeof a.name === 'string') mutated.add(a.name)
-    } else if (n.kind === 'assign') {
-      const t = n.target as { kind?: string; name?: string } | undefined
-      if (t?.kind === 'identifier' && typeof t.name === 'string') mutated.add(t.name)
-    }
-    for (const v of Object.values(n as Record<string, unknown>)) visit(v)
-  }
-  for (const d of decls) {
-    if (d.kind === 'function') visit(d.body)
-    else if (d.kind === 'computed') {
-      visit((d as { body?: unknown }).body)
-      visit((d as { expr?: unknown }).expr)
-    }
-  }
-
-  return mutated
-}
-
 /** Pure construction-time seed: safe to duplicate into another initializer. */
 /**
  * A seed is pure when it is fixed at construction: literals, and — when the component's prop names are given — a prop
@@ -3317,17 +3394,79 @@ function substituteSiblingRead(expr: ExprIR, name: string, replacement: ExprIR):
   }
 }
 
+/**
+ * The constants of the component that code reads where a nearer binding has a name that their value reads, each with the
+ * member that holds the value. `const k = props.a + 1` cannot be written into `(a: number) => a + k`: `a` is the
+ * parameter there.
+ */
+let _membersOfConsts: Map<ConstIR, string> = new Map()
+
+/** The member for the constant `d`, under a name that nothing in the component reads or binds. */
+function memberOfConst(d: ConstIR): string {
+  const known = _membersOfConsts.get(d)
+  if (known !== undefined) return known
+  const others = new Set(_membersOfConsts.values())
+  const member = nextFreeName(`__pyreonConst_${d.name}`, (taken) => others.has(taken) || _componentScopes?.uses(taken) === true)
+  _membersOfConsts.set(d, member)
+  const held = _activeInferCtx.valueConsts.get(d.name)
+  const type = computedTypeOf(d.type, held === undefined || held.kind === 'unknown' ? inferType(d.expr, { ..._activeInferCtx, locals: new Map() }) : held, true)
+  _activeInferCtx.valueConsts.set(member, type)
+  if (typeIsFunctionOrOptionalFunction(type)) _functionNames.add(member)
+
+  return member
+}
+
+/** The members of `memberOfConst`. Each value is written where only the component's own names are, and may need another member. */
+function swiftMembersOfConsts(inferCtx: InferenceCtx): string[] {
+  const members: string[] = []
+  for (const [d, member] of _membersOfConsts) {
+    const type = inferCtx.valueConsts.get(member)!
+    const value = swiftConstValue(d, inlineValueConsts(d.expr), 2)
+    const annotation = (type.kind === 'unknown' ? annotateComputedLiteral(member, d.expr, inferCtx) : null) ?? swiftType(type)
+    if (isUntyped(annotation, type)) _pushSwiftEmitWarning(untypedConstMemberWarning(d.name))
+    members.push(`  private var ${member}: ${annotation} { ${value} }`)
+  }
+
+  return members
+}
+
+/** A constant of the component. A list of words says of which union they are: where it is read, the start of a signal for one, it is written out. */
+const withItsWords = (d: ConstIR): ConstIR =>
+  isListOfWords(d, _enumTyping) && d.expr.kind === 'array' && d.type?.kind === 'array' ? { ...d, expr: { ...d.expr, elementType: d.type.element } } : d
+
+const untypedConstMemberWarning = (name: string): string =>
+  `The constant \`${name}\` is read where something nearer has a name that its value reads, so on iOS it is a property of the view, and the compiler cannot tell its type: this does not compile. Give the parameter or the local that stands nearer another name.`
+
+/** The names that the value of the component's constant `name` reads, with those that the constants in it read. */
+function readsOfConst(name: string, reads: Set<string> = new Set()): ReadonlySet<string> {
+  const d = _componentConsts.get(name)
+  if (d === undefined) return reads
+  walkScoped(d.expr, [], (e, isBound) => {
+    const read = e.kind === 'member' && isPropsRef(e.object) ? memberName(e.property) : e.kind === 'identifier' && !isBound(e.name) ? e.name : undefined
+    if (read !== undefined && !reads.has(read)) readsOfConst(read, reads.add(read))
+
+    return false
+  })
+
+  return reads
+}
+
 function inlineValueConsts(expr: ExprIR): ExprIR {
   if (_componentValueConstExprs.size === 0) return expr
   let cur = expr
   for (let pass = 0; pass <= _componentValueConstExprs.size; pass++) {
     const before = JSON.stringify(cur)
-    for (const [name, def] of _componentValueConstExprs) {
+    for (const [name, d] of _componentConsts) {
       // Wrap the inlined definition in parens so precedence is preserved:
       // `b * 10` with `b = a + 1` must inline to `(a + 1) * 10`, NOT
       // `a + 1 * 10`. Redundant parens on a bare literal/identifier are
       // harmless and compile fine.
-      const next = substituteIdentifier(cur, name, { kind: 'paren', inner: def })
+      const isHidden = (at: ExprIR): boolean => at.kind === 'identifier' && [...readsOfConst(name)].some((read) => ownerOfKey(read, at) === 'nested')
+      const next = substituteMatching(cur, {
+        matches: (e) => e.kind === 'identifier' && e.name === name && ownerHere(name, e) !== 'nested',
+        replacement: (e) => (isHidden(e) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
+        shadow: name,
+      })
       if (next !== null) cur = next
     }
     if (JSON.stringify(cur) === before) break
@@ -3427,9 +3566,12 @@ function swiftElementText(t: TypeIR, v: string): string {
   if (n.kind === 'string') return v
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return swiftArrayText(n, v)
+  if (namedEnum(n, _enumTyping) !== undefined) return enumRawValue(v, false)
 
-  // `String(…)` has no form for a struct, an interpolation takes every value.
-  return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `"\\(${v})"`
+  // `String(…)` has no form for a struct, and an interpolation takes every value.
+  if (n.kind === 'typeRef') return `"\\(${v})"`
+
+  return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `pyreonOptionalText(${v}, "")`
 }
 
 /** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */
@@ -3481,7 +3623,7 @@ function swiftTextChain(e: BinaryIR, indent: number): string {
     first = first.left
   }
   parts.unshift(first)
-  const texts = parts.map((part) => swiftTextPart(part, emitSwiftExpr(part, indent)))
+  const texts = parts.map((part) => swiftMixedText(part, indent) ?? swiftTextPart(part, emitSwiftExpr(part, indent)))
   const computed = texts.filter((text, i) => parts[i]!.kind !== 'literal' && text.includes('('))
   const heavy = computed.some((text) => text.includes('{') || text.includes('.joined(') || text.includes(' ?? '))
 
@@ -3500,6 +3642,8 @@ function swiftAbsentAs(expr: ExprIR, emitted: string): string {
 }
 
 function swiftTemplatePart(expr: ExprIR, indent: number): string {
+  const mixed = swiftMixedText(expr, indent)
+  if (mixed !== undefined) return mixed
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _activeInferCtx))
@@ -3811,18 +3955,12 @@ function emitSwiftDecl(
     // condition emitted the bare optional (a non-Bool condition). Restored
     // after (scoped to this body).
     const inlinedStmts = inlineValueConstsInStmts(d.body)
-    const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-    const savedLocalsAct3 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(inlinedStmts, 4).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedLocalsAct3
+    const bodyLines = withBodyLocals(inlinedStmts, () => emitSwiftStmtLines(inlinedStmts, 4).join('\n'))
     const last = inlinedStmts[inlinedStmts.length - 1]
-    const annotated =
-      inferred.kind === 'unknown' && last?.kind === 'return' && last.expr !== undefined
-        ? annotateComputedLiteral(d.name, last.expr, inferCtx)
-        : null
+    const returned = inferred.kind === 'unknown' && last?.kind === 'return' ? last.expr : undefined
+    const annotated = returned === undefined ? null : withBodyLocals(inlinedStmts, () => annotateComputedLiteral(d.name, returned, inferCtx))
 
-    return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} {`, bodyLines, `  }`].join('\n')
+    return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx, inferred)} {`, bodyLines, `  }`].join('\n')
   }
   // Legacy single-expression shape — same pre-computed lookup. Inline any
   // referenced value-consts (body-local `let`s the struct-level computed
@@ -3836,7 +3974,7 @@ function emitSwiftDecl(
   const annotated = inferred.kind === 'unknown' ? annotateComputedLiteral(d.name, d.expr!, inferCtx) : null
   if (annotated === null && inferred.kind !== 'unknown') inferCtx.computeds.set(d.name, inferred)
 
-  return `private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} { ${value} }`
+  return `private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx, inferred)} { ${value} }`
 }
 
 /**
@@ -3868,6 +4006,64 @@ function annotateComputedLiteral(
   return anno
 }
 
+/** The text of a value of two kinds (mixed-text.ts), or undefined for any other value. */
+function swiftMixedText(e: ExprIR, indent: number, place: MixedPlace = 'string'): string | undefined {
+  const mixed = mixedValue(e, _activeInferCtx, place)
+
+  return mixed === null ? undefined : emitSwiftLogicalValue(mixed, indent)
+}
+
+/** Whether the place says that it holds a value of any type. */
+const isToldAny = (): boolean => _expectedType !== undefined && isAny(_expectedType)
+
+/** A choice between two kinds as a value (`Any?`). Swift has to be told its type where the place, or a closure, does not say it. */
+const swiftAsAny = (value: string): string => (isToldAny() || value.startsWith('{') ? value : `(${value} as Any?)`)
+
+function swiftMixedValue(e: Extract<ExprIR, { kind: 'logical' | 'ternary' }>, indent: number): string | undefined {
+  if (isToldAny() && e.kind === 'ternary') return undefined
+  const value = swiftMixedText(e, indent, 'value')
+
+  return value === undefined ? undefined : swiftAsAny(value)
+}
+
+/** `a && b` / `a || b` as the operand it gives (logical-value.ts). */
+function emitSwiftLogicalValue({ choice, type, bound }: LogicalValue, indent: number): string {
+  if (bound === undefined) return `(${emitSwiftAgainst(type, choice, indent)})`
+  const value = withSwiftLocals([[bound.name, bound.type]], () => emitSwiftAgainst(type, choice, indent))
+
+  return `{ () -> ${swiftType(type)} in let ${bound.name} = ${emitSwiftExpr(bound.value, indent)}; return ${value} }()`
+}
+
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
+/**
+ * Write the body `stmts` with the types of its own `const`s and `let`s known to both inference contexts. Inside a
+ * component the two are one object, which is typed and restored once.
+ */
+function withBodyLocals<T>(stmts: StatementIR[], write: () => T): T {
+  const contexts = [...new Set([_exprInferCtx, _activeInferCtx])]
+  const saved = contexts.map((c) => seedHandlerLocals(stmts, c))
+  try {
+    return write()
+  } finally {
+    contexts.forEach((c, at) => {
+      c.locals = saved[at]!
+    })
+  }
+}
+
+/** `price?.toString()`, `cell.toString()` (receiver-text.ts); `obj` is the emitted receiver. Undefined for another call. */
+function swiftReceiverText(e: Extract<ExprIR, { kind: 'call' }>, obj: string, indent: number): string | undefined {
+  const written = receiverText(e, (x) => inferType(x, _activeInferCtx))
+  if (written?.bound === undefined) return written && emitSwiftExpr(written.text, indent)
+  const { name, type } = written.bound
+
+  return `(${obj}).map({ ${name} in ${withSwiftLocals([[name, type]], () => emitSwiftExpr(written.text, indent))} })`
+}
+
 /**
  * Run `fn` with the given names typed in BOTH inference contexts (they alias
  * inside a component and differ at file scope), restoring them after. Every
@@ -3886,17 +4082,16 @@ function withSwiftLocals<T>(
     hadExpr: _exprInferCtx.locals.has(name),
     prevExpr: _exprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) {
-    if (t === undefined) continue
-    _activeInferCtx.locals.set(name, t)
-    _exprInferCtx.locals.set(name, t)
-  }
+  for (const [name, t] of bindings) for (const c of [_activeInferCtx, _exprInferCtx]) bindLocal(c, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const s of saved.reverse()) {
       if (s.had) _activeInferCtx.locals.set(s.name, s.prev!)
       else _activeInferCtx.locals.delete(s.name)
@@ -3911,22 +4106,23 @@ function withSwiftLocals<T>(
 // a nil test, so every branch that TypeScript narrowed reads an unwrapped
 // BINDING here instead.
 
+/** The truth of the bound value `b`, by its kind. */
+const isTruthy = {
+  any: (b: string) => `pyreonTruthy(${b})`,
+  boolean: (b: string) => b,
+  case: (b: string) => `!${b}.rawValue.isEmpty`,
+  number: (b: string) => `${b} != 0`,
+  string: (b: string) => `!${b}.isEmpty`,
+} as const
+
 /** The binding clause of an `if let` / `guard let`: `let x` / `let x = a.b`, plus the JS-truthiness check a string / number / boolean needs. */
 function swiftBindClause(n: Narrowing, binder: string, indent: number): string {
   const subj = emitSwiftExpr(n.subject, indent)
   if (n.truth !== null) noteTruthTest(n.subject, !n.presentWhenTrue, false)
   const b = swiftIdent(binder)
   const head = subj === b ? `let ${b}` : `let ${b} = ${subj}`
-  const extra =
-    n.truth === 'string'
-      ? `, !${b}.isEmpty`
-      : n.truth === 'number'
-        ? `, ${b} != 0`
-        : n.truth === 'boolean'
-          ? `, ${b}`
-          : ''
 
-  return head + extra
+  return n.truth === null ? head : `${head}, ${isTruthy[n.truth](b)}`
 }
 
 /** Name an optional that is re-read but is not a path (see `unnarrowableSubject`). */
@@ -3937,10 +4133,22 @@ function warnNonPathSubject(cond: ExprIR, readers: readonly ExprIR[], indent: nu
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
+/** What a condition of several tests asks (several-tests.ts). */
+const swiftTestScope = (indent: number): TestScope => ({ ctx: _exprInferCtx, propsParamName: _activePropsParamName, unbound: (n) => warnUnnarrowable(n, indent) })
+
 function warnUnnarrowable(n: Narrowing, indent: number): void {
   const w = unnarrowableWarning(emitSwiftExpr(n.subject, indent), 'swift')
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
+
+/** What a truthiness test adds to the test for presence, by the kind of the value. */
+const KEEPS_TRUTHY = {
+  any: '.flatMap { pyreonTruthy($0) ? $0 : nil }',
+  boolean: '.flatMap { $0 ? true : nil }',
+  case: '.flatMap { $0.rawValue.isEmpty ? nil : $0 }',
+  number: '.flatMap { $0 == 0 ? nil : $0 }',
+  string: '.flatMap { $0.isEmpty ? nil : $0 }',
+} as const
 
 /**
  * A VALUE ternary that narrows: `books === undefined ? 0 : books.length` →
@@ -3966,14 +4174,7 @@ function emitSwiftNarrowedTernary(
     warnUnnarrowable(n, indent)
     return null
   }
-  const filter =
-    n.truth === 'string'
-      ? '.flatMap { $0.isEmpty ? nil : $0 }'
-      : n.truth === 'number'
-        ? '.flatMap { $0 == 0 ? nil : $0 }'
-        : n.truth === 'boolean'
-          ? '.flatMap { $0 ? true : nil }'
-          : ''
+  const filter = n.truth === null ? '' : KEEPS_TRUTHY[n.truth]
   if (n.truth !== null) noteTruthTest(n.subject, !n.presentWhenTrue, false)
   const b = swiftIdent(binder)
   // An optional chain (`o?.items`) is parenthesized: `o?.items.map { … }` would chain `.map` onto the ARRAY.
@@ -4067,7 +4268,7 @@ function bindsCallableHere(e: ExprIR): boolean {
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
  */
-function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): string[] {
+function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number, names?: LocalNames): string[] {
   // A local declared in a NESTED list (a loop body, a switch case, an if
   // branch) is typed here as it is declared, scoped to the list. The callers
   // seed only a body's TOP-LEVEL locals, so `for (const x of xs) { const v =
@@ -4078,10 +4279,9 @@ function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): stri
   // through one would stop reaching the other.
   const ctxs = [_exprInferCtx, _activeInferCtx] as const
   const saved = ctxs.map((c) => c.locals)
-  const exprCopy = new Map(saved[0])
-  _exprInferCtx.locals = exprCopy
-  if (_activeInferCtx !== _exprInferCtx)
-    _activeInferCtx.locals = saved[1] === saved[0] ? exprCopy : new Map(saved[1])
+  enterList(stmts, _exprInferCtx, names)
+  if (saved[1] === saved[0]) _activeInferCtx.locals = _exprInferCtx.locals
+  else enterList(stmts, _activeInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -4100,6 +4300,8 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
   const out: string[] = []
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
+    const split = ifsApart(s, stmts.slice(i + 1), swiftTestScope(indent))
+    if (split !== null) return [...out, ...emitSwiftStmtLinesScoped([...split, ...stmts.slice(i + 1)], indent)]
     const g = planGuard(s, stmts.slice(i + 1), _exprInferCtx, _activePropsParamName)
     if (g?.isRead === false) {
       out.push(`${pad}${emitSwiftStatement(s, indent)}`, ...emitSwiftStmtLinesScoped(g.rest, indent))
@@ -4120,16 +4322,7 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
       return out
     }
     out.push(`${pad}${emitSwiftStatement(s, indent)}`)
-    if (s.kind === 'let') {
-      for (const c of [_exprInferCtx, _activeInferCtx]) {
-        if (c.locals.has(s.name)) continue
-        const t = inferType(s.expr, c)
-        const typed = localBindingType(s, t, c)
-        // Any known type, not only an optional one: every type-gated lowering of a nested local
-        // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-        if (typed.kind !== 'unknown') c.locals.set(s.name, typed)
-      }
-    }
+    if (s.kind === 'let') for (const c of [_exprInferCtx, _activeInferCtx]) bindLet(s, c)
   }
 
   return out
@@ -4196,6 +4389,8 @@ function emitSwiftViewBlock(b: ViewBlock, indent: number): string[] {
       const inner = (x: ViewBlock): string => emitSwiftViewBlock(x, indent + 2).join('\n')
       const tail = (other: ViewBlock): string =>
         other.kind === 'empty' ? `\n${pad}}` : `\n${pad}} else {\n${inner(other)}\n${pad}}`
+      const split = viewApart(b, swiftTestScope(indent))
+      if (split !== null) return emitSwiftViewBlock(split, indent)
       const n = narrowingFor(b.cond, _exprInferCtx, _activePropsParamName)
       if (n !== null) {
         const present = n.presentWhenTrue ? b.then : b.otherwise
@@ -4277,10 +4472,7 @@ function emitSwiftOptionalSlotInits(
 }
 
 /** The slot of the component being emitted that `e` references, if any. */
-function activeSlotRef(e: ExprIR): SlotProp | undefined {
-  const name = propRefName(e, _activePropsParamName)
-  return name === null ? undefined : _activeSlots.get(name)
-}
+const activeSlotRef = (e: ExprIR): SlotUse | undefined => usedSlot(e, _activeSlots, { isProps: isPropsRef, isNested: isNestedName, owned: swiftOwnedRead, ident: swiftIdent })
 
 /** Is `e` a call to something that renders — a render prop of this component, or a view helper? */
 function swiftCallRendersView(e: ExprIR): boolean {
@@ -4297,9 +4489,9 @@ function swiftCallRendersView(e: ExprIR): boolean {
  * `render(item)`, with each argument emitted against the declared parameter
  * type so an object literal constructs the parameter's struct.
  */
-function emitSwiftSlotInvocation(slot: SlotProp, args: readonly ExprIR[], indent: number): string {
+function emitSwiftSlotInvocation(slot: SlotUse, args: readonly ExprIR[], indent: number): string {
   const parts = args.map((a, i) => emitSwiftAgainst(slot.params[i], a, indent))
-  return `${swiftIdent(slot.name)}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
+  return `${slot.written}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
 }
 
 /**
@@ -4357,7 +4549,7 @@ function emitSwiftSlotArg(
   }
   // Forwarding the enclosing component's own render prop: same closure type.
   const forwarded = activeSlotRef(x)
-  if (forwarded !== undefined) return swiftIdent(forwarded.name)
+  if (forwarded !== undefined) return forwarded.written
   if (isViewHelperRefSwift(x)) {
     const h = _viewHelpersSwift.get(x.name)!
     // The closure must name every parameter the SLOT passes, even when the
@@ -4417,19 +4609,54 @@ function emitSwiftFunction(
   }
 }
 
-/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). */
-function swiftFunctionParams(d: Extract<DeclIR, { kind: 'function' }>): string {
+type FunctionIR = Extract<DeclIR, { kind: 'function' }>
+type ParamIR = FunctionIR['params'][number]
+
+/** The default of `p` in Swift. One of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972). */
+function swiftDefaultValue(p: ParamIR, value: ExprIR): string {
+  return namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, value, 0) : emitSwiftExpr(value, 0)
+}
+
+/** Whether a default reads what a Swift signature cannot: a parameter (`b = a`), or a member of the component. */
+function isDefaultOfBody({ defaultValue }: ParamIR): boolean {
+  let isOfBody = false
+  if (defaultValue !== undefined) {
+    walkScoped(defaultValue, [], (e, isBound) => {
+      isOfBody ||= e.kind === 'identifier' && !isBound(e.name) && (isPropsRef(e) || ownerHere(e.name, e) !== 'module')
+
+      return isOfBody
+    })
+  }
+
+  return isOfBody
+}
+
+/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). A default of the body leaves `nil` here. */
+function swiftFunctionParams(d: FunctionIR): string {
   return d.params
     .map((p) => {
-      // A default of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972).
-      const dflt =
-        p.defaultValue === undefined
-          ? ''
-          : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+      const isOfBody = isDefaultOfBody(p)
+      const type: TypeIR = isOfBody && !typeIsOptional(p.type) ? { kind: 'union', branches: [p.type, { kind: 'undefined' }] } : p.type
+      const dflt = p.defaultValue === undefined ? '' : ` = ${isOfBody ? 'nil' : swiftDefaultValue(p, p.defaultValue)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(type, p.name, d.body)}${dflt}`
     })
     .join(', ')
+}
+
+/** `let b = b ?? a` for each default that the signature cannot hold: the first lines of the body. */
+function swiftDefaultsOfBody(d: FunctionIR): string[] {
+  return d.params.filter(isDefaultOfBody).map((p) => {
+    const value = inlineValueConsts(p.defaultValue!)
+    if (nilKindsOf(p.type).null) {
+      throw thrownIn(value, new Error(`[Pyreon] The default value of \`${p.name}\` in \`${d.name}\` reads a parameter or the component, and \`${p.name}\` may be \`null\`. iOS has one missing value, so it cannot tell a \`null\` from a call without \`${p.name}\`. Take the \`null\` out of its type, or choose the value in the body.`))
+    }
+
+    // With its type where the app declares one that may be missing: the body tests it like any other value of that type.
+    const type = typeIsOptional(p.type) ? `: ${swiftType(p.type)}` : ''
+
+    return `let ${swiftIdent(p.name)}${type} = ${swiftIdent(p.name)} ?? ${swiftCoalesceOperand(swiftDefaultValue(p, value))}`
+  })
 }
 
 function emitSwiftFunctionIn(
@@ -4508,13 +4735,14 @@ function emitSwiftFunctionIn(
     _exprInferCtx.locals.set(p.name, p.type)
   }
   try {
+    const defaults = swiftDefaultsOfBody(d)
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
       const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
       const conciseRaw = swiftAtStringPosition(
         _currentReturnType,
         conciseExpr,
         swiftIntoEnum(_currentReturnType, conciseExpr, 0) ??
-          withEnumReturnCtx(() => withExpectedType(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
+          withEnumReturnCtx(() => withExpectedType(isLiteralOfParts(conciseExpr) ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
       )
       // An always-absent value returned as a declared optional takes its type (nil-only.ts).
       const concise =
@@ -4525,10 +4753,10 @@ function emitSwiftFunctionIn(
           ? `do { ${concise} } ${SWIFT_UNHANDLED_ASYNC}`
           : concise
 
-        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${SWIFT_TASK} { ${body} } }`
+        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${[...defaults, `${SWIFT_TASK} { ${body} }`].join('; ')} }`
       }
 
-      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${concise} }`
+      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${defaults.length === 0 ? concise : `${defaults.join('; ')}; return ${concise}`} }`
     }
     // Inline component value-consts into the body — a `private func` handler,
     // like a struct-level computed, can't reference the body-local `let`s the
@@ -4538,26 +4766,19 @@ function emitSwiftFunctionIn(
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
-    const savedLocals = seedHandlerLocals(inlinedBody, _exprInferCtx)
-    // ALSO seed _activeInferCtx: the type-gated call lowerings
-    // (Number.isInteger / isNaN / numericFloatness) read _activeInferCtx,
-    // and for a TOP-LEVEL helper the two ctxs are distinct objects (they
-    // alias only inside emitSwiftComponent) — seeding one left `r` unknown
-    // to the other, so isInteger warned raw despite a resolvable type.
-    const savedActive = seedHandlerLocals(inlinedBody, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(inlinedBody, 4).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedActive
+    const defaultLines = defaults.map((line) => `    ${line}`)
+    const bodyLines = withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4)).join('\n')
     const vis2 = visibility === 'private' ? 'private ' : ''
     if (isAsync) {
       const task = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
         ? `    ${SWIFT_TASK} {\n      do {\n${indentLines(bodyLines, 2)}\n      } ${SWIFT_UNHANDLED_ASYNC}\n    }`
         : `    ${SWIFT_TASK} {\n${bodyLines}\n    }`
 
-      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${task}\n  }`
+      // The defaults are values of the call, so they stand before the task.
+      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${[...defaultLines, task].join('\n')}\n  }`
     }
 
-    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${bodyLines}\n  }`
+    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${[...defaultLines, bodyLines].join('\n')}\n  }`
   } finally {
     _currentReturnType = prevReturnType
     _returnsFromTypedFunction = prevReturnsFromTyped
@@ -4584,6 +4805,8 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
   const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, true, pushEmitWarning)
   if (narrowing !== null) return emit(narrowing)
+  const sides = sidesAsConditions(e, _activeInferCtx)
+  if (sides !== null) return emit(sides)
   // JS truthiness on an optional string / number / boolean is more than a nil
   // test: '' / 0 / false are falsy too. Without this, `if (s)` took the branch
   // on an empty string, which the web never does.
@@ -4591,7 +4814,7 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   if (t !== null && t.truth !== null) {
     // A non-path subject (`items().find(…)?.note`) is parenthesized so the
     // appended `?.isEmpty` / `??` binds to the whole expression.
-    return swiftTruthOf(optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped), emit)
+    return swiftTruthOf(optionalTruthTest(t), emit)
   }
   const c = classifyOptionalCondition(e, _exprInferCtx)
   if (c !== null && e.kind !== 'comparison') noteTruthTest(c.argument ?? e, c.form === 'absent', true)
@@ -4609,7 +4832,12 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
 function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   if (test.kind === 'presence') noteTruthTest(test.subject, !test.truthy, true)
 
-  return swiftTruth(test, { raw: emit(test.subject), path: isNarrowablePath(test.subject, _activePropsParamName) })
+  const emitted = emit(test.subject)
+  const raw = swiftEnumRaw(test.subject, emitted)
+  // A union that is a text here already (a variable that keeps the string it was written as) is tested as one.
+  const own: TruthTest = test.kind === 'case' && raw === undefined ? { ...test, kind: 'string' } : test
+
+  return swiftTruth(own, { raw: own.kind === 'case' ? emitted : (raw ?? emitted), path: isNarrowablePath(test.subject, _activePropsParamName) })
 }
 
 // A let-bound arrow is a STANDALONE closure — Swift cannot infer its param
@@ -4620,6 +4848,9 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // the let-statement emit and CONSUMED by the first arrow emitted, so nested
 // callback arrows inside the bound closure's body see it false.
 let _typedClosureLet = false
+
+/** `const v: unknown = on ? [] : 1`: no single type is the value's, so the variable needs the declared one. */
+const isAnyOfNoType = (declared: TypeIR | undefined, value: ExprIR): boolean => declared !== undefined && isAny(declared) && !fullyKnown(inferType(value, _activeInferCtx))
 
 function emitSwiftStatement(s: StatementIR, indent: number): string {
   switch (s.kind) {
@@ -4635,7 +4866,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
-      if (bindsFunction(s)) _functionNames.add(s.name)
+      if (bindsFunction(s)) {
+        _functionNames.add(s.name)
+        markFunction(s)
+      }
       if (s.declaredType === undefined && s.expr.kind === 'literal' && s.expr.value === null) _emitWarnings.push(untypedNilLocalWarning(s.name))
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
@@ -4689,14 +4923,14 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const bindsAnnotated = optionalEnumString || keepsWrittenOptional(s, inferType(s.expr, _activeInferCtx), _activeInferCtx)
       const spelledType =
-        (emptyLiteral || nilInit) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
+        (emptyLiteral || nilInit || holdsFunctions(s.declaredType) || isAnyOfNoType(s.declaredType, s.expr)) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
       const absentAnn = absentInit ? ': Never?' : ''
       const ann = spelledType === undefined ? absentAnn : `: ${swiftType(spelledType)}`
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
       const kw = swiftLetIsVar(s) ? 'var' : 'let'
       warnUnjudgedCollectionLet(s, kw)
       const prevTyped = _typedClosureLet
-      if (s.expr.kind === 'arrow') _typedClosureLet = true
+      if (unparenExpr(s.expr).kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the
       // struct, so it steers the literal exactly as a declared return type
       // steers a `return { … }`. Without it the literal resolved by its
@@ -4708,9 +4942,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // enum, its elements were cases with no type to resolve against (`[.a]`, which does not compile).
       const steer =
         s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
-          ? s.declaredType.kind === 'array' && namedEnum(s.declaredType.element, _enumTyping) !== undefined
-            ? { kind: 'array' as const, element: annotatedBindingType(s.declaredType.element, _enumTyping) }
-            : s.declaredType
+          ? listOfTextsType(s.declaredType, s.expr, _activeInferCtx)
           : undefined
       try {
         const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
@@ -4721,7 +4953,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftWrittenValue(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -4759,7 +4991,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         return `return ${swiftAbsentAs(ex, emitSwiftExpr(ex, indent))}`
       }
 
-      return `return ${withEnumReturnCtx(() => withExpectedType(unparenExpr(ex).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
+      const value = withEnumReturnCtx(() => withExpectedType(isLiteralOfParts(ex) ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))
+
+      return `return ${_returnsFromTypedFunction ? swiftAtStringPosition(_currentReturnType, ex, value) : value}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -4867,19 +5101,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Unregistered, `acc += it * RATE` over an `[Int]` inferred `it` as
       // unknown, the binary coercion never fired, and swiftc rejected
       // `Int * Double` (Kotlin promotes, so only iOS failed).
-      const iterT = inferType(s.iterable, _activeInferCtx)
       // Both contexts: the narrowing guard reads the expression context, so an
       // item typed only in the active one could not be seen as optional.
-      const itemCtxs =
-        _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-      const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      itemCtxs.forEach((c, i) => {
-        const [had, prev] = itemSaved[i]!
-        if (had) c.locals.set(s.item, prev!)
-        else c.locals.delete(s.item)
-      })
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       const lbl = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
 
       return `${lbl}for ${swiftLoopBinding(s.item, lines)} in ${iter} {\n${lines}\n${pad}}`
@@ -4923,12 +5147,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // binary-op coercion wrap `Double(i)` when it meets a Double
       // (`first + step * i` was 'Int * Double' on the charts engine; an
       // unregistered counter inferred unknown, so the coercion never fired).
-      const hadItem = _activeInferCtx.locals.has(s.item)
-      const prevItem = _activeInferCtx.locals.get(s.item)
-      _activeInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
-      else _activeInferCtx.locals.delete(s.item)
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       // Swift has no descending range literal — a `down` loop is always a
       // negative-step stride (`stride(from: n, through: 0, by: -1)`).
       const head =
@@ -4974,7 +5193,13 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           // the subject then, since the items of one case must bind the same names.
           const writes = c.tests.some((t) => expressionWrites(t).length > 0)
           const labels = c.tests
-            .map((t) => (writes ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}` : emitSwiftExpr(t, indent)))
+            .map((t) =>
+              isAny(discT)
+                ? `let __subject where pyreonSame(__subject, ${emitSwiftExpr(t, indent)})`
+                : writes
+                  ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}`
+                  : emitSwiftExpr(t, indent),
+            )
             .join(', ')
           _activeEnumType = prevEnum
 
@@ -5036,7 +5261,8 @@ function emitSwiftTry(s: Extract<StatementIR, { kind: 'try' }>, indent: number):
     // to an implicit `error`, which shadowed any user identifier named `error` in the body (a signal assigned there
     // failed `swiftc` with "cannot assign to value: 'error' is immutable"). `_` binds nothing.
     const binder = s.catchParam !== undefined ? ` let ${swiftIdent(s.catchParam)}` : ' _'
-    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2).join('\n')
+    const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2, names).join('\n')
     core = `${ipad}do {\n${bodyLines}\n${ipad}} catch${binder} {\n${catchLines}\n${ipad}}`
   } else {
     core = bodyLines
@@ -5207,14 +5433,14 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
 function synthSwiftSignalAnnotation(initial: ExprIR): string | null {
   if (initial.kind === 'object') {
     if (initial.spreads !== undefined && initial.spreads.length > 0) return null
-    return resolveSwiftObjectStructName(initial.fields)
+    return placeTypeName(initial) ?? resolveSwiftObjectStructName(initial.fields)
   }
   if (initial.kind === 'array' && initial.elements.length > 0) {
     let name: string | null = null
     for (const el of initial.elements) {
       if (el.kind !== 'object') return null
       if (el.spreads !== undefined && el.spreads.length > 0) return null
-      const n = resolveSwiftObjectStructName(el.fields)
+      const n = placeTypeName(el) ?? resolveSwiftObjectStructName(el.fields)
       if (n === null) return null
       if (name === null) name = n
       else if (name !== n) return null
@@ -5353,11 +5579,15 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
     // follows a per-process-seeded hash). The ordered runtime twins keep the same spelling (literals, subscripts,
     // `insert` / `contains` / `removeValue`), so only the order changes — see `PyreonCollections.swift`.
     case 'map':
+      if (isAny(t.key)) pushEmitWarning(keyOfSeveralKindsWarning('Map'))
+
       return `PyreonMap<${swiftType(t.key, synth)}, ${swiftType(t.value, synth)}>`
     case 'set':
+      if (isAny(t.element)) pushEmitWarning(keyOfSeveralKindsWarning('Set'))
+
       return `PyreonSet<${swiftType(t.element, synth)}>`
     case 'array':
-      return `[${swiftType(t.element, synth, declName)}]`
+      return `[${listElementType(t.element, swiftType(t.element, synth, declName))}]`
     case 'object': {
       // Structural match against a DECLARED struct first (same lookup
       // the object-literal expression emit uses) so a prop typed
@@ -5448,7 +5678,7 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
       return `(${paramTypes}) -> ${returnTypeName}`
     }
     default:
-      return 'Any'
+      return anyType(t)
   }
 }
 
@@ -5471,13 +5701,15 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
     // a named struct (`Config?`) instead of degrading.
     const only = nonNullBranches[0]!
     const inner = swiftType(only, synth, declName)
+    if (inner === 'Any?') return inner
+
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
   // Only nils (a helper that returns only `null` / `undefined`): an optional of no value, which `pyreonAbsent` turns
   // into an optional of whatever type the position needs.
   if (nonNullBranches.length === 0) return 'Never?'
   // Mixed-type union — Swift can't express it structurally; degrade.
-  return 'Any'
+  return hasNullish || isAny({ kind: 'union', branches }) ? 'Any?' : 'Any'
 }
 
 /**
@@ -5519,11 +5751,7 @@ function emitSwiftIndexedClosure(
   try {
     if (cb.stmts !== undefined && cb.stmts.length > 0) {
       const inlinedStmts = inlineValueConstsInStmts(cb.stmts)
-      const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-      const savedLocalsAct5 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
-      const lines = emitSwiftStmtLines(inlinedStmts, indent + 2).join('\n')
-      _exprInferCtx.locals = savedLocals
-      _activeInferCtx.locals = savedLocalsAct5
+      const lines = withBodyLocals(inlinedStmts, () => emitSwiftStmtLines(inlinedStmts, indent + 2).join('\n'))
 
       return `{ (${idx}, ${el}) in\n${lines}\n${' '.repeat(indent)}}`
     }
@@ -5545,10 +5773,14 @@ function emitSwiftIndexedClosure(
  * order on every launch, and a repeated key trapped. The pair list keeps the web's rule for a repeated key (first
  * position, last value). Without a known map type the generic arguments are left to Swift's inference.
  */
-function swiftMapLiteral(pairs: (readonly [string, string])[], mt: Extract<TypeIR, { kind: 'map' }> | undefined): string {
+function swiftMapLiteral(pairs: (readonly [key: string, text: string, value: ExprIR])[], mt: Extract<TypeIR, { kind: 'map' }> | undefined): string {
   const ctor = mt === undefined ? 'PyreonMap' : swiftType(mt)
   if (pairs.length === 0) return `${ctor}()`
-  return `${ctor}([${pairs.map(([k, v]) => `(${k}, ${v})`).join(', ')}])`
+  // Swift gives a list of pairs of two kinds no type of its own.
+  const isOfAny = mt !== undefined && isAny(mt.value)
+  const valueText = (text: string, value: ExprIR): string => (isOfAny ? `${asOperand(text, value, _activeInferCtx)} as Any?` : text)
+
+  return `${ctor}([${pairs.map(([k, text, value]) => `(${k}, ${valueText(text, value)})`).join(', ')}])`
 }
 
 /**
@@ -5652,12 +5884,14 @@ function swiftTimerCall(e: Extract<ExprIR, { kind: 'call' }>, indent: number): s
       `${name}(fn, ms, …args): the extra arguments (which the web passes to the callback) have no native lowering — they are dropped. Close over the values in the callback instead.`,
     )
   }
+  const kept = selfCapture(cb, _classMemberNames, ownerHere)
+  const keptIn = kept === '' ? '' : `${kept}in `
   const closure =
     cb.kind === 'arrow'
       ? emitSwiftExpr(withoutResult(cb), indent)
       : cb.kind === 'identifier'
-        ? `{ ${swiftIdent(cb.name)}() }`
-        : `{ ${emitSwiftExpr(cb, indent)}() }`
+        ? `{ ${keptIn}${swiftIdent(cb.name)}() }`
+        : `{ ${keptIn}${emitSwiftExpr(cb, indent)}() }`
   const ms = e.args[1] === undefined ? '0' : emitSwiftExpr(e.args[1], indent)
 
   return `PyreonTimers.${name}(${ms}, ${closure})`
@@ -5696,7 +5930,7 @@ function warnIntegerNaNTest(test: 'isNaN' | 'isFinite', arg: ExprIR, shown: stri
 
 /** `untrack(fn)` / `batch(fn)` / `sig.peek()` as their plain evaluation (see the call site), or `undefined`. */
 function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
-  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, _activePropsParamName) === null) {
+  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, isPropsRef) === null) {
     const read: ExprIR = { kind: 'call', callee: e.callee.object, args: [] }
     return emitSwiftExpr(read, indent)
   }
@@ -5772,11 +6006,11 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
     case 'identifier': {
       const constant = lowerPluginIdentifier(e.name, 'swift', () => swiftEmitContext(0))
       if (constant !== undefined) return constant
-      const asCase = constEnumCase(e.name)
+      const asCase = constEnumCase(e)
       if (asCase !== undefined) return `.${swiftCaseName(_activeEnumType, asCase)}`
       const numberGlobal = _activeInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'swift')
       if (numberGlobal !== undefined) return numberGlobal
-      if (isModuleStateRead(e.name)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.name)}`
+      if (isModuleStateRead(e)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.name)}`
 
       return swiftModuleCallableRef(e)
     }
@@ -5818,6 +6052,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(try! ${decode})`
     }
     case 'call': {
+      // What a call gives may be written for a union; its arguments are written for its parameters.
+      if (_activeEnumType !== undefined) return withoutEnumContext(() => emitSwiftExpr(e, indent))
+      const search = searchOfAny(e, _activeInferCtx)
+      if (search !== null) return emitSwiftExpr(search, indent)
       if (isTypedArrow(e.callee)) return emitSwiftCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       // `xs.map(s => { if (!s) throw new Error('bad'); return s.length })` inside a `throws` helper or a `do` body:
       // the error propagates out of the call, as it does on the web and in Kotlin. Before this, the closure was its
@@ -5837,7 +6075,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       if (
         e.callee.kind === 'identifier' &&
-        _swiftThrowingFns.has(e.callee.name) &&
+        _swiftThrowingFns.has(e.callee.name, e.callee) &&
         !_swiftTryWrapping.has(e)
       ) {
         _swiftTryWrapping.add(e)
@@ -5867,18 +6105,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = _helperParamTypes.get(e.callee.name)
-        if (paramTypes !== undefined) {
-          e.args.forEach((arg, idx) => {
-            const pt = paramTypes[idx]
-            if (pt !== undefined && pt.kind === 'typeRef' && arg.kind === 'object')
-              _argExpectedTypes.set(arg, pt)
-          })
-        }
         // A plain `name(args)` call a plugin claims (a library helper function).
-        const helper = lowerPluginFunction(e.callee.name, e.args, 'swift', () =>
-          swiftEmitContext(indent),
-        )
+        const helper = ownerHere(e.callee.name, e.callee) === 'module' ? lowerPluginFunction(e.callee.name, e.args, 'swift', () => swiftEmitContext(indent)) : undefined
         if (helper !== undefined) return helper
       }
       // Chart decimators consume `[Double]`; TypeScript `number[]` can be
@@ -5996,6 +6224,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // description (optional-text.ts).
       if (e.callee.kind === 'identifier' && e.callee.name === 'String' && e.args.length === 1) {
         const arg = e.args[0]!
+        const mixed = swiftMixedText(arg, indent)
+        if (mixed !== undefined) return mixed
         const spelling = interpolandAbsentSpelling(arg, (x) => inferType(x, _activeInferCtx))
         // The argument is emitted ONCE and every spelling below reuses it: emitting records warnings (an uncaught
         // throwing call), so a second emission named the same call twice.
@@ -6172,7 +6402,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             const prev = _exprInferCtx.locals.get(range.indexParam)
             _exprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftExpr(range.body, indent)} })`
+              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)}${swiftCaseClause(range.result, [range.body])} in ${emitSwiftAgainst(range.result, range.body, indent)} })`
             } finally {
               if (had) _exprInferCtx.locals.set(range.indexParam, prev!)
               else _exprInferCtx.locals.delete(range.indexParam)
@@ -6314,7 +6544,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return swiftIdent(memberName(e.callee.property))
+        return swiftOwnedRead(e.callee.object, memberName(e.callee.property))
       }
       // Service accessor reads (services.ts `accessorReads`). On the web these
       // members are ACCESSORS (`bt.scanning()`, `cb.copied()`, and the hook's
@@ -6326,7 +6556,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.callee.kind === 'member' &&
         e.callee.object.kind === 'identifier' &&
         e.args.length === 0 &&
-        _serviceBindings.get(e.callee.object.name)?.accessorReads?.includes(e.callee.property) ===
+        serviceOf(e.callee.object)?.accessorReads?.includes(e.callee.property) ===
           true
       ) {
         return `${swiftIdent(e.callee.object.name)}.${swiftIdent(e.callee.property)}`
@@ -6334,7 +6564,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // A service method whose parameters the service declares (services.ts `methodParams`): each argument is built
       // as its parameter's type, a runtime struct from an object literal (#5105).
       if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
-        const svc = hidesService(e.callee.object) ? undefined : _serviceBindings.get(e.callee.object.name)
+        const svc = serviceOf(e.callee.object)
         const receiver = swiftIdent(e.callee.object.name)
         const args =
           svc === undefined
@@ -6414,7 +6644,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       // `count.subscribe(fn)`, `theme.remove()`, … — the rest of the signal OBJECT's API, called on the signal itself,
       // has no native counterpart: natively the name is a plain property holding the value (signal-object-methods.ts).
-      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && _signalNames.has(e.callee.object.name)) {
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && isStateRef(e.callee.object)) {
         const w = unloweredSignalMethodWarning(e.callee.object.name, e.callee.property, 'swift')
         if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
       }
@@ -6431,9 +6661,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // so swiftc names the site loudly.
       if (e.callee.kind === 'member' && e.callee.property === 'update' && e.args.length === 1) {
         const target = e.callee.object
-        if (target.kind === 'identifier' && _signalNames.has(target.name)) {
+        if (target.kind === 'identifier' && isStateRef(target)) {
           const value = updatedValue(e.args[0]!, target, inferType(target, _activeInferCtx))
-          if (value !== undefined) return `${emitSwiftExpr(target, indent)} = ${emitSwiftExpr(value, indent)}`
+          // Written like `set`: for the type of the signal.
+          if (value !== undefined) return emitSwiftExpr({ ...e, callee: { ...e.callee, property: 'set' }, args: [value] }, indent)
           _emitWarnings.push(updateWarning('swift'))
         }
       }
@@ -6457,7 +6688,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // Member-expression receivers (`store.field.set(v)`) keep the old
         // behaviour: they are not tracked in _signalNames, and narrowing them
         // here would break working code rather than reveal a hole.
-        (e.callee.object.kind !== 'identifier' || _signalNames.has(e.callee.object.name))
+        (e.callee.object.kind !== 'identifier' || isStateRef(e.callee.object))
       ) {
         const target = emitSwiftExpr(e.callee.object, indent)
         // Look up whether the target signal is enum-typed (e.g.
@@ -6479,7 +6710,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // The enum ↔ String boundary (enum-string.ts): a String set on an enum signal is looked up by its raw value
         // (`emitSwiftAgainst`), an enum set on a String signal is its raw value.
         const value = e.args[0]
-          ? swiftAtStringPosition(targetType, e.args[0], emitSwiftAgainst(targetType.kind === 'unknown' ? undefined : targetType, e.args[0], indent))
+          ? emitSwiftAgainst(targetType.kind === 'unknown' ? undefined : targetType, e.args[0], indent)
           : '0'
         _activeEnumType = outerEnumType
 
@@ -6501,7 +6732,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // type-mapper doesn't yet handle) keep the pre-G2 bare-emit so
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name, e.callee)) {
+        if (isFunctionInScope(e.callee.name, e.callee) || (isNestedName(e.callee) && keepsUntypedCall(e.callee, typeOfLocal(e.callee.name), _emitWarnings))) {
           // `cb?.()` on an optional callback is Swift's optional call (`cb?()`), like the general call tail.
           return `${swiftModuleCallableRef(e.callee)}${e.optional === true ? '?' : ''}()`
         }
@@ -6510,12 +6741,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // `callRead`). The bare identifier would fall through to `if net { }` —
         // uncompilable, the container isn't a Bool — so the call lowers to the
         // property read (`net.isOnline`, `state.phase`, `s.insets`).
-        const callRead = _serviceBindings.get(e.callee.name)?.callRead
+        const callRead = serviceOf(e.callee)?.callRead
         if (callRead !== undefined) {
           return `${swiftIdent(e.callee.name)}.${callRead}`
         }
         // A read of module state (module-state.ts) goes through the file's singleton.
-        if (isModuleStateRead(e.callee.name)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.callee.name)}`
+        if (isModuleStateRead(e.callee)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.callee.name)}`
 
         return swiftIdent(e.callee.name)
       }
@@ -6536,9 +6767,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
       // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
-      const isProp = propRefName(e.callee, _activePropsParamName) !== null
+      const isProp = propRefName(e.callee, isPropsRef) !== null
       if (e.callee.kind === 'member' && !isProp) {
-        const obj = emitSwiftExpr(e.callee.object, indent)
+        const receiver = e.callee.object
+        const obj = isPlaceOfResult() ? emitAtStringPosition(() => emitSwiftExpr(receiver, indent)) : emitSwiftExpr(receiver, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
         // but every array/string method below hard-coded a plain dot, so the
@@ -6552,6 +6784,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // `find()?.name?.length` regression the member-read comment records).
         // The INDEX form (`${obj}[i]`) is untouched — an optional receiver
         // there needs a different rewrite, left as a named gap.
+        const text = swiftReceiverText(e, obj, indent)
+        if (text !== undefined) return text
         const objDot = e.callee.optional === true ? '?.' : '.'
         const prop = e.callee.property
         // Arguments JS itself ignores (a `thisArg`, any argument to
@@ -6892,13 +7126,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               // through `String.init` first (the emit's own long-documented
               // gap: it compiled clean in tests with String arrays and
               // failed SILENT on [Int] — caught by the idiom-sweep canary).
-              const jt = inferType(e.callee.object, _activeInferCtx)
+              const jt = methodReceiverType(e.callee, _activeInferCtx)
               // Each element as the web's `String(x)` gives it: an absent one as "" (`[undefined, 'x'].join('-')` is
               // "-x"), a Double as JavaScript prints it (`String(2.0)` is "2.0" in Swift, #5199), a nested array as its
-              // elements joined by ",". NOT `objDot`: a `?.` here would leave the chain optional and the trailing
-              // `.joined` would not type-check.
+              // elements joined by ",". After `?.` the whole chain runs on the list that is there.
               if (jt.kind === 'array' && (normalizeNumericAlias(jt.element).kind !== 'string' || absentSpelling(jt.element) !== null)) {
-                return swiftArrayText(jt, obj, sep)
+                return swiftArrayText(jt, `${obj}${objDot === '?.' ? '?' : ''}`, sep)
               }
 
               return `${obj}${objDot}joined(separator: ${sep})`
@@ -7277,7 +7510,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 break
               }
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
+              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftOrder(cmp!, e, indent)}) < 0 })`
             }
             // Every OTHER shape — `sort()` with no comparator above all —
             // used to break out silently into the verbatim re-emit. `sort` is
@@ -7333,8 +7566,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         return `${emitSwiftExpr(e.callee, indent)}(${argExprs.join(', ')})`
       }
       const callee = emitSwiftExpr(e.callee, indent)
-      const params =
-        e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined
+      const params = argumentTypes(e) ?? (e.callee.kind === 'identifier' ? helperParamTypes(e.callee) : undefined)
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
@@ -7355,15 +7587,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // The subscript of an enum-typed read (`box.tags['k'] === 'plain'`, a map of union values) sits inside a
       // comparison / funnel that set the ENUM context for its literal side; the container and its key are not that
       // enum (`'k'` is a String key, never `.k`). Emit them outside it.
-      if (_activeEnumType !== undefined) {
-        const prevEnum = _activeEnumType
-        _activeEnumType = undefined
-        try {
-          return emitSwiftExpr(e, indent)
-        } finally {
-          _activeEnumType = prevEnum
-        }
-      }
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitSwiftExpr(e, indent))
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7412,6 +7636,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
     }
     case 'member': {
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitSwiftExpr(e, indent))
       // Reads rooted at a plugin declaration's binding (`flow.config.zoom`), then reads a plugin recognises by shape.
       const rooted = lowerPluginReceiver(
         e,
@@ -7465,13 +7690,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Swift (`let title: String`), so the user-source-level
       // `props.title` becomes a bare `title` reference at the
       // SwiftUI View body.
-      if (
-        _activePropsParamName !== undefined &&
-        e.object.kind === 'identifier' &&
-        e.object.name === _activePropsParamName
-      ) {
-        return swiftIdent(memberName(e.property))
-      }
+      if (e.object.kind === 'identifier' && isPropsRef(e.object)) return swiftOwnedRead(e.object, memberName(e.property))
       // TS-method translation (property side). `.length` doesn't exist
       // on Swift String / Array — both use `.count` for the size
       // property. Phase 2 follow-up. Closes TodoMVC's
@@ -7649,6 +7868,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // When the kinds match it is `== nil` (true), else `!= nil` (false); the call still runs (nil-only.ts).
       const nilCmp = strictNilComparison(e, (x) => inferType(x, _activeInferCtx))
       if (nilCmp !== undefined) return `(${emitSwiftExpr(nilCmp.value, indent)} ${(e.op === '==') === nilCmp.sameKind ? '==' : '!='} nil)`
+      if (comparesAny(e, _activeInferCtx)) return withoutEnumContext(() => `${e.op === '==' ? '' : '!'}pyreonSame(${emitSwiftExpr(e.left, indent)}, ${emitSwiftExpr(e.right, indent)})`)
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Swift takes them verbatim.
       //
@@ -7679,7 +7899,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // can only ever land on the literal side.
       const left = e.left
       let enumType: string | undefined
-      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0) {
+      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0 && isStateRef(left.callee)) {
         enumType = _signalEnumTypes.get(left.callee.name)
       }
       enumType ??= enumTypeOfExpr(e.left) ?? enumTypeOfExpr(e.right)
@@ -7773,7 +7993,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
       return `${e.op}${emitSwiftExpr(e.argument, indent)}`
     }
-    case 'logical':
+    case 'logical': {
+      const mixed = swiftMixedValue(e, indent)
+      if (mixed !== undefined) return mixed
       // Parser-C: short-circuit logical. Swift `&&` / `||` semantics
       // match JS for the value types Pyreon signals carry. `??` is
       // Swift's own nil-coalescing, which binds TIGHTER than comparison,
@@ -7781,6 +8003,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // parenthesized, and so is an operand whose own top-level operator is
       // one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const oneOfTexts = swiftEnumOrText(e, indent)
+        if (oneOfTexts !== undefined) return oneOfTexts
         // `x ?? null` (the web's undefined → null) over a NON-optional `x` is `Optional(x)`: the same optional type
         // the inference gives the expression, without swiftc's "left side of nil coalescing operator has
         // non-optional type" (`x ?? nil`). An optional `x` keeps the `?? nil`. Kotlin drops it (no nested optional).
@@ -7811,28 +8035,19 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, false, pushEmitWarning)
         if (narrowing !== null) return emitSwiftExpr(narrowing, indent)
       }
-      if (e.op === '||') {
-        const lt = inferType(e.left, _activeInferCtx)
-        const rt = inferType(e.right, _activeInferCtx)
-        const k = logicalOrValueKind(lt, rt)
-        if (k !== null) {
-          // Bind the left once (it is often a call), evaluate the right only when it is falsy — JS semantics.
-          const asDouble = (x: ExprIR, t: TypeIR): string => {
-            const code = emitSwiftExpr(x, indent)
-            const n = normalizeNumericAlias(t)
-            return k === 'double' && !(n.kind === 'number' && n.float === true) ? `Double(${code})` : code
-          }
-          const ty = k === 'string' ? 'String' : k === 'int' ? 'Int' : 'Double'
-          const falsy =
-            k === 'string' ? '__or.isEmpty' : k === 'int' ? '__or == 0' : '__or == 0 || __or.isNaN'
-
-          return `{ () -> ${ty} in let __or = ${asDouble(e.left, lt)}; return ${falsy} ? ${asDouble(e.right, rt)} : __or }()`
-        }
+      {
+        const value = logicalValue(e, _activeInferCtx)
+        if (value !== null) return isAny(value.type) ? swiftAsAny(emitSwiftLogicalValue(value, indent)) : emitSwiftLogicalValue(value, indent)
       }
       warnNonBooleanLogical(e.op, e.left, e.right, (x) => inferType(x, _activeInferCtx))
 
       return `${emitSwiftExpr(e.left, indent)} ${e.op} ${emitSwiftExpr(e.right, indent)}`
+    }
     case 'ternary': {
+      const mixed = swiftMixedValue(e, indent)
+      if (mixed !== undefined) return mixed
+      const oneOfTexts = swiftEnumOrText(e, indent)
+      if (oneOfTexts !== undefined) return oneOfTexts
       {
         // `a !== undefined && b !== undefined ? a > b : false`: one nested ternary per test, each narrowing what follows (#5078).
         const nested = narrowingTernary(e, _activeInferCtx, _activePropsParamName)
@@ -7971,11 +8186,13 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // pins its type (an unannotated local, a chained read) Swift makes it a `Dictionary`, whose order is a
         // per-process hash (see `swiftMapLiteral`).
         if (e.entries && e.entries.length > 0) {
-          const mt = _expectedType?.kind === 'map' ? _expectedType : undefined
+          const ofAny = e.valueType !== undefined && isAny(e.valueType) ? { kind: 'map' as const, key: e.keyType!, value: e.valueType } : undefined
+          const mt = _expectedType?.kind === 'map' ? _expectedType : ofAny
           return swiftMapLiteral(
             e.entries.map(([k, v]) => [
               withExpectedType(mt?.key, () => emitSwiftExpr(k, indent)),
               emitSwiftAgainst(mt?.value, mt ? asFloatLiteral(v, mt.value) : v, indent),
+              v,
             ]),
             mt,
           )
@@ -7983,7 +8200,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
         return `PyreonMap<${swiftType(e.keyType!)}, ${swiftType(e.valueType!)}>()`
       }
-      if (e.seed !== undefined) return `PyreonSet(${emitSwiftExpr(e.seed, indent)})`
+      if (e.seed !== undefined) {
+        const seed = inferType(e.seed, _activeInferCtx)
+        if (seed.kind === 'array' && isAny(seed.element)) pushEmitWarning(keyOfSeveralKindsWarning('Set'))
+
+        return `PyreonSet(${emitSwiftAgainst(e.elementType === undefined ? undefined : { kind: 'array', element: e.elementType }, e.seed, indent)})`
+      }
       return `PyreonSet<${swiftType(e.elementType!)}>()`
     }
     case 'jsx-element':
@@ -8019,18 +8241,31 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           el.kind === 'spread' && inferType(el.argument, _activeInferCtx).kind === 'string' ? [el.argument] : [],
         ),
       )
+      // What is added has the type of the list: the one of the place, or of the lists it goes on with.
+      const listType = _expectedType ?? inferType(e, _activeInferCtx)
+      const ofList = listType.kind === 'array' && listType.element.kind !== 'unknown' ? listType : undefined
       const spreadConcat = buildArraySpreadConcat(
         e.elements,
-        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitSwiftExpr(el, indent)})` : emitSwiftExpr(el, indent)),
+        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitSwiftExpr(el, indent)})` : emitSwiftAgainst(e.elements.includes(el) ? ofList?.element : ofList, el, indent)),
         (r) => `[${r}]`,
       )
       if (spreadConcat !== null) return spreadConcat
-      const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
+      const elT = _expectedType?.kind === 'array' ? _expectedType.element : (e.elementType ?? elementOfTexts(e.elements, _activeInferCtx))
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
 
-      return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+      if (own.kind === 'array' && isAny(elT ?? own.element)) {
+        // Several kinds are a list of `Any?`: swiftc wants that written where no type is expected.
+        const values = e.elements.map((el) => swiftMixedText(el, indent, 'value') ?? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)))
+
+        return elT === undefined || listElementType(elT, swiftType(elT)) === 'Any?' ? `([${values.join(', ')}] as [Any?])` : `[${values.join(', ')}]`
+      }
+
+      const list = `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+
+      // `.a` alone names no type: the words of a constant (`withItsWords`) that are written where it is read.
+      return namedEnum(e.elementType, _enumTyping) === undefined || namedEnum(elT, _enumTyping) === undefined ? list : `${list} as [${swiftType(e.elementType!)}]`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -8053,8 +8288,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return emitSwiftExpr(e.argument, indent)
     case 'object': {
       // A literal whose CALL parameter names a struct is emitted as one.
-      const argExpected = _argExpectedTypes.get(e)
-      if (_expectedType === undefined && argExpected !== undefined)
+      checkLiteral(e)
+      const argExpected = placeType(e)
+      if ((_expectedType === undefined || _expectedType.kind === 'unknown') && argExpected !== undefined)
         return withExpectedType(argExpected, () => emitSwiftExpr(e, indent))
       // A MAP-typed expectation (`Record<string, number>`, `Map<K, V>`) wants a
       // DICTIONARY, not a struct. Without this the annotation and the value
@@ -8064,7 +8300,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       const mt = _expectedType === undefined ? undefined : unwrapOptionalType(_expectedType)
       if (mt?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
         return swiftMapLiteral(
-          e.fields.map((f) => swiftMapEntry(f.name, f.value, mt, indent)),
+          e.fields.map((f) => [...swiftMapEntry(f.name, f.value, mt, indent), f.value]),
           mt,
         )
       }
@@ -8241,7 +8477,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(${fields})`
     }
     case 'paren':
-      return `(${emitSwiftExpr(e.inner, indent)})`
+      // A `??` has parentheses of its own.
+      return (e.inner.kind === 'logical' && e.inner.op === '??' ? swiftEnumOrText(e.inner, indent) : undefined) ?? `(${emitSwiftExpr(e.inner, indent)})`
   }
 }
 
@@ -8332,9 +8569,12 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedProps = _activePropsParamName
   const savedReceiver = _activeMemberReceiver
   const savedShadow = _moduleStateShadow
+  const savedModuleFunctions = _scopeModuleFunctions
+  const savedMembers = _activeMemberPropNames
+  const savedClass = _classMemberNames
+  _classMemberNames = memberNames(scope)
   const decls = [...scope.declarations]
-  // Behind a receiver (`self.count`) a bare name is the file's.
-  _moduleStateShadow = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
+  _moduleStateShadow = namesDeclared(scope)
   const inference = buildInferenceCtx(
     decls,
     _structDefs,
@@ -8345,19 +8585,18 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     [...(savedInfer.moduleItems?.values() ?? [])],
     scope.receiver,
     _enumTyping,
+    isNestedName,
   )
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
   )
-  _functionNames = callableNames(decls, scope.leftOut, moduleFunctionNamesSwift())
+  _functionNames = callableNames(scope, moduleFunctionNamesSwift())
+  _activeMemberPropNames = new Set(membersBehindReceiver(scope).keys())
   _activeInferCtx = inference
   _exprInferCtx = inference
-  _helperParamTypes = new Map([
-    ...savedParams,
-    ...decls.flatMap((d) =>
-      d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-    ),
-  ])
+  const ownParams = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : []))
+  _helperParamTypes = new Map(scope.receiver === undefined ? [...savedParams, ...ownParams] : [...ownParams, ...savedParams])
+  if (scope.receiver !== undefined) _scopeModuleFunctions = moduleFunctionNamesSwift()
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
@@ -8375,6 +8614,9 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _activePropsParamName = savedProps
     _activeMemberReceiver = savedReceiver
     _moduleStateShadow = savedShadow
+    _scopeModuleFunctions = savedModuleFunctions
+    _activeMemberPropNames = savedMembers
+    _classMemberNames = savedClass
   }
 }
 
@@ -8412,7 +8654,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       layoutModifiers: (el) => emitSwiftLayoutModifiers(el),
       action: emitSwiftAction,
       handlerName: resolveFunctionHandler,
-      constExpr: (name) => _moduleConstExprs.get(name),
+      constExpr: (name) => (ownerHere(name) === 'module' ? _moduleConstExprs.get(name) : undefined),
       argument: (value, type, at) => swiftTypedArgument(value, type, at),
       asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
@@ -8792,7 +9034,7 @@ function emitSwiftTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent:
   if (
     valueAttr &&
     valueAttr.value.kind === 'identifier' &&
-    _signalNames.has(valueAttr.value.name)
+    isStateRef(valueAttr.value)
   ) {
     const signalName = valueAttr.value.name
     const placeholder =
@@ -8800,63 +9042,16 @@ function emitSwiftTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent:
         ? swiftStr(String(placeholderAttr.value.value))
         : '""'
     let out = `TextField(${placeholder}, text: $${swiftIdent(signalName)})`
-    // G2 — pattern-match onKeyDown={(e) => e.key === 'Enter' && action()}
-    // and append `.onSubmit { action() }`. Other onKeyDown shapes drop
-    // through silently (the parser already records the event for
-    // future emit; we just don't have a SwiftUI equivalent for them).
-    const submit = extractEnterSubmitAction(e.attrs)
+    const submit = enterSubmit(e.attrs)
     if (submit) {
       const pad = ' '.repeat(indent + 2)
-      out += `\n${pad}.onSubmit { ${emitSwiftExpr(submit, indent + 2)} }`
+      out += `\n${pad}.onSubmit ${emitSwiftAction(submit, indent + 2)}`
     }
 
     return out
   }
   // Fall through to generic emit when the pattern doesn't match.
   return emitSwiftGeneric(e, indent)
-}
-
-/**
- * G2 — pattern-match the canonical "submit on Enter" shape:
- *
- *   onKeyDown={(e) => e.key === 'Enter' && action()}
- *
- * Returns the action expression on match (the right side of `&&`),
- * otherwise undefined. Keeps the pattern STRICT — only fires on:
- *   - `event.name === 'keydown'` (`onKeyDown`)
- *   - handler is a single-param arrow
- *   - body is `LogicalExpression(&&)` where left is `e.key === 'Enter'`
- *     (using the same param name the arrow declared)
- *
- * Any non-matching shape (different key, &&-chains, ternaries, switch)
- * silently falls through — SwiftUI's `.onSubmit` covers exactly this
- * shape and nothing else. Future expansions (Escape → .onCancel) can
- * extend this helper.
- */
-function extractEnterSubmitAction(attrs: AttrIR[]): ExprIR | undefined {
-  const onKey = attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'keydown',
-  )
-  if (!onKey || onKey.handler.kind !== 'arrow') return undefined
-  const arrow = onKey.handler
-  if (arrow.params.length !== 1) return undefined
-  const paramName = arrow.params[0]!
-  const body = arrow.body
-  if (body.kind !== 'logical' || body.op !== '&&') return undefined
-  // left: `<paramName>.key === 'Enter'` (comparison with == after coalesce)
-  const left = body.left
-  if (left.kind !== 'comparison' || left.op !== '==') return undefined
-  if (
-    left.left.kind !== 'member' ||
-    left.left.object.kind !== 'identifier' ||
-    left.left.object.name !== paramName ||
-    left.left.property !== 'key'
-  ) {
-    return undefined
-  }
-  if (left.right.kind !== 'literal' || left.right.value !== 'Enter') return undefined
-
-  return body.right
 }
 
 /**
@@ -8886,6 +9081,8 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // arrow's type is a function (never optional), so the nil-render path below
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
+  const mixed = swiftMixedText(expr, indent, 'child')
+  if (mixed !== undefined) return `\\(${mixed})`
   const emitted = emitSwiftExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `()` printed `()`).
@@ -8898,7 +9095,7 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // cannot type (a plugin's `q.data`, which is optional until the query resolves) — goes through
   // `pyreonOptionalText`, which also prints a present Double as the web does; the old `.map { "\\($0)" }` printed
   // `7.0`, and a bare `"\\(q.data)"` printed `Optional(…)` / `nil` (optional-text.ts).
-  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\\(${optionalTextCall(emitted, '')})`
+  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\\(${childTextCall(emitted, t)})`
   // A Double prints as JavaScript does (`7`, not `7.0`) — see swiftTemplatePart.
   if (t.kind === 'number' && t.float === true) return `\\(pyreonNumberString(${emitted}))`
 
@@ -9284,7 +9481,7 @@ function swiftDisabledModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): str
   // Signal-bound / expression form → emit the expression, wrap in
   // `.disabled(...)`. `emitSwiftSignalRead` handles signal-name
   // membership + plain-identifier vs `.value`-rewrite distinction.
-  return `.disabled(${emitSwiftSignalRead(unwrapAccessorArrow(attr.value))})`
+  return `.disabled(${swiftCondition(unwrapAccessorArrow(attr.value), emitSwiftSignalRead)})`
 }
 
 /**
@@ -9311,13 +9508,13 @@ function swiftJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, inden
 
 /** What the active component knows about the names a handler reads (handler-call.ts). */
 const swiftHandlerScope = (): HandlerScope => ({
-  arity: (ref) => {
+  parameters: (ref) => {
     const name = typeof ref === 'string' ? ref : ref.name
 
-    return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
+    return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnParameters.get(name) : undefined
   },
-  isState: (name) => _signalNames.has(name),
-  propsParam: _activePropsParamName,
+  isState: isStateRef,
+  isProps: isPropsRef,
   infer: (e) => inferType(e, _exprInferCtx),
   warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
 })
@@ -9329,7 +9526,9 @@ function swiftValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | un
 
 /** `isRead`: the component a callback is given to reads its result (`readsResult`). */
 function emitSwiftAction(handler: ExprIR, indent: number, isRead = false): string {
-  return withSwiftThrowCtx('none', () => emitSwiftActionBody(handler, indent, isRead))
+  const emit = (): string => withSwiftThrowCtx('none', () => emitSwiftActionBody(handler, indent, isRead))
+
+  return handler.kind === 'arrow' ? withSwiftArrowTypes(handler, undefined, emit) : emit()
 }
 
 function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): string {
@@ -9351,8 +9550,6 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       // t = todos.find(…); if (t) { … }` now sees `t` is optional and lowers
       // the condition to `if t != nil`. Restored after, so the seeding is
       // scoped to this body (re-entrant-safe for nested handlers).
-      const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-      const savedLocalsAct6 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
       // M4.5: an `async () => { … await … }` handler wraps its body in a
       // `Task { … }` so the synchronous SwiftUI action slot (`() -> Void`) can
       // launch async work. The `await` sub-expressions emit inside it.
@@ -9361,11 +9558,9 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       // An async handler whose body can let an error escape runs it inside the same `do`/`catch` a failing request
       // gets — the web reports it as an unhandled rejection and stops; so does this.
       const asyncMayThrow = isAsync && statementsThrowUncaught(inlinedStmts, _swiftThrowingFns)
-      const lines = withSwiftThrowCtx(asyncMayThrow ? 'do' : 'none', () =>
-        emitSwiftStmtLines(inlinedStmts, bodyIndent).join('\n'),
+      const lines = withBodyLocals(inlinedStmts, () =>
+        withSwiftThrowCtx(asyncMayThrow ? 'do' : 'none', () => emitSwiftStmtLines(inlinedStmts, bodyIndent).join('\n')),
       )
-      _exprInferCtx.locals = savedLocals
-      _activeInferCtx.locals = savedLocalsAct6
       if (isAsync) {
         if (bodyAwaitsFallible(inlinedStmts, isThrowingPluginExpr) || asyncMayThrow) {
           return `{\n${pad}${SWIFT_TASK} {\n${pad}  do {\n${indentLines(lines, 4)}\n${pad}  } ${SWIFT_UNHANDLED_ASYNC}\n${pad}}\n${' '.repeat(indent)}}`
@@ -9397,7 +9592,7 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       return `{ ${SWIFT_TASK} { ${inner} } }`
     }
 
-    return `{ ${emitSwiftExpr(handler.body, indent)} }`
+    return `{ ${swiftClosureResult(handler.body, indent)} }`
   }
   // Resolve the handler to a function-typed identifier if it is one,
   // accounting for the two common shapes in JSX handler position:
@@ -9416,9 +9611,9 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
   // Closes the TodoMVC `Button("Remove") { onRemove }` trap.
   const resolved = resolveFunctionHandler(handler)
   if (resolved !== undefined) {
-    const callee = handler.kind === 'identifier' ? swiftModuleCallableRef(handler) : swiftIdent(resolved)
+    const callee = emitSwiftExpr(handler, indent)
     // A throwing helper used directly as a handler: nothing can catch it there.
-    if (_swiftThrowingFns.has(resolved)) {
+    if (handler.kind === 'identifier' && _swiftThrowingFns.has(resolved, handler)) {
       _pushSwiftEmitWarning(uncaughtThrowWarning(`The handler \`${resolved}\`, which can throw,`))
       return `{ try! ${callee}() }`
     }
@@ -9464,8 +9659,9 @@ function stripSwiftClosureBody(closure: string): string {
 function swiftProjectedSignal(value: ExprIR, handler: ExprIR | undefined): string | undefined {
   const called =
     value.kind === 'call' && value.args.length === 0 && value.optional !== true && value.callee.kind === 'identifier'
-  const name = value.kind === 'identifier' ? value.name : called ? (value.callee as { name: string }).name : undefined
-  if (name === undefined || !_signalNames.has(name)) return undefined
+  const ref = value.kind === 'identifier' ? value : called ? value.callee : undefined
+  if (ref?.kind !== 'identifier' || !isStateRef(ref)) return undefined
+  const name = ref.name
   if (handler === undefined) return called ? undefined : name
   // A handler passed by reference whose callee takes the value arrives here as
   // `(newValue) => save(newValue)` (swiftValueChangeEvent), so it takes the
@@ -9492,9 +9688,8 @@ function resolveFunctionHandler(handler: ExprIR): string | undefined {
   }
   if (
     handler.kind === 'member' &&
-    _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
-    handler.object.name === _activePropsParamName &&
+    isPropsRef(handler.object) &&
     isFunctionInScope(handler.property)
   ) {
     return handler.property
@@ -9556,7 +9751,9 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
     else if (verdict.kind === 'no-id')
       _emitWarnings.push(forMissingByWarning(verdict.what, 'swift'))
   }
-  const idPath = idKey
+  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _activeInferCtx) : undefined
+  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
+  const idPath = keyOfRowIsAny(rowElem, by?.value, _activeInferCtx) ? `${idKey}.pyreonKey` : idKey
 
   if (!renderArrow || renderArrow.expr.kind !== 'arrow') {
     return `ForEach(${items}, id: \\.${idPath}) { _ in EmptyView() }`
@@ -9571,8 +9768,6 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
   // (UTF-16 units), so `<For each={names}>{(v) => v.length}` over a
   // `string[]` answered 3 on iOS where web and Android answer 4. Same
   // save/restore idiom as the `Array.from({length})` index-param seeding.
-  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _activeInferCtx) : undefined
-  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
   const hadRow = _activeInferCtx.locals.has(param)
   const prevRow = _activeInferCtx.locals.get(param)
   if (rowElem !== undefined) _activeInferCtx.locals.set(param, rowElem)
@@ -9928,10 +10123,10 @@ private struct PyreonKeepAliveWrapper<Content: View>: View {
 
 let _needsSwiftKeepAliveWrapper = false
 
-/** The file's helpers whose Swift signature is `throws`. */
-let _swiftThrowingFns: ReadonlySet<string> = new Set()
+/** The functions that can throw (throw-lowering.ts), asked where a name is written. */
+const _swiftThrowingFns = new ThrowingScopes(ownerHere)
 /** Callbacks of a rethrowing array method that keep the enclosing throw context (`case 'call'`). */
-const _swiftRethrowingArrows = new Set<ExprIR>()
+const _swiftRethrowingArrows = _swiftThrowingFns.rethrowing
 /**
  * Whether the statement being emitted may throw: inside a `throws` helper, inside a `do` body, or neither (a closure
  * that cannot throw — an event handler, an effect, a callback). Saved and restored around every scope that changes it.
@@ -10304,15 +10499,11 @@ function readStaticAttr(
       // Const-ref: `src={API_URL}` where API_URL is a module-level
       // `const` string/number/boolean binding. Resolve it to its
       // literal so naming a constant works as well as inlining it.
-      // Unknown / component-scope / non-const identifiers aren't in
-      // the map → return undefined → existing "needs static" path.
+      // So does a component's own const. Any other name (a parameter,
+      // a local, a prop) → undefined → existing "needs static" path.
       if (a.value.kind === 'identifier') {
-        const resolved = _constStringMap.get(a.value.name)
+        const resolved = constLiteral(a.value)
         if (resolved !== undefined) return resolved
-        // Component-scope const (set per emitSwiftComponent) — same
-        // resolution as a module-level const.
-        const compResolved = _componentConstMap.get(a.value.name)
-        if (compResolved !== undefined) return compResolved
       }
     }
   }
@@ -11625,7 +11816,7 @@ function emitSwiftModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
 
   // Shape 1 — the signal's own binding, which does what the handler does: closing sets the signal to `false`. A handler
   // that does anything else has to run, so it takes the custom Binding.
-  if (openAttr.value.kind === 'identifier' && _signalNames.has(openAttr.value.name)) {
+  if (openAttr.value.kind === 'identifier' && isStateRef(openAttr.value)) {
     const sig = swiftIdent(openAttr.value.name)
     if (closeBody === undefined || closeBody === `${sig} = false`) {
       return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: $${sig}) {${content}}${emitSwiftLayoutModifiers(e)}`
@@ -11680,11 +11871,15 @@ function emitSwiftTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   const valueAttr = e.attrs.find(
     (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'value',
   )
+  // A selection typed by a string-literal union (`signal<Section>('feed')`)
+  // is a native ENUM here, so the tab values must be its cases — the runtime
+  // is generic over the selection type for exactly this reason.
+  const enumType = valueAttr === undefined ? undefined : enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
   const onChange = swiftValueChangeEvent(
     e.attrs.find(
       (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'change',
     ),
-    { kind: 'string' },
+    enumType === undefined ? { kind: 'string' } : { kind: 'typeRef', name: enumType, args: [] },
   )
   const { tabs, warnings } = planTabs(e)
   for (const w of warnings) pushEmitWarning(w)
@@ -11704,10 +11899,6 @@ function emitSwiftTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     return `EmptyView()${emitSwiftLayoutModifiers(e)}`
   }
   if (tabs.length === 0) return `EmptyView()${emitSwiftLayoutModifiers(e)}`
-  // A selection typed by a string-literal union (`signal<Section>('feed')`)
-  // is a native ENUM here, so the tab values must be its cases — the runtime
-  // is generic over the selection type for exactly this reason.
-  const enumType = enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
   const tabValue = (v: string): string => (enumType === undefined ? swiftStr(v) : `${enumType}.${swiftCaseName(enumType, v)}`)
   const p = ' '.repeat(indent)
   const itemPad = ' '.repeat(indent + 2)
@@ -12233,7 +12424,7 @@ function emitSwiftField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     // Unwrap a zero-arg accessor arrow: `value={() => v()}` is a reactive read,
     // so the Binding get must return `v`, not the closure `{ v }` (which would
     // make the get return `() -> String`, not `String` — a type error).
-    const getExpr = emitSwiftExpr(unwrapAccessorArrow(valueAttr.value), indent + 4)
+    const getExpr = swiftTextExpr(unwrapAccessorArrow(valueAttr.value), indent + 4)
     const writeBody = stripSwiftClosureBody(emitSwiftAction(onChangeAttr.handler, indent + 4))
     const handlerParam =
       onChangeAttr.handler.kind === 'arrow' && onChangeAttr.handler.params.length > 0
@@ -12367,7 +12558,7 @@ function emitSwiftSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
     const t = inferType(optionsExpr, _activeInferCtx)
     return t.kind === 'array' ? t.element : undefined
   })()
-  const shape = resolveSelectOptions(optionsExpr, elementType, (name) => _structDefs.find((d) => d.name === name))
+  const shape = resolveSelectOptions(optionsExpr, elementType, (name) => _structDefs.find((d) => d.name === name), (name) => _enumNames.has(name))
   _emitWarnings.push(...shape.warnings)
   const pad = ' '.repeat(indent + 2)
   const inner = ' '.repeat(indent + 4)
@@ -12377,7 +12568,7 @@ function emitSwiftSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   } else if (shape.options.kind === 'literal') {
     const items = shape.options.items.map((it) => {
       const disabled = it.disabled !== undefined ? `, disabled: ${emitSwiftExpr(it.disabled, indent + 4)}` : ''
-      return `PyreonSelectOption(value: ${emitSwiftExpr(it.value, indent + 4)}, label: ${emitSwiftExpr(it.label, indent + 4)}${disabled})`
+      return `PyreonSelectOption(value: ${swiftTextExpr(it.value, indent + 4)}, label: ${swiftTextExpr(it.label, indent + 4)}${disabled})`
     })
     options = items.length === 0 ? '[]' : `[\n${items.map((i) => inner + i).join(',\n')}\n${pad}]`
   } else if (shape.options.kind === 'passthrough') {
@@ -12389,9 +12580,9 @@ function emitSwiftSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
         : shape.options.disabled === 'required'
           ? ', disabled: $0.disabled'
           : ''
-    options = `(${emitSwiftExpr(shape.options.source, indent + 2)}).map { PyreonSelectOption(value: $0.value, label: $0.label${disabled}) }`
+    options = `(${emitSwiftExpr(shape.options.source, indent + 2)}).map { PyreonSelectOption(value: $0.${shape.options.value}, label: $0.${shape.options.label}${disabled}) }`
   }
-  const getExpr = emitSwiftExpr(unwrapAccessorArrow(valueAttr.value), indent + 4)
+  const getExpr = swiftTextExpr(unwrapAccessorArrow(valueAttr.value), indent + 4)
   const writeBody = stripSwiftClosureBody(emitSwiftAction(onChange.handler, indent + 4))
   const param =
     onChange.handler.kind === 'arrow' && onChange.handler.params.length > 0
@@ -13337,6 +13528,8 @@ function emitSwiftViewTernary(
   t: { cond: ExprIR; then: ExprIR; otherwise: ExprIR },
   indent: number,
 ): string {
+  const nested = narrowingTernary({ kind: 'ternary', ...t }, _exprInferCtx, _activePropsParamName)
+  if (nested?.kind === 'ternary') return emitSwiftViewTernary(nested, indent)
   const narrowed = emitSwiftNarrowedView(t.cond, t.then, t.otherwise, indent)
   if (narrowed !== null) return narrowed
   const cond = swiftCondition(t.cond, (x) => emitSwiftExpr(x, indent))
@@ -13392,7 +13585,7 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
   const x = e.kind === 'paren' ? e.inner : e
   const bare = activeSlotRef(x)
   if (bare !== undefined)
-    return bare.bare ? `${swiftIdent(bare.name)}${swiftSlotCallMark(bare)}()` : null
+    return bare.bare ? `${bare.written}${swiftSlotCallMark(bare)}()` : null
   if (x.kind !== 'call') return null
   const slot = activeSlotRef(x.callee)
   if (slot === undefined || slot.bare) return null
@@ -13405,9 +13598,9 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
  * itself a View, so an absent slot renders nothing), empty when a narrowing
  * has rebound the name to its unwrapped value (`if let render { render(1) }`).
  */
-function swiftSlotCallMark(slot: SlotProp): string {
+function swiftSlotCallMark(slot: SlotUse): string {
   if (!slot.optional || _optionalSlotsAsRequired.has(slot.name)) return ''
-  return _exprInferCtx.locals.has(slot.name) ? '' : '?'
+  return slot.written === swiftIdent(slot.name) && _exprInferCtx.locals.has(slot.name) ? '' : '?'
 }
 
 /**
@@ -13441,6 +13634,23 @@ function swiftNumericSearch(
 /** A conditional child's branch that is a view, or a call with no result (which runs and renders nothing). */
 function swiftChildBranch(e: ExprIR): boolean {
   return swiftExprProducesView(e) || isVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx)) || branchesIntoVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx))
+}
+
+/** `{cond && <View/>}` as the `if cond { view }` of `<Show>`. */
+function emitSwiftShown(e: Extract<ExprIR, { kind: 'logical' }>, indent: number): string {
+  // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
+  // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
+  // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
+  // rejects as a non-Bool condition.
+  const split = shownApart(e, swiftTestScope(indent))
+  if (split !== null) return emitSwiftChild({ kind: 'expr', expr: split }, indent)
+  const narrowed = emitSwiftNarrowedView(e.left, e.right, undefined, indent)
+  if (narrowed !== null) return narrowed
+  const cond = swiftCondition(e.left, (x) => emitSwiftExpr(x, indent))
+  const pad = ' '.repeat(indent + 2)
+  const inner = emitSwiftChild({ kind: 'expr', expr: e.right }, indent + 2)
+
+  return `if ${cond} {\n${pad}${inner}\n${' '.repeat(indent)}}`
 }
 
 function emitSwiftChild(c: ChildIR, indent: number): string {
@@ -13492,19 +13702,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // form `<Show>` emits. The RHS recurses through `emitSwiftChild` so a
   // nested `a && b && <X/>` / `a && (c ? <X/> : <Y/>)` lowers correctly.
   // A call with no result on the right (`{on() && maybe(1)}`) runs only when the left holds, as on the web.
-  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftChildBranch(c.expr.right)) {
-    // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
-    // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
-    // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
-    // rejects as a non-Bool condition.
-    const narrowed = emitSwiftNarrowedView(c.expr.left, c.expr.right, undefined, indent)
-    if (narrowed !== null) return narrowed
-    const cond = swiftCondition(c.expr.left, (x) => emitSwiftExpr(x, indent))
-    const pad = ' '.repeat(indent + 2)
-    const inner = emitSwiftChild({ kind: 'expr', expr: c.expr.right }, indent + 2)
-
-    return `if ${cond} {\n${pad}${inner}\n${' '.repeat(indent)}}`
-  }
+  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftChildBranch(c.expr.right)) return emitSwiftShown(c.expr, indent)
   // `{cond ? <ViewA> : <ViewB>}` — a ternary between VIEW branches. SwiftUI's
   // ViewBuilder rejects `? :` between DIFFERENT view types (HStack vs VStack →
   // "result values in '? :' expression have mismatching types"), so lower to
@@ -13547,7 +13745,7 @@ function unwrapAccessorArrow(e: ExprIR): ExprIR {
  * Mirror in emit-kotlin.ts.
  */
 function callBareAccessorFn(e: ExprIR): ExprIR {
-  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name)) return e
+  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name) || !isFunctionInScope(e.name, e)) return e
   return { kind: 'call', callee: e, args: [] }
 }
 
@@ -13662,21 +13860,33 @@ function swiftSpreadResolver(indent: number): SpreadResolver {
 /** The closure emit of an arrow (its parameter types already seeded by the caller). */
 /** `result`: the type its `return`s are written for, when it is the type of the closure itself. */
 function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  return withSwiftArrowTypes(e, result, () => emitSwiftArrowBody(e, indent))
+}
+
+/** The value a closure without statements gives, written for the closure's result type. */
+function swiftClosureResult(value: ExprIR, indent: number): string {
+  return _returnsFromTypedFunction ? swiftTypedArgument(value, _currentReturnType, indent) : emitSwiftExpr(value, indent)
+}
+
+/** What `emit` writes of the closure `e`, with the types of its parameters and its result known. */
+function withSwiftArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR | undefined, emit: () => string): string {
   // An ANNOTATED parameter's type is in scope for the body's inference, in both contexts (the narrowing guard reads the
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
   const seedCtxs = _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = paramsOf(e, _namesGivenTypes)
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
-  for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
+  for (const c of seedCtxs) for (const [n, t] of seeded) bindLocal(c, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
-  _returnsFromTypedFunction = result !== undefined
-  if (result !== undefined) _currentReturnType = result
+  const returned = result ?? (e.returnAnnot?.kind === 'unknown' ? undefined : e.returnAnnot)
+  _returnsFromTypedFunction = returned !== undefined
+  if (returned !== undefined) _currentReturnType = returned
   try {
-    return emitSwiftArrowBody(e, indent)
+    return emit()
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
       if (had) c.locals.set(n, prev!)
@@ -13691,7 +13901,28 @@ function emitSwiftCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result:
   const closure = emitSwiftArrow(arrow, indent, result)
   const mark = _swiftThrowCtx !== 'none' && statementsThrowUncaught(arrow.stmts ?? [], _swiftThrowingFns) ? 'try ' : ''
 
-  return `${mark}${closure}(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
+  // A condition cannot start with the brace of a closure.
+  return `${mark}(${closure})(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
+}
+
+/**
+ * The result written out where it is a union of texts or a list of them: `[1, 2].map({ n in n > 1 ? .grid : .list })`
+ * does not say whose cases they are where nothing takes the list. `given` are the values the closure gives.
+ */
+function swiftCaseClause(result: TypeIR | undefined, given: readonly (ExprIR | undefined)[]): string {
+  const own = result === undefined ? undefined : unwrapOptionalType(result)
+  const name = namedEnum(own?.kind === 'array' ? own.element : own, _enumTyping)
+  if (name === undefined) return ''
+  const isCase = (x: ExprIR): boolean => spellsEnumCase(x, name, _activeInferCtx)
+  const hasCase = (x: ExprIR): boolean => {
+    if (x.kind === 'array') return x.elements.some(isCase)
+    if (x.kind === 'paren') return hasCase(x.inner)
+    if (x.kind === 'ternary') return hasCase(x.then) || hasCase(x.otherwise)
+
+    return x.kind === 'logical' && (hasCase(x.left) || hasCase(x.right))
+  }
+
+  return given.some((x) => x !== undefined && (isCase(x) || hasCase(x))) ? ` -> ${swiftType(result!)}` : ''
 }
 
 function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
@@ -13708,6 +13939,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
       // `let f = { r in … }` cannot infer its param types at all.
       const standaloneClosure = _typedClosureLet
       _typedClosureLet = false
+      const kept = selfCapture(e, _classMemberNames, ownerHere)
       const swiftClosureParams = (): string => {
         const types = e.paramTypes
         if (
@@ -13717,10 +13949,10 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
           types.length === e.params.length &&
           types.every((t) => t !== undefined && t.kind !== 'unknown')
         ) {
-          return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
+          return `${kept}(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
 
-        return e.params.map(swiftIdent).join(', ')
+        return `${kept}${e.params.map(swiftIdent).join(', ')}${swiftCaseClause(e.returnAnnot, e.stmts !== undefined && e.stmts.length > 0 ? returnExprs(e.stmts) : [e.body])}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.
@@ -13728,7 +13960,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
         const r = e.returnAnnot
         return standaloneClosure && r !== undefined && r.kind !== 'unknown' ? ` -> ${swiftType(r)}` : ''
       }
-      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
+      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `${kept}()${returnClause()} in ` : kept === '' ? undefined : `${kept}in `)
       if (e.stmts !== undefined && e.stmts.length > 0) {
         const inlined = inlineValueConstsInStmts(e.stmts)
         // Bind ANNOTATED closure params into both ctxs — the body's
@@ -13752,11 +13984,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
             _activeInferCtx.locals.set(pn, pt)
           })
         }
-        const saved = seedHandlerLocals(inlined, _exprInferCtx)
-        const savedAct8 = seedHandlerLocals(inlined, _activeInferCtx)
-        const lines = emitSwiftStmtLines(inlined, indent + 2).join('\n')
-        _exprInferCtx.locals = saved
-        _activeInferCtx.locals = savedAct8
+        const lines = withBodyLocals(inlined, () => emitSwiftStmtLines(inlined, indent + 2).join('\n'))
         for (const [pn, hadE, prevE, hadA, prevA] of paramBind.reverse()) {
           if (hadE) _exprInferCtx.locals.set(pn, prevE!)
           else _exprInferCtx.locals.delete(pn)
@@ -13767,9 +13995,12 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
 
         return `{ ${params}\n${lines}\n${' '.repeat(indent)}}`
       }
-      if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${emitSwiftExpr(e.body, indent)} }`
+      if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${swiftClosureResult(e.body, indent)} }`
 
-      return `{ ${swiftClosureParams()} in ${emitSwiftExpr(e.body, indent)} }`
+      const mixed = standaloneClosure ? undefined : swiftMixedText(e.body, indent, 'value')
+      if (mixed !== undefined) return `{ ${swiftClosureParams()} -> ${swiftType(ANY)} in ${mixed} }`
+
+      return `{ ${swiftClosureParams()} in ${swiftClosureResult(e.body, indent)} }`
     },
   )
 }
@@ -13785,8 +14016,10 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
+// oxlint-disable-next-line max-lines-per-function -- a flat list with one line for each variable of the emitter
 function resetSwiftEmitState(): void {
   _judged = false
+  _namesGivenTypes = NO_NAMES
   _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()
@@ -13825,17 +14058,19 @@ function resetSwiftEmitState(): void {
   _functionNames = new Set()
   _helperFnNames = new Set()
   _scopeModuleFunctions = new Set()
+  _moduleScopes = undefined
   _componentScopes = undefined
   _activeMemberPropNames = new Set()
   _swiftModuleAliases = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
+  _moduleConsts = new Map()
   _moduleConstTypes = new Map()
   _helperParamTypes = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()
-  _fnArities = new Map()
-  _helperArities = new Map()
+  _fnParameters = new Map()
+  _helperParameters = new Map()
   _usesRouter = false
   _usesColorScheme = false
   _usesSizeClass = false
@@ -13853,6 +14088,8 @@ function resetSwiftEmitState(): void {
   _componentConstMap = new Map()
   _componentObjectConsts = new Map()
   _componentValueConstExprs = new Map()
+  _componentConsts = new Map()
+  _membersOfConsts = new Map()
   _activeInferCtx = emptyInferenceCtx()
   _effectEquatableStructs = new Set()
   _moduleStateNames = new Set()
@@ -13864,12 +14101,13 @@ function resetSwiftEmitState(): void {
   _propSeededSignals = new Set()
   _propSeedInits = new Map()
   _activeMemberReceiver = undefined
+  _classMemberNames = new Set()
   _activePropsParamName = undefined
   _typedClosureLet = false
   _activeSynth = undefined
   _typeSynthesisSuppressed = false
   _needsSwiftKeepAliveWrapper = false
-  _swiftThrowingFns = new Set()
+  _swiftThrowingFns.reset()
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
   _needsSwiftSameReads = false
@@ -13879,7 +14117,6 @@ function resetSwiftEmitState(): void {
   _swiftHostStateSeq = 0
   _colorScope = null
   _hostStateDecls = []
-  _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
   _elementNames.reset()
   _effectFile = NO_FILE

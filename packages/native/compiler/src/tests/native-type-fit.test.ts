@@ -32,6 +32,8 @@ describe('the one type of several values', () => {
     ['a time and a whole number', [{ kind: 'number', date: true } as TypeIR, WHOLE], WHOLE],
     ['two kinds', [WHOLE, TEXT], undefined],
     ['one that is not known', [WHOLE, UNKNOWN], undefined],
+    ['only one that is not known', [UNKNOWN], UNKNOWN],
+    ['only one that says there is no value', [{ kind: 'unknown', isVoid: true }], { kind: 'unknown', isVoid: true }],
     ['only nothing', [NULL, MISSING], undefined],
     ['a value or nothing', [TEXT, NULL, either(TEXT, MISSING)], either(TEXT, NULL, MISSING)],
     ['lists of numbers', [listOf(WHOLE), listOf(FRACTION)], listOf(FRACTION)],

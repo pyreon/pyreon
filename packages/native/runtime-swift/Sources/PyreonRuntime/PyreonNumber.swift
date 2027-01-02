@@ -111,6 +111,50 @@ public func pyreonTruthy(_ v: Double) -> Bool { v != 0 && !v.isNaN }
 /// The optional overload: an absent value is falsy.
 public func pyreonTruthy(_ v: Double?) -> Bool { v.map { pyreonTruthy($0) } ?? false }
 
+/// The same for a value whose kind is known only when the program runs, as an element of `[1, "a", true]` is.
+public func pyreonTruthy(_ v: Any?) -> Bool {
+    switch pyreonPresent(v) {
+    case nil: return false
+    case let flag as Bool: return flag
+    case let text as String: return !text.isEmpty
+    case let whole as Int: return whole != 0
+    case let number as Double: return pyreonTruthy(number)
+    case let union as any RawRepresentable: return pyreonTruthy(union.rawValue as Any?)
+    default: return true
+    }
+}
+
+/// JavaScript's `a === b` for values whose kind is known only when the program runs: numbers by value (`1` and `1.0`
+/// are one number, and `NaN` is none), a case of a string union by its string, and an absent value only with another.
+public func pyreonSame(_ a: Any?, _ b: Any?) -> Bool {
+    guard let x = pyreonPresent(a), let y = pyreonPresent(b) else {
+        return pyreonPresent(a) == nil && pyreonPresent(b) == nil
+    }
+    if let union = x as? any RawRepresentable { return pyreonSame(union.rawValue, y) }
+    if let union = y as? any RawRepresentable { return pyreonSame(x, union.rawValue) }
+    guard let x = x as? AnyHashable, let y = y as? AnyHashable else { return false }
+    return x == y
+}
+
+extension Optional where Wrapped == Any {
+    /// The key of a `<For>` row by such a value, which SwiftUI hashes: numbers by value, a case of a string union by its
+    /// string. An absent value has a key of its own.
+    public var pyreonKey: AnyHashable {
+        guard let value = pyreonPresent(self) else { return AnyHashable(String?.none) }
+        if let union = value as? any RawRepresentable { return (union.rawValue as Any?).pyreonKey }
+        return value as? AnyHashable ?? AnyHashable(String(describing: value))
+    }
+}
+
+/// The value of an optional of an optional, which `cells[key]` is for a map of any values, or nil for an absent one.
+private func pyreonPresent(_ v: Any?) -> Any? {
+    guard let v, let optional = v as? any PyreonOptionalValue else { return v }
+    return pyreonPresent(optional.inner)
+}
+
+private protocol PyreonOptionalValue { var inner: Any? { get } }
+extension Optional: PyreonOptionalValue { fileprivate var inner: Any? { map { $0 } } }
+
 /// JavaScript's `indexOf` / `lastIndexOf` / `includes` on an array of numbers: elements compare by VALUE, so `1` and
 /// `1.0` are one number, as on the web (one `number` type there). `includes` uses SameValueZero (it finds `NaN`);
 /// `indexOf` / `lastIndexOf` use strict equality (they never do). The compiler calls these whenever the element type
@@ -309,13 +353,38 @@ public func pyreonToNumber(_ text: String) -> Double {
 /// A non-optional argument is promoted, so the emitter may route any interpoland it cannot prove present here.
 public func pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String {
     guard let v else { return absent }
-    return "\(v)"
+    return pyreonWebText(v) ?? absent
 }
 
 /// The Double overload: a present value prints through `pyreonNumberString` (`7`, not `7.0`).
 public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String {
     guard let v else { return absent }
     return pyreonNumberString(v)
+}
+
+/// The text of a child of an element, `<Text>{value}</Text>`, for a value whose kind is known only when the program
+/// runs. As on the web a boolean shows nothing, and so does an absent value.
+public func pyreonChildText(_ v: Any?) -> String {
+    guard let present = pyreonPresent(v), !(present is Bool) else { return "" }
+    return pyreonWebText(present) ?? ""
+}
+
+/// JavaScript's `String(value)` for a value whose kind is known only when the program runs, as an element of
+/// `[1, "a", true]` is, or nil for an absent one: a number as the web prints it, a list as its elements joined by ","
+/// (an absent one is ""), a case of a string union as its string.
+private func pyreonWebText(_ v: Any) -> String? {
+    if let text = v as? String { return text }
+    if let known = v as? any PyreonHasWebText { return known.webText }
+    if let union = v as? any RawRepresentable { return pyreonWebText(union.rawValue) }
+    return "\(v)"
+}
+
+private protocol PyreonHasWebText { var webText: String? { get } }
+
+extension Double: PyreonHasWebText { fileprivate var webText: String? { pyreonNumberString(self) } }
+extension Optional: PyreonHasWebText { fileprivate var webText: String? { flatMap { pyreonWebText($0) } } }
+extension Array: PyreonHasWebText {
+    fileprivate var webText: String? { map { pyreonWebText($0) ?? "" }.joined(separator: ",") }
 }
 
 /// A text made of several parts, `a + "|" + b + "|" + c` on the web.

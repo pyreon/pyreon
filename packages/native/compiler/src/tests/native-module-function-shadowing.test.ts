@@ -86,7 +86,8 @@ export function App() {
       'App.tsx',
     )
     for (const target of ['swift', 'kotlin'] as const) {
-      expect(out[target].entry, target).not.toContain('label()')
+      // `label()` stands only where the function itself is declared.
+      expect(out[target].entry.replace(/^(?:func|fun) label\(\)/m, ''), target).not.toContain('label()')
       expect(out[target].entry, target).toContain('stamp()')
     }
   })

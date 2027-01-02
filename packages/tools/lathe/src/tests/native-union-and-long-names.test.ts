@@ -51,10 +51,13 @@ const withField = (f: unknown): string =>
 /** The issue's shape: a model property that is an inline `oneOf` with a discriminator. */
 const UNION = withField({ oneOf: [ref('Circle'), ref('Square')], discriminator: { propertyName: 'kind' } })
 
+/** What the compiler says of a field without one native type that is read from JSON. */
+const NAMED = / carries `\w+` whose `[\w.[\]]+` can be of several kinds as JSON\./
+
 const multiplatform = (text: string) => generate(text, resolveConfig({ input: 'x', target: 'multiplatform', validator: 'zod' }))
 
 interface StrictReport {
-  projects: { notes: { code: string }[]; verify: { files: { verdict: string; warnings: string[]; compiled?: { ok?: boolean; skipped?: string } }[] } }[]
+  projects: { notes: { code: string }[]; verify: { files: { verdict: string; warnings: string[]; declarations: { name: string; verdict: string }[]; compiled?: { ok?: boolean; skipped?: string } }[] } }[]
 }
 
 /** `lathe generate --dry-run --json --strict-native` over `text`, with or without the toolchain. */
@@ -124,23 +127,18 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     const report = verifyNative(out.files, transform)
     for (const f of report.files) {
       expect(f.verdict).toBe('broken')
-      const lathe = f.warnings.filter((w) => w.startsWith('lathe:'))
-      expect(lathe).toEqual([
-        f.target === 'swift'
-          ? expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Swift, and `Any` is not `Codable`, so this module does NOT compile\./)
-          : expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Kotlin, .*does NOT compile on the real build/),
-      ])
-      expect(classifyWarning(lathe[0] as string)).toBe('fatal')
+      const named = f.warnings.filter((w) => NAMED.test(w))
+      expect(named).toEqual([expect.stringContaining(' carries `Thing` whose `f` ')])
+      expect(classifyWarning(named[0]!)).toBe('fatal')
       expect(f.declarations.find((d) => d.name === 'Thing')?.verdict).toBe('broken')
     }
     expect(worstVerdict(report)).toBe('broken')
   })
 
-  it('PMTC itself says nothing fatal about it, and Swift does not compile: what the warning stands for', () => {
+  it('the compiler names it, and Swift does not compile: what the warning stands for', () => {
     const module = multiplatform(UNION).files.find((f) => f.path.endsWith('.native.tsx'))?.contents as string
     const swift = transform(module, { target: 'swift' })
-    // It drops the schema binding's `union(…)` field (a `dropped` warning); of the `Any` in the type it says nothing.
-    expect(swift.warnings.filter((w) => classifyWarning(w) === 'fatal' || /\bAny\b/.test(w))).toEqual([])
+    expect(swift.warnings.filter((w) => classifyWarning(w) === 'fatal')).toEqual([expect.stringMatching(NAMED)])
     expect(swift.code).toContain('var f: Any')
     if (hasSwiftc()) expect(validateSwiftWithStubs(swift.code).ok).toBe(false)
   }, 300_000)
@@ -151,6 +149,22 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     for (const f of report.projects[0]?.verify.files ?? []) {
       expect(f.compiled).toEqual({ skipped: expect.any(String) })
       expect(f.verdict).toBe('broken')
+    }
+  }, 300_000)
+
+  // The compiler names a value of several kinds itself. `swiftc` refuses it; `kotlinc` compiles it, and the decode throws.
+  it.each([
+    ['without a toolchain', false],
+    ['with one', true],
+  ])('free-form JSON in a model is `broken` on both targets and `--strict-native` fails, %s', async (_name, toolchain) => {
+    const { code, report } = await strict(withField({}), toolchain)
+    expect(code).toBe(1)
+    const files = report.projects[0]?.verify.files ?? []
+    expect(files.length).toBeGreaterThan(0)
+    for (const f of files) {
+      expect(f.verdict).toBe('broken')
+      expect(f.warnings).toContainEqual(expect.stringContaining(' carries `Thing` whose `f` can be of several kinds as JSON.'))
+      expect(f.declarations.find((d) => d.name === 'Thing')?.verdict).toBe('broken')
     }
   }, 300_000)
 
@@ -165,7 +179,7 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     const report = verifyNative(multiplatform(withField(field)).files, transform)
     for (const f of report.files) {
       expect(f.verdict, f.target).toBe('broken')
-      expect(f.warnings.some((w) => /^lathe: declaration `\w+`: field `\w+` is `[^`]*\bAny\b/.test(w)), f.warnings.join('\n')).toBe(true)
+      expect(f.warnings.some((w) => NAMED.test(w)), f.warnings.join('\n')).toBe(true)
     }
   })
 
@@ -177,7 +191,7 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     for (const text of [viaModel, asResponse]) {
       const report = verifyNative(multiplatform(text).files, transform)
       expect(worstVerdict(report)).toBe('broken')
-      for (const f of report.files) expect(f.warnings.some((w) => w.startsWith('lathe: declaration')), f.warnings.join('\n')).toBe(true)
+      for (const f of report.files) expect(f.warnings.some((w) => NAMED.test(w)), f.warnings.join('\n')).toBe(true)
     }
   })
 

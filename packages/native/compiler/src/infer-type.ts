@@ -21,14 +21,20 @@
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
-import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
+import { ANY, fits, fullyKnown, hasWebText, isAny, sameType, typesClash, unifyTypes, isToldType } from './type-unify'
+import { functionTypes, holdsFunctions } from './function-types'
+import { placeType } from './argument-types'
+import { choiceOfKinds, logicalValueType } from './logical-value'
+import { elementOfTexts, enumOrText } from './enum-beside-text'
+import { isMixed, listOfSeveralKinds } from './mixed-text'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
-import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
+import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, isUntypedEmptyArray, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
-import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
-import { rootReceiverName } from './expr-lowering'
+import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import { isWritten } from './scope-resolve'
+import { rootReceiver } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
 import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
@@ -118,6 +124,8 @@ export interface InferenceCtx {
   propsParamName?: string | undefined
   /** A declaration scope whose parameter exposes its own signal/computed members. */
   signalReceiver?: string | undefined
+  /** Whether a name is one of a nested scope where it is written, typed or not (`isNearerName`). */
+  isNested?: ((ref: IdentifierIR) => boolean) | undefined
   /**
    * FILE-SCOPE `const` / `let` name → type (`const NAMES = ['a', 'b']` above
    * the component). Looked up LAST for a bare identifier, so every narrower
@@ -162,6 +170,9 @@ export function namedEnum(t: TypeIR | undefined, enums: EnumTyping | undefined):
   return u.kind === 'typeRef' && u.args.length === 0 && enums.cases.has(u.name) ? u.name : undefined
 }
 
+/** Whether `t` names a string union with the case `''`, which is falsy: of every other one all cases are truthy. */
+export const hasEmptyCase = (t: TypeIR, enums: EnumTyping | undefined): boolean => enums?.cases.get(namedEnum(t, enums) ?? '')?.has('') === true
+
 /**
  * The type a binding annotated `declared` has natively where the annotation stands in for an inference that found
  * none (`const m: Mode | undefined = flag ? undefined : 'off'`): an enum annotation is read as `string` (optionality
@@ -173,6 +184,13 @@ export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undef
 
   return { ...declared, branches: declared.branches.map((b) => (b.kind === 'null' || b.kind === 'undefined' ? b : { kind: 'string' })) }
 }
+
+/** Whether a constant of a component is a list of words of a union: `const modes: Mode[] = ['grid', 'list']`. */
+export const isListOfWords = ({ type, expr }: Extract<DeclIR, { kind: 'value' }>, enums: EnumTyping | undefined): boolean =>
+  type?.kind === 'array' && expr.kind === 'array' && namedEnum(type.element, enums) !== undefined
+
+/** Whether a constant of a component is written with the type it has in the source. */
+export const keepsWrittenType = (d: Extract<DeclIR, { kind: 'value' }>, enums: EnumTyping | undefined): boolean => holdsFunctions(d.type) || isListOfWords(d, enums)
 
 /**
  * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
@@ -189,7 +207,7 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
     if (e.kind === 'literal') return (typeof e.value === 'string' && cases.has(e.value)) || e.value === null
     if (e.kind === 'ternary') return leaf(e.then, false) && leaf(e.otherwise, false)
     if (e.kind === 'logical' && e.op === '??') return leaf(e.left, false) && leaf(e.right, false)
-    if (e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)) {
+    if (e.kind === 'identifier' && !isNearerName(e, ctx) && !ctx.signals.has(e.name)) {
       const value = ctx.enums?.constStrings.get(e.name)
       if (value !== undefined && cases.has(value)) return true
     }
@@ -571,8 +589,10 @@ export function buildInferenceCtx(
   moduleItems: readonly ExtModuleItem[] = [],
   signalReceiver?: string | undefined,
   enums?: EnumTyping | undefined,
+  isNested?: InferenceCtx['isNested'],
 ): InferenceCtx {
   const ctx: InferenceCtx = {
+    isNested,
     signalReceiver,
     enums,
     // Before Pass 1.5/2 below, so a component const or computed over a
@@ -598,8 +618,9 @@ export function buildInferenceCtx(
     // 3 vs 4), so a nested helper made the same source answer differently on
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
-    helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionNames(decls, props, helperReturns),
+    // Behind a receiver (`self.total`) a bare name is the file's.
+    helperReturns: signalReceiver === undefined ? componentFnReturns(decls, helperReturns) : new Map([...(componentFnReturns(decls, undefined) ?? []), ...(helperReturns ?? [])]),
+    functions: functionNames(signalReceiver === undefined ? decls : [], props, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -634,7 +655,7 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      ctx.valueConsts.set(d.name, named || keepsWrittenType(d, ctx.enums) ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -662,6 +683,9 @@ export function buildInferenceCtx(
       ctx.computeds.set(d.name, inferComputedReturnType(d, ctx))
     }
   }
+  // What a computed's body declares ends with it.
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
 
   return ctx
 }
@@ -681,7 +705,7 @@ export function buildInferenceCtx(
  * infers `Array<Todo>` (then the function-level return type is
  * also `Array<Todo>`).
  */
-function inferComputedReturnType(
+export function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
@@ -766,9 +790,9 @@ function findFirstReturnExpr(
 }
 
 /**
- * Every `return` of a body, in source order, each visited with the body's `let`s above it bound in `ctx.locals` (so
- * its expression infers through them). A bare `return` is visited with `undefined`. `visit` answers true to stop.
- * Returns true when it was stopped.
+ * Every `return` of a body, in source order, each visited with the `let`s above it, of its own block and the blocks
+ * around it, bound in `ctx.locals` (so its expression infers through them). A bare `return` is visited with `undefined`.
+ * `visit` answers true to stop. Returns true when it was stopped: the locals are then those of that `return`.
  */
 function forEachReturn(
   stmts: readonly StatementIR[],
@@ -781,7 +805,15 @@ function forEachReturn(
       continue
     }
     if (s.kind === 'return' && visit(s.expr)) return true
-    if (childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))) return true
+    for (const body of childReturnLists(s)) {
+      const { locals, objectLocals } = ctx
+      ctx.locals = new Map(locals)
+      ctx.objectLocals = new Map(objectLocals)
+      if (s.kind === 'for-of') bindLocal(ctx, s.item, walkedItemType(s.iterable, ctx))
+      if (forEachReturn(body, ctx, visit)) return true
+      ctx.locals = locals
+      ctx.objectLocals = objectLocals
+    }
   }
 
   return false
@@ -814,7 +846,7 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
   while (initExpr.kind === 'paren') initExpr = initExpr.inner
   if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
     ctx.objectLocals.set(s.name, initExpr)
-  }
+  } else ctx.objectLocals.delete(s.name)
 }
 
 /**
@@ -1039,31 +1071,42 @@ function unifyObjectTypes(types: readonly Extract<TypeIR, { kind: 'object' }>[])
  */
 /**
  * Where a type holds a function, anywhere a serializer would visit it: the path to the first one (`cols[].format`), an
- * empty path when the type is itself a function, `undefined` when it holds none. It looks through a union's branches, an
- * array's elements, a map's values, an inline object's fields and the declared struct a name stands for.
+ * empty path when the type is itself a function, `undefined` when it holds none.
  */
-export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Set<string> = new Set()): string | undefined {
+export const functionPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined => pathIn(t, structs, (x) => x.kind === 'function')
+
+/** Where a type holds a value that can be of several kinds (`cells: (string | number)[]`, `note: unknown`), as `functionPathIn`. */
+export const severalKindsPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined =>
+  pathIn(t, structs, (x) => isAny(x) || unionOfSeveralKinds(x))
+
+const unionOfSeveralKinds = (t: TypeIR): boolean => t.kind === 'union' && t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined').length > 1
+
+/**
+ * The path to the first type `isIt` accepts. It looks through a union's branches, an array's elements, a map's values, an
+ * inline object's fields and the declared struct a name stands for.
+ */
+function pathIn(t: TypeIR, structs: readonly StructIR[], isIt: (t: TypeIR) => boolean, seen: Set<string> = new Set()): string | undefined {
   const fieldPath = (fields: readonly { readonly name: string; readonly type: TypeIR }[]): string | undefined => {
     for (const f of fields) {
-      const path = functionPathIn(f.type, structs, seen)
+      const path = pathIn(f.type, structs, isIt, seen)
       if (path !== undefined) return `${f.name}${path === '' || path.startsWith('[') ? '' : '.'}${path}`
     }
 
     return undefined
   }
   const elementPath = (element: TypeIR): string | undefined => {
-    const path = functionPathIn(element, structs, seen)
+    const path = pathIn(element, structs, isIt, seen)
     if (path === undefined) return undefined
 
     return `[]${path === '' || path.startsWith('[') ? '' : '.'}${path}`
   }
-  if (t.kind === 'function') return ''
+  if (isIt(t)) return ''
   if (t.kind === 'array' || t.kind === 'set') return elementPath(t.element)
   if (t.kind === 'map') return elementPath(t.value)
   if (t.kind === 'object') return fieldPath(t.fields)
   if (t.kind === 'union') {
     for (const b of t.branches) {
-      const path = functionPathIn(b, structs, seen)
+      const path = pathIn(b, structs, isIt, seen)
       if (path !== undefined) return path
     }
 
@@ -1078,10 +1121,10 @@ export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Se
 
 /**
  * Whether a struct field of this type keeps the struct out of Swift's `Codable` and kotlinx's `@Serializable`: neither can
- * be derived for a function.
+ * be derived for a function, nor for a value whose type is not known (`Any`).
  */
-export function typeContainsFunction(t: TypeIR, structs: readonly StructIR[]): boolean {
-  return functionPathIn(t, structs) !== undefined
+export function staysOutOfJson(t: TypeIR, structs: readonly StructIR[]): boolean {
+  return pathIn(t, structs, (x) => x.kind === 'function' || x.kind === 'unknown' || unionOfSeveralKinds(x)) !== undefined
 }
 
 /**
@@ -1154,6 +1197,8 @@ export function typeIsOptional(t: TypeIR): boolean {
 export function unwrapOptionalType(t: TypeIR): TypeIR {
   if (t.kind !== 'union') return t
   const nonNull = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+  if (nonNull.length > 1 && isAny(t)) return { kind: 'union', branches: nonNull }
+
   return nonNull.length === 1 ? nonNull[0]! : t
 }
 
@@ -1226,33 +1271,6 @@ export function normalizeNumericAlias(t: TypeIR): TypeIR {
   return t.kind === 'typeRef' && (t.name === 'Double' || t.name === 'Float')
     ? { kind: 'number', float: true }
     : t
-}
-
-/**
- * The value kind of a JS `a || b` that the native emitters can lower faithfully, or `null`.
- *
- * JS `||` produces a VALUE from truthiness: `Number(v) || 0` (the NaN/zero guard on a parsed field) and
- * `name() || 'anon'` (the empty-string default). Swift and Kotlin `||` are Bool-only, so these were passed through
- * verbatim and warned. They lower when falsiness has a single native test and both sides agree on a type:
- *
- * - `'int'`: non-optional integer on both sides; falsy is `== 0`.
- * - `'double'`: a number on both sides with at least one Double; falsy is `== 0 || isNaN`. An Int side is widened,
- *   which is what JS produces (`0 || 0.5` is `0.5`).
- * - `'string'`: falsy is empty.
- *
- * The left operand is evaluated ONCE (the emitters bind it) and the right only when the left is falsy, as in JS.
- * An optional, a union, an object, or mismatched kinds stay on the named warning: their falsiness or result type
- * has no single native spelling.
- */
-export function logicalOrValueKind(left: TypeIR, right: TypeIR): 'int' | 'double' | 'string' | null {
-  const l = normalizeNumericAlias(left)
-  const r = normalizeNumericAlias(right)
-  if (l.kind === 'string' && r.kind === 'string') return 'string'
-  if (l.kind === 'number' && r.kind === 'number') {
-    return l.float === true || r.float === true ? 'double' : 'int'
-  }
-
-  return null
 }
 
 export function classifyOptionalCondition(
@@ -1472,6 +1490,63 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
   scan(stmts, { ...outer, locals: new Map(outer.locals) })
 }
 
+/** The type of what a loop over `iterable` gets each turn. */
+export function walkedItemType(iterable: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  const t = inferType(iterable, ctx)
+
+  return t.kind === 'array' ? t.element : undefined
+}
+
+/** Names with the types that are known of them. */
+export type LocalNames = readonly (readonly [name: string, type: TypeIR | undefined])[]
+
+/** The names that a statement itself binds in the lists in it, with their types: the item or the counter of a loop. */
+export function namesOfStatement(s: StatementIR, ctx: InferenceCtx): LocalNames {
+  if (s.kind === 'for-of') return [[s.item, walkedItemType(s.iterable, ctx)]]
+
+  return s.kind === 'for-range' ? [[s.item, { kind: 'number' }]] : []
+}
+
+// ---- A name belongs to the list of statements that declares it -----------------------------------------------------------
+// `ctx.locals` holds one type for a name. The body of a function gives its own locals their types before anything in it is
+// emitted (`seedHandlerLocals`); a list inside it starts with `enterList`, and types its own as they are declared (`bindLet`).
+
+/** The `let`s that a body has given their types before its statements are emitted. */
+const seededLets = new WeakSet<StatementIR>()
+
+/** Give `name` the type `t` in this scope. When `t` is not known, the name still hides what an outer one is. */
+export function bindLocal(ctx: InferenceCtx, name: string, t: TypeIR | undefined): void {
+  if (isToldType(t)) ctx.locals.set(name, t)
+  else if (ctx.locals.has(name)) ctx.locals.set(name, { kind: 'unknown' })
+}
+
+/**
+ * Give `ctx` the locals of the list `stmts` inside its present ones: `names`, which the statement around the list binds for it,
+ * and nothing yet for a name that the list declares itself. The caller puts the locals back.
+ */
+export function enterList(stmts: readonly StatementIR[], ctx: InferenceCtx, names: LocalNames = []): void {
+  ctx.locals = new Map(ctx.locals)
+  for (const [name, t] of names) bindLocal(ctx, name, t)
+  for (const s of stmts) if (s.kind === 'let' && !seededLets.has(s)) bindLocal(ctx, s.name, undefined)
+}
+
+/** The parameters of a function with the types that are written. `given` names those that the call around it has typed already. */
+export function paramsOf(fn: Extract<ExprIR, { kind: 'arrow' }>, given: ReadonlySet<string>): LocalNames {
+  return fn.params.flatMap((name, i) => {
+    const t = fn.paramTypes?.[i]
+    return isToldType(t) || !given.has(name) ? [[name, isToldType(t) ? t : undefined] as const] : []
+  })
+}
+
+/** Give a `let` its type once it is emitted. The body's own have theirs, with more than what the value alone says. */
+export function bindLet(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+  if (isToldType(ctx.locals.get(s.name))) return
+  const t = localBindingType(s, inferType(s.expr, ctx), ctx)
+  // Any known type, not only an optional one: every type-gated lowering of a nested local
+  // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
+  if (isToldType(t)) ctx.locals.set(s.name, t)
+}
+
 /** Run `visit` on every nested statement list of a control-flow statement. */
 function forEachNestedBody(s: StatementIR, visit: (body: StatementIR[]) => void): void {
   for (const body of childStatementLists(s)) visit(body)
@@ -1590,14 +1665,71 @@ function changesLocal(stmts: readonly StatementIR[], name: string): boolean {
  * as TypeScript narrows it.
  */
 export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): boolean {
-  if (s.declaredType === undefined || s.mutable !== true || !typeIsOptional(s.declaredType) || typeIsOptional(initial)) return false
+  if (s.declaredType === undefined || s.mutable !== true) return false
+  // `let v: string | number = 1`, which a later write makes a string.
+  if (isAny(s.declaredType)) return true
+  if (!typeIsOptional(s.declaredType) || typeIsOptional(initial)) return false
 
   return (nilLocalWrites.get(s) ?? []).some((v) => isNilLiteral(v) || typeIsOptional(inferType(v, ctx)))
+}
+
+/** `const xs: (string | number)[] = [1]`, which takes a string later. */
+const isListOfAny = (t: TypeIR): boolean => t.kind === 'array' && isAny(t.element)
+
+/**
+ * Whether `ref` names a parameter or a local of a nested scope: what the component or the module declares by that name
+ * is not meant. A local whose type is not known is one too.
+ */
+export function isNearerName(ref: IdentifierIR, ctx: InferenceCtx): boolean {
+  return ctx.locals.has(ref.name) || ctx.isNested?.(ref) === true
+}
+
+/** The type of the signal or computed that the bare name `ref` reads. The code of a model reads its own through `self`. */
+function bareStateType(ref: IdentifierIR, ctx: InferenceCtx): TypeIR | undefined {
+  if (ctx.signalReceiver !== undefined && isWritten(ref)) return undefined
+
+  return ctx.signals.get(ref.name) ?? ctx.computeds.get(ref.name)
+}
+
+/** `ctx` inside the callback of an array's method: its first parameter is an element, its second the index. */
+function arrayCallbackCtx(ctx: InferenceCtx, cb: Extract<ExprIR, { kind: 'arrow' }>, element: TypeIR): InferenceCtx {
+  const [item, index] = cb.params
+  const locals = new Map(ctx.locals)
+  if (item !== undefined) locals.set(item, element)
+  if (index !== undefined) locals.set(index, { kind: 'number' })
+
+  return { ...ctx, locals }
+}
+
+/** Whether a value of type `actual`, a union of texts, is wanted as a text (enum-string.ts), or a list of them. */
+export function isTextOfEnum(wanted: TypeIR, actual: TypeIR, enums: EnumTyping | undefined): boolean {
+  const [to, from] = [unwrapOptionalType(wanted), unwrapOptionalType(actual)]
+  if (to.kind === 'array' && from.kind === 'array') return isTextOfEnum(to.element, from.element, enums)
+
+  return to.kind === 'string' && namedEnum(from, enums) !== undefined
+}
+
+/** Whether `t` is a list of numbers, or of such lists. */
+export function isListOfNumbers(t: TypeIR): boolean {
+  const list = unwrapOptionalType(t)
+  if (list.kind !== 'array') return false
+
+  return unwrapOptionalType(list.element).kind === 'number' || isListOfNumbers(list.element)
+}
+
+/** What a callback gives: the type of its body, or the text or union of texts its result is declared to be (`told`). */
+function callbackResult(told: TypeIR | undefined, body: TypeIR, enums: EnumTyping | undefined): TypeIR {
+  if (told === undefined || told.kind === 'unknown') return body
+
+  return (body.kind === 'unknown' && !isAny(body)) || isTextOfEnum(told, body, enums) || isTextOfEnum(body, told, enums) ? told : body
 }
 
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
+  // Functions written one by one have the declared type together, whatever each of them names its parameters.
+  if (holdsFunctions(s.declaredType) || isListOfAny(s.declaredType)) return s.declaredType
+  if (isTextOfEnum(s.declaredType, initial, ctx.enums) || isAny(initial) || isListOfAny(initial)) return s.declaredType
 
   return initial.kind === 'unknown' || keepsWrittenOptional(s, initial, ctx) ? annotatedBindingType(s.declaredType, ctx.enums) : initial
 }
@@ -1611,6 +1743,7 @@ export function seedHandlerLocals(
   ctx.locals = new Map(saved)
   const twice = namesDeclaredTwice(stmts)
   for (const s of stmts) {
+    if (s.kind === 'let') seededLets.add(s)
     if (s.kind === 'let' && twice.has(s.name)) {
       const t = inferType(s.expr, ctx)
       const own: TypeIR = { ...localBindingType(s, t, ctx) }
@@ -1714,19 +1847,14 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
     try {
       for (const s of list) {
         bind(s)
-        if (s.kind === 'for-of') {
-          const iterable = inferType(s.iterable, ctx)
-          const saved = ctx.locals
-          ctx.locals = new Map(saved)
-          if (iterable.kind === 'array') ctx.locals.set(s.item, iterable.element)
-          try {
-            walk(s.body)
-          } finally {
-            ctx.locals = saved
-          }
-          continue
+        const saved = ctx.locals
+        ctx.locals = new Map(saved)
+        try {
+          for (const [name, t] of namesOfStatement(s, ctx)) bindLocal(ctx, name, t)
+          for (const child of childStatementLists(s)) walk(child)
+        } finally {
+          ctx.locals = saved
         }
-        for (const child of childStatementLists(s)) walk(child)
       }
     } finally {
       ctx.locals = outer
@@ -1881,7 +2009,7 @@ export function classifyNegativeSlice(
  */
 export function objectLengthRangeForm(
   expr: ExprIR,
-): { lenExpr: ExprIR; indexParam: string; body: ExprIR } | null {
+): { lenExpr: ExprIR; indexParam: string; body: ExprIR; result: TypeIR | undefined } | null {
   if (
     expr.kind !== 'call' ||
     expr.callee.kind !== 'member' ||
@@ -1905,7 +2033,7 @@ export function objectLengthRangeForm(
   if (fn.kind !== 'arrow' || fn.params.length < 2 || fn.stmts !== undefined) return null
   if (exprReferencesIdent(fn.body, fn.params[0]!)) return null
 
-  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1]!, body: fn.body }
+  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1]!, body: fn.body, result: fn.returnAnnot }
 }
 
 export function arrayFromMapRewrite(expr: ExprIR): ExprIR | null {
@@ -1959,7 +2087,7 @@ export function inferArrayStaticCall(expr: ExprIR, ctx: InferenceCtx): TypeIR | 
     if (range !== null) {
       const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
       scratch.locals.set(range.indexParam, { kind: 'number' })
-      const el = inferType(range.body, scratch)
+      const el = callbackResult(range.result, inferType(range.body, scratch), ctx.enums)
 
       return { kind: 'array', element: el }
     }
@@ -2023,6 +2151,27 @@ function ternaryNarrowing(
   if (!typeIsOptional(t)) return null
 
   return { name: subject.name, unwrapped: unwrapOptionalType(t), presentWhenTrue }
+}
+
+/** `ctx` where `cond` holds (`holds`), or where it does not: a local it tests is there. Both sides of `a && b` hold where it does. */
+export function narrowedWhen(cond: ExprIR, holds: boolean, ctx: InferenceCtx): InferenceCtx {
+  const test = cond.kind === 'paren' ? cond.inner : cond
+  if (test.kind === 'paren') return narrowedWhen(test, holds, ctx)
+  if (test.kind === 'logical' && test.op === (holds ? '&&' : '||')) return narrowedWhen(test.right, holds, narrowedWhen(test.left, holds, ctx))
+  const narrowed = ternaryNarrowing(test, ctx)
+
+  return narrowed?.presentWhenTrue === holds ? { ...ctx, locals: new Map(ctx.locals).set(narrowed.name, narrowed.unwrapped) } : ctx
+}
+
+export const narrowedByTruth = (cond: ExprIR, ctx: InferenceCtx): InferenceCtx => narrowedWhen(cond, true, ctx)
+
+/** Whether `value` is an object literal that names fields of the declared struct `struct` only (its optional ones may be left out). */
+export function isLiteralOfStruct(struct: TypeIR, value: ExprIR, ctx: InferenceCtx): boolean {
+  const literal = value.kind === 'paren' ? value.inner : value
+  if (struct.kind !== 'typeRef' || literal.kind !== 'object' || (literal.spreads?.length ?? 0) > 0) return false
+  const fields = ctx.structs.get(struct.name)
+
+  return fields !== undefined && literal.fields.length > 0 && literal.fields.every((f) => fields.has(f.name))
 }
 
 function isDoubleType(t: TypeIR): boolean {
@@ -2115,12 +2264,33 @@ export function mapFromPairsTypeProblem(t: TypeIR): string | null {
   return null
 }
 
+/**
+ * The type a method is looked up on. In a chain (`text()?.trim()`, `a?.b.slice(0)`) the method runs on a value that is
+ * there: the `undefined` of the receiver ends the chain, and `inferType` adds it to the result.
+ */
+export function methodReceiverType(callee: Extract<ExprIR, { kind: 'member' }>, ctx: InferenceCtx): TypeIR {
+  const type = inferType(callee.object, ctx)
+
+  return callee.optional === true || exprHasOptionalLink(callee.object) ? unwrapOptionalType(type) : type
+}
+
+/** Whether `expr` can end early as `undefined`: a property read after an optional link, or a method of a value that may be missing. */
+function shortCircuits(expr: ExprIR, ctx: InferenceCtx): boolean {
+  if (expr.kind === 'member') return expr.optional === true || exprHasOptionalLink(expr.object)
+  if (expr.kind !== 'call' || expr.callee.kind !== 'member') return false
+  const { object, optional } = expr.callee
+
+  return (optional === true || exprHasOptionalLink(object)) && typeIsOptional(inferType(object, ctx))
+}
+
+/** Whether a value of type `t` has the members of a string: a string, or a union of texts. */
+const isText = (t: TypeIR, ctx: InferenceCtx): boolean => t.kind === 'string' || (!typeIsOptional(t) && namedEnum(t, ctx.enums) !== undefined)
+
 export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const resolved = inferTypeValue(expr, ctx)
   // Every property read after an optional link can short-circuit to undefined.
   // Preserve that after resolving the property off its non-nullish receiver.
-  if (expr.kind !== 'member' || (!expr.optional && !exprHasOptionalLink(expr.object)))
-    return resolved
+  if (!shortCircuits(expr, ctx)) return resolved
   if (resolved.kind === 'unknown' || resolved.kind === 'null' || resolved.kind === 'undefined')
     return resolved
   if (resolved.kind === 'union') {
@@ -2143,9 +2313,17 @@ function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
   const own = inferType(e, ctx)
   if (own.kind !== 'unknown') return own
   if (e.kind === 'arrow') return ANY_FUNCTION
-  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || ctx.locals.has(e.name)) return own
+  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || isNearerName(e, ctx)) return own
 
   return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
+}
+
+/** What a call of a function value gives: `fs[0](1)`, `row.format(2)`, `by['a']!(3)`, `make()(4)`. A promise has no value to type. */
+function resultOfValueCall(callee: ExprIR, ctx: InferenceCtx): TypeIR {
+  const [type, ...others] = functionTypes(inferType(callee, ctx))
+  if (type === undefined || others.length > 0 || (type.returnType.kind === 'typeRef' && type.returnType.name === 'Promise')) return { kind: 'unknown' }
+
+  return normalizeNumericAlias(type.returnType)
 }
 
 /** The declared property type before optional-chain short-circuiting. */
@@ -2153,8 +2331,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
   if (cast !== undefined) return cast
   if (ctx.moduleItems?.size && (expr.kind === 'call' || expr.kind === 'member')) {
-    const root = rootReceiverName(expr)
-    if (root !== undefined && !ctx.locals.has(root) && !ctx.signals.has(root) &&
+    const receiver = rootReceiver(expr)
+    const root = receiver?.name
+    if (receiver !== undefined && root !== undefined && !isNearerName(receiver, ctx) && !ctx.signals.has(root) &&
       !ctx.computeds.has(root) && !ctx.valueConsts.has(root) && !ctx.extDecls?.has(root) &&
       !ctx.props?.has(root) && root !== ctx.propsParamName) {
       const item = ctx.moduleItems.get(root)
@@ -2241,10 +2420,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const loc = ctx.locals.get(expr.name)
       if (loc === undefined && isNumberGlobal(expr.name)) return { kind: 'number', float: true }
       if (loc) return loc
-      const sig = ctx.signals.get(expr.name)
-      if (sig) return sig
-      const cmp = ctx.computeds.get(expr.name)
-      if (cmp) return cmp
+      if (isNearerName(expr, ctx)) return { kind: 'unknown' }
+      const state = bareStateType(expr, ctx)
+      if (state) return state
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
@@ -2258,7 +2436,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'call': {
       // A plugin-lowered function declares what it returns (`FunctionLowering.returns`). Not when a local of the same name shadows it.
-      if (expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const returns = findFunctionLowering(expr.callee.name)?.lowering.returns
         if (returns !== undefined) return returns
       }
@@ -2266,21 +2444,21 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (
         expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' &&
-        !ctx.locals.has(expr.callee.object.name)
+        !isNearerName(expr.callee.object, ctx)
       ) {
         const svcKey = ctx.services.get(expr.callee.object.name)
         const returns = svcKey === undefined ? undefined : findService(svcKey)?.methodReturns?.[expr.callee.property]
         if (returns !== undefined) return returns
       }
       // A bare call of a service container (`net()`, `motion()`) — the value its `callRead` property holds.
-      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const svcKey = ctx.services.get(expr.callee.name)
         const readType = svcKey === undefined ? undefined : findService(svcKey)?.callReadType
         if (readType !== undefined) return readType
       }
       if (expr.args.length === 0 && expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' && expr.callee.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.callee.object.name)) {
+        !isNearerName(expr.callee.object, ctx)) {
         const type = ctx.signals.get(expr.callee.property) ?? ctx.computeds.get(expr.callee.property)
         if (type !== undefined) return type
       }
@@ -2311,14 +2489,21 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const ret = ext === undefined ? undefined : pluginMethodReturnType(ext, expr.callee.property)
         if (ret !== undefined) return ret
       }
+      // A call through a FUNCTION-typed binding — a parameter (`measure: MeasureText`, the alias substituted at
+      // parse) or a local arrow with a declared return type (`const f = (): Double => …; String(f())`) — returns
+      // that type, whatever its arity, and whatever the file declares by the same name.
+      if (expr.callee.kind === 'identifier') {
+        const calleeT = ctx.locals.get(expr.callee.name)
+        // A Promise result is left untyped, as before: an async helper's result has no native value to type.
+        const ret = calleeT?.kind === 'function' ? calleeT.returnType : undefined
+        if (ret !== undefined && !(ret.kind === 'typeRef' && ret.name === 'Promise')) return normalizeNumericAlias(ret)
+      }
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
-      if (expr.callee.kind === 'identifier' && expr.args.length === 0) {
-        const sig = ctx.signals.get(expr.callee.name)
-        if (sig) return sig
-        const cmp = ctx.computeds.get(expr.callee.name)
-        if (cmp) return cmp
+      if (expr.callee.kind === 'identifier' && expr.args.length === 0 && !isNearerName(expr.callee, ctx)) {
+        const state = bareStateType(expr.callee, ctx)
+        if (state) return state
         // …and the bare call of a CALLABLE plugin declaration (`tags()` on a `useUrlState`), typed by its owner.
         const ext = ctx.extDecls?.get(expr.callee.name)
         const declared = ext === undefined ? undefined : pluginValueType(ext)
@@ -2337,15 +2522,6 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `Any` instead of the precise number type, losing it for downstream
       // arithmetic / typed positions). `Number` coerces to a float-capable
       // number, so it maps to the Double (float) shape like parseFloat.
-      // A call through a FUNCTION-typed binding — a parameter (`measure: MeasureText`, the alias substituted at
-      // parse) or a local arrow with a declared return type (`const f = (): Double => …; String(f())`) — returns
-      // that type, whatever its arity.
-      if (expr.callee.kind === 'identifier') {
-        const calleeT = ctx.locals.get(expr.callee.name)
-        // A Promise result is left untyped, as before: an async helper's result has no native value to type.
-        const ret = calleeT?.kind === 'function' ? calleeT.returnType : undefined
-        if (ret !== undefined && !(ret.kind === 'typeRef' && ret.name === 'Promise')) return normalizeNumericAlias(ret)
-      }
       if (expr.callee.kind === 'identifier' && expr.args.length >= 1) {
         // A call to a file-scope pure-logic HELPER (`dbl(21)`) infers the
         // helper's declared return type — so a Swift computed over it gets a
@@ -2441,7 +2617,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       }
       // Map/Set method results — typed off the receiver's inferred kind.
       if (expr.callee.kind === 'member') {
-        const msT = inferType(expr.callee.object, ctx)
+        const msT = methodReceiverType(expr.callee, ctx)
         if (msT.kind === 'map') {
           if (expr.callee.property === 'get') {
             return { kind: 'union', branches: [msT.value, { kind: 'undefined' }] }
@@ -2489,15 +2665,17 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // by making `private var remaining: Int { ... }` instead of
       // `private var remaining: Any { ... }`.
       if (expr.callee.kind === 'member') {
-        const objType = inferType(expr.callee.object, ctx)
+        const objType = methodReceiverType(expr.callee, ctx)
         const method = expr.callee.property
         // `.fill(v)` → Array<typeof v>. Handled BEFORE the array-type gate
         // because the canonical `Array(n).fill(v)` shape has `Array(n)` as
         // the object, which does NOT infer as an array — so gating on
         // `objType.kind === 'array'` would miss it (→ `Any`). A generic
-        // `arr.fill(v)` on a real array also lands here with the same result.
+        // `arr.fill(v)` on a real array also lands here with the same result, and a word of a union stays one.
         if (method === 'fill' && expr.args.length === 1) {
-          return { kind: 'array', element: inferType(expr.args[0]!, ctx) }
+          const value = inferType(expr.args[0]!, ctx)
+
+          return { kind: 'array', element: callbackResult(objType.kind === 'array' ? objType.element : undefined, value, ctx.enums) }
         }
         // A date's `toJSON()` (no JavaScript number has one) is its ISO string; `valueOf()` is the receiver itself
         // (the emitters' lowering of both). An untyped receiver is a date too (a signal seeded with `new Date(…)`),
@@ -2541,8 +2719,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2550,8 +2727,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(cb.body, scratch)
                 }
-                if (bodyType.kind !== 'unknown') return { kind: 'array', element: bodyType }
+                bodyType = callbackResult(cb.returnAnnot, bodyType, ctx.enums)
+                if (bodyType.kind !== 'unknown' || isAny(bodyType)) return { kind: 'array', element: bodyType }
               }
+              // A function given by its name: what a call of it gives.
+              if (cb !== undefined && cb.kind !== 'arrow') return { kind: 'array', element: inferType({ kind: 'call', callee: cb, args: [] }, ctx) }
 
               return { kind: 'array', element: { kind: 'unknown' } }
             }
@@ -2566,8 +2746,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2575,6 +2754,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(cb.body, scratch)
                 }
+                bodyType = callbackResult(cb.returnAnnot, bodyType, ctx.enums)
                 if (bodyType.kind === 'array') return bodyType
               }
 
@@ -2642,6 +2822,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(reducer.body, scratch)
                 }
+                bodyType = callbackResult(reducer.returnAnnot, bodyType, ctx.enums)
                 if (bodyType.kind !== 'unknown') return bodyType
               }
 
@@ -2649,7 +2830,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             }
           }
         }
-        if (objType.kind === 'string') {
+        if (method === 'toString' && hasWebText(objType)) return { kind: 'string' }
+        if (isText(objType, ctx)) {
           switch (method) {
             case 'trim':
             case 'toLowerCase':
@@ -2687,7 +2869,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         }
       }
 
-      return { kind: 'unknown' }
+      return resultOfValueCall(expr.callee, ctx)
     }
     case 'index': {
       // `xs[i]` on an array-typed object → the element type. The OPTIONAL
@@ -2711,7 +2893,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'member': {
       if (expr.object.kind === 'identifier' && expr.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.object.name)) {
+        !isNearerName(expr.object, ctx)) {
         const type = ctx.signals.get(expr.property) ?? ctx.computeds.get(expr.property)
         if (type !== undefined) return type
       }
@@ -2765,7 +2947,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         ctx.props !== undefined &&
         ctx.propsParamName !== undefined &&
         expr.object.kind === 'identifier' &&
-        expr.object.name === ctx.propsParamName
+        expr.object.name === ctx.propsParamName &&
+        !isNearerName(expr.object, ctx)
       ) {
         const pt = ctx.props.get(expr.property)
         if (pt) return pt
@@ -2890,7 +3073,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `unknown` → the map result became `[Any]`, which `swiftc -typecheck`
       // rejects the moment it's consumed (`.reduce`, indexing, …). The `array`
       // case above already covered array `.length`; strings were the gap.
-      if (objType.kind === 'string' && expr.property === 'length') {
+      if (isText(objType, ctx) && expr.property === 'length') {
         return { kind: 'number' }
       }
       // `.length` on a receiver the compiler cannot type (a plugin's read: `flow.nodes().length`) is still a number: every
@@ -2916,7 +3099,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const right = normalizeNumericAlias(inferType(expr.right, ctx))
       // String concat: `'a' + name` or `name + 'b'` — if EITHER side
       // is a string and the op is `+`, the result is a string.
-      if (expr.op === '+' && (left.kind === 'string' || right.kind === 'string')) {
+      if (expr.op === '+' && (unwrapOptionalType(left).kind === 'string' || unwrapOptionalType(right).kind === 'string')) {
         return { kind: 'string' }
       }
       // Division is ALWAYS fractional in JS — `7 / 2 === 3.5`, never 3.
@@ -2994,16 +3177,22 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // ("value of optional type 'Int?' must be unwrapped"). This affects the
         // whole idiomatic optional-consumption family: `.at()`, `.find()`,
         // `.findLast()`, `fetch.data() ?? []`, a store/optional read `?? def`.)
-        const unwrapped = unwrapOptionalType(inferType(expr.left, ctx))
+        const left = inferType(expr.left, ctx)
+        const unwrapped = unwrapOptionalType(left)
         // When the left resolves to a concrete non-optional type, that's the
         // result. Otherwise the fallback (right) carries the type — the more
         // literal side (`quotes.data() ?? []` → the `[]` array type).
         // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence. `a ?? undefined`
         // (null → undefined) is too, with the nil the source wrote.
-        if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown') {
+        if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown' && !isAny(unwrapped)) {
           return { kind: 'union', branches: [unwrapped, expr.right.undefined === true ? { kind: 'undefined' } : { kind: 'null' }] }
         }
         const fallback = inferType(expr.right, ctx)
+        if (isAny(unwrapped)) return withNils(ANY, nilKindsOf(fallback))
+        const oneOfTexts = enumOrText({ value: expr.left, type: unwrapped }, { value: expr.right, type: fallback }, ctx)
+        if (oneOfTexts !== undefined) return oneOfTexts
+        const either = typeIsOptional(left) ? choiceOfKinds(unwrapped, fallback, ctx) : undefined
+        if (either !== undefined) return either
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) {
           // `s ?? maybe(1)`: a fallback that may be a nil leaves the result one, with the fallback's nils.
           const nils = nilKindsOf(fallback)
@@ -3013,13 +3202,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return fallback
       }
-      if (expr.kind === 'logical' && expr.op === '||') {
-        // A value-producing `a || b` the emitters lower (see `logicalOrValueKind`) has the operands' type, not Bool.
-        const k = logicalOrValueKind(inferType(expr.left, ctx), inferType(expr.right, ctx))
-        if (k === 'string') return { kind: 'string' }
-        if (k === 'int') return { kind: 'number' }
-        if (k === 'double') return { kind: 'number', float: true }
-      }
+      // `a && b` and `a || b` give one of their operands (logical-value.ts).
+      if (expr.kind === 'logical') return logicalValueType(expr, ctx) ?? { kind: 'boolean' }
 
       return { kind: 'boolean' }
     case 'unary': {
@@ -3056,18 +3240,16 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // emitters bind it (`v.map { v in … } ?? d` / smart cast). Without it `v === undefined ? 0.0 : v` joined
       // `Double` with `Double?` into `unknown`, and `String(…)` / a template fell back to native number formatting
       // (`2.0` where the web prints `2`).
-      const narrowed = ternaryNarrowing(expr.cond, ctx)
-      const branchCtx = (present: boolean): InferenceCtx => {
-        if (narrowed === null || narrowed.presentWhenTrue !== present) return ctx
-        return { ...ctx, locals: new Map(ctx.locals).set(narrowed.name, narrowed.unwrapped) }
-      }
-      const t = normalizeNumericAlias(inferType(expr.then, branchCtx(true)))
-      const o = normalizeNumericAlias(inferType(expr.otherwise, branchCtx(false)))
+      const t = normalizeNumericAlias(inferType(expr.then, narrowedWhen(expr.cond, true, ctx)))
+      const o = normalizeNumericAlias(inferType(expr.otherwise, narrowedWhen(expr.cond, false, ctx)))
       // `c ? v : undefined` / `c ? v : null` (and nested, parenthesised, `as`-cast forms) is `T | undefined` /
       // `T | null`, as TypeScript types it: the nil branch typed nothing, so the ternary degraded to `unknown`, and a
       // const holding it lost its optionality (a schema read its nil as neither).
       const withNil = ternaryWithNil(expr.then, t, expr.otherwise, o)
       if (withNil !== undefined) return withNil
+      const oneOfTexts = enumOrText({ value: expr.then, type: t }, { value: expr.otherwise, type: o }, ctx)
+      if (oneOfTexts !== undefined) return oneOfTexts
+      if (isAny(t) || isAny(o)) return unifyTypes([t, o]) ?? { kind: 'unknown' }
       if (t.kind === o.kind) {
         // Mixed Int/Double numeric branches — `cond ? 1 : 2.5` unifies to
         // Double in JS (and Swift, which types both integer + float LITERAL
@@ -3097,20 +3279,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         x.kind === 'array' && x.elements.length === 0 && x.elementType === undefined
       if (t.kind === 'array' && isEmptyArrayLit(expr.otherwise)) return t
       if (o.kind === 'array' && isEmptyArrayLit(expr.then)) return o
-      // A declared struct against an object LITERAL that names a subset of its fields (`isLog ? logBounds(s) : { min:
-      // 1.0, max: 10.0 }`, where `Domain` also has optional fields the literal omits): the literal is constructed as
-      // that struct in the branch, so the ternary is the struct. Without it `lb.min` inferred unknown.
-      const literalFitsStruct = (st: TypeIR, x: ExprIR): boolean => {
-        const lit = x.kind === 'paren' ? x.inner : x
-        if (st.kind !== 'typeRef' || lit.kind !== 'object' || (lit.spreads?.length ?? 0) > 0) return false
-        const fields = ctx.structs.get(st.name)
+      // `isLog ? logBounds(s) : { min: 1.0, max: 10.0 }`: the literal is constructed as the struct of the other branch.
+      if (isLiteralOfStruct(t, expr.otherwise, ctx)) return t
+      if (isLiteralOfStruct(o, expr.then, ctx)) return o
 
-        return fields !== undefined && lit.fields.length > 0 && lit.fields.every((f) => fields.has(f.name))
-      }
-      if (literalFitsStruct(t, expr.otherwise)) return t
-      if (literalFitsStruct(o, expr.then)) return o
-
-      return { kind: 'unknown' }
+      return choiceOfKinds(t, o, ctx) ?? { kind: 'unknown' }
     }
     case 'update':
       // `x++` / `x--` — operates on numbers in valid JS; result is
@@ -3160,18 +3333,20 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // array is `[that]`; a heterogeneous / un-inferrable / empty array
       // degrades to `unknown` (safe — the prior behaviour).
       const els = expr.elements
-      // A TYPED-EMPTY array (`[] as T[]`) carries its element type — mirror it so
-      // a computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
-      if (els.length === 0) {
-        return expr.elementType !== undefined
-          ? { kind: 'array', element: expr.elementType }
-          : { kind: 'unknown' }
-      }
+      // `[] as T[]`, and the words of a constant with an annotation, carry their element type: a computed / reduce-seed
+      // over it types `[T]` instead of degrading to `Any`.
+      if (expr.elementType !== undefined) return { kind: 'array', element: expr.elementType }
+      if (els.length === 0) return { kind: 'unknown' }
+      if (els.some((el) => isMixed(el, ctx))) return listOfSeveralKinds(els, ctx)
+
       let elemType: TypeIR | undefined
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.
       const nils = new Set<'null' | 'undefined'>()
+      // `[['a'], []]`: an empty list says nothing of its elements and is one of the lists beside it.
+      const hasEmpty = els.some(isUntypedEmptyArray)
       for (const el of els) {
+        if (isUntypedEmptyArray(el)) continue
         let t: TypeIR
         if (el.kind !== 'spread') {
           const own = inferType(el, ctx)
@@ -3197,17 +3372,19 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const own = nilKindsOf(t)
         if (own.null) nils.add('null')
         if (own.undefined) nils.add('undefined')
-        t = unwrapOptionalType(t)
-        if (t.kind === 'unknown') return { kind: 'unknown' }
+        t = normalizeNumericAlias(unwrapOptionalType(t))
+        if (t.kind === 'unknown') return listOfSeveralKinds(els, ctx)
         if (elemType === undefined) elemType = t
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
         else if (JSON.stringify(elemType) !== JSON.stringify(t)) {
           // Two functions that differ in their parameters or result are both something to call.
-          if (elemType.kind !== 'function' || t.kind !== 'function') return { kind: 'unknown' }
-          elemType = ANY_FUNCTION
+          const joined = elemType.kind === 'function' && t.kind === 'function' ? ANY_FUNCTION : elementOfTexts(els, ctx)
+          if (joined === undefined) return listOfSeveralKinds(els, ctx)
+          elemType = joined
         }
       }
+      if (hasEmpty && elemType?.kind !== 'array') return elemType === undefined ? { kind: 'unknown' } : listOfSeveralKinds(els, ctx)
       if (nils.size > 0) {
         const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches : [elemType]
 
@@ -3217,6 +3394,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       return elemType !== undefined ? { kind: 'array', element: elemType } : { kind: 'unknown' }
     }
     case 'object': {
+      const place = placeType(expr)
+      if (place !== undefined) return place
       // Match the literal's field-set against a DECLARED struct — mirrors the
       // emit's `_structFieldsToName` first-wins lookup (emit-swift/kotlin) — so
       // a computed returning the literal (or a `.reduce`/`.map`/… producing it)

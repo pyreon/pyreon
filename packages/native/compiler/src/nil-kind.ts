@@ -9,7 +9,7 @@
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
 import { irSideTable } from './source-location'
-import { typesClash } from './type-unify'
+import { isAny, typesClash } from './type-unify'
 import type { ExprIR, StatementIR, StructIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
@@ -81,7 +81,8 @@ export function nilMismatches(
     if (kind === undefined) return []
     const declaredType = declared(f.name)
     if (declaredType === undefined) return []
-    const holds = nilKind(declaredType)
+    // `unknown` takes both.
+    const holds = isAny(declaredType) ? 'either' : nilKind(declaredType)
     if (holds === 'either' || holds === kind) return []
 
     return [`\`${f.name}\` (written ${spell(kind)}, declared to hold ${spell(holds)})`]

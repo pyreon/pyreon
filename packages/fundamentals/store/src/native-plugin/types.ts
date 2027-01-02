@@ -41,6 +41,7 @@ export function storeScope(item: ExtModuleItem): MemberEmitScope {
         name: computed.name,
         ...(computed.expr === undefined ? {} : { expr: computed.expr }),
         ...(computed.body === undefined ? {} : { body: computed.body }),
+        ...(computed.type === undefined ? {} : { type: computed.type }),
       })),
       ...(store.methods ?? []),
     ],

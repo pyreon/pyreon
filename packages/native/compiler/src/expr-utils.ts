@@ -6,6 +6,7 @@
 // SAME idiomatic native emit the hand-written `.set(x().map(...))`
 // form produces (no IIFE, no closure-invocation noise).
 
+import { placeTypeName } from './argument-types'
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
@@ -13,6 +14,7 @@ import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
+import { isAny } from './type-unify'
 import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
 
 /**
@@ -593,6 +595,19 @@ function castOrScalarLiteralType(value: ExprIR): TypeIR | null {
   return optionalLiteralCasts.get(value) ?? scalarLiteralType(value)
 }
 
+/** The type of an object written out: the one its place names, or a struct of its own. */
+function literalStructType(
+  value: Extract<ExprIR, { kind: 'object' }>,
+  structs: StructIR[],
+  keys: Map<string, string>,
+  inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
+): TypeIR | null {
+  const name = placeTypeName(value) ?? synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
+
+  return name === null ? null : { kind: 'typeRef', name, args: [] }
+}
+
 function synthFieldType(
   value: ExprIR,
   structs: StructIR[],
@@ -606,21 +621,21 @@ function synthFieldType(
     const t = inferField(value)
     const inferred = inferredFieldType(value, t)
     if (inferred !== null) return inferred
-    // A value of a string-literal union (`{ mode: m }`): the field is that enum, which encodes as its raw string on
+    // A value of a string-literal union (`{ mode: m }`), or a list of them: the field is that enum, which encodes as its raw string on
     // both targets — the JSON the web sends (#4972). Without it the literal fell back to a tuple, which is no payload.
-    if (t.kind === 'typeRef' && t.args.length === 0 && isEnum?.(t.name) === true) return t
+    const held = t.kind === 'array' && value.kind !== 'array' ? t.element : t
+    if (held.kind === 'typeRef' && held.args.length === 0 && isEnum?.(held.name) === true) return t
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
-    const nested = synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
-    return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
+    return literalStructType(value, structs, keys, inferField, isEnum)
   }
   // Array literal → array of the (homogeneous) element type — nested objects
   // (`[{ sub: {…} }]`) synthesize an element struct; scalar-literal elements
-  // give a scalar element. A TYPED empty array (`[] as string[]`) says its
-  // element type itself.
+  // give a scalar element. A list that says its element type (`[] as string[]`,
+  // the words of a constant) has that one.
   if (value.kind === 'array') {
-    if (value.elements.length === 0 && value.elementType !== undefined && value.elementType.kind !== 'unknown') {
+    if (value.elementType !== undefined && value.elementType.kind !== 'unknown') {
       return { kind: 'array', element: value.elementType }
     }
     const el = synthArrayElementType(value.elements, structs, keys, inferField, isEnum)
@@ -637,7 +652,8 @@ function synthFieldType(
   return null
 }
 
-function isUntypedEmptyArray(e: ExprIR): boolean {
+/** `[]`, which says nothing of what it holds. */
+export function isUntypedEmptyArray(e: ExprIR): boolean {
   const x = e.kind === 'paren' ? e.inner : e
 
   return x.kind === 'array' && x.elements.length === 0 && (x.elementType === undefined || x.elementType.kind === 'unknown')
@@ -782,8 +798,7 @@ function synthArrayElementType(
   // require EVERY element to be an object literal).
   if (elements.every((e) => e.kind === 'object')) {
     const first = elements[0] as Extract<ExprIR, { kind: 'object' }>
-    const nested = synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
-    return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
+    return literalStructType(first, structs, keys, inferField, isEnum)
   }
   // Array of scalar literals → scalar element (require homogeneous kind).
   const firstScalar = scalarLiteralType(elements[0]!)
@@ -851,6 +866,8 @@ export function typeShapeKey(
     case 'union':
       // Sorted so branch ORDER never changes the key.
       return `union<${t.branches.map((b) => typeShapeKey(b, resolve, seen)).sort().join('|')}>`
+    case 'function':
+      return `(${t.params.map((p) => typeShapeKey(p.type, resolve, seen)).join(',')})=>${typeShapeKey(t.returnType, resolve, seen)}`
     default:
       return t.kind
   }
@@ -1030,7 +1047,8 @@ export function substituteIdentifier(
  */
 export interface Substitution {
   matches: (e: ExprIR) => boolean
-  replacement: ExprIR
+  /** What stands for a node that matches, or how to make it from the node. */
+  replacement: ExprIR | ((matched: ExprIR) => ExprIR)
   shadow: string
   narrowing?: boolean
   /** An expression that stays as it is, with everything in it. */
@@ -1039,10 +1057,9 @@ export interface Substitution {
 
 /** Total structural replace — the engine behind `substituteIdentifier`. */
 export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | null {
-  const { replacement } = subst
-  const name = subst.shadow
+  const { replacement, shadow: name } = subst
   if (subst.keep?.(expr) === true) return expr
-  if (subst.matches(expr)) return replacement
+  if (subst.matches(expr)) return typeof replacement === 'function' ? replacement(expr) : replacement
   switch (expr.kind) {
     case 'new-collection': {
       if (expr.seed !== undefined) {
@@ -1549,7 +1566,7 @@ export function resolveForElementKey(
       return fields.has('id') ? { kind: 'id' } : { kind: 'no-id', what: `\`${elem.name}\`, which has no \`id\` field` }
     }
     default:
-      return { kind: 'unknown' }
+      return { kind: isAny(elem) ? 'self' : 'unknown' }
   }
 }
 
@@ -1839,4 +1856,19 @@ export function reorderChangesEffects(
   const a = effectful(source)
 
   return a.length > 1 && a.join('\u0000') !== effectful(ordered).join('\u0000')
+}
+
+/** Whether `e` is an object or a list written out: what stands in it takes its type from the place of the whole. */
+export function isLiteralOfParts(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isLiteralOfParts(e.inner)
+
+  return e.kind === 'object' || e.kind === 'array'
+}
+
+/** `base`, or the first of `base2`, `base3`, … that is not taken. */
+export function nextFreeName(base: string, isTaken: (name: string) => boolean): string {
+  let name = base
+  for (let n = 2; isTaken(name); n++) name = `${base}${n}`
+
+  return name
 }

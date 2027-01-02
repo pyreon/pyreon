@@ -188,10 +188,10 @@ describe('toFixed is locale-INVARIANT on Android', () => {
 })
 
 describe('`||` / `&&` on a non-boolean operand is loud', () => {
-  it('warns by name and names the fix when the operands disagree on a type', () => {
-    // A same-kind `s() || "anon"` now LOWERS (native-value-logical-or.test.ts); number-or-string has no single
-    // native result type, so it stays loud.
-    const src = APP(`  const n = signal(0)\n  const out = computed(() => n() || "none")`, 'out()')
+  it('warns by name and names the fix when no native type holds both operands', () => {
+    // `s() || "anon"` and `n() || "none"` LOWER (native-value-logical-or.test.ts, native-text-of-several-kinds.test.ts);
+    // a number or an object has no native result type, so it stays loud.
+    const src = APP(`  const n = signal(0)\n  const row = signal({ a: 1 })\n  const out = computed(() => n() || row())`, 'String(out())')
     for (const r of [swiftOf(src), kotlinOf(src)]) {
       expect(r.warnings.join(' ')).toContain('with a non-boolean left operand (`number`)')
       expect(r.warnings.join(' ')).toContain('Use `??`')
@@ -210,29 +210,11 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
     }
   })
 
-  // An OPTIONAL operand was silent ("the optional machinery handles it at the condition seam"), but nothing lowers an
-  // optional inside a `&&` / `||`: every shape below emitted it verbatim and failed both compilers with no warning,
-  // hoisted, inline, in a condition, and in a schema literal (review round 6, C1).
+  // An operand that may be absent was silent, and nothing lowers an object beside a boolean: each shape is emitted
+  // verbatim and fails both compilers.
+  const ROW = 'type Row = { a: number }\n'
   const OPTIONAL_OPERAND: readonly [string, string, string][] = [
-    ['a hoisted `b && v`', `export function f(b: boolean, v: string | undefined) { const t = b && v; return t }`, 'right operand (`string | undefined`)'],
-    ['a hoisted `v || undefined`', `export function f(v: string | undefined) { const t = v || undefined; return t }`, 'left operand (`string | undefined`)'],
-    ['an inline `b && v` in a condition', `export function f(b: boolean, v: string | undefined): number { if (b && v) return 1; return 0 }`, 'right operand (`string | undefined`)'],
-    ['a `boolean | undefined` operand', `export function f(b: boolean, c: boolean | undefined): boolean { const x = b && c; return x === true }`, 'right operand (`boolean | undefined`)'],
-    [
-      'a hoisted `b && v` read by a schema literal',
-      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(b: boolean, v: string | undefined) { const tag = b && v; return Opt.parse({ id: 'i', tag }) }`,
-      'right operand (`string | undefined`)',
-    ],
-    [
-      'an inline `b && v` in a schema literal',
-      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(b: boolean, v: string | undefined) { return Opt.parse({ id: 'i', tag: b && v }) }`,
-      'right operand (`string | undefined`)',
-    ],
-    [
-      'an inline `v || undefined` in a schema literal',
-      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(v: string | undefined) { return Opt.parse({ id: 'i', tag: v || undefined }) }`,
-      'left operand (`string | undefined`)',
-    ],
+    ['a hoisted `b && row`', `${ROW}export function f(b: boolean, row: Row | undefined) { const t = b && row; return t }`, 'right operand (`Row | undefined`)'],
   ]
   it.each(OPTIONAL_OPERAND)('%s is named, once, on both targets, and does not compile', (_name, src, named) => {
     for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
@@ -244,6 +226,21 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
       if (v !== undefined && !v.skipped) expect(v.ok).toBe(false)
     }
   })
+  // A boolean or a string that may be absent is a value of several kinds (`Any?`), and a schema judges it as on the web.
+  const SCHEMA = `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\n`
+  it.each([
+    ['hoisted', `export function f(b: boolean, v: string | undefined) { const t = b && v; return t }`],
+    ['in a condition', `export function f(b: boolean, v: string | undefined): number { if (b && v) return 1; return 0 }`],
+    ['in a condition, an object', `${ROW}export function f(b: boolean, row: Row | undefined): number { if (b && row) return 1; return 0 }`],
+    ['hoisted, read by a schema literal', `${SCHEMA}export function f(b: boolean, v: string | undefined) { const tag = b && v; return Opt.parse({ id: 'i', tag }) }`],
+    ['in a schema literal', `${SCHEMA}export function f(b: boolean, v: string | undefined) { return Opt.parse({ id: 'i', tag: b && v }) }`],
+  ])('`b && v` with a `v` that may be absent lowers: %s', (_name, src) => {
+    for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
+      expect(r.warnings.filter((w) => w.includes('non-boolean'))).toEqual([])
+      const v = target === 'swift' ? (isSwiftcAvailable() ? validateSwiftWithStubs(r.code) : undefined) : isKotlincAvailable() ? validateKotlin(r.code) : undefined
+      if (v !== undefined && !v.skipped) expect(v.error ?? '').toBe('')
+    }
+  }, 300_000)
   // The narrowing shape lowers since #5078: the right side reads the unwrapped value (optional-narrowing.ts `narrowingLogical`).
   it('a `T | null` operand narrowed by `&&` in a condition lowers silently and compiles on both targets', () => {
     const src = `export function f(v: string | null): number { if (v && v.length > 0) return 1; return 0 }`

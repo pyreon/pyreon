@@ -532,8 +532,8 @@ describe('buildArraySpreadConcat — spread positions and the parenthesisation r
     expect(annot(`  const a = computed(() => [...xs(), 9])`, 'a')).toContain('var a: [Int]')
   })
 
-  it('a HETEROGENEOUS array degrades rather than guessing an element type', () => {
-    expect(annot(`  const a = computed(() => [1, 'two'])`, 'a')).toContain('var a: Any')
+  it('a HETEROGENEOUS array is a list of `Any?`, not of a guessed element type', () => {
+    expect(annot(`  const a = computed(() => [1, 'two'])`, 'a')).toContain('var a: [Any?]')
   })
 
   it('an EMPTY array degrades; a TYPED-empty one carries its element type', () => {
@@ -684,7 +684,7 @@ ${body}
   })
 })
 
-// ── typeIsOptional / unwrapOptionalType / typeContainsFunction ────────────
+// ── typeIsOptional / unwrapOptionalType / staysOutOfJson ────────────
 
 describe('optionality helpers', () => {
   it('an OPTIONAL declared field annotates as optional and unwraps on read', () => {
@@ -769,15 +769,10 @@ export function App() { return (<Stack><Text>{pick(2)}</Text></Stack>) }`,
     ).toContain('var lbl: String')
   })
 
-  it('but the for-of ITEM binding is NOT seeded, so returning it degrades to Any', () => {
-    // A documented asymmetry, locked so a future fix is a deliberate change:
-    // `findFirstReturnExpr` seeds `let` bindings it walks past but not a
-    // for-of item (unlike `widenFloatLocals`, which binds the item from the
-    // iterated element type). Degrading is SAFE — `Any` compiles for an
-    // interpolation — but it is a real gap for a typed consumer.
+  it('…where the ITEM of the loop has the type of an element, so returning it is typed', () => {
     expect(
       annot(`  const lbl = computed(() => { for (const x of ss()) { return x } return 'none' })`, 'lbl'),
-    ).toContain('var lbl: Any')
+    ).toContain('var lbl: String')
   })
 
   it('…and binds a `let` seen ABOVE the return, so the return resolves through it', () => {

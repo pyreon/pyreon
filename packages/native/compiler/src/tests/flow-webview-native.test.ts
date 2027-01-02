@@ -7,7 +7,8 @@ import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SOURCE = `
 import { FlowWebView as HostedFlow } from '@pyreon/flow/webview'
-export function App(props: { graph: any }) {
+type Graph = { nodes: { id: string }[]; edges: { source: string; target: string }[] }
+export function App(props: { graph: Graph }) {
   return <HostedFlow graph={props.graph} commands={[{ id: 'fit', type: 'fit-view' }]} nodeWidth={180} background="#101820"
     onSelect={(selection) => console.log(selection.id)}
     onEvent={(event) => console.log(event.type)}

@@ -321,17 +321,18 @@ public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
     return out
 }
 
-/// A literal's value whose type the compiler does not know (an `any` / untyped variable). A nil reaches here as an
-/// `Optional<T>.none` in an `Any` box, which no schema field reads as `null` or as absent: it is unwrapped, and a nil is
+/// A literal's value whose type the compiler does not know (an `any` / untyped variable). A nil reaches here as nil, or as
+/// an `Optional<T>.none` in an `Any` box, which no schema field reads as `null` or as absent: it is unwrapped, and a nil is
 /// `undefined` (`PyreonUndefined`: its kind is not proven, so an object field reads it as an absent key), as Kotlin's
 /// `pyreonSchemaUntyped` makes it. A JSON `null` (`NSNull`) and any other value are unchanged.
-public func pyreonSchemaUntyped(_ value: Any) -> Any {
+public func pyreonSchemaUntyped(_ value: Any?) -> Any {
     pyreonSchemaOptional(value) ?? PyreonUndefined()
 }
 
-/// A value whose type the compiler does not know, as an optional: nil when it is a boxed nil (`Optional<T>.none` in an
+/// A value whose type the compiler does not know, as an optional: nil when it is nil or a boxed nil (`Optional<T>.none` in an
 /// `Any`), else the value unwrapped. What `a ?? b` reads its untyped `a` through.
-public func pyreonSchemaOptional(_ value: Any) -> Any? {
+public func pyreonSchemaOptional(_ value: Any?) -> Any? {
+    guard let value else { return nil }
     let mirror = Mirror(reflecting: value)
     guard mirror.displayStyle == .optional else { return value }
     return mirror.children.first.flatMap { pyreonSchemaOptional($0.value) }

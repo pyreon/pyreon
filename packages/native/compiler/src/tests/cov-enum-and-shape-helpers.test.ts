@@ -12,7 +12,8 @@
 import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { emitEnumAsString, enumRawStringEnv } from '../enum-raw-string'
-import { enumBranchesAsString, enumFromRawValue, knownNonMemberString, nonMemberEnumWarning } from '../enum-string'
+import { choiceAsText, defaultedAsText } from '../enum-beside-text'
+import { enumFromRawValue, knownNonMemberString, nonMemberEnumWarning } from '../enum-string'
 import { emptyInferenceCtx } from '../infer-type'
 import { isWholeValued } from '../integer-field-coercion'
 import { classify, literalValue, memberName, type AnyNode } from '../ts-enum-shape'
@@ -20,6 +21,7 @@ import type { ExprIR, TypeIR } from '../types'
 
 const id = (name: string): ExprIR => madeIdentifier(name)
 const str = (value: string): ExprIR => ({ kind: 'literal', value })
+const NONE: ReadonlySet<string> = new Set()
 const num = (value: number): ExprIR => ({ kind: 'literal', value })
 
 describe('enum-string.ts', () => {
@@ -50,15 +52,41 @@ describe('enum-string.ts', () => {
     expect(nonMemberEnumWarning('Empty', 'x', [])).toContain('so iOS and Android use its first member "" there')
   })
 
-  it('enumBranchesAsString: a paren with no enum inside is left alone; an enum branch inside parens is read as its String', () => {
-    const enumOf = (x: ExprIR) => (x.kind === 'identifier' && x.name === 'm' ? 'Mode' : undefined)
-    expect(enumBranchesAsString({ kind: 'paren', inner: { kind: 'ternary', cond: id('c'), then: str('a'), otherwise: str('b') } }, enumOf)).toBeUndefined()
-    const t: ExprIR = { kind: 'ternary', cond: id('c'), then: { kind: 'ternary', cond: id('d'), then: id('m'), otherwise: str('x') }, otherwise: str('none') }
-    const out = enumBranchesAsString(t, enumOf)
-    expect(out).toEqual({
-      ...t,
-      then: { kind: 'ternary', cond: id('d'), then: { kind: 'call', callee: id('String'), args: [id('m')] }, otherwise: str('x') },
-    })
+  it('choiceAsText: a choice of two Strings or of two cases is left alone; beside a String a case is read as its String, and one that may be missing stays missing', () => {
+    const ctx = emptyInferenceCtx()
+    ctx.enums = { cases: new Map([['Mode', new Set(['grid', 'list'])]]), constStrings: new Map() }
+    const mode: TypeIR = { kind: 'typeRef', name: 'Mode', args: [] }
+    ctx.locals.set('m', mode).set('o', { kind: 'union', branches: [mode, { kind: 'undefined' }] })
+    const choose = (then: ExprIR, otherwise: ExprIR): ExprIR => ({ kind: 'ternary', cond: id('c'), then, otherwise })
+    const text: ExprIR = { kind: 'member', object: id('m'), property: 'rawValue' }
+    const rawOrMissing: ExprIR = { kind: 'member', object: id('o'), property: 'rawValue', optional: true }
+    expect(choiceAsText(choose(str('a'), str('b')), ctx, NONE)).toBeUndefined()
+    expect(choiceAsText(choose(id('m'), str('grid')), ctx, NONE)).toBeUndefined()
+    expect(choiceAsText(id('m'), ctx, NONE)).toBeUndefined()
+    expect(choiceAsText(choose(id('m'), str('none')), ctx, NONE)).toEqual(choose(text, str('none')))
+    expect(choiceAsText(choose(str('none'), id('o')), ctx, NONE)).toEqual(choose(str('none'), rawOrMissing))
+    expect(choiceAsText({ kind: 'logical', op: '??', left: id('o'), right: str('none') }, ctx, NONE)).toEqual({ kind: 'logical', op: '??', left: rawOrMissing, right: str('none') })
+    expect(choiceAsText({ kind: 'logical', op: '??', left: id('o'), right: str('grid') }, ctx, NONE)).toBeUndefined()
+  })
+
+  it('a default for a case: read as a text where one is wanted, and gone where the left side is never absent', () => {
+    const ctx = emptyInferenceCtx()
+    ctx.enums = { cases: new Map([['Mode', new Set(['grid', 'list'])]]), constStrings: new Map() }
+    const mode: TypeIR = { kind: 'typeRef', name: 'Mode', args: [] }
+    const optional: TypeIR = { kind: 'union', branches: [mode, { kind: 'undefined' }] }
+    ctx.locals.set('m', mode).set('o', optional).set('p', optional)
+    const or = (left: ExprIR, right: ExprIR): ExprIR => ({ kind: 'logical', op: '??', left, right })
+    const text: ExprIR = { kind: 'member', object: id('m'), property: 'rawValue' }
+    const rawOrMissing: ExprIR = { kind: 'member', object: id('o'), property: 'rawValue', optional: true }
+    expect(defaultedAsText({ kind: 'paren', inner: or(id('o'), str('grid')) }, ctx, NONE)).toEqual(or(rawOrMissing, str('grid')))
+    expect(defaultedAsText(or(id('m'), str('grid')), ctx, NONE)).toEqual(text)
+    expect(choiceAsText(or(id('m'), str('none')), ctx, NONE)).toEqual(text)
+    // `m` means something else too, so its type is not sure.
+    expect(choiceAsText(or(id('m'), str('none')), ctx, new Set(['m']))).toEqual(or(text, str('none')))
+    // No text yet: a choice that may still be missing, a text beside it, and what is no default.
+    expect(defaultedAsText(or(id('o'), id('p')), ctx, NONE)).toBeUndefined()
+    expect(defaultedAsText(or(id('o'), str('none')), ctx, NONE)).toBeUndefined()
+    expect(defaultedAsText(id('m'), ctx, NONE)).toBeUndefined()
   })
 })
 

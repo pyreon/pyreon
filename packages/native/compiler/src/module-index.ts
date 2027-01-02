@@ -28,6 +28,7 @@
  */
 import { platform } from 'node:os'
 import { isAbsolute, resolve, sep } from 'node:path'
+import { externalStruct } from './literal-type'
 import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
 import { FUNCTIONS } from './name-table'
@@ -633,7 +634,8 @@ export interface ImportResolution {
   readonly isSharedItem: (item: ExtModuleItem) => boolean
 }
 
-const EMPTY: ImportedDeclarations = Object.freeze({
+/** What a file without siblings imports from them. */
+export const NO_IMPORTS: ImportedDeclarations = Object.freeze({
   components: [],
   moduleDecls: [],
   helperFns: [],
@@ -652,12 +654,12 @@ const EMPTY: ImportedDeclarations = Object.freeze({
  * and a binding of a module the native build does not compile (a `.ts` file declares nothing natively).
  */
 export function importedDeclarations(source: string, filename: string | undefined, resolution: ImportResolution): ImportedDeclarations {
-  if (filename === undefined || !/\bimport\b/.test(source)) return EMPTY
+  if (filename === undefined || !/\bimport\b/.test(source)) return NO_IMPORTS
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
   const { index } = resolution
-  if (index.readModule(callerPath) === undefined) return EMPTY
+  if (index.readModule(callerPath) === undefined) return NO_IMPORTS
   const parsed = parseModule(callerPath, source)
-  if (parsed.errors.length > 0) return EMPTY
+  if (parsed.errors.length > 0) return NO_IMPORTS
   const out: Collected = {
     components: [],
     moduleDecls: [],
@@ -972,12 +974,12 @@ function addNamedTypes(value: unknown, program: ParseResult, out: { structs: Str
     if (node.kind === 'typeRef' && typeof node.name === 'string') {
       const name = node.name
       const struct = program.structs.find((st) => st.name === name)
-      if (struct !== undefined && !struct.external && !out.structs.some((st) => st.name === name)) {
-        out.structs.push({ ...struct, external: true })
+      if (struct !== undefined && !out.structs.some((st) => st.name === name)) {
+        out.structs.push(externalStruct(struct))
         pending.push(struct.fields)
       }
       const en = program.enums.find((e) => e.name === name)
-      if (en !== undefined && !en.external && !out.enums.some((e) => e.name === name)) out.enums.push({ ...en, external: true })
+      if (en !== undefined && !out.enums.some((e) => e.name === name)) out.enums.push({ ...en, external: true })
     }
     pending.push(...Object.values(node))
   }

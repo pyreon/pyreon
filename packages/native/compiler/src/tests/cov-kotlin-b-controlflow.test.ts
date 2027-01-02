@@ -206,7 +206,7 @@ export function App() {
 })
 
 describe('non-lowering diagnostics de-duplicate and see through an optional receiver', () => {
-  it('the same `&&` complaint fires ONCE across two identical expressions, and `.pop()` is caught on an OPTIONAL array', () => {
+  it('`&&` of two numbers gives one of them, and `.pop()` is caught on an OPTIONAL array', () => {
     const r = kotlin(`import { signal } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
 interface Row { tags?: string[] }
@@ -218,11 +218,8 @@ export function App() {
   const c = n() && n()
   return (<Stack><Text>{b ? 'y' : 'n'}{c ? 'y' : 'n'}</Text></Stack>)
 }`)
-    const logical = r.warnings.filter((w) => w.startsWith('`&&` with a non-boolean'))
-    // One per SIDE, not one per occurrence: `b` and `c` are the same shape.
-    expect(logical).toHaveLength(2)
-    expect(logical.some((w) => w.includes('left operand'))).toBe(true)
-    expect(logical.some((w) => w.includes('right operand'))).toBe(true)
+    expect(r.warnings.filter((w) => w.startsWith('`&&` with a non-boolean'))).toEqual([])
+    expect(r.code).toContain('if (n != 0L) n else n')
     // `tags?: string[]` infers to a UNION — the unmapped-method check has to
     // look through the null branch to see the array receiver.
     expect(

@@ -49,6 +49,9 @@ export function recordSourceOffset(node: object, offset: number | undefined): vo
   if (offset !== undefined) offsets.set(node, offset)
 }
 
+/** The offset `node` was parsed at, when it is the parsed node or a copy `cloneIr` made. */
+export const sourceOffsetOf = (node: object): number | undefined => offsets.get(node)
+
 /** `to`, which a pass made out of the node `from`, with the place of `from`: an error about it names that place. */
 export function locatedAs<T extends object>(from: object, to: T): T {
   recordSourceOffset(to, offsets.get(from))

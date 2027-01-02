@@ -20,7 +20,8 @@ type Filter = 'all' | 'active' | 'completed'
 | Inline object type alias (`type X = { a: T; b: U }`) | ✅ Full | Emitted as `struct` (Swift) / `data class` (Kotlin) |
 | Union of string literals (`type X = 'a' \| 'b'`) | ✅ Full | Emitted as `enum` on both targets |
 | Alias of a plain type (`type Id = number`, `type Ids = string[]`) | ✅ Full | Read as its body wherever it is named |
-| Union with non-string-literal members | 🟡 Skipped | Falls through silently when the alias contains a non-literal union member |
+| Union of several kinds (`type Cell = string \| number`) | ✅ Full | Since 0.64. Emitted as `Any?` on both targets; see [Values of several kinds](#values-of-several-kinds) |
+| Alias of a function (`type Format = (n: number) => string`) | ✅ Full | Since 0.64 it also gives its types to the function written for it; see [Function declarations](#function-declarations) |
 | Generic type aliases (`type Box<T> = …`) | ❌ Phase 3 | Generic type parameters are explicitly skipped |
 | Empty object type (`type X = {}`) | ❌ Skipped + warning | "Struct X: skipped — empty object type." |
 | Empty string in union branch | ❌ Skipped + warning | "Enum X: skipped empty-string union branch." |
@@ -143,6 +144,79 @@ function deleteAt(items: string[], index: number): string[] {
 | `async function` / `async () => …` | 🟡 Phase 1 | Async body must be inside a recognised effect hook |
 | Default parameters (`function fn(a = 1)`) | ✅ Full | Emitted as a native default argument |
 | Rest parameters (`function fn(...args)`) | ⚠️ Warns | Take an array parameter instead |
+| `const fn = function (a: number) { ... }`, in a file or in a component | ✅ Full | Since 0.64; the same function as the arrow |
+| `const fmt: (n: number) => string = (n) => ...`, `const fmt: Format = (n) => ...` | ✅ Full | Since 0.64. The type of the variable gives the parameters and the result their types, for an interface or an alias too |
+| A callback without types of its own: an argument, a field, an element of a list, a value of a `Record`, a returned function | ✅ Full | Since 0.64. The place it is written for gives the types: `run((n) => 'x' + n)`, `{ format: (n) => 'x' + n }` |
+| A handler of a primitive (`<Field onChangeText={(v) => …}>`, `<Tabs onChange>`, `<Toggle onChange>`, `<WebView onMessage>`) | ✅ Full | Since 0.64 its parameter has a type, so `v \|\| 'none'` and `'on: ' + v` build. A function given by its name gets the text or the case that it takes |
+| An object literal where two declared types have the same fields (`type User`, `type Team`) | ✅ Full | Since 0.64 it is the type of its place, also in `teams.push({ … })` and `ids.map((id) => ({ … }))`. Before, it was the first type with those fields |
+| The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.64 it is the type that the places of the variable name. Where they name two types, the build stops: write the type, `const t: Team = …`, and give the places of the other type a value of their own. Where they name none, it is a type whose fields have the types of the values |
+| A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.64 |
+| A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.64 |
+| A parameter that is called and has no type (`<Row wrap={(make) => make()} />`, where `wrap` is `any`) | ⚠️ Warns | Since 0.64 the call stays and is named. Write the type on the parameter or on the prop |
+| A place that takes one of two function types (`((n: number) => string) \| ((s: string) => string)`) | ⚠️ Warns | The compiler does not guess which one is meant. Write the types on the function |
+
+Types that the function has itself always win over the types of its place.
+
+### ✅ `&&` and `||`
+
+Both give one of their operands, as on the web, since 0.64. Before, they lowered for booleans only.
+
+```tsx
+const title = props.name || 'Untitled'
+const badge = `${unread() && 'new'}`
+rows.filter((row) => row.name && row.count)
+```
+
+| Shape | Status | Notes |
+|---|---|---|
+| `a \|\| 'text'`, `a && b` with two operands of one kind | ✅ Full | A string, a number, a union of words, an optional. `''`, `0`, `NaN`, `false` and a missing value are falsy; an object and a list never are |
+| `v \|\| undefined`, `n \|\| null`, `on && null` | ✅ Full | An optional |
+| `(n > 1 && 'many') \|\| 'few'` | ✅ Full | One string: what is falsy in front of `\|\|` never comes out |
+| A union of words with an empty one (`type Order = '' \| 'asc'`) | ✅ Full | `''` is falsy: `order \|\| 'none'`, `if (order && n)` |
+| Two kinds in a text: `` `${on && 'x'}` ``, `'' + (count \|\| '-')`, `String(n && 'some')` | ✅ Full | Reads like the web, `false` and `0` included |
+| A predicate that returns any value (`xs.filter((x) => x.name)`, `some`, `every`, `find`, `findIndex`) | ✅ Full | Tested as a condition |
+| `open() && close()` as a statement of a handler or a function | ✅ Full | Runs as an `if`. The same for `\|\|`, `??` and a ternary |
+| `onKeyDown={(e) => e.key === 'Enter' && send()}` on a `<TextField>`, or the same as an `if` | ✅ Full | The submit action of the field. `<Field>` has `onSubmit` for it |
+| Two kinds held in a `const`, a `computed` or a result (`const x = n() && 'rows'`) | ✅ Full | [A value of several kinds](#values-of-several-kinds). The same for a ternary (`n > 2 ? n : 'few'`) and for `??` |
+| An object or a list beside a text, a number or a boolean (`on && row`) | ⚠️ Warns | Write a ternary: `on ? row : undefined` |
+
+### ✅ Values of several kinds
+
+```tsx
+type Cell = string | number
+
+function text(cell: Cell): string {
+  if (cell === 'none') return '-'
+  return `${cell}`
+}
+
+export function Table(props: { cells: Cell[] }) {
+  const picked = signal<Cell>(1)
+  return (
+    <Stack>
+      <For each={props.cells} by={(cell) => cell}>{(cell) => <Text>{text(cell)}</Text>}</For>
+      <Text>{picked()}</Text>
+    </Stack>
+  )
+}
+```
+
+Since 0.64, a union of `string`, `number` and `boolean` is a type of its own: `Any?` in Swift and in Kotlin. It works for a prop, a field, a parameter, a result, a local variable, a signal, the elements of a list (`[1, 'a', true]` needs no type) and the values of a `Record` or a `Map`. `unknown` as the type of a parameter or a variable is the same.
+
+| Shape | Status | Notes |
+|---|---|---|
+| Text: `` `${cell}` ``, `String(cell)`, `cells.join(', ')` | ✅ Full | The text of the web: `1`, not `1.0`; a list in a list; `''` for a missing element in `join` |
+| `{cell}` in `<Text>` | ✅ Full | `true`, `false` and a missing value show nothing, as on the web |
+| As the key of a `<For>` (`by={(cell) => cell}`, `by={(row) => row.id}`) | ✅ Full | Kind and value, so `1` and `'1'` are two keys |
+| Truth: `if (cell)`, `cell ? a : b`, `cell \|\| 'none'`, `cell ?? 'none'` | ✅ Full | `''`, `0`, `false` and a missing value are falsy |
+| `===`, `!==`, `switch (cell)`, `cells.includes(v)`, `cells?.indexOf(v)` | ✅ Full | Kind and value, so `'1' === 1` is false |
+| `return 'a'` beside `return 1` in a function without a declared result | ⚠️ Warns | Declare the result: `function f(n: number): string \| number` |
+| `typeof cell === 'string'` | ⚠️ Warns | The compiler does not narrow such a value. Keep the kind in a field of its own |
+| `cell + 1`, `cell.length` | ❌ | Needs one kind; TypeScript asks for a `typeof` there |
+| As an element of a `Set`, or as the key of a `Map` | ⚠️ Warns on iOS | Swift needs a key of one kind. Use `String(cell)` |
+| In `JSON.stringify`, and in the state of a service that stores JSON | ⚠️ Warns | Give the field one kind |
+| A union of words beside another type (`Mode \| number`, `Mode \| 'none'`) | ✅ Full | The words are strings there: `v === 'grid'` and `` `${v}` `` are those of the web |
+| `null` in a value of type `unknown` | ⚠️ Warns | Natively there is one missing value, and there it reads as `undefined`. `string \| null` and `Cell \| null` read `null`. `v === null` on an `unknown` stops the build; write `v == null` |
 
 ### ✅ Numbers and indexed reads
 
@@ -165,6 +239,7 @@ function spread(values: Double[], n: number, i: number): Double {
 | `xs[i] ?? d`, `xs[i] === undefined`, `xs[i]?.x` | ✅ Full | A **bounds-checked optional read** (`xs.indices.contains(i) ? xs[i] : nil` or `pyreonAt(xs, i)` / `xs.getOrNull(i)`): the web's `undefined` for a missing element, so the guard runs natively. Arrays only; a `Record` read is already optional. A NUMBER index reads `undefined` unless it is whole and in range (`xs[0.5]`, `xs[NaN]`, `xs[Infinity]`), as on the web |
 | `const v = xs[i]` tested for absence later | ✅ / ⚠️ | Optional only when EVERY use of that binding (resolved by scope, so an inner `v` is another binding) is an absence test or sits where TypeScript narrows it: after an early `if (v === undefined) return …` (or `continue` / `break` / `throw`), in the `else` of `if (v === undefined)`, the body of `if (v !== undefined)`, or the matching branch of `v === undefined ? a : b`. `let v = xs[i]; if (v === undefined) v = d` folds to `const v = xs[i] ?? d`. Any other use (a closure, an unguarded `v.length` beside a `v ?? d`, a later reassignment) keeps the plain subscript and is **named by a warning**: natively that read still traps out of range |
 | `if (v === undefined \|\| !ok(v)) return …` | ✅ Full | Narrows `v` for the rest of the block (the guard is split per absence test) |
+| `if (a && b) { … }`, `if (!a \|\| !b) return …`, `{user() && team() && <Row … />}` over optionals | ✅ Full | Since 0.64 the code behind the tests reads all that they found, in statements and in views. Natively they are nested, so a branch that runs when one of them fails is written twice; over a long one (about ten lines) iOS keeps one test, and a warning names the value to put in a `const` |
 | `if (!xs[i])` on a plain indexed read | ⚠️ Subscript | A truthiness test is not read as an absence test (it cannot be told from a `boolean[]` element) — write `xs[i] === undefined` |
 
 Warning-free output is GATED for the generated chart engine (both Swift runtime packages build, and the Kotlin engine compiles, with no warning in Pyreon's own files) and for a corpus of the shapes above (`native-zero-warning-emit.test.ts`); it is not a guarantee for every program. kotlinc's command line does not report unused or never-mutated variables, so on Kotlin "zero warnings" covers what kotlinc reports. See [Multi-Platform (PMTC)](/docs/multiplatform) for the full per-construct table.
@@ -280,7 +355,6 @@ These are shapes the parser walks but doesn't (yet) emit anything for. The compi
 | Shape | Where in `parse.ts` | Why silent | Workaround |
 |---|---|---|---|
 | Module-level destructured `const { a, b } = obj` | line ~98 | Phase 3 — not enumerated | Use `const a = obj.a; const b = obj.b;` |
-| Type alias with non-literal union member | line ~49 | Falls through to "complex" path | Inline the literal members |
 | Class declarations | (not handled) | Not in Phase 0 scope | Use function components |
 | Module-level non-hook `const x = call()` | line ~501 | Not a recognised pattern | Hoist into a hook the compiler knows |
 | A value from a package, or from a `.ts` file or a file outside the build | n/a | The compiler follows the imports between the app's `.tsx` files, and inlines a hook from a `.ts` file. A read of another value stops the build | Declare the value in a `.tsx` file of the app |

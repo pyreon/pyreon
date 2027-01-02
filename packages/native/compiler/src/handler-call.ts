@@ -14,6 +14,7 @@
  *
  * A name that is called without arguments stays as it is: the emitters write `{ save() }` for it.
  */
+import { recordArgumentTypes } from './argument-types'
 import { madeIdentifier } from './binding'
 import { typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import { unparenExpr } from './render-slots'
@@ -28,31 +29,35 @@ const VALUE_PARAM = 'newValue'
 
 interface FunctionLike {
   readonly name: string
-  readonly params: readonly unknown[]
+  readonly params: readonly { readonly type: TypeIR }[]
 }
 
-/** How many parameters each function takes, by name. */
-export function functionArities(fns: readonly FunctionLike[]): Map<string, number> {
-  return new Map(fns.map((f) => [f.name, f.params.length]))
+/** The parameters of each function, by name. */
+export type FunctionParameters = Map<string, readonly TypeIR[]>
+
+const typesOf = (params: FunctionLike['params']): TypeIR[] => params.map((p) => p.type)
+
+export function functionParameters(fns: readonly FunctionLike[]): FunctionParameters {
+  return new Map(fns.map((f) => [f.name, typesOf(f.params)]))
 }
 
 /** The same for what a component sees: the file's helpers, hidden by its own props and declarations of the same name. */
-export function componentArities(
+export function componentParameters(
   c: { readonly props: readonly PropIR[]; readonly decls: readonly DeclIR[] },
-  helpers: ReadonlyMap<string, number>,
-): Map<string, number> {
-  const arities = new Map(helpers)
-  const record = (name: string, arity: number | undefined): void => {
-    if (arity === undefined) arities.delete(name)
-    else arities.set(name, arity)
+  helpers: Readonly<FunctionParameters>,
+): FunctionParameters {
+  const parameters = new Map(helpers)
+  const record = (name: string, params: FunctionLike['params'] | undefined): void => {
+    if (params === undefined) parameters.delete(name)
+    else parameters.set(name, typesOf(params))
   }
   for (const p of c.props) {
     const type = unwrapOptionalType(p.type)
-    record(p.name, type.kind === 'function' ? type.params.length : undefined)
+    record(p.name, type.kind === 'function' ? type.params : undefined)
   }
-  for (const d of c.decls) if ('name' in d && typeof d.name === 'string') record(d.name, d.kind === 'function' ? d.params.length : undefined)
+  for (const d of c.decls) if ('name' in d && typeof d.name === 'string') record(d.name, d.kind === 'function' ? d.params : undefined)
 
-  return arities
+  return parameters
 }
 
 /** The arguments a slot calls its handler with: the type of each, where it is known. */
@@ -62,12 +67,12 @@ export const NO_ARGUMENTS: HandlerSlot = []
 
 /** What the emitter knows about the names a handler reads. */
 export interface HandlerScope {
-  /** How many parameters the function `ref` names takes; undefined when it names no function in scope. */
-  readonly arity: (ref: Identifier | string) => number | undefined
+  /** The parameters of the function `ref` names; undefined when it names no function in scope. */
+  readonly parameters: (ref: Identifier | string) => readonly TypeIR[] | undefined
   /** A signal or computed in scope. */
-  readonly isState: (name: string) => boolean
-  /** The component's props binding (`props`), when it has one. */
-  readonly propsParam: string | undefined
+  readonly isState: (ref: Identifier) => boolean
+  /** Whether an expression is the component's props binding (`props`). */
+  readonly isProps: (ref: ExprIR) => boolean
   readonly infer: (e: ExprIR) => TypeIR
   readonly warn: (message: string) => void
 }
@@ -84,15 +89,18 @@ const isNothing = (e: ExprIR): boolean => (e.kind === 'identifier' && e.name ===
 
 /** The prop `e` reads (`props.save`), when it reads one. */
 const propOf = (e: ExprIR, scope: HandlerScope): string | undefined =>
-  e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === scope.propsParam ? e.property : undefined
+  e.kind === 'member' && scope.isProps(e.object) ? e.property : undefined
 
 /** `draft.set`, the setter of a signal, which takes the value. */
 const isSetter = (e: ExprIR, scope: HandlerScope): boolean =>
-  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object.name)
+  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object)
+
+/** The parameters of a function given by its name or as a prop. */
+const namedParameters = (fn: ExprIR, scope: HandlerScope): readonly TypeIR[] | undefined => scope.parameters(fn.kind === 'identifier' ? fn : (propOf(fn, scope) ?? ''))
 
 /** How many of `available` arguments `fn` takes; all of them when its type is not known. */
 function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): number {
-  const named = fn.kind === 'identifier' ? scope.arity(fn) : scope.arity(propOf(fn, scope) ?? '')
+  const named = namedParameters(fn, scope)?.length
   const type = named === undefined && !isSetter(fn, scope) ? unwrapOptionalType(scope.infer(fn)) : undefined
   if (fn.kind === 'logical') return Math.max(argumentsTaken(plain(fn.left), available, scope), argumentsTaken(plain(fn.right), available, scope))
 
@@ -103,7 +111,7 @@ function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): num
 function stateRead(e: ExprIR, scope: HandlerScope): string | undefined {
   let found: string | undefined
   walkScoped(e, [], (x, isBound) => {
-    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee.name) && !isBound(x.callee.name)) found ??= x.callee.name
+    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee) && !isBound(x.callee.name)) found ??= x.callee.name
 
     return found !== undefined || x.kind === 'arrow'
   })
@@ -115,8 +123,7 @@ function stateRead(e: ExprIR, scope: HandlerScope): string | undefined {
 export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: HandlerScope, valueName = VALUE_PARAM): ExprIR {
   const fn = plain(handler)
   if (fn.kind === 'arrow') return fn
-  const isName = fn.kind === 'identifier' ? scope.arity(fn) !== undefined : propOf(fn, scope) !== undefined && scope.arity(propOf(fn, scope)!) !== undefined
-  if (isName && !typeIsOptional(scope.infer(fn)) && argumentsTaken(fn, slot.length, scope) === 0) return fn
+  if (namedParameters(fn, scope) !== undefined && !typeIsOptional(scope.infer(fn)) && argumentsTaken(fn, slot.length, scope) === 0) return fn
 
   const params = parameterNames(handler, slot.length, valueName)
   let isAsync = false
@@ -124,8 +131,13 @@ export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: Handler
   const call = (callee: ExprIR): StatementIR[] => {
     const args = params.slice(0, argumentsTaken(callee, params.length, scope)).map(madeIdentifier)
     choice ??= stateRead(callee, scope)
+    const type = scope.infer(callee)
+    const expr: Extract<ExprIR, { kind: 'call' }> = { kind: 'call', callee, args, ...(typeIsOptional(type) ? { optional: true } : {}) }
+    const told = unwrapOptionalType(type)
+    const parameters = namedParameters(callee, scope) ?? (told.kind === 'function' ? typesOf(told.params) : undefined)
+    if (parameters !== undefined) recordArgumentTypes(expr, parameters)
 
-    return [{ kind: 'expr', expr: { kind: 'call', callee, args, ...(typeIsOptional(scope.infer(callee)) ? { optional: true } : {}) } }]
+    return [{ kind: 'expr', expr }]
   }
   const run = (e: ExprIR): StatementIR[] => {
     const f = plain(e)

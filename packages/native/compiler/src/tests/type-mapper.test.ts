@@ -83,13 +83,13 @@ describe('swiftType — nullable + union types', () => {
       }),
     ).toBe('Bool?')
   })
-  it('mixed-type union → Any (Swift has no structural union)', () => {
+  it('mixed-type union → Any? (Swift has no structural union)', () => {
     expect(
       swiftType({
         kind: 'union',
         branches: [{ kind: 'string' }, { kind: 'number' }],
       }),
-    ).toBe('Any')
+    ).toBe('Any?')
   })
 })
 
@@ -161,13 +161,13 @@ describe('kotlinType — nullable + union types', () => {
       }),
     ).toBe('Long?')
   })
-  it('mixed-type union → Any', () => {
+  it('mixed-type union → Any?', () => {
     expect(
       kotlinType({
         kind: 'union',
         branches: [{ kind: 'string' }, { kind: 'number' }],
       }),
-    ).toBe('Any')
+    ).toBe('Any?')
   })
 })
 
@@ -365,8 +365,8 @@ describe('parseTypeAnnotation → TypeIR round-trip', () => {
       args: [{ kind: 'string' }],
     })
   })
-  it('parses TSAnyKeyword → unknown', () => {
-    expect(parseSignalType('any')).toEqual({ kind: 'unknown' })
+  it('parses TSAnyKeyword → unknown, which any value fits', () => {
+    expect(parseSignalType('any')).toEqual({ kind: 'unknown', isAny: true })
   })
   it('parses TSLiteralType (string literal) → string', () => {
     expect(parseSignalType("'red'")).toEqual({ kind: 'string' })

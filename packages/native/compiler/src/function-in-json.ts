@@ -1,10 +1,12 @@
-// A value that travels as JSON (stored, fetched, parsed, stringified) and whose type holds a function.
+// A value that travels as JSON (stored, fetched, parsed, stringified) and whose type holds a function, or a value that
+// can be of several kinds (`(string | number)[]`, `unknown`).
 //
-// JSON has no functions: the web leaves the field out when it writes and has no field when it reads. Natively such a type
-// is not `Codable` / `@Serializable`, so Swift refuses the generated code, and Kotlin builds it and throws a
+// JSON has no functions: the web leaves the field out when it writes and has no field when it reads. A value of several
+// kinds is JSON on the web; natively JSON is read and written by the type of each field, and this one has none there.
+// Either type is not `Codable` / `@Serializable`, so Swift refuses the generated code, and Kotlin builds it and throws a
 // `SerializationException` when it runs. Neither says which type or field is the cause, so the compiler does.
 
-import { functionPathIn } from './infer-type'
+import { functionPathIn, severalKindsPathIn } from './infer-type'
 import type { DeclIR, StructIR, TypeIR } from './types'
 
 /** The type's name as the source wrote it, when it has one. */
@@ -17,11 +19,19 @@ function nameOf(type: TypeIR): string | undefined {
   return undefined
 }
 
-/** The warning for a type `use` carries as JSON, or `undefined` when the type holds no function. */
+/** The warning for a type `use` carries as JSON, or `undefined` when each part of it has a type JSON can be read by. */
 export function functionInJsonWarning(use: string, type: TypeIR, structs: readonly StructIR[]): string | undefined {
   const path = functionPathIn(type, structs)
-  if (path === undefined) return undefined
   const name = nameOf(type)
+  if (path === undefined) {
+    const kinds = severalKindsPathIn(type, structs)
+
+    return kinds === undefined
+      ? undefined
+      : `${use} carries ${kinds === '' ? 'a value of several kinds' : `${name === undefined ? 'a type' : `\`${name}\``} whose \`${kinds}\` can be of several kinds`} as JSON. ` +
+          'iOS and Android read and write JSON by the type of each field: with none, iOS does not build, and Android fails when the line runs. ' +
+          'Give the field one type, or one field for each kind.'
+  }
   const held = path === '' ? 'a function' : name === undefined ? `a type that holds a function (\`${path}\`)` : `\`${name}\`, which holds a function (\`${path}\`),`
 
   return (

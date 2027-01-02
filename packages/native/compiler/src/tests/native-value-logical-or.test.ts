@@ -4,9 +4,10 @@
 // `Number(v) || 0` were passed through verbatim with a named warning and did not compile. Both are among the most
 // common defaulting idioms in TypeScript.
 //
-// The lowering binds the left operand ONCE (it is often a call) and evaluates the right only when the left is falsy,
-// exactly as JS does. Falsy is `""` for a string, `0` for an int, `0` or NaN for a double. Shapes whose falsiness has
-// no single native test (an optional, mismatched kinds) and `&&` keep the named warning.
+// The left operand is evaluated ONCE (a call is bound first; a signal is read where it stands) and the right only when
+// the left is falsy, exactly as JS does. Falsy is `""` for a string, `0` for an int, `0` or NaN for a double. A text
+// child asks for a text, so there `&&` between two kinds gives one; as a value of its own it is `Any?`. A text beside
+// an object has no native value and keeps the named warning.
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -31,11 +32,12 @@ const APP = [
 
 const STILL_WARNS = [
   "import { Text } from '@pyreon/primitives'",
-  "import { signal } from '@pyreon/reactivity'",
+  "import { computed, signal } from '@pyreon/reactivity'",
   'export function App() {',
-  "  const name = signal('')",
+  "  const row = signal({ name: 'a' })",
   '  const count = signal(0)',
-  "  return <Text>{String(count() && 'x')}</Text>",
+  '  const both = computed(() => count() && row())',
+  '  return <Text>{String(both())}</Text>',
   '}',
 ].join('\n')
 
@@ -44,9 +46,9 @@ describe('Swift', () => {
 
   it('lowers each value-producing || with the left bound once', () => {
     expect(out.warnings).toEqual([])
-    expect(out.code).toContain('{ () -> String in let __or = name; return __or.isEmpty ? "anon" : __or }()')
-    expect(out.code).toContain('{ () -> Int in let __or = count; return __or == 0 ? 1 : __or }()')
-    expect(out.code).toContain('return __or == 0 || __or.isNaN ? Double(0) : __or }()')
+    expect(out.code).toContain('(!(name).isEmpty ? name : "anon")')
+    expect(out.code).toContain('(count != 0 ? count : 1)')
+    expect(out.code).toContain('{ () -> Double in let pyreonLeft = pyreonToNumber(v); return pyreonTruthy(pyreonLeft) ? pyreonLeft : Double(0) }()')
     // The parsed value widens the signal to Double, as a bare `qty.set(Number(v))` does.
     expect(out.code).toContain('@State private var qty: Double = 1.0')
   })
@@ -56,7 +58,7 @@ describe('Swift', () => {
     expect(r.ok, r.ok ? '' : String(r.error)).toBe(true)
   })
 
-  it('&& over a non-boolean still warns by name', () => {
+  it('&& between a number and an object warns by name', () => {
     expect(transform(STILL_WARNS, { target: 'swift' }).warnings.join('\n')).toContain('`&&` with a non-boolean')
   })
 })
@@ -66,9 +68,9 @@ describe('Kotlin', () => {
 
   it('lowers each value-producing || with the left bound once', () => {
     expect(out.warnings).toEqual([])
-    expect(out.code).toContain('(name).let { __or -> if (__or.isEmpty()) "anon" else __or }')
-    expect(out.code).toContain('(count).let { __or -> if (__or == 0L) 1L else __or }')
-    expect(out.code).toContain('if (__or == 0.0 || __or.isNaN())')
+    expect(out.code).toContain('(if ((name).isNotEmpty()) name else "anon")')
+    expect(out.code).toContain('(if (count != 0L) count else 1L)')
+    expect(out.code).toContain('(pyreonToNumber(v)).let { pyreonLeft -> if (pyreonTruthy(pyreonLeft)) pyreonLeft else (0L).toDouble() }')
   })
 
   it.skipIf(!isKotlincAvailable())('compiles', () => {
@@ -76,7 +78,7 @@ describe('Kotlin', () => {
     expect(r.ok, r.ok ? '' : String(r.error)).toBe(true)
   }, 180_000)
 
-  it('&& over a non-boolean still warns by name', () => {
+  it('&& between a number and an object warns by name', () => {
     expect(transform(STILL_WARNS, { target: 'kotlin' }).warnings.join('\n')).toContain('`&&` with a non-boolean')
   })
 })

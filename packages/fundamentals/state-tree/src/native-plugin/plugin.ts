@@ -1,14 +1,25 @@
-import { type AstNode, type CompilerPlugin, type ExtPayload, type ModuleItemEmitter, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
+import { type AstNode, type CompilerPlugin, type DeclIR, type ExtPayload, type MemberEmitScope, type ModuleItemEmitter, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
 import { recognizeModel } from './recognize'
 import { emitKotlinModel, emitSwiftModel } from './emit'
 import { modelReceivers } from './receivers'
 import { modelOf, modelScope } from './types'
 import { modelStubs } from './stubs'
+
+/** `scope` with `member` as the one function or view that is looked at; the other functions are out of it. */
+const withMember = (scope: MemberEmitScope, member: DeclIR & { name: string }): MemberEmitScope => ({
+  ...scope,
+  declarations: [...scope.declarations.filter(decl => decl.kind !== 'function' && !('name' in decl && decl.name === member.name)), member],
+})
+
 const modelItem: ModuleItemEmitter = {
   after: 'models', legacyList: 'models', receivers: modelReceivers,
   typing: {
     fields: item => modelOf(item).fields,
-    scopes: item => (modelOf(item).methods ?? []).map(method => ({ ...modelScope(item, method.selfParam), declarations: [...modelScope(item, method.selfParam).declarations.filter(decl => decl.kind !== 'function'), method] })),
+    // The expression of a view is the one that is emitted: the scope of the model holds a copy of it.
+    scopes: item => [
+      ...(modelOf(item).views ?? []).map(view => withMember(modelScope(item, view.selfParam), { kind: 'computed', name: view.name, expr: view.expr })),
+      ...(modelOf(item).methods ?? []).map(method => withMember(modelScope(item, method.selfParam), method)),
+    ],
   },
   swift: emitSwiftModel, kotlin: emitKotlinModel,
 }

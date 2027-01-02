@@ -6,7 +6,8 @@
 
 import { bodyReturnsValue } from './async-function'
 import { mapNestedStatementLists } from './statement-lists'
-import type { ExprIR, StatementIR } from './types'
+import { effectsOf } from './statement-operators'
+import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** A value that does nothing when it is only evaluated. */
 const hasNoEffect = (e: ExprIR): boolean => e.kind === 'literal' || e.kind === 'identifier' || e.kind === 'arrow'
@@ -17,10 +18,21 @@ export function withoutReturnedValues(body: readonly StatementIR[], unread: (e: 
     list.flatMap((st): StatementIR[] => {
       if (st.kind !== 'return' || st.expr === undefined || !unread(st.expr)) return [mapNestedStatementLists(st, rewrite)]
 
-      return hasNoEffect(st.expr) ? [{ kind: 'return' }] : [{ kind: 'expr', expr: st.expr }, { kind: 'return' }]
+      return hasNoEffect(st.expr) ? [{ kind: 'return' }] : [...(effectsOf(st.expr) ?? [{ kind: 'expr', expr: st.expr } as const]), { kind: 'return' }]
     })
 
   return bodyReturnsValue(body) ? rewrite(body) : [...body]
+}
+
+/** Whether the source says `void`. */
+export const isVoidType = (type: TypeIR): boolean => type.kind === 'unknown' && type.isVoid === true
+
+/** The body of a function whose result is written `void`: what it returns (`(): void => n.set(0)`) only runs. */
+export function bodyWithoutResult(body: readonly StatementIR[]): StatementIR[] {
+  const [only] = body
+  if (body.length !== 1 || only?.kind !== 'return' || only.expr === undefined) return withoutReturnedValues(body)
+
+  return hasNoEffect(only.expr) ? [] : (effectsOf(only.expr) ?? [{ kind: 'expr', expr: only.expr }])
 }
 
 /** `handler` without its result, unless somebody reads it. A promise is nothing to read natively. */

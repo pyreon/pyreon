@@ -93,13 +93,16 @@ const ROWS: Record<string, Row> = {
     states: ['user.set(null)', "user.set({ name: 'a', banned: null })", "user.set({ name: 'a', banned: false })", "user.set({ name: 'a', banned: true })"],
     answers: ['Admin', 'Admin', 'Admin', '-'],
   },
-  // A native string union is an enum, so its empty member is a value like the others.
+  // A native string union is an enum: its empty member is falsy, as on the web.
   '`!!` of a string union with an empty member': {
     app: guard('() => !!role()', { pre: ROLE }),
     states: ['role.set(null)', "role.set('')", "role.set('admin')"],
     answers: ['-', '-', 'Admin'],
-    refused: /`role\(\)` is tested for truth.*Compare instead: `role\(\) !== null && role\(\) !== ''`/,
-    instead: guard("() => role() !== null && role() !== ''", { pre: ROLE }),
+  },
+  'a string union with an empty member, compared': {
+    app: guard("() => role() !== null && role() !== ''", { pre: ROLE }),
+    states: ['role.set(null)', "role.set('')", "role.set('admin')"],
+    answers: ['-', '-', 'Admin'],
   },
   'an object that may be missing': {
     app: guard('() => !!user()'),

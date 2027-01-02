@@ -227,12 +227,12 @@ describe('Boolean(x) — JS truthiness as a VALUE, one arm per type', () => {
     expect(body(code, 'e')).toBe('(optB == true)')
   })
 
-  it('an UNRESOLVABLE type keeps the raw call AND names it', () => {
+  it('a value typed `unknown` is asked when it runs', () => {
     const { code, warnings } = sw(
       `  const a = computed(() => Boolean(props.anyv))`,
       'props: { anyv: unknown }',
     )
-    expect(body(code, 'a')).toBe('Boolean(anyv)')
-    expect(warnings.some((w) => w.startsWith('Boolean(anyv):'))).toBe(true)
+    expect(body(code, 'a')).toBe('(pyreonTruthy(anyv))')
+    expect(warnings).toEqual([])
   })
 })

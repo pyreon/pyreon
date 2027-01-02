@@ -6,15 +6,18 @@
  * optional string or boolean tested presence only (`!''` and `!false` gave `false`), `Boolean(v)` on an optional
  * boolean likewise, and no form saw `NaN`.
  */
+import { isAny } from './type-unify'
 import type { ExprIR, TypeIR } from './types'
-import { inferType, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { hasEmptyCase, inferType, isNearerName, namedEnum, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { isNarrowablePath, type Narrowing } from './optional-narrowing'
 import { unparenExpr } from './render-slots'
 
 /**
  * How a value's truthiness is tested: by its own value (`int`, `double`, `string`, `boolean`), by presence, or not at
- * all (`constant`: a literal, folded at compile time).
+ * all (`constant`: a literal, folded at compile time). `any`: the value says itself what it is when the program runs.
+ * `case`: a string union with the case `''`, tested by its string.
  */
-export type TruthKind = 'boolean' | 'int' | 'double' | 'string' | 'presence' | 'constant'
+export type TruthKind = 'any' | 'boolean' | 'case' | 'int' | 'double' | 'string' | 'presence' | 'constant'
 
 export interface TruthTest {
   /** The value tested, with every leading `!` stripped. */
@@ -42,10 +45,10 @@ export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
   if (value !== undefined) return { subject, truthy, kind: 'constant', optional: false, value }
   const t = inferType(subject, ctx)
   const optional = typeIsOptional(t)
-  const kind = truthKindOf(normalizeNumericAlias(optional ? unwrapOptionalType(t) : t), optional)
+  const kind = hasEmptyCase(t, ctx.enums) ? 'case' : truthKindOf(normalizeNumericAlias(optional ? unwrapOptionalType(t) : t), optional)
   // A present array, map, set, object, function or struct is truthy on the web whatever it holds (`[]`, `{}`), so `!obj`
-  // folds to `false`. Only for a name or a property path: folding a call would drop its effects.
-  if (kind === null && !optional && alwaysTruthy(t, ctx) && isSideEffectFreePath(subject)) {
+  // folds to `false`. Only for a name, a property path or a signal read: folding a call would drop its effects.
+  if (kind === null && !optional && alwaysTruthy(t, ctx) && isNarrowablePath(subject, ctx.propsParamName, ctx)) {
     return { subject, truthy, kind: 'constant', optional: false, value: true }
   }
 
@@ -54,19 +57,14 @@ export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
 
 const ALWAYS_TRUTHY: ReadonlySet<string> = new Set(['array', 'map', 'set', 'object', 'function'])
 
-/** A collection, an object, a function, or a declared struct (`typeRef` to a struct; an enum value may be falsy). */
+/** A collection, an object, a function, a declared struct, or a string union (its empty case is tested before). */
 function alwaysTruthy(t: TypeIR, ctx: InferenceCtx): boolean {
-  return ALWAYS_TRUTHY.has(t.kind) || (t.kind === 'typeRef' && ctx.structs.has(t.name))
+  return ALWAYS_TRUTHY.has(t.kind) || (t.kind === 'typeRef' && ctx.structs.has(t.name)) || namedEnum(t, ctx.enums) !== undefined
 }
 
-function isSideEffectFreePath(e: ExprIR): boolean {
-  if (e.kind === 'identifier') return true
-  return e.kind === 'member' && isSideEffectFreePath(unparenExpr(e.object))
-}
-
-/** The test for an optional `subject` whose unwrapped type is known (a condition the narrowing pass classified). */
-export function optionalTruthTest(subject: ExprIR, truthy: boolean, unwrapped: TypeIR): TruthTest {
-  return { subject, truthy, kind: truthKindOf(normalizeNumericAlias(unwrapped), true) ?? 'presence', optional: true }
+/** The test for an optional whose unwrapped type is known (a condition the narrowing pass classified). */
+export function optionalTruthTest({ subject, presentWhenTrue, unwrapped, truth }: Narrowing): TruthTest {
+  return { subject, truthy: presentWhenTrue, kind: truth === 'case' ? truth : (truthKindOf(normalizeNumericAlias(unwrapped), true) ?? 'presence'), optional: true }
 }
 
 /**
@@ -94,7 +92,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
   // -0, `+[]` is 0), so it is not folded.
   if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) return signedLiteralTruth(unparenExpr(e.argument), ctx)
   // The global names, unless a local shadows them.
-  if (e.kind === 'identifier' && !ctx.locals.has(e.name)) {
+  if (e.kind === 'identifier' && !isNearerName(e, ctx)) {
     if (e.name === 'undefined' || e.name === 'NaN') return false
     if (e.name === 'Infinity') return true
   }
@@ -103,6 +101,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
 }
 
 function truthKindOf(t: TypeIR, optional: boolean): TruthKind | null {
+  if (isAny(t)) return 'any'
   if (t.kind === 'boolean') return 'boolean'
   if (t.kind === 'string') return 'string'
   // A native integer is never NaN; a `Double` may be.
@@ -133,17 +132,26 @@ export function swiftTruth(t: TruthTest, s: TruthSubject): string {
     case 'int':
       if (t.optional) return yes ? `(${p} ?? 0) != 0` : `(${p} ?? 0) == 0`
       return yes ? `${p} != 0` : `${p} == 0`
+    case 'any':
     case 'double':
       // `pyreonTruthy` (PyreonNumber.swift) reads 0, NaN and nil as falsy, evaluating its argument once.
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
+    case 'case':
+      return t.optional ? swiftTextTruth(`${p}?.rawValue`, t) : swiftTextTruth(`(${p}.rawValue)`, t)
     case 'string':
-      if (t.optional) return yes ? `${p}?.isEmpty == false` : `${p}?.isEmpty != false`
-      return yes ? `!(${s.raw}).isEmpty` : `(${s.raw}).isEmpty`
+      return t.optional ? swiftTextTruth(`${p}?`, t) : swiftTextTruth(`(${s.raw})`, t)
     case 'presence':
       return yes ? `${p} != nil` : `${p} == nil`
     case 'constant':
       return constantTruth(t)
   }
+}
+
+/** The test of a `String`. `text` is ready for a `.isEmpty` behind it. */
+function swiftTextTruth(text: string, t: TruthTest): string {
+  if (t.optional) return t.truthy ? `${text}.isEmpty == false` : `${text}.isEmpty != false`
+
+  return t.truthy ? `!${text}.isEmpty` : `${text}.isEmpty`
 }
 
 function constantTruth(t: TruthTest): string {
@@ -164,10 +172,13 @@ export function kotlinTruth(t: TruthTest, s: TruthSubject & { stable: boolean; z
       return yes ? s.raw : `!${p}`
     case 'int':
       return kotlinIntTruth(t, p, s)
+    case 'any':
     case 'double':
       // `pyreonTruthy` (PyreonNumber.kt) reads 0, NaN and null as falsy.
-      if (t.optional && s.stable) return yes ? `${p} != null && pyreonTruthy(${p})` : `${p} == null || !pyreonTruthy(${p})`
+      if (t.kind === 'double' && t.optional && s.stable) return yes ? `${p} != null && pyreonTruthy(${p})` : `${p} == null || !pyreonTruthy(${p})`
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
+    case 'case':
+      return kotlinCaseTruth(t, p, s.stable)
     case 'string':
       return kotlinStringTruth(t, p, s)
     case 'presence':
@@ -183,6 +194,14 @@ function kotlinIntTruth(t: TruthTest, p: string, s: { stable: boolean; zero: str
   if (s.stable) return yes ? `${p} != null && ${p}.toDouble() != 0.0` : `${p} == null || ${p}.toDouble() == 0.0`
   // Coalesced first: `x?.toDouble() != 0.0` would read an absent value as truthy.
   return yes ? `(${p}?.toDouble() ?: 0.0) != 0.0` : `(${p}?.toDouble() ?: 0.0) == 0.0`
+}
+
+function kotlinCaseTruth(t: TruthTest, p: string, stable: boolean): string {
+  const yes = t.truthy
+  if (!t.optional) return yes ? `(${p}.rawValue).isNotEmpty()` : `(${p}.rawValue).isEmpty()`
+  if (stable) return yes ? `${p} != null && ${p}.rawValue.isNotEmpty()` : `${p} == null || ${p}.rawValue.isEmpty()`
+
+  return yes ? `${p}?.rawValue?.isNotEmpty() == true` : `${p}?.rawValue?.isNotEmpty() != true`
 }
 
 function kotlinStringTruth(t: TruthTest, p: string, s: TruthSubject & { stable: boolean }): string {

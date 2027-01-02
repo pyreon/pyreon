@@ -86,7 +86,7 @@ export function refuseEitherNilRead(expr: ExprIR, t: TypeIR, read: string): void
 
 const unparen = (x: ExprIR): ExprIR => (x.kind === 'paren' ? unparen(x.inner) : x)
 
-const nilLiteralKind = (x: ExprIR): 'null' | 'undefined' | undefined => {
+export const nilLiteralKind = (x: ExprIR): 'null' | 'undefined' | undefined => {
   x = unparen(x)
   if (x.kind !== 'literal' || x.value !== null) return undefined
 
@@ -101,6 +101,8 @@ function nilKindsOfExpr(x: ExprIR, infer: (x: ExprIR) => TypeIR): { readonly nul
   const lit = nilLiteralKind(x)
   if (lit !== undefined) return { null: lit === 'null', undefined: lit === 'undefined' }
   const t = infer(x)
+  // An `unknown` that holds nothing is `undefined`: a `null` that goes there is named (contextual-callbacks.ts).
+  if (t.kind === 'unknown' && t.isAny === true) return { null: false, undefined: true }
 
   return { null: nilKindsOf(t).null, undefined: t.kind === 'undefined' || (t.kind === 'union' && t.branches.some((b) => b.kind === 'undefined')) }
 }

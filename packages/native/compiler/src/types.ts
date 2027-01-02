@@ -647,8 +647,11 @@ export type TypeIR =
    * drops the names at emit time.
    */
   | { kind: 'function'; params: { name?: string; type: TypeIR }[]; returnType: TypeIR }
-  /** `isVoid`: the source says `void`, so there is no value, and not one of a type that is not known. */
-  | { kind: 'unknown'; isVoid?: true }
+  /**
+   * `isVoid`: the source says `void`, so there is no value, and not one of a type that is not known. `isAny`: the source
+   * says `unknown` or `any`, so it may be any value, `null` and `undefined` too.
+   */
+  | { kind: 'unknown'; isVoid?: true; isAny?: true }
 
 /** A name. What it stands for is on the node too: `bindingOf` (binding.ts). */
 export interface IdentifierIR {

@@ -45,7 +45,7 @@ describe('Swift: a callback prop keeps its parameters', () => {
   it('binds one parameter, several parameters, and a block body', () => {
     expect(out.warnings).toEqual([])
     expect(out.code).toContain('onPick: { x in v = x }')
-    expect(out.code).toMatch(/onMove: \{ dx, dy in\n\s+let sum = dx \+ dy\n\s+pos = sum\n\s+\}/)
+    expect(out.code).toMatch(/onMove: \{ dx, dy in\n\s+let sum = pyreonAdd\(dx, dy\)\n\s+pos = sum\n\s+\}/)
   })
 
   it('leaves a zero-parameter callback unchanged', () => {

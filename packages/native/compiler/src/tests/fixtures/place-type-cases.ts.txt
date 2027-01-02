@@ -1,0 +1,277 @@
+// One module of pure logic, run three ways by native-place-gives-the-type.test.ts: on the web, in Swift, in Kotlin.
+// A case is a function `c_…` that gives a text; its helpers stand above it.
+
+// `&&` and `||` give one of their operands.
+function tag(v?: string): string | undefined { return v || undefined }
+function label(v: string) { const t = v || undefined; return t }
+function size(n: number): number | null { return n || null }
+export function c_or_a_nil(): string { return `${tag('a')}|${tag('')}|${tag()}|${label('b') ?? 'none'}|${label('') ?? 'none'}|${size(2) ?? 'none'}|${size(0) ?? 'none'}` }
+function only(on: boolean, v: string): string | null { return on ? v || null : null }
+function flag(b: boolean, c?: boolean): boolean { const x = b && c; return x === true }
+export function c_and_a_nil(): string { return `${only(true, 'a')}|${only(false, 'a')}|${flag(true)}|${flag(false, true)}|${flag(true, true)}` }
+export function c_filter_x(): string { const xs = ['a', '', 'b']; return xs.filter((x) => x).join(',') }
+export function c_filter_field(): string { const xs = [{ name: 'a' }, { name: '' }]; return String(xs.filter((s) => s.name).length) }
+export function c_some_every_find(): string { const xs = [0, 2]; return String(xs.some((x) => x)) + String(xs.every((x) => x)) + String(xs.find((x) => x)) + String(xs.findIndex((x) => x)) }
+function t(n: number): string | undefined { return n > 0 ? (n > 1 ? 'b' : '') : undefined }
+export function c_filter_optional(): string { const xs = [t(0), t(1), t(2)]; return String(xs.filter((x) => x).length) }
+export function c_and_text(): string { const s = 'a'; const e = ''; return String(s && 'x') + '|' + String(e && 'x') }
+function maybe(n: number): string | undefined { return n > 5 ? 'm' : undefined }
+export function c_and_nil(): string { return String(true && maybe(1)) + '|' + String(false && maybe(6)) }
+export function c_or_nil(): string { return String(maybe(1) || 'd') + String(maybe(6) || 'd') }
+export function c_and_number(): string { const n = 0; const m = 2; return String(n && 5) + String(m && 5) + String(n || 7) + String(m || 7) }
+export function c_and_bool(): string { const xs = [1]; return String(xs.length && xs.length > 0) + String(xs.length > 0 && 'some') }
+
+// A function has the type of the place it is written for: a parameter, a field, a variable, a list.
+function count(): string { return 'x' }
+function twice(count: () => number): string { const v = count(); return v ? `${v * 2}` : 'none' }
+export function c_param_named_as_a_function(): string { return twice(() => 2) + twice(() => 0) }
+function run(f: (n: number) => string): string { return f(1) }
+export function c_callback_text(): string { return run((n) => 'x' + n) }
+type O = { f: (n: number) => string }
+export function c_callback_field(): string { const o: O = { f: (n) => 'x' + n }; return o.f(2) }
+function run2(f: (n: number) => boolean): boolean { return f(1) }
+export function c_callback_not(): string { return String(run2((n) => !n)) }
+const fmt: (n: number) => string = (n) => 'v' + n
+export function c_typed_const(): string { return fmt(2) }
+type Fmt = (n: number, s: string) => string
+const fmt2: Fmt = (n, s) => s + n
+export function c_typed_const_type_name(): string { return fmt2(2, 'a') }
+const double = function (n: number): number { return n * 2 }
+export function c_function_expression(): string { return String(double(4)) }
+export function c_local_function_expression(): string { const double = function (n: number): number { return n * 2 }; return String(double(4)) }
+export function c_fewer_params(): string { return [1, 2].map(() => 'x').join('') + String([1, 2].filter(() => true).length) + String([1].some(() => true)) + String([1].every(() => false)) }
+export function c_fewer_params_forEach(): string { let n = 0; [1, 2].forEach(() => { n++ }); return String(n) + String([3, 4].findIndex(() => true)) + String([3, 4].find(() => true)) + String([3, 4].reduce((a) => a + 1, 0)) }
+type Mode = 'list-view' | 'grid'
+export function c_union_list(): string { const ms: Mode[] = ['list-view', 'grid']; return String(ms.length) + ms.join(',') + ms[0] }
+let seen = ''
+const h = (p: string): void => { seen = p }
+export function c_void_const(): string { h('a'); return seen }
+function mk(): (n: number) => string { return (n) => 'r' + n }
+export function c_return_callback(): string { return mk()(2) }
+export function c_list_of_callbacks(): string { const fs: ((n: number) => string)[] = [(n) => 'a' + n, (n) => 'b' + n]; return fs.map((f) => f(1)).join('') }
+export function c_local_typed_const(): string { const f: (a: string, b: number) => string = (a, b) => a + b; return f('q', 2) }
+function pair(f: (a: string, b: number) => number): string { return String(f("abc", 4)) }
+export function c_two_params(): string { return pair((a, b) => a.length + b) }
+type Row = { name: string; n: number }
+function each(f: (r: Row) => string): string { return f({ name: "a", n: 1 }) }
+export function c_struct_param(): string { return each((r) => r.name + r.n) }
+function called(f: (make: (n: number) => string, none: () => string) => string): string { return f((n) => 'm' + n, () => 'x') }
+export function c_callback_given_functions(): string { return called((make, none) => make(1) + none()) + called((make) => make(2)) + called((_, none) => none()) }
+function opt(f?: (n: number) => string): string { return f ? f(1) : 'none' }
+export function c_optional_callback(): string { return opt() + opt((n) => 'c' + n) }
+export function c_local_union(): string { const m: Mode = 'grid'; const n: Mode | undefined = 'list-view'; return m + n }
+
+// A parameter of type `unknown` takes any value, and none.
+function pick(n: number): string | undefined { return n > 1 ? 'a' : undefined }
+function show(v: unknown): string { return String(v) }
+export function c_unknown(): string { return show(pick(1)) + ',' + show(pick(2)) + ',' + show(3) }
+function show2(v: unknown): string { return `${v}` }
+export function c_unknown_kinds(): string { return show2(true) + ',' + show2('s') + ',' + show2(2.5) + ',' + show2(undefined) }
+
+// A method after `?.` has the type its receiver gives it.
+function text(n: number): string | undefined { return n > 0 ? '😀' : undefined }
+export function c_text_method_length(): string { return String(text(1)?.toUpperCase().length ?? -1) + String(text(0)?.toUpperCase().length ?? -1) }
+function list(n: number): number[] | undefined { return n > 0 ? [n] : undefined }
+export function c_list_method_join(): string { return (list(1)?.slice(0) ?? []).join(',') + '|' + (list(0)?.slice(0) ?? []).join(',') }
+function list2(n: number): number[] | undefined { return n > 0 ? [n, 3] : undefined }
+export function c_chain_more(): string { return String(list2(2)?.map((x) => x * 2).length) + String(list2(2)?.map((x) => x * 2).join('-')) + String(list2(0)?.filter((x) => x > 1).length) + String(list2(2)?.indexOf(2)) }
+export function c_includes(): string { return list2(1)?.includes(1) ? 'yes' : 'no' }
+
+// A function of the file handed on as a value.
+const h2 = (p: string): void => { seen = seen + p }
+function run3(f: (p: string) => void): void { f('b') }
+export function c_void_as_value(): string { seen = ''; const hs = [h2]; hs[0]!('a'); run3(h2); return seen }
+const k = (n: number): string => { switch (n) { case 1: return 'a'; default: return 'b' } }
+export function c_switch_as_value(): string { return [1, 2].map(k).join('') + run(k) }
+export function c_typed_as_value(): string { let f: ((n: number) => string) | undefined = fmt; const a = f ? f(3) : ''; f = undefined; return [1, 2].map(fmt).join(',') + run(fmt) + a + String(f === undefined) }
+const fmt3: (n: number, s: string) => string = (n) => 'v' + n
+function run4(f: (n: number, s: string) => string): string { return f(1, 'z') }
+export function c_typed_fewer(): string { return fmt3(2, 'a') + run4(fmt3) }
+
+// Callbacks: fewer parameters, defaults, records, choices, void.
+function pair2(f: (a: string, b: number) => string): string { return f('q', 1) }
+export function c_fewer_own(): string { return run(() => 'x') + pair2((a) => 'y' + a) }
+function opt2(f: (n: number) => string = (n) => 'd' + n): string { return f(1) }
+export function c_default(): string { return opt2() + opt2((n) => 'c' + n) }
+export function c_nested(): string { const rows: Row[] = [{ name: 'a', n: 1 }, { name: 'b', n: 2 }]; return rows.map((r) => run((n) => r.name + (n + r.n))).join('') }
+export function c_record(): string { const t: Record<string, (n: number) => string> = { a: (n) => 'a' + n, b: (n) => 'b' + n }; return t['a']!(1) + t['b']!(2) }
+export function c_push(): string { const fs: ((n: number) => string)[] = []; fs.push((n) => 'p' + n); fs.push(() => 'q'); return fs.map((f) => f(2)).join('') }
+function pick2(n: number): boolean { return n > 0 }
+export function c_ternary(): string { const on = pick2(1); return run(on ? (n) => 'a' + n : (n) => 'b' + n) + run(pick2(0) ? (n) => 'a' + n : (n) => 'b' + n) }
+function run5(f: (n: number) => string): string { return f(1) + f(2) }
+export function c_early_return(): string { return run5((n) => { if (n > 1) { return 'big' } return 'small' + n }) }
+function run6(f: (n: number) => string | undefined): string { return (f(1) ?? 'none') + (f(2) ?? 'none') }
+export function c_optional_result(): string { return run6((n) => (n > 1 ? 'a' + n : undefined)) + run6(() => undefined) }
+function each2(f: (x: number) => void): void { f(1); f(2) }
+export function c_void_result(): string { let n = 0; each2((x) => { n = n + x }); each2((x) => { if (x > 1) { return } n = n + 10 }); return String(n) }
+type Fmt2 = (n: number) => string
+type G = { h: (s: string) => string }
+type O2 = { f: Fmt2; g: G }
+export function c_alias_in_type(): string { const o: O2 = { f: (n) => 'x' + n, g: { h: (s) => s + s } }; return o.f(2) + o.g.h('b') }
+function outer(f: (give: (g: (n: number) => string) => string) => string): string { return f((g) => g(7)) }
+export function c_callback_of_callback(): string { return outer((give) => give((n) => 'k' + n)) }
+export function c_local_function(): string { const run = (f: (n: number) => string): string => f(4); return run((n) => 'l' + n) + run(() => 'm') }
+export function c_as_type(): string { const f = ((n) => 'a' + n) as Fmt2; return f(5) }
+export function c_sorted(): string { const xs = [3, 1, 2]; return [...xs].sort((a, b) => b - a).join('') + String(xs.reduce(() => 1, 0)) }
+
+// What a predicate returns is a condition.
+export function c_statements(): string { const xs = [1, 2, 3]; return xs.filter((x) => { const y = x - 1; return y }).join('') }
+export function c_and_or(): string { const rows: Row[] = [{ name: 'a', n: 1 }, { name: '', n: 2 }, { name: 'c', n: 0 }]; return rows.filter((r) => r.name && r.n).map((r) => r.name).join('') + rows.filter((r) => r.name || r.n).length + String(rows.some((r) => !r.n)) + String(rows.every((r) => (r.n ? r.name : true))) }
+type Row2 = { id: number; tag?: string }
+export function c_optional_field(): string { const rows: Row2[] = [{ id: 1 }, { id: 2, tag: 'x' }, { id: 3, tag: '' }]; return String(rows.find((r) => r.tag)?.id) + String(rows.findIndex((r) => r.tag)) + String(rows.filter((r) => !r.tag).length) }
+export function c_comparison_stays(): string { const xs = [1, 2, 3]; return xs.filter((x) => x > 1 && x < 3).join('') + String(xs.some((x) => x === 2)) }
+type R = { b: number }
+export function c_object(): string { const rows: { a: R | undefined }[] = [{ a: { b: 1 } }, { a: undefined }]; return String(rows.filter((r) => r.a).length) }
+
+// The text of a choice between two kinds.
+export function c_bool_and(): string { const on = pick2(1); const off = pick2(0); return `${on && 'x'}|${off && 'x'}|${on || 'y'}|${off || 'y'}|` + (on && 3) + '|' + (off || 4) }
+export function c_number_and(): string { const n = 0; const m = 2; const s = ''; return `${n && 'a'}|${m && 'a'}|${n || 'b'}|${m || 'b'}|${s || 5}|${s && 5}|` }
+function num(n: number): number | undefined { return n > 5 ? n : undefined }
+export function c_nullish(): string { const a = num(1); const b = num(7); return `${a ?? '-'}|${b ?? '-'}|` + String(a ?? 'none') + '|' + (b ?? 'none') + '|' + String(num(1) ?? '-') }
+export function c_ternary2(): string { const n = 3; return `${n > 2 ? n : 'few'}|${n > 5 ? n : 'few'}|` + String(n > 2 ? 'a' : n) + (n > 4 ? n : 'b') }
+export function c_ternary_bool(): string { const n = 3; return String(n > 2 ? true : 'no') + String(n > 5 ? true : 'no') }
+export function c_optional_parts(): string { const a = num(1); const b = maybe(7); const n = 3; return `${n > 2 ? a : 'z'}|${n > 2 ? b : 5}|${n > 5 ? b : 5}|${b && n}|${a && 'q'}|` }
+export function c_called_once(): string { let n = 0; const next = (): number => { n = n + 1; return n }; const s = String(next() && 'a') + String(next() || 'b'); return s + n }
+type K = 'a' | 'b'
+function kind(n: number): K { return n > 0 ? 'a' : 'b' }
+export function c_union(): string { const k = kind(1); return `${k && 'x'}|${k === 'a' && 'y'}|${k === 'b' && 'y'}|${k === 'a' ? k : 1}|` }
+
+// What a function gives and takes: a union as a text, a text as a union, lists, records, a missing argument.
+function modes(f: (m: Mode) => string): string { return f('grid') + '|' + f('list-view') }
+export function c_union_as_text(): string { return modes((m) => m) + '|' + modes((m) => { if (m === 'grid') { return m } return 'no' }) + '|' + modes((m) => (m === 'grid' ? 'yes' : m)) }
+function modeOf(f: (n: number) => Mode): string { return f(1) + '|' + f(2) }
+export function c_text_into_union(): string { return modeOf(() => 'grid') + '|' + modeOf((n) => (n > 1 ? 'grid' : 'list-view')) + '|' + modeOf((n) => { if (n > 1) { return 'grid' } return 'list-view' }) }
+function maybeMode(f: (n: number) => Mode | undefined): string { return (f(1) ?? 'none') + '|' + (f(2) ?? 'none') }
+export function c_optional_union(): string { return maybeMode((n) => (n > 1 ? 'grid' : undefined)) + '|' + maybeMode(() => undefined) + '|' + maybeMode((n) => { if (n > 1) { return 'list-view' } return undefined }) }
+function modesOf(f: (n: number) => Mode[]): string { return f(1).join('+') }
+export function c_list_of_unions(): string { return modesOf(() => ['grid', 'list-view']) + '|' + modesOf((n) => { if (n > 1) { return [] } return ['grid'] }) }
+function rowOf(f: (n: number) => Row): string { const r = f(3); return r.name + r.n }
+function rowsOf(f: (n: number) => Row[]): string { return f(3).map((r) => r.name + r.n).join('/') }
+function name(m: Mode, short: boolean): string { if (short) { return m } return 'the ' + m }
+export function c_records(): string { return rowOf((n) => ({ name: 'a', n })) + '|' + rowOf((n) => { const m = n * 2; return { name: 'b', n: m } }) + '|' + rowsOf((n) => [{ name: 'c', n }, { name: 'd', n: 1 }]) }
+type Tagged = { id: number; tag?: string }
+function tagged(f: (r: Tagged) => string): string { return f({ id: 1 }) + '|' + f({ id: 2, tag: 't' }) }
+function label2(f: (n: number, o?: string) => string): string { return f(1) + '|' + f(2, 'b') }
+function given(f: (ms: Mode[]) => string): string { return f(['grid', 'list-view']) + '|' + f([]) }
+export function c_arguments(): string { return tagged((r) => r.id + (r.tag ?? '-')) + '|' + label2((n, o) => n + (o ?? 'none')) + '|' + label2((n) => 'n' + n) + '|' + given((ms) => ms.length + ms.join('+')) }
+export function c_list_of_functions(): string { const fs: ((m: Mode) => string)[] = [(m) => m, () => 'x']; return fs[0]!('grid') + fs[1]!('grid') + fs.map((f) => f('list-view')).join('+') }
+function known(s: string): Mode { if (s === 'grid') { return 'grid' } return s === 'g' ? 'grid' : 'list-view' }
+export function c_functions_of_the_file(): string { return name('grid', true) + '|' + name('grid', false) + '|' + known('grid') + '|' + known('g') + '|' + known('x') }
+function none(f: () => Mode): string { return f() }
+function noneText(f: () => string): string { return f() }
+function gives(on: boolean): () => Mode { return on ? () => 'grid' : () => 'list-view' }
+type Held = { mode: () => Mode; text?: () => string }
+export function c_no_parameters(): string { const g: () => Mode = () => 'grid'; const all: (() => Mode)[] = [() => 'grid', g]; const by: Record<string, () => Mode> = { a: () => 'list-view' }; const o: Held = { mode: () => 'grid', text: () => g() }; return none(() => 'grid') + '|' + none(g) + '|' + noneText(() => g()) + '|' + gives(true)() + gives(false)() + '|' + all.map((f) => f()).join('+') + '|' + by['a']!() + '|' + o.mode() + (o.text?.() ?? '') }
+export function c_held_in_a_variable(): string { const f: (m: Mode) => string = (m) => m; const g: (s: string) => Mode = (s) => (s === 'x' ? 'grid' : 'list-view'); return f('grid') + '|' + g('x') + '|' + g('y') + '|' + f(g('x')) }
+
+// The text of a value that may be missing.
+type Priced = { price: number; count?: number; tag?: string; marks?: number[]; on?: boolean }
+function priced(p?: Priced): string { return (p?.price.toString() ?? 'n') + '|' + (p?.count?.toString() ?? 'n') + '|' + (p?.count?.toFixed(1) ?? 'n') + '|' + (p?.count?.toString(2) ?? 'n') + '|' + (p?.tag?.toString() ?? 'n') + '|' + (p?.marks?.toString() ?? 'n') + '|' + (p?.on?.toString() ?? 'n') }
+function countOf(p: Priced): string | undefined { return p.count?.toString() }
+export function c_text_after_optional(): string { return priced({ price: 1, count: 3, tag: 't', marks: [1, 2], on: false }) + ' ' + priced({ price: 2 }) + ' ' + priced() + ' ' + (countOf({ price: 1, count: 2 }) ?? 'none') + (countOf({ price: 1 }) ?? 'none') }
+
+// A union of texts written where a text is wanted, and a text where the union is: at every write.
+type View = { mode: Mode; label: string; note?: string }
+const FIRST_MODE: Mode = 'grid'
+const FIRST_TEXT: string = FIRST_MODE
+const MODE_TEXTS: string[] = [FIRST_MODE, 'x']
+const MODE_NAMES: Record<string, string> = { a: FIRST_MODE }
+const MODES: Mode[] = ['list-view', 'grid']
+function modeAt(n: number): Mode { return n > 0 ? 'grid' : 'list-view' }
+function modeOr(n: number): Mode | undefined { return n > 1 ? undefined : modeAt(n) }
+function joinTexts(xs: string[]): string { return xs.join('+') }
+export function c_mode_in_constants(): string { return FIRST_TEXT + MODE_TEXTS.join('') + MODE_NAMES['a'] }
+export function c_mode_in_fields(): string { const m = modeAt(0); const o: View = { mode: m, label: m, note: m }; o.label += m; o.note = m; o.mode = 'grid'; return o.label + o.note + o.mode }
+export function c_mode_in_copies(): string { const o: View = { mode: 'grid', label: 'a' }; const p = { ...o, label: modeAt(0), mode: 'list-view' as Mode }; const q: View = { ...o, mode: 'list-view' }; return p.label + p.mode + q.mode + q.label }
+export function c_mode_in_variables(): string { let s: string = 'a'; s = modeAt(0); s += modeAt(1); const t: string = modeAt(1); return s + t.toUpperCase() + s.length }
+export function c_mode_in_lists(): string { const xs: string[] = [modeAt(0), 'a']; xs.push(modeAt(1)); xs[1] = modeAt(0); return xs.join() + xs.includes(modeAt(1)) + xs.indexOf(modeAt(1)) }
+export function c_mode_in_maps(): string { const r: Record<string, string> = { a: modeAt(0) }; r['b'] = modeAt(1); const m = new Map<string, string>(); m.set('a', modeAt(0)); m.set('b', modeAt(1)); return `${r['a']}${r['b']}${m.get('a')}${m.get('b')}` }
+export function c_mode_counted_in_a_record(): string { const n: Record<string, number> = {}; for (const m of [...MODES, 'grid' as Mode]) n[m] = (n[m] ?? 0) + 1; return `${n['grid']}${n['list-view']}` }
+export function c_mode_in_a_set(): string { const s = new Set<string>([modeAt(0)]); s.add(modeAt(1)); return `${s.has(modeAt(0))}${s.has('grid')}${s.size}` }
+export function c_modes_as_texts(): string { const xs: string[] = MODES; const ys: string[] = MODES.map((m) => m); return joinTexts(MODES) + joinTexts(MODES.slice(1)) + joinTexts(xs.length > 5 ? ['q'] : MODES) + xs.filter((x) => x.length > 4).length + ys.join() }
+export function c_texts_as_modes(): string { const names: string[] = ['grid', 'list-view']; const ms = names as Mode[]; return ms.filter((m) => m === 'grid').length + ms.join() + MODES.includes(names[0] as Mode) }
+export function c_mode_methods(): string { return MODES.map((m) => m.toUpperCase()).join() + MODES.map((m) => m.length).reduce((a, b) => a + b, 0) + MODES.filter((m) => m.startsWith('g')).length + MODES.map((m) => m.slice(1)).join() }
+export function c_modes_made(): string { const at: Mode[] = [1, 2].map((n) => (n > 1 ? 'grid' : 'list-view')); at.push('list-view'); const all = at.concat(['grid']); const more = Array.from({ length: 2 }, (_, i): Mode => (i > 0 ? 'grid' : 'list-view')); return all.join() + at.filter((m) => m === 'grid').length + more.join() }
+function modesFlat(n: number): Mode[] { return [1, 2].flatMap((x) => (x > n ? ['grid', 'grid'] : ['list-view'])) }
+export function c_modes_from_lists(): string { const at: Mode[] = ['a', 'b'].flatMap((t) => (t === 'a' ? ['grid'] : [])); const xs: number[] = [1, 2].flatMap((x) => [x / 2]); return modesFlat(1).join() + '|' + at.join() + '|' + modesFlat(0).filter((m) => m === 'grid').length + '|' + xs.join() }
+function listed(ms: Mode[]): string { return ms.join('+') }
+export function c_modes_in_an_argument(): string { const held: { ms: Mode[] } = { ms: ['x', 'g'].map((t) => known(t)) }; return [listed(['g', 'x'].map((t) => known(t))), listed(MODES.concat(['g'].map((t) => known(t)))), listed([...MODES, ...['x', 'g'].map((t) => known(t))]), listed(held.ms)].join() }
+export function c_modes_of_a_written_list(): string { const all = ['grid', 'list-view', 'grid']; return [listed((['grid', 'list-view'] as Mode[]).slice(1)), listed(['grid', 'list-view'].filter((t) => t !== 'grid') as Mode[]), listed(all.filter((t) => t === 'grid') as Mode[]), listed((all.length > 2 ? ['grid'] : ['list-view']).map((t) => t as Mode)), `${(['grid', 'list-view'] as Mode[]).filter((m: Mode) => m === 'grid').length}`].join() }
+function lastMode(ts: string[]): Mode { return ts.reduce((m: Mode, t) => (t === 'g' ? 'grid' : t === 'x' ? 'list-view' : m), 'list-view') }
+export function c_mode_from_texts(): string { const names = MODES.map((m: string) => m + '!'); const views: View[] = [{ mode: 'list-view', label: 'a' }, { mode: 'grid', label: 'b' }]; const last: Mode = views.reduce((m: Mode, v) => v.mode, 'list-view'); const made: Mode = ['a'].reduce((m: Mode, t) => (t === 'a' ? 'grid' : 'list-view'), modeAt(0)); return [lastMode(['g', 'y']), lastMode(['g', 'x']), lastMode([]), last, made, ...names].join() }
+export function c_modes_written_later(): string { let at: Mode[] = []; at = ['grid']; at.unshift('list-view'); at = [...at, at.length > 5 ? 'grid' : 'list-view']; let one: Mode = 'grid'; one = at.length > 2 ? 'list-view' : 'grid'; return at.join() + one }
+
+// A conditional and a `??` of a union of texts and a text.
+export function c_mode_or_another_text(): string { return [0, 1].map((n) => { const s = n > 0 ? modeAt(n) : 'x'; const t = n > 0 ? 'y' : n > 5 ? 'z' : modeAt(n); return s.toUpperCase() + t.length + `${n > 0 ? modeAt(n) : 'none'}` }).join() }
+export function c_mode_or_its_member(): string { return [0, 1].map((n) => { const s = n > 0 ? modeAt(0) : 'grid'; return `${s === 'grid'}${s}` }).join() }
+export function c_mode_or_nil(): string { return [0, 1, 2].map((n) => { const s = modeOr(n) ?? 'none'; const t = modeOr(n) ?? 'grid'; return s.toUpperCase() + (s === 'none') + t + (modeOr(n) ?? 'none').length }).join() }
+function modeText(n: number): string | undefined { return n > 0 ? modeOr(n) : 'x' }
+export function c_missing_mode_stays_missing(): string { return [0, 1, 2].map((n) => modeText(n) ?? 'none').join() + (modeText(2) === undefined) }
+type Shown = { mode?: Mode }
+function shownText(o: Shown): string { return (o.mode ? o.mode : 'x') + (o.mode === undefined ? 'y' : o.mode) + (o.mode || 'z') }
+export function c_tested_mode_or_a_text(): string { return shownText({ mode: undefined }) + shownText({ mode: 'grid' }) + [0, 2].map((n) => { const m = modeOr(n); return (m || 'x') + (m !== undefined ? m : 'y') }).join() }
+export function c_mode_or_text_compared(): string { return [0, 1].map((n) => { const m = modeAt(n); return `${(n > 0 ? m : 'none') === m}${(n > 0 ? 'none' : m) === 'none'}` }).join() }
+type Side = 'left' | 'right'
+export function c_two_unions(): string { const side: Side = 'left'; const pick = (n: number): Side => (n > 0 ? 'right' : side); return [0, 1].map((n) => { const s = n > 0 ? modeAt(n) : pick(n); return s + '.' }).join('') }
+
+// Two types of one shape: an object has the type of its place, not the first type of its shape.
+type User = { id: number; name: string }
+type Team = { id: number; name: string }
+function teamText(t: Team): string { return t.name + t.id }
+function userText(u: User): string { return u.name + u.id }
+export function c_objects_of_one_shape(): string { let at: Team[] = []; at = [{ id: 1, name: 'a' }]; at.push({ id: 2, name: 'b' }); at = [...at, { id: 3, name: 'c' }]; at = at.concat([{ id: 4, name: 'd' }]); at[0] = { id: 5, name: 'e' }; return at.map(teamText).join() }
+export function c_made_objects_of_one_shape(): string { const at: Team[] = [1, 2].map((id) => ({ id, name: 'm' })); let one: Team | null = null; if (at.length > 1) one = { id: 7, name: 'o' }; const u: User = { id: 8, name: 'u' }; return at.map((t) => teamText(t)).join() + (one === null ? '' : teamText(one)) + userText(u) }
+export function c_record_written_later(): string { let at: Record<string, number> = {}; at = { a: 3 }; at['b'] = 4; let by: Record<string, Team> = {}; by = { x: { id: 1, name: 'x' } }; by['y'] = { id: 2, name: 'y' }; return `${at['a']}${at['b']}${teamText(by['x']!)}${teamText(by['y']!)}` }
+
+// An object in a variable, in a list or as the result of a function has the type of the places it goes to.
+const FIRST_TEAM = { id: 1, name: 'f' }
+const SOME_TEAMS = [{ id: 2, name: 's' }]
+function aTeam(id: number) { return { id, name: 'k' } }
+function returned(id: number): Team { const t = { id, name: 'r' }; return t }
+function returnedList(id: number): Team[] { const ts = [{ id, name: 'l' }]; ts.push({ id: id + 1, name: 'p' }); const one = { id: 9, name: 'o' }; return [...ts, one] }
+function chosenTeam(isFirst: boolean): Team { const t = isFirst ? { id: 1, name: 'y' } : { id: 2, name: 'n' }; const u = t; return u }
+function foundTeam(id: number): Team | undefined { const ts = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]; return ts.find((t) => t.id === id) }
+function teamOr(t?: Team): Team { const none = { id: 0, name: 'z' }; return t ?? none }
+export function c_object_given_later(): string { const t = { id: 1, name: 'a' }; const u = { id: 2, name: 'b' }; return teamText(t) + userText(u) + teamText(FIRST_TEAM) + SOME_TEAMS.map(teamText).join() }
+export function c_object_returned_later(): string { return [returned(3), chosenTeam(true), chosenTeam(false), teamOr(), teamOr(foundTeam(2)), aTeam(4)].map(teamText).join() + returnedList(5).map(teamText).join() }
+export function c_object_changed_before_it_goes(): string { let t = { id: 1, name: 'a' }; t = { ...t, name: 'b' }; if (t.id > 0) t = { id: 7, name: 'c' }; const all: Team[] = []; all.push(t); return all.map((x) => teamText(x)).join() }
+export function c_objects_made_by_map(): string { const made = [1, 2].map((id) => ({ id, name: 'm' })); const kept = made.filter((t) => t.id > 1); return kept.map(teamText).join() + made.length }
+export function c_object_in_a_map(): string { const by = new Map<string, Team>(); const t = { id: 1, name: 'a' }; by.set('a', t); const r: Record<string, Team> = {}; const u = { id: 2, name: 'b' }; r['b'] = u; return teamText(by.get('a')!) + teamText(r['b']!) }
+export function c_object_in_a_field(): string { const lead = { id: 1, name: 'a' }; const box: { team: Team; n: number } = { team: lead, n: 2 }; return teamText(box.team) + box.n }
+export function c_object_with_its_type_beside_it(): string { const t = { id: 1, name: 'a' } as Team; const u = { id: 2, name: 'b' } satisfies Team; const ts = [{ id: 3, name: 'c' }] as Team[]; return t.name + u.name + ts[0]!.name }
+export function c_object_for_a_shape(): string { const t: { id: number; name: string } = { id: 1, name: 'a' }; return teamText(t) }
+export function c_object_in_a_loop(): string { let out = ''; for (const t of [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]) out += teamText(t); [{ id: 3, name: 'c' }].forEach((t) => { out += teamText(t) }); return out }
+
+// The fields say it where only one type has them.
+type Num = { v: number }
+type Txt = { v: string }
+type Gap = { at: number | null }
+type Spot = { at: number }
+function spotText(s: Spot): string { return `${s.at}` }
+export function c_object_known_by_its_fields(): string { const t = { v: 'x' }; const n = { v: 2 }; const none = { at: null }; const at = { at: 1 }; return t.v.length + `${n.v + 1}${none.at === null}` + spotText(at) }
+
+// A function in a variable.
+function modeIs(m: Mode): string { return m + '!' }
+export function c_local_functions(): string { const f = (m: Mode) => modeIs(m); const g = (m: Mode) => { return modeIs(m) }; let out = ''; const h = (m: Mode) => { out = modeIs(m) }; h('list-view'); return f('grid') + g('list-view') + out }
+
+// A text that may be missing, and a number added to it in the branch where it is there: a text like the other branch.
+function lengthAfter(a: string | null): string { return a === null ? 'x' : a + a.length }
+function oneAfter(a: string | null): string { return !a ? 'x' : a + 1 }
+function oneAfterIfThere(a?: string): string { return a !== undefined ? a + 1 : 'x' }
+function lengthBefore(a: string | null, n: number): string { return a === null ? `${n}` : n > 1 ? n + a : a.length + a }
+function lengthAfterTwo(a: string | null, b: string | null): string { return a === null || b === null ? 'x' : a + b + a.length }
+function lengthAfterThree(a: string | null): string { return a === null ? 'x' : a === '' ? 'empty' : a + a.length }
+function lengthAfterField(r: { note?: string; at: string | null }): string { return r.note ? r.note + r.note.length : r.at === null ? 'x' : r.at + 1 }
+export function c_text_and_number_in_a_branch(): string { return [lengthAfter('ab'), lengthAfter(null), oneAfter('ab'), oneAfter(''), oneAfter(null), oneAfterIfThere('q'), oneAfterIfThere()].join() }
+export function c_number_and_text_in_a_branch(): string { return [lengthBefore('ab', 1), lengthBefore('ab', 2), lengthBefore(null, 3)].join() }
+export function c_text_and_number_in_three_branches(): string { return [lengthAfterThree('ab'), lengthAfterThree(''), lengthAfterThree(null), lengthAfterTwo('a', 'b'), lengthAfterTwo('a', null)].join() }
+export function c_text_and_number_of_a_field(): string { return [lengthAfterField({ note: 'nn', at: null }), lengthAfterField({ at: null }), lengthAfterField({ at: 'q' })].join() }
+function lengthAfterLocal(a: string | null): string { const r = !a ? 'x' : a + a.length; return r + '!' }
+function textOr(a: string | null, b: string | null): string { return (a ?? (b === null ? 'x' : b + 2)) + 1 }
+function textAnd(a: string | null): string { return (a && a + a.length) || 'x' }
+function textInTemplate(a: string | null): string { return a === null ? 'x' : a + `${a.length}` + 1 }
+export function c_text_and_number_in_a_local(): string { return [lengthAfterLocal('ab'), lengthAfterLocal(null), textOr(null, 'd'), textOr(null, null), textOr('a', null), textAnd('ab'), textAnd(null), textInTemplate('ab'), textInTemplate(null)].join() }
+export function c_text_and_number_in_a_list(): string { const all = ['a', null, 'b']; return all.map((v) => (v === null ? '-' : v + v.length)).join() }
+function textOrNumber(a: string | null): string | number { return a === null ? 0 : a + 1 }
+function numberOrText(a: number | null): string | number { return a === null ? 'x' : a + 1 }
+export function c_text_or_number_stays(): string { return `${textOrNumber('ab')}${textOrNumber(null)}${numberOrText(1)}${numberOrText(null)}` }
