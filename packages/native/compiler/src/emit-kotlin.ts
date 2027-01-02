@@ -166,8 +166,6 @@ import {
   resolveForElementKey,
   forMissingByWarning,
   classifyNonBooleanLogicalOperand,
-  exprContainsJsx,
-  jsxInStringifiedChildWarning,
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
@@ -258,6 +256,7 @@ import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } fr
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
+import { findGivenElements, refuseElementsAsText } from './elements-as-text'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createKotlinEmitContext,
@@ -432,6 +431,7 @@ function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep =
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
  */
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
+  refuseElementsAsText(expr, expr, (x) => inferType(x, _kotlinExprInferCtx))
   // `${m ?? 'none'}` over an optional enum: its raw-value form (`kotlinEnumRaw`), never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return fallback
@@ -1566,6 +1566,7 @@ export function emitKotlin(
   // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
   const importedComponents = (crossFile?.components ?? []).filter((c) => !_componentNames.has(c.name))
   _importedComponentNames = new Set(importedComponents.map((c) => c.name))
+  findGivenElements(components, moduleDecls, [..._jsxFnNames, ..._importedComponentNames])
   _componentPropsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, c.props]))
   _componentSlotsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
   // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
@@ -7471,6 +7472,7 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
+  refuseElementsAsText(expr, e, (x) => inferType(x, _kotlinExprInferCtx))
   // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return `\${${fallback}}`
@@ -11887,13 +11889,6 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
   if (!kotlinExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) {
-    // Swift twin's rationale. Compose is the WORSE half of this bug: the
-    // stringified list compiles and renders a debug description, where Swift
-    // at least produces something visibly wrong in the same place.
-    if (exprContainsJsx(c.expr)) {
-      const w = jsxInStringifiedChildWarning('kotlin')
-      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-    }
     // Swift twin: a call to a helper that returns nothing renders nothing; it runs as a statement (#5152).
     if (isVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) return emitKotlinExpr(c.expr, indent)
     // Swift twin — a CALL to a JSX-returning helper. Here the emit was not

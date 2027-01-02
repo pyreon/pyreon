@@ -158,23 +158,15 @@ describe('non-view children on Kotlin', () => {
   const CHILDREN = `import { signal } from '@pyreon/reactivity'
 import { Stack, Text, Button } from '@pyreon/primitives'
 export function App() {
-  const rows = signal([{ id: 1 }])
   const n = signal(2)
   return (<Stack>
     <Button onPress={() => n.set(1)} />
     {\`total \${n()}\`}
-    {rows().map((r) => <Text>{r.id}</Text>)}
-    {rows().map((r) => <Text>{r.id}</Text>)}
   </Stack>)
 }`
 
   it('a template child is spliced into the Text argument, not wrapped in a redundant interpolation', () => {
     expect(kotlin(CHILDREN).code).toContain('Text(text = "total ${n}")')
-  })
-
-  it('the stringified-JSX-child complaint is emitted ONCE even for two identical offenders', () => {
-    const ws = kotlin(CHILDREN).warnings.filter((w) => w.startsWith('A JSX-producing expression used as a child'))
-    expect(ws).toHaveLength(1)
   })
 
   it('a <Button> with no children still gets the empty label Compose requires', () => {

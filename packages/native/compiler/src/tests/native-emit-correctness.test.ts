@@ -261,13 +261,7 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
   })
 })
 
-describe('`{arr.map(x => <JSX/>)}` as a child is loud and points at <For>', () => {
-  const MAP = `import { signal } from '@pyreon/reactivity'
-import { Stack, Text } from '@pyreon/primitives'
-export function App(){
-  const items = signal<string[]>(['a','b'])
-  return (<Stack>{items().map((i: string) => <Text>{i}</Text>)}</Stack>)
-}`
+describe('`<For>` in the place of `{arr.map(x => <JSX/>)}` (`native-elements-as-text.test.ts`)', () => {
   const FOR = `import { signal } from '@pyreon/reactivity'
 import { For } from '@pyreon/core'
 import { Stack, Text } from '@pyreon/primitives'
@@ -275,16 +269,8 @@ export function App(){
   const items = signal<string[]>(['a','b'])
   return (<Stack><For each={items} by={(i: string) => i}>{(i: string) => <Text>{i}</Text>}</For></Stack>)
 }`
-  it('the .map() form warns on both targets', () => {
-    for (const r of [swiftOf(MAP), kotlinOf(MAP)]) {
-      expect(r.warnings.join(' ')).toContain('does NOT lower to a list on iOS or Android')
-      expect(r.warnings.join(' ')).toContain('<For each={items}')
-    }
-  })
-  it('the <For> form is silent', () => {
-    for (const r of [swiftOf(FOR), kotlinOf(FOR)]) {
-      expect(r.warnings.filter((w) => w.includes('does NOT lower to a list'))).toEqual([])
-    }
+  it('is silent', () => {
+    for (const r of [swiftOf(FOR), kotlinOf(FOR)]) expect(r.warnings).toEqual([])
   })
 })
 

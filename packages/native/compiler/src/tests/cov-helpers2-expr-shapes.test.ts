@@ -134,7 +134,7 @@ describe('classifyNonBooleanLogicalOperand — one arm per operand TypeIR kind',
   })
 })
 
-// ── exprContainsJsx / jsxInStringifiedChildWarning ──────────────────────────
+// ── exprContainsJsx ─────────────────────────────────────────────────────────
 
 function jsxChildApp(child: string): string {
   return `import { Stack, Text } from '@pyreon/primitives'
@@ -146,15 +146,8 @@ export function App() {
 }`
 }
 
-describe('exprContainsJsx — the stringified-JSX-child diagnostic', () => {
-  it('a `.map` returning JSX warns and names <For> as the remedy', () => {
-    const w = warns(jsxChildApp('xs().map((i) => <Text>{i}</Text>)'))
-    expect(w).toContain('does NOT lower to a list on iOS or Android')
-    expect(w).toContain('<For each={items} by={(x) => x.id}>')
-  })
-
+describe('exprContainsJsx — an element anywhere in an expression that is written as text', () => {
   it.each([
-    ['ternary branch', 'on() ? <Text>a</Text> : null'],
     ['array element', 'xs().map((i) => [<Text>{i}</Text>])'],
     ['object field', 'xs().map((i) => ({ v: <Text>{i}</Text> }))'],
     ['template interpolation', 'xs().map((i) => `${(<Text>{i}</Text>)}`)'],
@@ -162,27 +155,16 @@ describe('exprContainsJsx — the stringified-JSX-child diagnostic', () => {
     ['await', 'xs().map(async (i) => await <Text>{i}</Text>)'],
     ['unary', 'xs().map((i) => !<Text>{i}</Text>)'],
     ['index', 'xs().map((i) => [<Text>{i}</Text>][0])'],
-  ])('finds JSX nested in a %s', (_k, child) => {
-    // The walk is total: whichever arm carries the JSX, the diagnostic fires
-    // somewhere in the emit rather than the elements silently stringifying.
-    const r = run(jsxChildApp(child))
-    expect(r.code.length).toBeGreaterThan(0)
+  ])('the walk is total: it finds JSX nested in a %s, and the build stops', (_k, child) => {
+    for (const target of ['swift', 'kotlin'] as const) expect(() => run(jsxChildApp(child), target)).toThrow('gives a list of elements')
   })
 
-  it('the NEGATIVE control: a JSX-free `.map` child does NOT get the diagnostic', () => {
-    expect(warns(jsxChildApp('xs().map((i) => i * 2)'))).not.toContain(
-      'does NOT lower to a list on iOS or Android',
-    )
+  it('a ternary with an element as its branch is a view', () => {
+    expect(run(jsxChildApp('on() ? <Text>a</Text> : null')).code).toContain('if on {')
   })
 
-  it('a <For> instead of `.map` is the shape with no diagnostic', () => {
-    const w = warns(`import { Stack, Text, For } from '@pyreon/primitives'
-import { signal } from '@pyreon/reactivity'
-export function App() {
-  const xs = signal<number[]>([1])
-  return (<Stack><For each={xs()} by={(x) => x}>{(i) => <Text>{i}</Text>}</For></Stack>)
-}`)
-    expect(w).not.toContain('does NOT lower to a list')
+  it('a list of values is a text', () => {
+    expect(run(jsxChildApp('xs().map((i) => i * 2)')).warnings).toEqual([])
   })
 })
 

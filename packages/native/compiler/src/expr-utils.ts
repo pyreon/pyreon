@@ -1616,22 +1616,8 @@ function typeNameForLogical(t: TypeIR): string {
 }
 
 /**
- * Does this expression contain a JSX node ANYWHERE inside it?
- *
- * Written as a TOTAL walk (mirroring `exprReferencesIdent`'s discipline) rather
- * than the shallow `*ProducesView` predicates, whose whole job is the opposite
- * question: "is the RESULT of this expression a view?".
- *
- * The gap between the two is where `{items.map((i) => <Text>{i}</Text>)}` fell.
- * A `call` is not view-producing, so both emitters routed it to the
- * stringification arm and emitted Swift `Text(verbatim: "\\(items.map({ … }))")`
- * / Kotlin `Text(text = "${items.map { … }}")` — the JSX children built and then
- * INTERPOLATED INTO A STRING, on both targets, with zero warnings. `<For>` is
- * the spelling that works, and nothing said so.
- *
- * Deliberately conservative in ONE direction only: it answers "is there JSX in
- * here", which is a sound trigger for a warning because a stringified
- * expression that builds views is never what the author meant.
+ * Does this expression contain a JSX node ANYWHERE inside it? A total walk, as `exprReferencesIdent` is: the
+ * `*ProducesView` predicates answer the other question, whether the RESULT of the expression is a view.
  */
 export function exprContainsJsx(e: ExprIR): boolean {
   switch (e.kind) {
@@ -1683,21 +1669,6 @@ export function exprContainsJsx(e: ExprIR): boolean {
 
 function stmtContainsJsx(s: { kind: string; expr?: ExprIR }): boolean {
   return s.expr !== undefined && exprContainsJsx(s.expr)
-}
-
-/**
- * `<For>` is the only list spelling that lowers. Shared so the two targets can
- * never drift on the remedy they name.
- */
-export function jsxInStringifiedChildWarning(target: 'swift' | 'kotlin'): string {
-  const emitted = target === 'swift' ? 'Text(verbatim: "\\(…)")' : 'Text(text = "${…}")'
-  return (
-    `A JSX-producing expression used as a child does NOT lower to a list on iOS or Android — ` +
-    `it is interpolated into a string (\`${emitted}\`), so the elements are rendered as their ` +
-    `debug description instead of as views. \`{items.map((x) => <Row … />)}\` is the shape that ` +
-    `hits this; use \`<For each={items} by={(x) => x.id}>{(x) => <Row … />}</For>\`, which lowers ` +
-    `to SwiftUI \`ForEach\` / Compose \`items()\`.`
-  )
 }
 
 /**

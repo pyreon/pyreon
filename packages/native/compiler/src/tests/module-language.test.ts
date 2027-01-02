@@ -21,7 +21,7 @@ it('a file is parsed as what its name says', () => {
 const ROWS: Record<string, readonly [lib: string, app: string]> = {
   'a type': [
     'export interface Item { id: number; label: string }\n',
-    "import type { Item } from './lib'\nexport function App() { const all = signal<Item[]>([]); return <Stack>{all().map((one) => <Text>{one.label}</Text>)}</Stack> }",
+    "import type { Item } from './lib'\nexport function App() { const all = signal<Item[]>([]); return <Stack><For each={all()} by={(one) => one.id}>{(one) => <Text>{one.label}</Text>}</For></Stack> }",
   ],
   'a signal': [
     "import { signal } from '@pyreon/reactivity'\nexport const count = signal(0)\n",
@@ -29,14 +29,14 @@ const ROWS: Record<string, readonly [lib: string, app: string]> = {
   ],
   'a name that Swift keeps for itself': [
     'export interface State { id: number; label: string }\n',
-    "import type { State } from './lib'\nexport function App() { const all = signal<State[]>([]); return <Stack>{all().map((one) => <Text>{one.label}</Text>)}</Stack> }",
+    "import type { State } from './lib'\nexport function App() { const all = signal<State[]>([]); return <Stack><For each={all()} by={(one) => one.id}>{(one) => <Text>{one.label}</Text>}</For></Stack> }",
   ],
 }
 
 describe('what an app imports from a `.ts` file does not depend on a generic function beside it', () => {
   for (const [label, [lib, app]] of Object.entries(ROWS)) {
     it.each(['swift', 'kotlin'] as const)(`${label} (%s)`, (target) => {
-      const source = `import { Stack, Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\n${app}`
+      const source = `import { For } from '@pyreon/core'\nimport { Stack, Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\n${app}`
       const compile = (text: string): readonly [string, readonly string[]] => {
         const files: Record<string, string> = { '/app/App.tsx': source, '/app/lib.ts': text }
         const { code, warnings } = transform(source, { target, filename: '/app/App.tsx', moduleIndex: createModuleIndex({ readModule: (path) => files[path], compiledModules: ['/app/App.tsx'] }) })

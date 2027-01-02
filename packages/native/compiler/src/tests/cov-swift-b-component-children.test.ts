@@ -129,13 +129,6 @@ describe('emitSwiftChild — the view / value dispatch', () => {
   it('a ternary with ONE view branch still takes the if/else lowering', () => {
     expect(sw(APP(`{true ? <Text>a</Text> : null}`)).code).toContain('if true {')
   })
-
-  it('a `.map()` that BUILDS JSX in a stringified child position is a named warning', () => {
-    const { warnings } = sw(
-      APP(`{[1, 2].map((i) => <Text>{i}</Text>)}`),
-    )
-    expect(warnings.some((w) => w.toLowerCase().includes('for'))).toBe(true)
-  })
 })
 
 describe('string-segment escaping — the control-character arms', () => {

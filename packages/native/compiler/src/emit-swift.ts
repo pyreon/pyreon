@@ -147,8 +147,6 @@ import {
   resolveForElementKey,
   forMissingByWarning,
   classifyNonBooleanLogicalOperand,
-  exprContainsJsx,
-  jsxInStringifiedChildWarning,
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
@@ -272,6 +270,7 @@ import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } fr
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
+import { findGivenElements, refuseElementsAsText } from './elements-as-text'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createSwiftEmitContext,
@@ -1853,6 +1852,7 @@ export function emitSwift(
   // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
   const importedComponents = (crossFile?.components ?? []).filter((c) => !_componentNames.has(c.name))
   _importedComponentNames = new Set(importedComponents.map((c) => c.name))
+  findGivenElements(components, moduleDecls, [..._jsxFnNames, ..._importedComponentNames])
   _componentPropsMap = new Map([...importedComponents, ...components].map((c) => [c.name, c.props]))
   _componentSlotsMap = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
   // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
@@ -3500,6 +3500,7 @@ function swiftAbsentAs(expr: ExprIR, emitted: string): string {
 }
 
 function swiftTemplatePart(expr: ExprIR, indent: number): string {
+  refuseElementsAsText(expr, expr, (x) => inferType(x, _activeInferCtx))
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _activeInferCtx))
@@ -8886,6 +8887,7 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // arrow's type is a function (never optional), so the nil-render path below
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
+  refuseElementsAsText(expr, e, (x) => inferType(x, _activeInferCtx))
   const emitted = emitSwiftExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `()` printed `()`).
@@ -13450,21 +13452,12 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   const slotUse = emitSwiftSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
   if (!swiftExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _activeInferCtx))) {
-    // The expression is about to be STRINGIFIED. If it builds JSX anywhere
-    // inside, the author wrote a list and is getting a debug description —
-    // `{items.map((i) => <Row/>)}` is the shape. `<For>` is what lowers.
-    // See `exprContainsJsx` for why the shallow view-producing predicate
-    // cannot see this.
-    if (exprContainsJsx(c.expr)) {
-      const w = jsxInStringifiedChildWarning('swift')
-      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-    }
     // A call to a helper that returns nothing (`function maybe(n) { if (n > 1) return null; return undefined }`,
     // #5152): the web renders nothing for `{undefined}`, so the call runs for its effects and adds no view.
     if (isVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _activeInferCtx))) return `let _ = ${emitSwiftExpr(c.expr, indent)}`
-    // A CALL to a JSX-returning helper. `exprContainsJsx` cannot see it (the
-    // JSX is in the helper's body, not in this expression), which is why the
-    // View was silently interpolated into the Text below.
+    // A CALL to a JSX-returning helper: the JSX is in the helper's body, not
+    // in this expression, so the View was silently interpolated into the Text
+    // below.
     const jsxHelper = jsxHelperCallName(c.expr, _jsxFnNames)
     if (jsxHelper !== null) {
       const w = jsxHelperCallWarning(jsxHelper, 'swift')
