@@ -16,8 +16,11 @@ export interface NativeShape {
   readonly models?: Readonly<Record<string, Json>>
   /** The places without a native type. Without it the operation is built. */
   readonly gaps?: readonly string[]
-  /** Kotlin has a type for it, only Swift has none. An app is written for both, so it is left out all the same. */
-  readonly kotlinBuilds?: true
+  /**
+   * The compilers that build it although it is left out. `kotlinc` alone: an app is written for both. Both: it is
+   * written as one scalar, and a value of the other type in the answer cannot be read.
+   */
+  readonly built?: readonly ('swiftc' | 'kotlinc')[]
 }
 
 const TEXT = { type: 'string' }
@@ -45,6 +48,10 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   aNullableField: { schema: ref('Plug'), models: { Plug: object({ volts: { type: ['integer', 'null'] }, maker: { anyOf: [ref('Maker'), NULL] } }), Maker: object({ name: TEXT }) } },
   aListWithNulls: { schema: ref('Row'), models: { Row: object({ cells: list({ type: ['string', 'null'] }) }) } },
   twoKindsOfText: { schema: ref('Code'), models: { Code: object({ value: { oneOf: [TEXT, { type: 'string', format: 'uuid' }] } }) } },
+  knownTextsOrAny: { schema: ref('Colour'), models: { Colour: object({ value: { anyOf: [TEXT, { type: 'string', enum: ['red', 'blue'] }] } }) } },
+  twoEnumsOfTexts: { schema: ref('Side'), models: { Side: object({ value: { oneOf: [{ type: 'string', enum: ['left'] }, { const: 'right' }] } }) } },
+  twoEnumsOfNumbers: { schema: ref('Floor'), models: { Floor: object({ value: { oneOf: [{ type: 'integer', enum: [1] }, { type: 'integer', enum: [2] }] } }) } },
+  theSameModelTwice: { schema: ref('Pair'), models: { Pair: object({ value: { anyOf: [ref('Half'), ref('Half')] } }), Half: object({ size: NUM }) } },
   aTextOrNull: { schema: ref('Name'), models: { Name: object({ value: { oneOf: [TEXT, NULL] } }) } },
   aListThatLeadsBack: { schema: ref('Branch'), models: { Branch: object({ name: TEXT, twigs: list(ref('Branch')) }) } },
   aMapThatLeadsBack: { schema: ref('Folder'), models: { Folder: object({ name: TEXT, folders: map(ref('Folder')) }) } },
@@ -66,9 +73,10 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
 
   // One of several types.
   textOrNumber: { schema: ref('Price'), models: { Price: object({ value: { oneOf: [TEXT, NUM] } }) }, gaps: ['Price.value'] },
+  severalTypesAtOnce: { schema: ref('Cell'), models: { Cell: object({ value: { type: ['string', 'integer'] } }) }, gaps: ['Cell.value'] },
   textOrList: { schema: ref('Query'), models: { Query: object({ value: { oneOf: [TEXT, list(TEXT)] } }) }, gaps: ['Query.value'] },
   wholeOrNumber: { schema: ref('Count'), models: { Count: object({ value: { oneOf: [INT, NUM] } }) }, gaps: ['Count.value'] },
-  textsAndNumbersInAnEnum: { schema: ref('Mode'), models: { Mode: object({ value: { enum: ['auto', 1, 2] } }) }, gaps: ['Mode.value'] },
+  textsAndNumbersInAnEnum: { schema: ref('Mode'), models: { Mode: object({ value: { enum: ['auto', 1, 2] } }) }, gaps: ['Mode.value'], built: ['swiftc', 'kotlinc'] },
   oneOfTwoModels: {
     schema: ref('Shape'),
     models: {
@@ -90,16 +98,18 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   },
 
   // A value of a type inside the same type.
-  aModelInItself: { schema: ref('Station'), models: { Station: object({ name: TEXT, next: { anyOf: [ref('Station'), NULL] } }) }, gaps: ['Station.next'] },
+  aModelInItself: { schema: ref('Station'), models: { Station: object({ name: TEXT, next: { anyOf: [ref('Station'), NULL] } }) }, gaps: ['Station.next'], built: ['kotlinc'] },
   twoModelsInEachOther: {
     schema: ref('Egg'),
     models: { Egg: object({ from: { anyOf: [ref('Hen'), NULL] } }), Hen: object({ first: ref('Egg') }) },
     gaps: ['Egg.from', 'Hen.first'],
+    built: ['kotlinc'],
   },
   aListInItself: { schema: ref('Nest'), models: { Nest: object({ inner: ref('Nested') }), Nested: list(ref('Nested')) }, gaps: ['Nest.inner[]', 'Nested[]'] },
 
   // Nothing but `null`, and an answer that may be `null` as a whole.
-  onlyNull: { schema: ref('Gone'), models: { Gone: object({ id: TEXT, was: NULL }) } },
+  onlyNull: { schema: ref('Gone'), models: { Gone: object({ id: TEXT, was: NULL }) }, gaps: ['Gone.was'] },
+  nullOrAText: { schema: ref('Empty'), models: { Empty: object({ was: { enum: ['gone', null] } }) } },
   aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) } },
   aListOrNull: { schema: { type: ['array', 'null'], items: TEXT } },
   aResultOrNull: { as: 'result', schema: { anyOf: [ref('Stool'), NULL] }, models: { Stool: object({ row: INT }) } },

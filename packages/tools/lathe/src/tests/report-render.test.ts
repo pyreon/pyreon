@@ -309,10 +309,10 @@ describe('native verdict detail (audit G1/G2)', () => {
           path: 'a.native.tsx',
           target: 'kotlin',
           verdict: 'partial',
-          warnings: ['null declaration `Pet`: field `tags` — dropping.'],
+          warnings: ['useDroppable declaration `zone`: `canDrop` — dropping.'],
           markers: ['PyreonQuery<'],
           leaked: [],
-          declarations: [{ name: 'Pet', verdict: 'partial', reasons: ['field `tags` — dropping.'] }],
+          declarations: [{ name: 'zone', verdict: 'partial', reasons: ['`canDrop` — dropping.'] }],
           compiled: { ok: true, errors: [] },
         },
         {
@@ -330,7 +330,24 @@ describe('native verdict detail (audit G1/G2)', () => {
     expect(out).toContain('does not compile')
     expect(out).toContain("✗ error invalid redeclaration of 'Pet'")
     expect(out).toMatch(/! partial\s+a\.native\.tsx\s+kotlin\s+compiled/)
-    expect(out).toContain('! partial Pet — field `tags` — dropping.')
+    expect(out).toContain('! partial zone — `canDrop` — dropping.')
     expect(out).toMatch(/✓ lowers\s+b\.native\.tsx\s+swift\s+not compiled/)
+  })
+
+  it('names the fields that only a native schema leaves out once, below the files', () => {
+    const verdict = (path: string, target: 'swift' | 'kotlin', unchecked: string[]) => ({
+      path,
+      target,
+      verdict: 'lowers' as const,
+      warnings: unchecked.map((f) => `s declaration \`Pet\`: field \`${f.slice(4)}\` has an unsupported shape. Dropping field.`),
+      markers: ['PyreonQuery<'],
+      leaked: [],
+      declarations: [],
+      unchecked,
+    })
+    const out = render(result(), { ran: true, files: [verdict('a.native.tsx', 'swift', ['Pet.tags']), verdict('a.native.tsx', 'kotlin', ['Pet.tags']), verdict('b.native.tsx', 'swift', ['Pet.owner'])] })
+    expect(out.match(/Pet\.tags/g)).toHaveLength(1)
+    expect(out).toContain('! schema  2 fields not checked on iOS and Android as on the web: Pet.tags, Pet.owner')
+    expect(out).not.toContain('unsupported shape')
   })
 })

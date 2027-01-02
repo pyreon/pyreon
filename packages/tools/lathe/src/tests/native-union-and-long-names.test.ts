@@ -4,7 +4,8 @@
  * 1. A `oneOf` / `anyOf` of different shapes (here an inline one with a
  *    discriminator) became `var shape: Any` in a `Codable` Swift struct: PMTC
  *    types a value with no single native type as `Any` without a word, `swiftc`
- *    failed, and Lathe reported nothing. The verifier now reads the EMITTED
+ *    failed, and Lathe reported nothing. Such an operation stays on the web now
+ *    (`native-gaps.test.ts`), and the verifier, the net below, reads the EMITTED
  *    source for an `Any`-typed field of a `Codable` / `@Serializable`
  *    declaration, so the diagnosis is the compiler's own decision: a union the
  *    compiler collapses to one type (`string | uuid`, `string | enum`, the same
@@ -119,66 +120,45 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     }, 300_000)
   })
 
-  it('the issue\'s discriminated `oneOf` of two object shapes is named on both targets and is `broken`', () => {
+  it("the issue's discriminated `oneOf` of two object shapes stays on the web, and is named", () => {
     const out = multiplatform(UNION)
-    const report = verifyNative(out.files, transform)
-    for (const f of report.files) {
-      expect(f.verdict).toBe('broken')
-      const lathe = f.warnings.filter((w) => w.startsWith('lathe:'))
-      expect(lathe).toEqual([
-        f.target === 'swift'
-          ? expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Swift, and `Any` is not `Codable`, so this module does NOT compile\./)
-          : expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Kotlin, .*does NOT compile on the real build/),
-      ])
-      expect(classifyWarning(lathe[0] as string)).toBe('fatal')
-      expect(f.declarations.find((d) => d.name === 'Thing')?.verdict).toBe('broken')
-    }
-    expect(worstVerdict(report)).toBe('broken')
+    expect(out.reach.get('getThing')).toEqual({ reach: 'web-only', noNativeType: ['Thing.f'], reason: expect.stringMatching(/^`Thing\.f` is one of 2 types \(`Circle`, `Square`\)/) })
+    // It was the only operation of its tag.
+    expect(out.files.some((f) => f.path.endsWith('.native.tsx'))).toBe(false)
   })
-
-  it('PMTC itself says nothing fatal about it, and Swift does not compile: what the warning stands for', () => {
-    const module = multiplatform(UNION).files.find((f) => f.path.endsWith('.native.tsx'))?.contents as string
-    const swift = transform(module, { target: 'swift' })
-    // It drops the schema binding's `union(…)` field (a `dropped` warning); of the `Any` in the type it says nothing.
-    expect(swift.warnings.filter((w) => classifyWarning(w) === 'fatal' || /\bAny\b/.test(w))).toEqual([])
-    expect(swift.code).toContain('var f: Any')
-    if (hasSwiftc()) expect(validateSwiftWithStubs(swift.code).ok).toBe(false)
-  }, 300_000)
 
   it('`lathe generate --strict-native` fails on it on a machine without swiftc / kotlinc', async () => {
-    const { code, report } = await strict(UNION, false)
-    expect(code).toBe(1)
-    for (const f of report.projects[0]?.verify.files ?? []) {
-      expect(f.compiled).toEqual({ skipped: expect.any(String) })
-      expect(f.verdict).toBe('broken')
-    }
+    expect((await strict(UNION, false)).code).toBe(1)
   }, 300_000)
 
-  it.each<[string, unknown]>([
-    ['an `anyOf` of a string and an integer', { anyOf: [{ type: 'string' }, { type: 'integer' }] }],
-    ['an integer or a number', { oneOf: [{ type: 'integer' }, { type: 'number' }] }],
-    ['a multi-type', { type: ['string', 'integer'] }],
-    ['free-form JSON', {}],
-    ['a free-form map (`type: object` alone)', { type: 'object' }],
-    ['a union as an array item', { type: 'array', items: { oneOf: [ref('Circle'), ref('Square')] } }],
-  ])('the class: %s is named on both targets', (_name, field) => {
-    const report = verifyNative(multiplatform(withField(field)).files, transform)
-    for (const f of report.files) {
-      expect(f.verdict, f.target).toBe('broken')
-      expect(f.warnings.some((w) => /^lathe: declaration `\w+`: field `\w+` is `[^`]*\bAny\b/.test(w)), f.warnings.join('\n')).toBe(true)
-    }
-  })
+  // Lathe leaves out what it knows; the verifier reads what the compiler makes of the rest.
+  describe('an `Any` that reached a native module all the same', () => {
+    const lowered = multiplatform(withField({ type: 'string' })).files.find((f) => f.path.endsWith('.native.tsx')) as { path: string; contents: string }
+    const byHand = { ...lowered, contents: lowered.contents.replace(/^ {2}f: string$/m, '  f: string | { n: number }') }
 
-  it('a union model a field names, and an operation response that is a union, are named', () => {
-    const viaModel = spec({ ...SHAPES, Shape: { oneOf: [ref('Circle'), ref('Square')] }, Thing: { type: 'object', properties: { s: ref('Shape') }, required: ['s'] } })
-    const asResponse = spec(SHAPES, {
-      '/shape': { get: { operationId: 'getShape', responses: { 200: { description: 'ok', ...json({ type: 'object', properties: { s: { oneOf: [ref('Circle'), ref('Square')] } }, required: ['s'] }) } } } },
-    })
-    for (const text of [viaModel, asResponse]) {
-      const report = verifyNative(multiplatform(text).files, transform)
+    it('is named on both targets and is `broken`', () => {
+      expect(byHand.contents).not.toBe(lowered.contents)
+      const report = verifyNative([byHand], transform)
+      for (const f of report.files) {
+        expect(f.verdict).toBe('broken')
+        const lathe = f.warnings.filter((w) => w.startsWith('lathe:'))
+        expect(lathe).toEqual([
+          f.target === 'swift'
+            ? expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Swift, and `Any` is not `Codable`, so this module does NOT compile\./)
+            : expect.stringMatching(/^lathe: declaration `Thing`: field `f` is `Any` in the emitted Kotlin, .*does NOT compile on the real build/),
+        ])
+        expect(classifyWarning(lathe[0] as string)).toBe('fatal')
+        expect(f.declarations.find((d) => d.name === 'Thing')?.verdict).toBe('broken')
+      }
       expect(worstVerdict(report)).toBe('broken')
-      for (const f of report.files) expect(f.warnings.some((w) => w.startsWith('lathe: declaration')), f.warnings.join('\n')).toBe(true)
-    }
+    })
+
+    it('PMTC itself says nothing fatal about it, and Swift does not compile: what the warning stands for', () => {
+      const swift = transform(byHand.contents, { target: 'swift' })
+      expect(swift.warnings.filter((w) => classifyWarning(w) === 'fatal' || /\bAny\b/.test(w))).toEqual([])
+      expect(swift.code).toContain('var f: Any')
+      if (hasSwiftc()) expect(validateSwiftWithStubs(swift.code).ok).toBe(false)
+    }, 300_000)
   })
 
   it.each<[string, unknown]>([
@@ -187,6 +167,7 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     ['a union of consts', { oneOf: [{ const: 'a' }, { const: 'b' }] }],
   ])('is quiet for %s', (_name, field) => {
     const report = verifyNative(multiplatform(withField(field)).files, transform)
+    expect(report.files).toHaveLength(2)
     for (const f of report.files) expect(f.warnings.filter((w) => w.startsWith('lathe:'))).toEqual([])
   })
 

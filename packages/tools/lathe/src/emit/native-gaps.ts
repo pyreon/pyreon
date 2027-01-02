@@ -1,11 +1,11 @@
 /**
  * What an operation carries that native code has no type for.
  *
- * Swift and Kotlin decode an answer into a type that is fixed when the app is built. PMTC types free-form JSON, and a
- * value that is one of several types, as `Any`, which neither platform decodes; and a Swift struct cannot hold a value
- * of its own type. The file with such a type does not build, and an app is built from all of its files together. So
- * the operation is left out of the native module, with the models only it needs, and named with the place. All others
- * stay.
+ * Swift and Kotlin decode an answer into a type that is fixed when the app is built. PMTC types free-form JSON, a value
+ * that is one of several types and a field that is always `null` as `Any`, which neither platform decodes; and a Swift
+ * struct cannot hold a value of its own type. The file with such a type does not build, and an app is built from all of
+ * its files together. So the operation is left out of the native module, with the models only it needs, and named with
+ * the place. All others stay.
  *
  * This says before anything is written what the compilers will do with a type. `native-gaps.test.ts` holds it to them.
  */
@@ -145,6 +145,15 @@ function collect(type: IrType, at: string, byValue: boolean, models: Models, int
     case 'unknown':
       into.gaps.push({ at, what: 'free-form JSON' })
       break
+    case 'null':
+      into.gaps.push({ at, what: 'always `null`' })
+      break
+    case 'enum': {
+      // Written as one scalar natively, and a text does not decode into a number.
+      const kinds = [...new Set(type.values.map((v) => typeof v))].sort()
+      if (kinds.length > 1) into.gaps.push({ at, what: `an enum of ${kinds.length} types (${kinds.map(shortType).join(', ')})` })
+      break
+    }
     case 'ref': {
       const target = models.get(type.name)
       if (target === undefined) break
@@ -164,7 +173,7 @@ function collect(type: IrType, at: string, byValue: boolean, models: Models, int
     case 'union': {
       const options = nativeOptions(type)
       if (options.size > 1) into.gaps.push({ at, what: options.has('unknown') ? 'free-form JSON' : `one of ${options.size} types (${[...options].map(shortType).join(', ')})` })
-      else for (const o of type.options) collect(o, at, byValue, models, into)
+      else for (const o of type.options) if (o.kind !== 'null') collect(o, at, byValue, models, into)
       break
     }
     case 'object':

@@ -1578,7 +1578,7 @@ Paths passed on the command line are relative to the working directory.
 | `patches` | `({ op: "add"; path: string; value: unknown; } \| { op: "replace"; path: string; value: unknown; } \| { op: "remove"; path: string; })[]` | — | Corrections applied to the spec BEFORE it is read — RFC 6902 `add` / `replace` / `remove` at an RFC 6901 pointer. A note's `at` (`#/paths/…`) can be pasted in as the path. A patch whose target no longer exists FAILS the run: the spec changed under it and it needs another look. |
 | `naming` | `LatheNaming` | — | Rename what Lathe generates. Each function receives Lathe's own choice as `default`, so returning it keeps it. Results are checked: an invalid name or two things mapped to one name is an error naming both. |
 | `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and the `swift` / `kotlin` model files are never passed. Must be deterministic, like everything else here. |
-| `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower. |
+| `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower, or when an operation is left out of the native modules because it carries a type native code does not have. `operations.<id>.hook: false` says that the web is enough for that operation. |
 | `nativeModels` | `NativeModelsConfig` | — | Options for the `swift` and `kotlin` plugins, which write the spec's models as plain native types -- `swift/Models.swift` (`Codable` structs) and `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) -- for an iOS / Android app with its own networking. No Pyreon runtime is involved; point Xcode / Gradle at those files. |
 | `nativeAuth` | `NativeAuthConfig` | — | The credential the generated NATIVE modules send (`target: 'multiplatform'`). |
 | `projects` | `{ name, input, …any key above }[]` | — | Several specs in one run, each with its own output and target. |
@@ -1609,7 +1609,7 @@ lathe [spec]                   # same as lathe generate [spec]
 | `--base-url <url>` | override `baseUrl` |
 | `--config <file>` | use this config instead of the nearest `pyreon.config.*` |
 | `--dry-run` | report what `generate` would write and remove; touch nothing |
-| `--strict-native` | exit 1 when a native module fails to lower |
+| `--strict-native` | exit 1 when a native module fails to lower, or an operation has a type native code does not |
 | `--fail-on-breaking` | exit 1 when the spec breaks the client contract |
 | `--format text\|markdown\|github\|json` | `diff` only — how the report is rendered |
 | `--json` | machine-readable output (shape below) |
@@ -1657,7 +1657,7 @@ interface JsonReport {
     removed: string[]               // orphans removed (see below)
     stale: string[]                 // check / --dry-run: paths that would change
     dryRun: boolean
-    reach: Record<string, { reach: 'web+native' | 'web-only'; reason?: string }>
+    reach: Record<string, { reach: 'web+native' | 'web-only'; reason?: string; leftOut?: string[]; noNativeType?: string[] }>
     notes: Array<{ code: string; at: string; message: string; severity: 'loss' | 'choice' }>
     verify: { ran: boolean; reason?: string; files: unknown[] }
     changes: Array<{ code: string; severity: 'breaking' | 'additive'; subject: string; detail: string }>
@@ -1846,7 +1846,6 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
-| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
 | `native-large-schema` | loss | `validator: 'zod'` with `target: 'multiplatform'` and a model or response of a native module whose schema would hold more than 10,000 types with the models it refers to nested in it — it names those models instead, and the native check skips the fields that refer to another model |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
@@ -1902,30 +1901,33 @@ never touched. Commit the manifest with the rest of the output.
   `kotlinc` are installed, and against an older compiler it reports these
   modules `BROKEN` rather than claiming they lower.
 - A verdict of **`partial`** means the module lowers but PMTC dropped part of
-  a model (a field it cannot represent); the report names the declaration.
+  it; the report names the declaration. A field that only the native schema
+  leaves out, or checks differently than the web, does not change the verdict:
+  the line `schema` names it. An answer has such a field in full. It matters
+  where your own code calls `parse`.
 - **No multi-project composition.** `projects: [...]` writes N independent
   output trees; there is no combined entry across them.
 - **`faker` does not reach native**, and neither do the preview components.
-- **Free-form JSON does not reach native.** A field with no schema, a bare
-  `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
-  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
-  operation's component) holding it does not build; reported as
-  `native-free-form-json`, naming each field. A web app that uses the same
-  module shows such values as they are.
-- **Unions the compiler cannot type do not reach native.** A `oneOf` /
-  `anyOf` of different shapes, with or without a `discriminator`, is typed
-  Swift `Any` / Kotlin `Any` in a native module, which neither platform
-  decodes, so the model holding it does not build. The compiler does not say
-  so; the verifier reads its output and names every `Any`-typed field of a
-  `Codable` struct / `@Serializable` class (`lathe: declaration \`Thing\`:
-  field \`shape\` is \`Any\` …`), so the module is `broken` and
-  `--strict-native` fails, whether or not `swiftc` / `kotlinc` are installed.
-  A union the compiler collapses to one type is not reported, because it
-  builds: a string or a `uuid` string, a string or a string enum, the same
-  `$ref` twice, two integer enums (`X | null` is an optional `X`). The plain
-  `swift` / `kotlin` model plugins do declare a union, as an enum / sealed
-  interface. The module's schema, which the web build also validates every
-  response with, accepts every member of the union.
+- **Some types have no native counterpart**, and an operation that carries one
+  stays on the web:
+  - free-form JSON (no schema, a bare `type: object`,
+    `additionalProperties: true`);
+  - one of several types: a `oneOf` / `anyOf` of different shapes, with or
+    without a `discriminator`, or an `enum` of texts and numbers. Types that
+    are written alike are one type and no problem: a string or a `uuid`
+    string, a string or a string enum, the same `$ref` twice, two integer
+    enums, `X | null`;
+  - a field that is always `null`;
+  - a model inside itself by value (`Node { next: Node | null }`). Through a
+    list or a map it is no problem.
+
+  The other operations of the tag reach native. The top of the `.native.tsx`
+  file lists what is not in it, `lathe generate` names the place (`Order.meta`)
+  under "native reach", and `--strict-native` fails. To get the operation back,
+  give the value another type with `patches`. If the web is enough for it, set
+  `operations.<id>.hook: false`, and `--strict-native` passes. The plain `swift`
+  / `kotlin` model plugins do declare a union, as an enum / sealed interface.
+- **A tag can have no native file**, when no operation of it is left for one.
 - **A compile that ran outranks a prediction.** When `swiftc` / `kotlinc`
   compile a module, a warning that predicts a failure that compile could have
   caught no longer counts against it (it is still reported). One the stub

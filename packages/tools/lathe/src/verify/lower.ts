@@ -689,8 +689,15 @@ function decide(markers: string[], leaked: string[], warnings: string[], source:
   if (wantsSchema && !markers.some((m) => m.startsWith('PyreonZodSchema_'))) return 'web-only'
   if (wantsQuery && !markers.some((m) => m === 'PyreonQuery<')) return 'web-only'
   if (wantsStream && !markers.some((m) => m === 'PyreonStream<')) return 'web-only'
-  if (source.includes('useMutation') && !markers.some((m) => m === 'PyreonMutation<')) return 'web-only'
-  if (markers.length === 0) return warnings.length > 0 ? 'web-only' : 'broken'
+  const wantsMutation = source.includes('useMutation')
+  if (wantsMutation && !markers.some((m) => m === 'PyreonMutation<')) return 'web-only'
+  if (markers.length === 0) {
+    if (warnings.length > 0) return 'web-only'
+    // Endpoints alone (each operation is web-only, or answers nothing) become no native code of their own.
+    const onlyEndpoints = source.includes('.endpoint(') && !wantsSchema && !wantsQuery && !wantsStream && !wantsMutation
+
+    return onlyEndpoints ? 'lowers' : 'broken'
+  }
 
   return 'lowers'
 }

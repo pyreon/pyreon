@@ -11,7 +11,7 @@ import { generate } from '../core/generate'
 import type { OperationReach } from '../core/ir'
 import { SHAPES, specOf, VALIDATORS } from './fixtures/native-shapes'
 import { hasSwiftc, kotlinCompileReal, kotlinRun, kotlinxSerialization } from './helpers/native-toolchain'
-import { transform, validateSwiftFilesWithStubs } from './native-plugins'
+import { transform, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './native-plugins'
 
 const rule = vi.hoisted(() => ({ on: true }))
 vi.mock('../emit/native-gaps', async (original) => {
@@ -25,6 +25,7 @@ type Target = 'swift' | 'kotlin'
 
 const NAMES = Object.keys(SHAPES)
 const MISSING = NAMES.filter((n) => SHAPES[n]?.gaps !== undefined)
+const notBuiltBy = (compiler: 'swiftc' | 'kotlinc'): string[] => MISSING.filter((n) => !SHAPES[n]?.built?.includes(compiler)).sort()
 
 /** The native file of each shape, by the shape's name. */
 function filesOf(names: readonly string[], validator: Validator, on = true): { files: Map<string, string>; reach: Map<string, OperationReach> } {
@@ -150,11 +151,11 @@ describe.each(VALIDATORS)('what the compilers say, with %s', { timeout: 400_000 
     expect(res.ok, res.error).toBe(true)
   })
 
+  // One by one: `swiftc` stops at the first file with an error.
   it('swiftc builds nothing Lathe leaves out', { skip: !hasSwiftc() }, () => {
     const { code, refused } = emitted(filesOf(MISSING, validator, false).files, 'swift')
-    const res = validateSwiftFilesWithStubs([...code.values()])
-    const unbuilt = wrong(res.error ?? '', [...code.keys()], /Input(\d+)\.swift:\d+:\d+: error/g)
-    expect([...refused, ...unbuilt].sort()).toEqual([...MISSING].sort())
+    const unbuilt = [...code].filter(([, file]) => !validateSwiftWithStubs(file).ok).map(([name]) => name)
+    expect([...refused, ...unbuilt].sort()).toEqual(notBuiltBy('swiftc'))
   })
 
   it('kotlinc builds everything Lathe keeps, and kotlinx.serialization reads it', { skip: !kx }, () => {
@@ -165,6 +166,19 @@ describe.each(VALIDATORS)('what the compilers say, with %s', { timeout: 400_000 
 
   it('kotlinc builds nothing Lathe leaves out, unless only Swift has no type for it', { skip: !kx }, () => {
     const { code, refused } = emitted(filesOf(MISSING, validator, false).files, 'kotlin')
-    expect([...refused, ...kotlinWrong(code)].sort()).toEqual(MISSING.filter((n) => !SHAPES[n]?.kotlinBuilds).sort())
+    expect([...refused, ...kotlinWrong(code)].sort()).toEqual(notBuiltBy('kotlinc'))
+  })
+
+  it('a number in an enum of texts and numbers builds, and cannot be read', { skip: !kx }, () => {
+    const { code } = emitted(filesOf(['textsAndNumbersInAnEnum'], validator, false).files, 'kotlin')
+    const main = `import kotlinx.serialization.json.Json
+
+fun main() {
+    for (text in listOf("\\"auto\\"", "1")) println(runCatching { Json.decodeFromString<Mode>("{\\"value\\":$text}") }.isSuccess)
+}
+`
+    const classes = serializableClasses(code.get('textsAndNumbersInAnEnum') as string).join('\n\n')
+    const ran = kotlinRun({ 'Main.kt': `import kotlinx.serialization.Serializable\n${main}\n${classes}\n` }, 'MainKt', kx as NonNullable<typeof kx>)
+    expect(ran.output.trim().split('\n'), ran.output).toEqual(['true', 'false'])
   })
 })
