@@ -35,7 +35,7 @@ export interface OwnVersions {
 function installedPackage(file: string): { dir: string; name: string } | undefined {
   const [dir, name] = /^.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/.exec(file) ?? []
 
-  return dir && name ? { dir, name: name.replace('\\', '/') } : undefined
+  return dir && name ? { dir, name: name.replaceAll('\\', '/') } : undefined
 }
 
 /** With the app's own settings the answer for a package that stays outside would be its name, and not the file. */
