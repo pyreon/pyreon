@@ -20,6 +20,7 @@ const SEARCHES: string[] = ${list(SEARCHES)}
 function shape(s: string): string { return s.length + ':' + s }
 function each(answer: (t: string, s: string) => string): string { return TEXTS.map((t) => SEARCHES.map((s) => answer(t, s)).join(' ')).join('\\n') }
 `
+
 const TABLE = `${EACH}
 export function c_starts_with(): string { return each((t: string, s: string) => String(t.startsWith(s))) }
 export function c_ends_with(): string { return each((t: string, s: string) => String(t.endsWith(s))) }
@@ -41,6 +42,7 @@ interface Row { name: string; note?: string }
 const ROWS: Row[] = [{ name: 'Re\\u0301mi', note: 'e\\u0301' }, { name: 'Ada' }]
 const PLAIN = { name: 'ab' }
 `
+
 const WRITTEN = `${GIVEN}
 const MARK: string = t('[$&|$$|$1]')
 export function c_empty_search_keeps_every_row(): string { return ROWS.filter((r) => r.name.toLowerCase().includes(t(''))).map((r) => r.name).join('|') }
@@ -66,6 +68,7 @@ export function c_slice_at_index(): string { return each((t: string, s: string) 
 export function c_last_index_of_a_value(): string { return String(t('a-b-c').lastIndexOf('-')) + ',' + String(t('a-b-c').lastIndexOf('-', 2)) + ',' + String(t('a-b-c').lastIndexOf('-', 2.9)) + ',' + String(t('a-b-c').lastIndexOf('-', 0 / 0)) }
 export function c_optional_replace(): string { return ROWS.map((r) => r.note?.replace('e', 'a') ?? '-').join('|') + ',' + ROWS.map((r) => r.note?.replaceAll('e', '$&$&') ?? '-').join('|') }
 `
+
 const CORPORA = [['every text and every search', TABLE], ['as an app writes it', WRITTEN], ['did not build before', NEW]] as const
 
 describe('a search in a text answers as on the web on both targets', () => {

@@ -5318,10 +5318,10 @@ public func renderRadar(_ axes: [RadarAxis], _ series: [RadarSeries], _ box: Pyr
 
 public func withAlpha(_ color: String, _ alpha: Double) -> String {
     let a = max(0.0, min(1.0, alpha))
-    if color.hasPrefix("rgb(") && color.hasSuffix(")") {
+    if color.pyreonStartsWith("rgb(") && color.pyreonEndsWith(")") {
       return "rgba(\(pyreonSlice(color, 4, pyreonSub(color.utf16.count, 1))), \(pyreonNumberString(a)))"
     }
-    if !color.hasPrefix("#") {
+    if !color.pyreonStartsWith("#") {
       return color
     }
     let hex = pyreonSlice(color, 1)
@@ -15008,7 +15008,7 @@ public func otherKindWord(_ kind: String, _ m: ChartMessages) -> String {
     return kind
   }
 
-public func fillMessage(_ template: String, _ key: String, _ value: String) -> String { { (s: String, f: String, r: String) -> String in s.replacingOccurrences(of: f, with: r, options: [], range: s.range(of: f)) }(template, "{\(key)}", value) }
+public func fillMessage(_ template: String, _ key: String, _ value: String) -> String { template.pyreonReplace("{\(key)}", value) }
 
 public func describeGauge(_ title: String, _ value: String, _ max: String, _ messages: ChartMessages?) -> String {
     let g1 = fillMessage((messages?.gauge ?? "{title}: {value} of {max}."), "title", title)

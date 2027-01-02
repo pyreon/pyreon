@@ -113,7 +113,7 @@ private func pyreonFindUnits<U: Equatable>(_ text: [U], _ search: [U], _ from: I
 
 /// Is `search` in the part of `text` that `part` picks out of its UTF-8 units?
 private func pyreonHolds(
-    _ text: String, _ search: String, _ part: (UnsafeBufferPointer<UInt8>, Int) -> Slice<UnsafeBufferPointer<UInt8>>
+    _ text: String, _ search: String, _ part: (UnsafeBufferPointer<UInt8>, Int) -> Swift.Slice<UnsafeBufferPointer<UInt8>>
 ) -> Bool {
     var text = text, search = search
     return text.withUTF8 { t in
