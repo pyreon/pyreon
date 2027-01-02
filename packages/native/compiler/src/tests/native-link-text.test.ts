@@ -15,12 +15,14 @@ export function App() {
   const shade = signal('#000000')
   return ${jsx}
 }`
+
 const emitted = (jsx: string, target: 'swift' | 'kotlin', warned: readonly unknown[] = []): string => {
   const { code, warnings } = transform(app(jsx), { target })
   expect(warnings).toEqual(warned)
 
   return code
 }
+
 /** The link on one line, from its name to its end. */
 const link = (style: string, target: 'swift' | 'kotlin', warned?: readonly unknown[]): string =>
   emitted(`<Link to="/a"${style && ` style={${style}}`}>Home</Link>`, target, warned)
@@ -80,6 +82,7 @@ const ROWS: readonly [name: string, style: string, swift: string, kotlin: readon
     ['ProvideTextStyle(TextStyle(fontSize = (if (on) (if (shade == "#000000") 20.sp else 14.sp) else 14.sp)))'],
   ],
 ]
+
 const PLAIN_SWIFT = '{ Text("Home") }'
 const PLAIN_KOTLIN = 'Box(modifier = Modifier.clickable { navigate() }) { Text(text = "Home") }'
 
