@@ -422,16 +422,12 @@ const SWIFT_ALIGN: Record<string, string> = {
   left: '.leading', start: '.leading', center: '.center', right: '.trailing', end: '.trailing',
 }
 
-/** SwiftUI typography → trailing `.font(.system(...)).foregroundColor(...)…` modifiers. */
+/** The font weight that the style of a text has in SwiftUI. */
+export const swiftStyleWeight = (style: ExprIR): string | undefined => SWIFT_WEIGHT[String(extractTextTypography(style).typo.fontWeight)]
+
+/** SwiftUI typography → trailing `.foregroundColor(...)…` modifiers. Its size and weight stand in the one `.font(…)` of the text. */
 export function swiftTextTypographyModifiers(typo: TextTypography): string {
   let out = ''
-  if (typo.fontSize !== undefined || typo.fontWeight !== undefined) {
-    const parts: string[] = []
-    if (typo.fontSize !== undefined) parts.push(`size: ${typo.fontSize}`)
-    const w = typo.fontWeight !== undefined ? SWIFT_WEIGHT[String(typo.fontWeight)] : undefined
-    if (w) parts.push(`weight: ${w}`)
-    if (parts.length > 0) out += `.font(.system(${parts.join(', ')}))`
-  }
   if (typo.color !== undefined) {
     const c = parseCssColor(typo.color, 'swift')
     if (c) out += `.foregroundColor(${c})`

@@ -289,6 +289,7 @@ import {
   styleDrawsSurface,
   styleToNativeModifiers,
   styleUsesPressedState,
+  swiftStyleWeight,
   swiftTextTypographyModifiers,
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
@@ -9025,12 +9026,10 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   //
   // Point sizes mirror the WEB impl's own scale rather than inventing one — a
   // scale that drifts from the web's is a divergence that looks like a design
-  // choice. Emitted as ONE `.font(.system(size:weight:))` because two separate
-  // `.font` modifiers do not compose in SwiftUI: the later one replaces the
-  // earlier, so a size set after a weight would silently drop the weight.
-  //
-  // Skipped entirely when a custom `font` is present — that path emits its own
-  // `.font(.custom(...))`, and adding a system font would overwrite it.
+  // choice. Emitted as ONE `.font(…)`, with the family, the size and the weight
+  // that the props and the `style` say: two `.font` modifiers do not compose in
+  // SwiftUI, the later one replaces the earlier. A style wins over a prop, as
+  // on the web.
   // `color` — documented on Text, implemented on its SIBLING Heading in this
   // same file and not here. A coloured label rendered in the default colour on
   // native while the web showed it coloured, with no warning. Reuses Heading's
@@ -9057,15 +9056,20 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     'weight',
     (v) => TEXT_WEIGHT_SWIFT[String(v)] ?? '.regular',
   )
-  if (typeof font !== 'string' && (sizePt !== undefined || weightVal !== undefined)) {
+  const styleAttr = e.attrs.find(
+    (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style',
+  )
+  const styled = styleAttr === undefined ? undefined : extractTextTypography(styleAttr.value)
+  const size = styled?.typo.fontSize ?? sizePt
+  const weight = (styleAttr === undefined ? undefined : swiftStyleWeight(styleAttr.value)) ?? weightVal
+  if (typeof font !== 'string' && (size !== undefined || weight !== undefined)) {
     // `md` is the default size, so a weight-only Text still needs a size to
     // hang the weight on.
-    const pt = sizePt ?? String(TEXT_SIZE_PT.md)
-    const w = weightVal === undefined ? '' : `, weight: ${weightVal}`
-    result += `.font(.system(size: ${pt}${w}))`
+    result += `.font(.system(size: ${size ?? TEXT_SIZE_PT.md}${weight === undefined ? '' : `, weight: ${weight}`}))`
   }
   if (typeof font === 'string') {
-    // Custom font → .font(.custom("<PostScriptName>", size: 17)). The
+    // Custom font → .font(.custom("<PostScriptName>", size: …)), 17 pt when
+    // neither a prop nor the style says a size. The
     // PostScript name (not the canonical/filename) is what Font.custom
     // registers against — supplied by the CLI from the sfnt name table.
     // A font not in the map (materialization didn't run) falls back to
@@ -9077,20 +9081,16 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
         `<Text font=${swiftStr(font)}>: no bundled font by that name — run the assets/fonts step (Font.custom will fall back to the system font on-device).`,
       )
     }
-    result += `.font(.custom(${swiftStr(ps ?? font)}, size: 17))`
+    result += `.font(.custom(${swiftStr(ps ?? font)}, size: ${size ?? 17})${weight === undefined ? '' : `.weight(${weight})`})`
   }
-  // Typography (fontSize/fontWeight/color/textAlign/fontStyle) in a Text's
-  // style object → `.font(.system(size:weight:))` etc. modifiers; the REST of
-  // the style (background/padding/border) still flows through the connector.
-  const styleAttr = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style',
-  )
-  if (styleAttr !== undefined) {
-    const { typo, rest } = extractTextTypography(styleAttr.value)
-    result += swiftTextTypographyModifiers(typo)
+  // The rest of the typography in a Text's style object (color/textAlign/
+  // fontStyle/letterSpacing) → its modifiers; the REST of the style
+  // (background/padding/border) still flows through the connector.
+  if (styled !== undefined) {
+    result += swiftTextTypographyModifiers(styled.typo)
     const eForLayout = {
       ...e,
-      attrs: e.attrs.map((a) => (a === styleAttr ? { ...a, value: rest } : a)),
+      attrs: e.attrs.map((a) => (a === styleAttr ? { ...a, value: styled.rest } : a)),
     }
 
     return `${result}${emitSwiftLayoutModifiers(eForLayout)}`

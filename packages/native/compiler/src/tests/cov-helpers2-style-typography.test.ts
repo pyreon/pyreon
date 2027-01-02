@@ -41,9 +41,9 @@ describe('font size + weight — the `.font(.system(...))` / Text-arg split', ()
     expect(kt(`<Text style={{ fontSize: 20 }}>x</Text>`)).toContain('fontSize = 20.sp')
   })
 
-  it('weight ALONE emits just `weight:` — the `parts.length > 0` arm with no size', () => {
+  it('weight ALONE gets the default size on Swift: SwiftUI has no system font without one', () => {
     expect(sw(`<Text style={{ fontWeight: 'bold' }}>x</Text>`)).toContain(
-      '.font(.system(weight: .bold))',
+      '.font(.system(size: 16, weight: .bold))',
     )
     expect(kt(`<Text style={{ fontWeight: 'bold' }}>x</Text>`)).toContain(
       'fontWeight = FontWeight.Bold',
