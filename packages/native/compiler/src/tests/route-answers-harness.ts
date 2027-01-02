@@ -179,6 +179,7 @@ enum Screen {
 extension View {
   func frame(minWidth: Double, maxWidth: Double, minHeight: Double, maxHeight: Double, alignment: Alignment) -> Self { self }
   func navigationBarBackButtonHidden(_ hidden: Bool) -> Self { self }
+  func pyreonPage(_ path: String? = nil, in stack: @escaping () -> [String]) -> Self { self }
   func navigationDestination(for type: String.Type, @ViewBuilder _ page: @escaping (String) -> Shown) -> Self { Screen.pushed = page; return self }
 }
 func RouterProvider(router: PyreonRouter, @ViewBuilder _ content: () -> Shown) -> Shown { Screen.router = router; return content() }
