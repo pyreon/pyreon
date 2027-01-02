@@ -1318,7 +1318,7 @@ function refersToFunDecl(e: ExprIR): boolean {
 }
 
 /**
- * The file-scope alias declaration: a function by reference, a constant by value, a `let` by its accessors, and a
+ * The file-scope alias declaration: a function by reference, a constant by value, a `let` as the variable itself, and a
  * composable view helper (which has no function reference) through a forwarding composable.
  */
 function kotlinModuleAlias(name: string): string {
@@ -1330,9 +1330,11 @@ function kotlinModuleAlias(name: string): string {
     return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
   }
   const md = _moduleConsts.get(name)
-  if (md?.mutable === true) return `private var ${moduleAliasName(name)}\n    get() = ${kotlinIdent(name)}\n    set(value) { ${kotlinIdent(name)} = value }`
+  const isEarly = _kotlinEarlyAliases.has(name)
+  // `by ::x` and not accessors: in those `field` is the value of the alias itself, and a setter has a parameter to name.
+  if (md !== undefined && (md.mutable === true || isEarly)) return `private ${md.mutable === true ? 'var' : 'val'} ${moduleAliasName(name)} by ::${kotlinIdent(name)}`
 
-  return `private val ${moduleAliasName(name)} ${_kotlinEarlyAliases.has(name) ? 'get() =' : '='} ${md === undefined ? '::' : ''}${kotlinIdent(name)}`
+  return `private val ${moduleAliasName(name)} ${isEarly ? 'get() =' : '='} ${md === undefined ? '::' : ''}${kotlinIdent(name)}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
