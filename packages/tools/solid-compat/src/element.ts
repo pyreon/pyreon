@@ -71,6 +71,14 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
   return run as ComponentFn<P>
 }
 
+/** The same component, for props that may come as one object. One of the app takes them always. */
+export function takesWhole<P extends object>(type: ComponentFn<P>): ComponentFn<P> {
+  if (!isNativeCompat(type)) return toCompatComponent(type)
+  const made = Object.assign((given: P): VNodeChild => type(wholeProps(given as Props) as P), type)
+
+  return Object.defineProperty(made, 'name', { value: type.name })
+}
+
 // The framework asks here for the components it mounts itself: pages, `lazy()`, slots.
 _setAppComponent('solid', toCompatComponent)
 

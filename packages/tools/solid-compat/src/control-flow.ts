@@ -137,6 +137,9 @@ interface Chosen {
   value: unknown
 }
 
+/** Nothing follows it, as in Solid: props from a spread look for it in all their sources. */
+const isKeyed = (branch: MatchProps<unknown>): boolean => runUntracked(() => !!branch.keyed)
+
 /** The content of the first branch with a value. It is made again only when another branch is chosen, or with `keyed` another value. */
 function choose(branches: () => readonly MatchProps<unknown>[], fallback: () => VNodeChild): () => VNode | null {
   let last: Chosen | undefined
@@ -144,7 +147,7 @@ function choose(branches: () => readonly MatchProps<unknown>[], fallback: () => 
     for (const branch of branches()) {
       const value = read(branch.when)
       if (!value) continue
-      if (last?.branch !== branch || (branch.keyed && last.value !== value)) last = { branch, value }
+      if (last?.branch !== branch || (isKeyed(branch) && last.value !== value)) last = { branch, value }
 
       return last
     }
@@ -163,7 +166,7 @@ function choose(branches: () => readonly MatchProps<unknown>[], fallback: () => 
 function contentOf({ branch, value }: Chosen): VNodeChild {
   const child = branch.children as VNodeChild | ((value: unknown) => VNodeChild)
   if (typeof child !== 'function' || child.length === 0) return (child ?? null) as VNodeChild
-  if (branch.keyed) return call(() => child(value))
+  if (isKeyed(branch)) return call(() => child(value))
 
   return call(() => {
     let last = value

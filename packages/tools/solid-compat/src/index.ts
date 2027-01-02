@@ -27,7 +27,7 @@ import { batch, computed, createSelector as coreCreateSelector, effect, runUntra
 import { _hasSubscribers, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { _spread } from './compiled'
-import { toCompatComponent } from './element'
+import { takesWhole, toCompatComponent } from './element'
 import { jsx } from './jsx-runtime'
 import type { JSX } from './jsx-types'
 import { childrenOf, createRoot, derived, ofLayer, runAtEnd, runInPart, runOwned } from './owner'
@@ -139,7 +139,7 @@ export function lazy<P extends Props>(
     chunk = (async () => loader())()
     given = null
 
-    return chunk.then((module) => ({ default: toCompatComponent(module.default) }))
+    return chunk.then((module) => ({ default: takesWhole(module.default) }))
   })
   const { preload: start } = Lazy
   const preload = () => {
@@ -395,14 +395,14 @@ type ErrorFallback = VNodeChild | ((error: any, reset: () => void) => VNodeChild
 
 /** Solid's `<ErrorBoundary>`: `fallback` is content, or a function that gets the error and what tries the children again. */
 export function ErrorBoundary(props: ParentProps<{ fallback: ErrorFallback }>): VNodeChild {
-  const [content] = splitProps(props, ['children'])
   const fallback = (error: unknown, reset: () => void): VNodeChildAtom => {
     const shown = props.fallback
 
     return (typeof shown === 'function' && shown.length > 0 ? shown(error, reset) : shown) as VNodeChildAtom
   }
 
-  return h(CoreErrorBoundary, Object.assign(content, { fallback }))
+  // A function: the boundary calls it, so an error in the expression between its tags is one of it too.
+  return h(CoreErrorBoundary, { fallback, children: childrenOf(props) })
 }
 
 // ─── createDeferred ─────────────────────────────────────────────────────────

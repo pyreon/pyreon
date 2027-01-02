@@ -2,7 +2,7 @@
 import { type ComponentFn, createContext, For as PyreonFor, h, nativeCompat, onMount as onPyreonMount, onUnmount, provide, Show as PyreonShow, useContext, type VNode, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query, queryAll } from '@pyreon/test-utils'
-import { batch, createEffect, createSignal, Dynamic, mergeProps, onCleanup, onMount, render, splitProps } from '../index'
+import { batch, createEffect, createSignal, Dynamic, lazy, mergeProps, onCleanup, onMount, render, splitProps } from '../index'
 import { jsx } from '../jsx-runtime'
 
 let page: HTMLElement
@@ -104,6 +104,16 @@ describe('a marked component in the JSX of a Solid app', () => {
     expect(text()).toBe('<p>wait</p><p>wait</p>')
     setUser({ name: 'Ann' })
     expect(text()).toBe('<p>Ann</p><p title="late">Ann</p>')
+  })
+
+  it('gets such props also when it is loaded later', async () => {
+    const [n, setN] = createSignal(1)
+    const Later = lazy(async () => ({ default: nativeCompat((props: { title?: string; n?: number }) => h('p', { title: () => props.title }, () => props.n)) }))
+    stop = render(() => <Later {...(n() > 1 ? { title: 'late', n: n() } : { n: n() })} />, page)
+    await vi.waitFor(() => expect(text()).toBe('<p>1</p>'))
+    const before = query(page, 'p')
+    setN(2)
+    expect([text(), query(page, 'p') === before]).toEqual(['<p title="late">2</p>', true])
   })
 
   it('may add props to a child of the app that has a spread', () => {
