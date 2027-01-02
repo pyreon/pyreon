@@ -224,6 +224,7 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
+  holdsFunction,
   annotatedBindingType,
   keepsWrittenOptional,
   localBindingType,
@@ -369,7 +370,7 @@ import {
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
-import { isReadLater, keptAsState, reportKeptProblems, startValues } from './kept-values'
+import { bindTextVariables, isReadLater, keptAsState, reportKeptProblems, startValues } from './kept-values'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
@@ -874,6 +875,11 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
 
   return swiftEnumRaw(value, emitted) ?? emitted
+}
+
+/** `mode = filter()`: a variable that holds the text of a union of texts takes the text, as `.set()` on such a signal does. */
+function swiftAssigned({ target, op, value }: Extract<StatementIR, { kind: 'assign' }>, emitted: string): string {
+  return op === '=' && target.kind === 'identifier' ? swiftAtStringPosition(inferType(target, _activeInferCtx), value, emitted) : emitted
 }
 
 /**
@@ -1865,6 +1871,7 @@ export function emitSwift(
   _enumNames = new Set(enums.map((e) => e.name))
   _enumCases = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
   _enumTyping = enumTyping(enums, moduleDecls)
+  bindTextVariables(components, _enumTyping)
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
   _declaredStructs = structs
@@ -2635,6 +2642,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     // parens for both. (Naming is a slight misnomer kept for continuity
     // with G1; could rename to `_propertyNames` in a follow-up cleanup.)
     if (d.kind === 'signal' || d.kind === 'computed') _signalNames.add(d.name)
+    if (holdsFunction(d)) _functionNames.add(d.name)
     if (d.kind === 'function') {
       _functionNames.add(d.name)
       if (d.params.length === 0) _zeroArgFnNames.add(d.name)
@@ -4772,7 +4780,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? swiftAssigned(s, emitSwiftExpr(s.value, indent))
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(

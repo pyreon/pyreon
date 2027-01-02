@@ -177,8 +177,11 @@ export type DeclIR =
       type: TypeIR
       initial: ExprIR
       storageKey?: string
-      /** A plain variable of the component that its functions change: kept, and nothing on the screen follows it (kept-values.ts). */
-      kept?: true
+      /**
+       * A plain variable of the component that its functions change (kept-values.ts). `true`: nothing on the screen follows
+       * it. `'shown'`: a field shows it and gives it back, so it is declared as state is.
+       */
+      kept?: true | 'shown'
     }
   /**
    * Computed value via `computed(() => expr)` or `computed(() => { ... })`.

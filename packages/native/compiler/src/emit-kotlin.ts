@@ -6,7 +6,7 @@
 
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
-import { keptInKotlin, reportKeptProblems } from './kept-values'
+import { bindTextVariables, keptInKotlin, reportKeptProblems } from './kept-values'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
@@ -213,6 +213,7 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
+  holdsFunction,
   localBindingType,
   mapAnnotation,
   namedEnum,
@@ -986,6 +987,11 @@ function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
 }
 
+/** Mirror of emit-swift's `swiftAssigned`. */
+function kotlinAssigned({ target, op, value }: Extract<StatementIR, { kind: 'assign' }>, emitted: string): string {
+  return op === '=' && target.kind === 'identifier' ? kotlinAtStringPosition(inferType(target, _kotlinExprInferCtx), value, emitted) : emitted
+}
+
 /** Mirror of emit-swift's `swiftAtStringPosition`. */
 function kotlinAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
@@ -1509,6 +1515,7 @@ export function emitKotlin(
   _helperArities = functionArities(typedHelpers)
   _constStringMapKotlin = new Map()
   _enumTypingKotlin = enumTyping(enums, moduleDecls)
+  bindTextVariables(components, _enumTypingKotlin)
   // Declared structs for per-component inference (typed object-array
   // element fields — `todos().map(t => t.id)` resolves `t.id` to Int).
   _kotlinStructDefs = structs
@@ -2104,6 +2111,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     // signal + computed both map to Kotlin `var`/`val`/`derivedStateOf`
     // properties read without parens — same disambiguation as Swift.
     if (d.kind === 'signal' || d.kind === 'computed') _signalNames.add(d.name)
+    if (holdsFunction(d)) _functionNames.add(d.name)
     if (d.kind === 'function') {
       _functionNames.add(d.name)
       if (d.params.length === 0) _zeroArgFnNames.add(d.name)
@@ -3690,7 +3698,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? kotlinAssigned(s, emitKotlinExpr(s.value, indent))
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =

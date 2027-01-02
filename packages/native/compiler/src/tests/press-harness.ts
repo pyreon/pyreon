@@ -123,6 +123,7 @@ const SWIFT_ACTS = [
   ['  public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {}\n  public var wrappedValue: Value { get { fatalError() } nonmutating set {} }', '  private let read: () -> Value\n  private let write: (Value) -> Void\n  public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) { read = get; write = set }\n  public var wrappedValue: Value { get { read() } nonmutating set { write(newValue) } }'],
   ['  public init(alignment: HorizontalAlignment = .center, spacing: Double? = nil, @ViewBuilder content: () -> Content) {}\n  public typealias Body = Never\n}\npublic struct HStack', '  public let body: Content\n  public init(alignment: HorizontalAlignment = .center, spacing: Double? = nil, @ViewBuilder content: () -> Content) { body = content() }\n}\npublic struct HStack'],
   ['pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String { "" }', 'pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String { v.map { "\\($0)" } ?? absent }'],
+  ['pyreonText(_ parts: String...) -> String { "" }', 'pyreonText(_ parts: String...) -> String { parts.joined() }'],
   ['pyreonSub(_ a: Int, _ b: Int) -> Int { a }', 'pyreonSub(_ a: Int, _ b: Int) -> Int { a - b }'],
   ['pyreonAdd(_ a: Int, _ b: Int) -> Int { a }', 'pyreonAdd(_ a: Int, _ b: Int) -> Int { a + b }'],
   ['pyreonMul(_ a: Int, _ b: Int) -> Int { a }', 'pyreonMul(_ a: Int, _ b: Int) -> Int { a * b }'],

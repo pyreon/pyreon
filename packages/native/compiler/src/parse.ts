@@ -3475,7 +3475,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
             name: decl.name,
             type: startType(decl, inferTypeFromInitial(decl.expr)),
             initial: decl.expr,
-            ...(shownInFields(body).has(decl.name) ? {} : { kept: true }),
+            kept: shownInFields(body).has(decl.name) ? 'shown' : true,
           })
           continue
         }

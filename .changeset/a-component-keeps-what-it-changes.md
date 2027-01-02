@@ -15,7 +15,8 @@ return <Button onPress={() => { seen.set('a', 1); runs++ }}>Count</Button>
 - A `Map`, a `Set`, a list or an object that is changed in place keeps its contents. The iOS app did not build before. The Android app built, but the value was new again after every update of the screen.
 - Such a variable is no longer declared as state of the screen, which it never was on the web. A computed value can hold a cache or count its runs: on iOS it wrote state while the view was drawn, which Apple leaves undefined.
 - `const other = seen` is the same value on iOS too. Where something else holds a value that changes (`const box = { log }`, `signal(log)`), the iOS build stops and names both places: Swift copies the value there, and the change was lost without a message.
-- A `let` that may be `null` later (`let name: string | null = 'a'`) builds, and so does `signal<string | null>('a')` on Android.
+- A `let` that may be `null` later (`let name: string | null = 'a'`, `let mode: 'on' | 'off' | null = null`) builds, and so does `signal<string | null>('a')` on Android.
+- A `let` can hold a function: `let stop: (() => void) | undefined = undefined`, and `stop?.()` calls it.
 - A list that such a variable holds can be sorted with a comparator that reads the list. On iOS that ended the app.
 - A function that is kept (`const jobs = [() => log.length]`) reads the values of the time it runs.
 - The first value can come from a function or a computed value of the component (`const log = [first()]`).

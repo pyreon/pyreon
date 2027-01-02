@@ -15,10 +15,11 @@
 
 import { forEachExpr, mentions } from './expr-walk'
 import { assignedLets, IN_PLACE_METHODS, inPlaceLocals } from './in-place-methods'
-import { typeIsOptional } from './infer-type'
+import { annotatedBindingType, typeIsOptional } from './infer-type'
 import { unwrapTypeLayers } from './plugin-ast'
 import { aliasedValueLocalWarning, aliasedValueLocalWarnings, collectionWriteError, freshArrayCall, FRESH_ARRAY_METHODS, resolveScopes, unwrap } from './value-alias'
 import { chainRoot, COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
+import type { EnumTyping } from './infer-type'
 import type { SharedWrite } from './value-alias'
 import type { ComponentIR, DeclIR, ExprIR, KeptProblem, StatementIR, TypeIR } from './types'
 
@@ -216,7 +217,7 @@ export function reportKeptProblems(c: ComponentIR, target: 'swift' | 'kotlin', w
  */
 export function heldFunctionWarnings(decls: readonly DeclIR[], returnExpr: ExprIR, propsName: string | undefined): string[] {
   if (propsName === undefined) return []
-  const kept = new Set(decls.flatMap((d) => ((d.kind === 'value' || d.kind === 'signal') && d.kept !== undefined ? [d.name] : [])))
+  const kept = new Set(decls.flatMap((d) => ((d.kind === 'value' || d.kind === 'signal') && d.kept !== undefined && d.kept !== 'shown' ? [d.name] : [])))
   const functions = new Map(decls.flatMap((d) => (d.kind === 'function' || d.kind === 'computed' ? [[d.name, d] as const] : [])))
   const found = new Map<string, string>()
   /** `seen`: the functions of the component that are looked into already. */
@@ -359,6 +360,16 @@ export const startType = ({ type }: ValueDecl, inferred: TypeIR): TypeIR => {
 
   // `1.5` tells which number it is. `number` does not.
   return inferred.kind === 'number' ? { kind: 'union', branches: [inferred, { kind: 'null' }] } : type
+}
+
+/**
+ * `let mode: Mode | null = 'a'`: a variable of a union of texts holds the text, as every binding does
+ * (`annotatedBindingType`). Its type says so here, where the unions of the file are known: `mode = 'b'` is a text too.
+ */
+export function bindTextVariables(components: readonly ComponentIR[], enums: EnumTyping): void {
+  for (const d of components.flatMap((c) => c.decls)) {
+    if (d.kind === 'signal' && d.kept !== undefined) d.type = annotatedBindingType(d.type, enums)
+  }
 }
 
 /** Is this a new value that nothing else holds? Another name (`const m = props.map`) is a value of somebody else. */

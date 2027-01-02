@@ -36,6 +36,8 @@ import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, 
 export interface InferenceCtx {
   /** Signal name → declared type. Filled from the component's decls. */
   signals: Map<string, TypeIR>
+  /** The ones of `signals` that are variables holding a function (`holdsFunction`). */
+  held?: ReadonlySet<string>
   /** Computed name → already-inferred return type. */
   computeds: Map<string, TypeIR>
   /**
@@ -614,6 +616,7 @@ export function buildInferenceCtx(
     // file-scope one, as in JS.
     helperReturns: componentFnReturns(decls, helperReturns),
     functions: functionNames(decls, props, helperReturns),
+    held: new Set(decls.flatMap((d) => (holdsFunction(d) ? [d.name] : []))),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -1142,6 +1145,23 @@ export function bindsCallable(e: ExprIR, isFunction: (ref: Extract<ExprIR, { kin
 /** A declared type that is a function, or an optional one (`(() => string) | undefined`). */
 export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean {
   return t !== undefined && unwrapOptionalType(t).kind === 'function'
+}
+
+/**
+ * `let stop: (() => void) | undefined` that a function of the component changes (kept-values.ts). It is read by its bare
+ * name, as every variable is, so `stop()` and `stop?.()` are calls of it. For a signal, `f()` is the read.
+ */
+export const holdsFunction = (d: DeclIR): d is Extract<DeclIR, { kind: 'signal' }> => d.kind === 'signal' && d.kept !== undefined && typeIsFunctionOrOptionalFunction(d.type)
+
+/** What a call of such a variable gives. `ask?.()` of one that may be empty may give nothing. */
+function heldCallType({ callee, optional }: Extract<ExprIR, { kind: 'call' }>, ctx: InferenceCtx): TypeIR | undefined {
+  if (callee.kind !== 'identifier' || ctx.held?.has(callee.name) !== true) return undefined
+  const held = ctx.locals.get(callee.name) ?? ctx.signals.get(callee.name) ?? { kind: 'unknown' }
+  const made = unwrapOptionalType(held)
+  if (made.kind !== 'function' || (made.returnType.kind === 'typeRef' && made.returnType.name === 'Promise')) return { kind: 'unknown' }
+  const given = normalizeNumericAlias(made.returnType)
+
+  return optional === true && typeIsOptional(held) && given.kind !== 'unknown' ? { kind: 'union', branches: [given, { kind: 'undefined' }] } : given
 }
 
 /**
@@ -2347,6 +2367,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const ret = ext === undefined ? undefined : pluginMethodReturnType(ext, expr.callee.property)
         if (ret !== undefined) return ret
       }
+      const given = heldCallType(expr, ctx)
+      if (given !== undefined) return given
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.

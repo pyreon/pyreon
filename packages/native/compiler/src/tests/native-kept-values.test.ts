@@ -13,6 +13,10 @@ import { Button, Stack, Text } from '@pyreon/primitives'
 
 type Person = { name: string; age: number }
 type Job = { rank: number; cost: (n: number) => number }
+type Mode = 'in-use' | 'free'
+
+function modeText(mode: Mode | null): string { return mode ?? 'none' }
+function modeLength(mode: Mode): number { return mode.length }
 
 export function AMap() {
   const seen = new Map<string, number>()
@@ -168,6 +172,30 @@ export function StartsEmpty() {
   let names: string[] = []
   return <Button onPress={() => { names = [...names, 'x']; last = { name: 'b', age: names.length }; console.log(last?.age ?? 0) }}>x</Button>
 }
+export function AMemberOfAUnion() {
+  let mode: Mode | null = 'free'
+  let first: Mode | null = null
+  let second: Mode | undefined = undefined
+  return <Button onPress={() => { mode = mode === 'free' ? 'in-use' : 'free'; console.log(mode); console.log(first ?? 'none'); first = mode; console.log(second ?? 'empty'); second = 'free' }}>x</Button>
+}
+export function AMemberFromASignal() {
+  const shown = signal<Mode>('in-use')
+  let last: Mode | null = null
+  let sure: Mode = 'free'
+  return <Button onPress={() => { console.log(modeText(last)); last = shown(); sure = shown(); console.log(modeLength(sure)); shown.set(last === 'free' ? 'in-use' : 'free'); if (last !== null) console.log(modeLength(last)) }}>x</Button>
+}
+export function ACleanUpFunction() {
+  let stop: (() => void) | undefined = undefined
+  let end: (() => void) | null = null
+  let n = 0
+  const start = (name: number) => { stop?.(); stop = () => { console.log('stopped' + name) } }
+  return <Button onPress={() => { n++; start(n); end?.(); end = n === 2 ? null : () => { console.log('end') }; console.log('go') }}>x</Button>
+}
+export function AFunctionThatGivesAValue() {
+  let ask: (() => number) | undefined = undefined
+  const twice = (ask: () => number): number => ask() + ask()
+  return <Button onPress={() => { const got = ask?.() ?? 1; console.log('got' + got); ask = () => got + 2; if (ask) console.log('now' + ask()); console.log('t' + twice(() => 2)) }}>x</Button>
+}
 `
 
 // Kotlin has a list that cannot change there, and says so.
@@ -237,6 +265,22 @@ describe('a value that a component changes in place is kept', () => {
     const proven = ['a.length - b.length', 'a.toLowerCase().localeCompare(b.toLowerCase())', '(a > b ? 1 : a < b ? -1 : 0)', 'Math.abs(a.length) - Number(b)']
     for (const compare of reads) expect(sorted(compare)).toContain('rows = rows.sorted(by: { a, b in ')
     for (const compare of proven) expect(sorted(compare)).toContain('rows.sort(by: { a, b in ')
+  })
+
+  it('is a text where its type is a union of texts, also when it may be missing', () => {
+    const mode = ["let mode: Mode | null = 'a'", "mode = mode === 'a' ? 'b' : 'a'; console.log(mode)", "type Mode = 'a' | 'b'"]
+
+    expect(emit('swift', mode)).toContain('@PyreonKept private var mode: String? = "a"')
+    expect(emit('swift', mode)).toContain('mode = mode == "a" ? "b" : "a"')
+    expect(emit('kotlin', mode)).toContain('var mode by remember { PyreonKept<String?>("a") }')
+    expect(emit('kotlin', mode)).toContain('mode = if (mode == "a") "b" else "a"')
+  })
+
+  it('is called where it holds a function, and a signal that holds one is read', () => {
+    const stop = ["let stop: (() => void) | undefined = undefined\n  const job = signal<(() => void) | undefined>(undefined)", "stop?.(); stop = job()"]
+
+    expect(emit('swift', stop)).toMatch(/stop\?\(\)\s+stop = job$/m)
+    expect(emit('kotlin', stop)).toMatch(/stop\?\.invoke\(\)\s+stop = job$/m)
   })
 
   it('takes its first value from a prop, in the init of the view', () => {
