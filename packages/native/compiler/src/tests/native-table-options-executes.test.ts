@@ -945,6 +945,24 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     expect(verdict.ok, verdict.error).toBe(true)
   })
 
+  it.each([
+    ['a signal', 'word'],
+    ['a computed that reads a prop', 'label'],
+  ])('%s of the component, given by its name, is read whenever the table asks', (_label, name) => {
+    const { code, warnings } = holding(`{ data: () => rows(), columns: [column('a', ${name})] }`, target, {
+      pre: `const column = (id: string, read: () => string) => ({ id, accessor: (r: { name: string }) => r.name + read() })`,
+      body: `const word = signal('x')\n  const label = computed(() => word() + props.category)`,
+    })
+    expect(warnings).toEqual([])
+    // Kept under a name of its own, it would be the value of the first run.
+    expect(code).toMatch(new RegExp(`PyreonTableColumn\\((?:id: )?"a".*r\\.name \\+ ${name}\\b`))
+    expect(code).not.toMatch(/\b(?:let|val) read\b/)
+    // A prop is another value in the next run of the component.
+    if (target === 'kotlin' && name === 'label') expect(code).toMatch(/\}\.follow\(listOf<Any\?>\(category\)/)
+    const verdict = target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)
+    expect(verdict.ok, verdict.error).toBe(true)
+  })
+
   it.each(refused)('%s stops the build, with its line', (_label, options, message, holder) => {
     expect(() => holding(options, target, holder)).toThrow(message)
     expect(() => holding(options, target, holder)).toThrow(/^\[Pyreon\] \S+:\d+:\d+: /)

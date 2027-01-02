@@ -218,11 +218,11 @@ const stopAt =
     throw new Error(`[Pyreon] ${file.placeOf(e)}: This call is read when the app is built for iOS and Android, and ${what}`)
   }
 
-/** `e`, where a function of the component is known by its name: it is the same each time, and what it reads is live. */
+/** `e`, where a function, a signal or a computed of the component is known by its name: it is the same each time, and what it reads is live. */
 function withFunctions(e: ExprIR, { component, bound }: Site): ExprIR {
   walkScoped(e, bound, (x, isBound) => {
     const isOwn = x.kind === 'identifier' && !isBound(x.name) && bindingOf(x)?.kind === 'local'
-    if (isOwn && component.decls.some((d) => d.kind === 'function' && d.name === x.name)) recordFunctionName(x)
+    if (isOwn && component.decls.some((d) => (d.kind === 'function' || d.kind === 'signal' || d.kind === 'computed') && d.name === x.name)) recordFunctionName(x)
 
     return false
   })

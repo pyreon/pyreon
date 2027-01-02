@@ -46,7 +46,7 @@ const isUndefined = (e: ExprIR): boolean => e.kind === 'literal' && e.undefined 
 const inner = (e: ExprIR): ExprIR => (e.kind === 'paren' ? inner(e.inner) : e)
 const isNegative = (e: ExprIR): boolean => e.kind === 'literal' && typeof e.value === 'number' && e.value < 0
 
-/** Names of functions that a component declares: what such a name is bound to says only that it is a local one. */
+/** Names of functions, signals and computeds that a component declares: what such a name is bound to says only that it is a local one. */
 const functionNames = irSideTable(new WeakSet<object>())
 
 export function recordFunctionName(name: object): void {
