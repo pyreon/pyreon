@@ -56,6 +56,9 @@ describe('a call by a bare name', () => {
     addEdge addNode announce argument attrs bearer content discr doc dropFirst dropLast e fetch field literal logger model navigate
     parse prop ran rememberCameraLauncher retry rgba rocketstyle safeParse styled suffix text the toast type updateEdge updateNode useHotkey useKeyboard
     usePayments useUrlState value warning`)
+  // `item(key = …) { … }` and `items(rows, key = …) { … }` of a LazyColumn: Kotlin passes over an app's function that does not take a
+  // `key` and the block, whatever its scope.
+  const OF_A_LAZY_LIST = words('item items')
 
   it('that an emitter or a plugin writes is on the list', () => {
     const missing = new Map<string, string>()
@@ -65,7 +68,7 @@ describe('a call by a bare name', () => {
         // Four words in a row are a message.
         if (typeof text !== 'string' || /(^|\s)[a-z]+ [a-z]+ [a-z]+ [a-z]+(\s|$)/.test(text.replaceAll('§', 'x'))) return
         const code = text.replace(/`[^`]*`|"(?:\\.|[^"\\\n])*"|\/\/[^\n]*/g, ' ')
-        for (const name of [...bareCalls(code), ...namesBefore(code, ' \\{')]) if (!RUNTIME_NAMES.has(name) && !NO_FUNCTIONS.has(name) && !name.startsWith('pyreon')) missing.set(name, file)
+        for (const name of [...bareCalls(code), ...namesBefore(code, ' \\{')]) if (![RUNTIME_NAMES, NO_FUNCTIONS, OF_A_LAZY_LIST].some((known) => known.has(name)) && !name.startsWith('pyreon')) missing.set(name, file)
       })
     }
     expect([...missing]).toEqual([])

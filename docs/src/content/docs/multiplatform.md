@@ -412,7 +412,7 @@ Because the module name is emitted verbatim as a native type name and PMTC resol
 | `<Stack direction?="column"\|"row" gap? align? justify?>` | `<div style="display:flex">` | `VStack` / `HStack` | `Column` / `Row` |
 | `<Inline gap?>` (sugar for `<Stack direction="row">`) | flex row | `HStack` | `Row` |
 | `<Layer>` (z-stack) | `position:relative` + abs | `ZStack` | `Box` |
-| `<Scroll axis?>` | `overflow:auto` | `ScrollView` | `Column(verticalScroll)` |
+| `<Scroll axis?>` | `overflow:auto` | `ScrollView` | `Column(verticalScroll)`, or one `LazyColumn` with a `<For>` in it |
 | `<Spacer />` | `flex:1` | `Spacer()` | `Spacer(weight=1)` |
 
 #### `<For>` inside `<Stack>` behaves differently per target
@@ -422,6 +422,22 @@ renders lazily. Inside `<Scroll>` that is exactly right and the targets agree �
 SwiftUI gets `ScrollView { LazyVStack { ForEach } }`, Compose gets a bare
 `LazyColumn` (the wrapper is dropped there deliberately: nesting a lazy list
 inside `Column(Modifier.verticalScroll())` throws at measure time).
+
+Since 0.64 the `<For>` may have other children beside it, such as a header, a
+footer or a second `<For>`. They scroll together as one list on every target:
+
+```tsx
+<Scroll>
+  <Heading level={1}>Orders</Heading>
+  <For each={orders()} by={(o) => o.id}>{(o) => <Text>{o.title}</Text>}</For>
+  <Text>That is all.</Text>
+</Scroll>
+```
+
+On Android this is one `LazyColumn`: each `<For>` becomes `items(…)` and each
+other child an `item(…) { … }`, in their order. An item that scrolls far enough out
+of the screen is taken down, as a row is, and a component in it starts again when
+it comes back. Keep state that has to last outside of it.
 
 Inside a plain `<Stack>` they diverge:
 
@@ -443,23 +459,53 @@ a warning on every list would be noise.
 scrollable to be measured with a bounded maximum along its own axis; otherwise
 it throws an `IllegalStateException` at measure time ("measured with an
 infinity maximum height"). Two things leave that maximum unbounded: the content
-of a `<Scroll>` that keeps its scroll modifier (it has more than a lone `<For>`),
-along its axis, and each row of a `<For>` (a `LazyColumn` item), vertically.
-So a `<For>` or a vertical `<Scroll>` inside either crashes, and so does a
-horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+of a `<Scroll>`, along its axis, and each row of a `<For>` (a `LazyColumn` item),
+vertically. So a vertical `<Scroll>` crashes inside either, as a lazy list does,
+and so does a horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
 fine: a horizontal carousel inside a list row or a vertical page is the
 ordinary layout, and is not named.
 
 An element in between bounds the inner scroller when the emit gives it a
 definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
-vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
-style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
-native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
+vertical, `width` / `maxWidth` for horizontal. In a conditional style, a `height` or a
+`width` counts in any branch and a maximum in the first one: that is what the emit
+writes, for both states and with a warning. A percentage, `minHeight` or a `height`
+prop on a `<Stack>` lowers to no native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
 `<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
 around it. It does bound the `<Scroll>`'s content: the size sits inside the
-scroll modifier, so a `<For>` among the children of a `<Scroll style={{ height: 300 }}>`
+scroll modifier, so a `<For>` anywhere in the content of a `<Scroll style={{ height: 300 }}>`
 is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
 is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
+
+Since 0.64 a `<For>` in such a place is no lazy list on Android. Its rows are laid
+out where the `<For>` is, all at once:
+
+- In a row of another `<For>`, such as groups with rows, only the outer list is lazy.
+- Deeper in a `<Scroll>`, such as in a `<Stack>` or a condition, the compiler
+  gives a warning, because a long list is better lazy. Write the `<For>` directly
+  in the `<Scroll>`, and put a condition around it into the list:
+  `each={show() ? rows() : []}`.
+
+A component that renders a `<For>` is compiled once for every place it is used in, so
+it does not know what is around it, and neither does a view helper. In a `<Scroll>` or
+in a row of a `<For>` it stops the build for Android with an error, because that screen
+would end the app. So does a `<For>` in the content you give a component of a package
+inside a `<Scroll>`. What to write:
+
+- In a `<Scroll>`, put the `<Scroll>` into the component, with the `<For>` directly in
+  it, instead of around the component. Or write the `<For>` directly in the `<Scroll>`.
+- In a row of a `<For>`, write the inner `<For>` in the row itself, not in a component.
+- In both, a fixed height works: `<Stack style={{ height: 240 }}>` around the list.
+- In both, `<List data={rows} component={Row} by="id" />` from `@pyreon/elements` works
+  too. It builds all its rows at once. A component that renders itself, such as a tree
+  or a thread of comments, needs this one: it has no row to write the `<For>` in.
+
+A component can put its children into a `<Scroll>` in one case and into a `<Stack>` in
+the other. A `<For>` among them is laid out for both, so in the `<Stack>` its rows do not
+scroll by themselves on Android. Put a `<Scroll>` around the children there too. The
+compiler's warning says so.
+
+A `<Scroll>` inside an unbounded scroller is a warning.
 
 `check` names the shape wherever the inner scroller sits: a nested element, a
 render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
@@ -468,17 +514,14 @@ wherever it is called, or passed by reference as a render prop), judged by the
 same rule as the inline shape (#4970). Content you pass into a same-file
 component (`children`, a view slot, a render prop) is judged inside the frames
 that component puts around it: a list passed to a wrapper that caps its
-children's height is fine, and a list passed to a wrapper that renders its
-children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
-a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
-in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
-lazy list. Content you pass into a component from ANOTHER file is judged as
-before (its frames are not known here): a `<For>` reached through the JSX
-children of a `<Scroll>` with other children is named, even when that component
-caps its height, and anywhere else (a `<For>` row, a render-prop callback, a
-conditional, a horizontal `<Scroll>`) it is not. Not yet seen: a component from
-another file that renders a list, and a scroller a plugin emits (the charts data
-view).
+children's height is lazy, and a list passed to a wrapper that renders its
+children inside its own `<Scroll>` has its rows laid out there. A component from
+another file of the app is judged like one in the same file. What a component from a package puts around its content is not known here: a
+`<For>` in the JSX children you give it inside a `<Scroll>` is named, unless a
+fixed height is written around the list or the component, and anywhere else (a
+`<For>` row, a render-prop callback, a conditional) it is not. Not yet seen: a
+component from a package that renders a list, and a scroller a plugin emits (the
+charts data view).
 
 ### Content
 

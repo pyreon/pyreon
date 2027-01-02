@@ -83,7 +83,8 @@ export interface LayerProps
  * Per-platform mapping:
  * - Web: `<div style="overflow:auto">`
  * - iOS: `ScrollView`
- * - Android: `Column(verticalScroll)` / `Row(horizontalScroll)`
+ * - Android: `Column(verticalScroll)` / `Row(horizontalScroll)`, or one `LazyColumn` of all its children when a `<For>` is
+ *   among them
  */
 export interface ScrollProps
   extends BaseLayoutProps,
