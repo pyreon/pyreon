@@ -52,6 +52,17 @@ function placeOf(value: AnyNode): Place | undefined {
   return at.type === 'MemberExpression' && !at.computed && behind.isWhole ? { ...behind, fields: [...behind.fields, at.property.name as string] } : { ...behind, isWhole: false }
 }
 
+/** The name that `loop` gives the entry of this turn. `method`: the `keys` or `entries` that it calls. */
+function turnOf(loop: AnyNode, pattern: AnyNode, method: string | undefined): Turn | undefined {
+  const isIn = loop.type === 'ForInStatement'
+  const isPair = pattern.type === 'ArrayPattern' && method !== 'keys' && method !== 'values'
+  // A `Set` is walked in place on Android, where nothing may leave it then.
+  const isKey = pattern.type === 'Identifier' && (isIn || method === 'keys')
+  const first = isPair ? pattern.elements[0] : isKey ? pattern : undefined
+
+  return first?.type === 'Identifier' ? { name: first.name as string, isIndex: isIn || method !== undefined, isKey: !isIn } : undefined
+}
+
 /** What `loop` walks over itself: `xs` of `xs` and of `xs.entries()`. Any other call gives a list of its own. */
 export function walkedBy(loop: AnyNode): Walked | undefined {
   const of = unwrapped(loop.right)
@@ -61,15 +72,8 @@ export function walkedBy(loop: AnyNode): Walked | undefined {
   const place = someNode(source, (at) => at.type === 'CallExpression') ? undefined : placeOf(source)
   if (place === undefined || (method !== undefined && place.name.name === 'Object')) return undefined
   const pattern = loop.left.type === 'VariableDeclaration' ? loop.left.declarations[0].id : loop.left
-  const isName = pattern.type === 'Identifier'
-  const first = isName ? pattern : pattern.type === 'ArrayPattern' ? pattern.elements[0] : undefined
-  const isIn = loop.type === 'ForInStatement'
-  const isPairKey = !isName && method !== 'keys' && method !== 'values'
-  // A `Set` is walked in place on Android, where nothing may leave it then.
-  const isOwnKey = isName && (isIn || method === 'keys')
-  const turn = first?.type === 'Identifier' && place.isWhole && (isPairKey || isOwnKey) ? { name: first.name as string, isIndex: isIn || method !== undefined, isKey: !isIn } : undefined
 
-  return { place, isPlain: isName && !isIn && method === undefined, turn }
+  return { place, isPlain: pattern.type === 'Identifier' && loop.type !== 'ForInStatement' && method === undefined, turn: place.isWhole ? turnOf(loop, pattern, method) : undefined }
 }
 
 /** `o.rows`, for a message. */
