@@ -3,6 +3,8 @@
  * prepares an element of its own when it is mounted, as a tooltip, a chart or a drag library does. So the element on the page
  * has to be one that a mount has prepared, and each mount that is over has to have ended.
  */
+import { createCalendar } from '@pyreon/calendar'
+import { Calendar } from '@pyreon/calendar/components'
 import { _rp, type VNodeChild } from '@pyreon/core'
 import { Util } from '@pyreon/elements'
 import * as flow from '@pyreon/flow'
@@ -128,6 +130,15 @@ const places: Record<string, (jsx: Make, content: () => VNodeChild) => VNodeChil
 
         return { task: () => node }
       }),
+    }),
+  'an event of <Calendar>': (jsx, content) =>
+    jsx(Calendar, {
+      calendar: createCalendar({
+        events: () => [{ id: 'a', title: 'a', start: '2026-11-18T09:00', end: '2026-11-18T10:00' }],
+        date: '2026-11-18',
+        view: 'month',
+      }),
+      renderEvent: content,
     }),
   'the children of <Util>, which `render` of ui-core shows': (jsx, content) => jsx(Util, { className: 'own', children: content }),
 }

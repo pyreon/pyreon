@@ -188,6 +188,8 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
         const inMonth = computed(() => week().days[column]?.inMonth ?? cell.inMonth)
         const head = createSlot(() => (view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : view.renderDay({ ...cell, inMonth: inMonth() })))
         const more = (): number => layout().more[column] ?? 0
+        /** A computed, because the button stays while the answer does. */
+        const hasMore = computed(() => more() > 0)
 
         return (
           <div
@@ -222,7 +224,7 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
               {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={occurrences} view={view} />}
             </For>
             {() => {
-              if (more() === 0) return null
+              if (!hasMore()) return null
               const text = createSlot(() => (view.renderMore === undefined ? calendar.messages().more(more()) : view.renderMore(more(), cell.date)))
 
               return (
@@ -230,7 +232,7 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
                   type="button"
                   class="pcal-more"
                   dir="auto"
-                  style={`--pyreon-calendar-lane:${capacity()}`}
+                  style={() => `--pyreon-calendar-lane:${capacity()}`}
                   onClick={(e: MouseEvent) => {
                     e.stopPropagation()
                     ;(view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)

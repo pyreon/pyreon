@@ -94,3 +94,38 @@ it('<Calendar> draws all the rows of a timeline when `windowed` says so, in the 
   expect(rows()).toBe(40)
   expect(root.querySelector('[role=grid]')).toBe(grid)
 })
+
+it('<Calendar> keeps the "+N more" button, and the focus on it, while other events come and go', async () => {
+  const day = ['a', 'b', 'c', 'd'].map((id) => event(id, '2026-11-18'))
+  const events = signal([...day, event('e', '2026-11-20')])
+  const capacity = signal(2)
+  const calendar = createCalendar({
+    events: () => events(),
+    date: '2026-11-18',
+    view: 'month',
+    get monthCapacity() {
+      return capacity()
+    },
+  })
+  const root = show(calendar, {})
+  const button = root.querySelector<HTMLElement>('.pcal-more')!
+  button.focus()
+
+  const check = async (text: string, lane: string, focused: Element | null = button) => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(root.querySelector('.pcal-more')).toBe(button)
+    expect(document.activeElement).toBe(focused)
+    expect([button.textContent?.trim(), button.style.getPropertyValue('--pyreon-calendar-lane').trim()]).toEqual([text, lane])
+  }
+  await check('2 more', '2')
+  events.set(day)
+  await check('2 more', '2')
+  events.set([...day, event('f', '2026-11-18')])
+  await check('3 more', '2')
+  // Another number of lanes is another month: there the focus goes to the cell of the cursor, as it does on each page.
+  capacity.set(3)
+  await check('2 more', '3', root.querySelector('[data-date="2026-11-18"]'))
+  events.set([])
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.querySelector('.pcal-more')).toBe(null)
+})
