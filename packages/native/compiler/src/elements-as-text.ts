@@ -103,7 +103,7 @@ const AS_TEXT = 'iOS and Android would show as a text that describes a view'
 
 /** What to write for `given`, which stands in the child `written`. */
 function instead(given: ExprIR, written: ExprIR, typeOf: (e: ExprIR) => TypeIR): string {
-  if (given.kind === 'call' && given.callee.kind === 'member') {
+  if (given.kind === 'call' && given.callee.kind === 'member' && MAKES.has(given.callee.property)) {
     const { object, property } = given.callee
     const [row] = given.args
     const [item = 'item'] = row?.kind === 'arrow' ? row.params : []

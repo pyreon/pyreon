@@ -202,7 +202,7 @@ describe('a component constant, a module constant and a prop keep the copying fo
   // A component body's constants are re-evaluated on every native render and bound immutably (`let` / `val`), a
   // module constant is immutable, and a prop belongs to the parent: none is a local the emitter declares writable.
   const SOURCE = `
-import { Stack, Text } from '@pyreon/primitives'
+import { For, Stack, Text } from '@pyreon/primitives'
 const ORDER = [3, 1, 2]
 export function App(props: { items: number[]; rows: number[][] }) {
   const xs = [3, 1, 2]
@@ -211,7 +211,7 @@ export function App(props: { items: number[]; rows: number[][] }) {
       <Text>{xs.reverse().join(',')}</Text>
       <Text>{ORDER.sort((a, b) => a - b).join(',')}</Text>
       <Text>{props.items.reverse().join(',')}</Text>
-      {props.rows.map((r) => <Text>{r.reverse().join('-')}</Text>)}
+      <For each={props.rows} by={(r) => r.length}>{(r) => <Text>{r.reverse().join('-')}</Text>}</For>
     </Stack>
   )
 }`

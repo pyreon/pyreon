@@ -23,13 +23,13 @@ export function App(props: { rows: Item[] }) {
 
 const compile = (child: string, before: string | undefined, target: (typeof TARGETS)[number]) => transform(app(child, before), { target, filename: '/app/App.tsx' })
 
-/** The error of the build, without the part that is the same for both targets: the file and the line of the child. */
+/** The error of the build. Both targets say the same, but for their own name. */
 function stopped(child: string, before?: string): string {
   const [ios, android] = TARGETS.map((target) => {
     try {
       compile(child, before, target)
     } catch (error) {
-      return (error as Error).message
+      return (error as Error).message.replace(`"${target}"`, 'the target')
     }
 
     return 'the build goes on'
@@ -74,6 +74,8 @@ describe('an element in another expression', () => {
     ['an array', '{[<Text>a</Text>, <Text>b</Text>]}', '', 'An element stands inside a text or an expression here'],
     ['a template', '{`a ${<Text>b</Text>}`}', '', 'An element stands inside a text or an expression here'],
     ['an argument', '{String(<Text>b</Text>)}', '', 'An element stands inside a text or an expression here'],
+    ['an argument of a method', '{words().concat(<Text>b</Text>)}', '', 'An element stands inside a text or an expression here'],
+    ['a list that is made from a length', '{Array.from({ length: 3 }, (_, at) => <Text>{at}</Text>)}', '', 'An element stands inside a text or an expression here'],
     ['a function around a condition', '{() => open() && <Text>b</Text>}', '', 'A function gives an element here'],
   ])('%s: the build stops', (_, child, before, message) => {
     expect(stopped(child, before)).toContain(`${message}, which iOS and Android would show as a text that describes a view.`)
