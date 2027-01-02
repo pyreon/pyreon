@@ -171,7 +171,7 @@ describe('a revalidate() the server refuses (#5130)', () => {
     try {
       answer = () => json({ redirect: { to: '/login', status: 307 } })
       await router.revalidate()
-      expect(router.currentRoute().path).toBe('/login')
+      await vi.waitFor(() => expect(router.currentRoute().path).toBe('/login'))
       expect(root.textContent).not.toContain('OLD-SECRET')
       expect(reload).not.toHaveBeenCalled()
     } finally {

@@ -121,11 +121,13 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
+  /** @internal The record whose loader has said `_loaderNotFound`; none when the server has. */
+  _notFoundBy?: RouteRecord | undefined
   /**
-   * @internal Set in a `revalidate()`: what failed. One that fails stops
-   * nothing there, and the page keeps its data.
+   * @internal Set in a `revalidate()`: what failed, and whose loader (no record: the request to the server). One that fails
+   * stops nothing there, and the page keeps its data.
    */
-  _failures?: unknown[] | undefined
+  _failures?: { error: unknown; record?: RouteRecord }[] | undefined
   /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
@@ -142,6 +144,10 @@ export interface ResolvedRoute<
   _guard?: GuardNotFoundState | undefined
   /** @internal What the loaders of a navigation came to, until it commits (`setLoaderData`). */
   _loaded?: Map<RouteRecord, LoaderAnswer> | undefined
+  /** @internal The number of the load that its loaders run in: of two answers for one address the later load counts (`storeAnswer`). */
+  _since?: number | undefined
+  /** @internal The server has been asked in that load. */
+  _isAsked?: boolean | undefined
 }
 
 /** @internal What a loader came to, and the loader key it ran for. */
@@ -149,6 +155,7 @@ export interface LoaderAnswer {
   key: string
   value: unknown
   hasFailed: boolean
+  since: number | undefined
 }
 
 /**
@@ -163,7 +170,8 @@ export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
   | { action: 'cancel'; by?: string | undefined; pos?: number | undefined }
-  | { action: 'redirect'; target: string }
+  /** `record`: whose loader has said so. */
+  | { action: 'redirect'; target: string; record?: RouteRecord | undefined }
   | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
 /**
@@ -466,7 +474,7 @@ export interface LoaderContextBase {
    */
   path: string
   params: Record<string, string>
-  /** Aborted when a newer navigation supersedes this one */
+  /** Aborted when the load is not needed any more: another navigation took over, or the page of a refresh has left. */
   signal: AbortSignal
   /**
    * The incoming HTTP `Request` — populated only when the loader runs on the
@@ -1086,9 +1094,13 @@ export interface Router<TNames extends string = string> {
    *   theirs. `onError` hears of each failure once (its `false` cancels
    *   nothing here), then the call REJECTS with the first one: add a
    *   `.catch()` where you do not await it;
-   * - a loader that throws `redirect()` navigates (replace semantics);
-   * - overtaken by a navigation, a sign-out or `destroy()`, it resolves and
-   *   nothing of it is used;
+   * - a loader that throws `redirect()` navigates (replace semantics). This
+   *   call does not wait for that: it ends when the loaders have ended. While
+   *   another navigation runs, the redirect waits for its end, and is followed
+   *   when the page is still there;
+   * - a navigation that is refused does not touch it. When one brings another
+   *   page first, a sign-out or `destroy()`, it resolves and nothing of it is
+   *   used, except the data of a layout that stays;
    * - before the first navigation's guards have passed it runs no `loader`:
    *   `await router.isReady()` first.
    *
@@ -1188,13 +1200,16 @@ export interface RouterInstance extends Router {
    * screen, so what was loaded for another address never reaches it.
    */
   _loaderDataKeys: Map<RouteRecord, string>
+  /** How many loads have started: navigations, refreshes, prefetches. */
+  _loads: number
+  /** The number of the load that each entry came from. */
+  _loaderDataSince: Map<RouteRecord, number | undefined>
   /**
-   * The exact data identity of `record` for `route`: path + params + the whole
-   * sorted query (not the cache key, which covers only the parameters the
-   * loader read; #5089), and the path when the loader reads it. RouterView shows stored data only while it was loaded
-   * for the route on screen.
+   * What the data of `record` for `route` is known by: its `loaderKey`, or its checked `search`, else path + params + the whole
+   * sorted query (not the cache key, which covers only the parameters the loader read; #5089), and the path when the loader
+   * reads it. RouterView shows stored data only while it is that of the route on screen.
    */
-  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>) => string
+  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string
   /**
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
@@ -1267,6 +1282,8 @@ export interface RouterInstance extends Router {
   _isStored?: boolean
   /** A view shows a page, or its error. The first of them in a browser is told to `afterEach`, when no navigation has brought it. */
   _show(what: 'page' | 'drawn' | RouteRecord): void
+  /** The address has changed in place (`_hydrateStored`): a refresh that runs is for the one of now. */
+  _moved(): void
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**

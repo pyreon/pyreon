@@ -136,7 +136,10 @@ export function _hydrateStored<T>(router: RouterInstance, stated: string, data: 
       router._isStored = false
       if (router._shows) router._show(router._shows)
     })
-  } else router._currentPath.set(here)
+  } else {
+    router._currentPath.set(here)
+    router._moved()
+  }
 
   return result
 }

@@ -61,8 +61,12 @@ export interface ServerDataHost {
   shownPath: () => string
   /** `shownPath` is not on screen any more: its last provider left, or `resetScope()` took it away. */
   pageGone: () => boolean
-  /** Whether navigation generation `gen` is still the current one. */
-  isCurrent: (gen: number) => boolean
+  /** Whether the turn `gen` of a navigation or a refresh is not over. */
+  isTurn: (gen: number) => boolean
+  /** Whether an answer that is more than data counts, too. */
+  counts: (gen: number, to: ResolvedRoute) => boolean
+  /** Do something with the page of the refresh `gen`, once no navigation runs. */
+  afterRefresh: (gen: number, to: ResolvedRoute, act: () => unknown) => void
 }
 
 /** The server-loader data client a router uses (see {@link serverData}). */
@@ -76,7 +80,7 @@ export interface ServerDataRequest {
   /** The chain's records whose data comes from the endpoint; none when only the middleware of the page is asked. */
   records: RouteRecord[]
   to: ResolvedRoute
-  /** The navigation generation (a newer navigation cancels this one). */
+  /** The turn of the navigation or the refresh (`isTurn`). */
   gen: number
   ac: AbortController
   /**
@@ -135,14 +139,17 @@ const httpError = (res: Response, cause?: unknown): Error =>
  * (after a logout, say), or something in front answered with a page. The
  * data on screen is no longer vouched for (#5130), so it is not kept: the
  * page reloads and the server answers it as on a full page load (the sign-in
- * page, its 403). Never over a navigation in flight (that one decides what
- * shows next), and once per URL per minute (the reloaded app may revalidate
+ * page, its 403). Once per URL per minute (the reloaded app may revalidate
  * straight away and be refused again): otherwise the route shows its error
- * state, reported, until data comes back or a navigation commits.
+ * state, reported, until data comes back or a navigation commits. While a
+ * navigation runs, it shows that at once, and reloads when that one has not
+ * left it.
  */
-function refuseShownData(host: ServerDataHost, href: string, status: number): ServerDataOutcome {
+function refuseShownData(host: ServerDataHost, { href, gen, to }: ServerDataRequest, status: number): ServerDataOutcome {
   const { router } = host
-  if (host.mode === 'history' && router._busy() === 0 && reloadOnce(host.shownPath())) return { action: 'cancel' }
+  const reload = (): boolean => host.mode === 'history' && reloadOnce(host.shownPath())
+  if (router._busy() > 0) host.afterRefresh(gen, to, () => reload() || show())
+  else if (reload()) return { action: 'cancel' }
   const error = new Error(
     `[Pyreon Router] revalidate() of "${href}": the server answered HTTP ${status} without the route's data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.`,
   )
@@ -150,17 +157,19 @@ function refuseShownData(host: ServerDataHost, href: string, status: number): Se
     // Constant format string: the path is an argument, never part of the format.
     // oxlint-disable-next-line no-console
     console.error(
-      '[Pyreon Router] The server refused the data of "%s" on revalidate(), and the page could not be reloaded, so the route shows its error state instead of the data it no longer vouches for.',
+      '[Pyreon Router] The server refused the data of "%s" on revalidate(), and the page was not reloaded, so the route shows its error state instead of the data it no longer vouches for.',
       href,
       error,
     )
   }
   router._onError?.(error, router._resolve(host.shownPath()))
   refusals.add(error)
-  batch(() => {
-    router._initialError.set({ error })
-    router._initialGate.set(true)
-  })
+  const show = (): void =>
+    batch(() => {
+      router._initialError.set({ error })
+      router._initialGate.set(true)
+    })
+  show()
 
   return { action: 'cancel' }
 }
@@ -287,8 +296,12 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
 
 const beltKey = (host: ServerDataHost): string => `pyreon:router:document-load:${host.base || '/'}`
 
+/** Whether the answer still counts: its page is the one that is wanted, or it has data and a layout of that page stays. */
+const isWanted = (host: ServerDataHost, { gen, to }: ServerDataRequest, hasData = false): boolean =>
+  host.counts(gen, to) || (hasData && host.isTurn(gen))
+
 async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRequest): Promise<ServerDataOutcome> {
-  const { to, gen, ac, href, from } = request
+  const { to, ac, href, from } = request
   try {
     // `from`: the route the server's guards see as `from` (the router decides it, `dataRequestFrom`).
     const fromParam = from !== null ? `&from=${encodeURIComponent(from)}` : ''
@@ -299,11 +312,10 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
-    if (!host.isCurrent(gen)) return { action: 'cancel' }
     // A page, not the endpoint's JSON: never `res.json()` it.
     if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
-    if (!host.isCurrent(gen)) return { action: 'cancel' }
+    if (!isWanted(host, request, res.ok && !!payload.data)) return { action: 'cancel' }
     // A guard's `notFound()` (#5114): the data of the not-found page the
     // server chose, used only when this browser renders that same page (its
     // guards denied too); otherwise a denial as below.
@@ -337,11 +349,12 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
 
 /** A page answered instead of the endpoint's JSON (a sign-in page, an SPA fallback, a proxy's error page). */
 function pageAnswer(host: ServerDataHost, request: ServerDataRequest, res: Response): ServerDataOutcome {
+  if (!isWanted(host, request)) return { action: 'cancel' }
   if (!request.revalidate) return documentNavigation(host, request.to, request.href)
   // A proxy's 5xx page: the server failed, it refused nobody.
   if (!res.redirected && res.status >= 500) throw httpError(res)
 
-  return refuseShownData(host, request.href, res.status)
+  return refuseShownData(host, request, res.status)
 }
 
 /** A revalidate answered without data: a loader failure keeps the data on screen, anything else refuses it. */
@@ -358,14 +371,14 @@ function revalidateWithoutData(
     throw httpError(res)
   }
 
-  return refuseShownData(host, request.href, res.status)
+  return refuseShownData(host, request, res.status)
 }
 
 /** Data (or a not-found answer) for the chain: applied, and this tab's document-load belt released. */
 function applyData(host: ServerDataHost, request: ServerDataRequest, payload: DataPayload): void {
   const { records, to } = request
   releaseDocumentLoad(beltKey(host))
-  if (request.revalidate) clearRefusal(host.router)
+  if (request.revalidate && host.counts(request.gen, to)) clearRefusal(host.router)
   if (payload.notFound === true) to._loaderNotFound = true
   const data = payload.notFound === true ? {} : payload.data
   // Not the endpoint's answer (a proxy, a maintenance page): the page on screen keeps what it has.

@@ -1,6 +1,6 @@
 import { _lifeOf } from './life'
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
+import { setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
@@ -54,6 +54,7 @@ function assertOwnUrl(r: RouterInstance, path: string, fn: string, instead = '')
 /** Run the loaders of the page at `path` for a server render (see {@link preloadRoute}). */
 async function runChainLoaders(r: RouterInstance, path: string, request: Request | undefined): Promise<void> {
   const resolved = r._resolve(path)
+  resolved._since = ++r._loads
   const alive = _lifeOf(r)
   // A LOCAL AbortController: this pass must not clobber
   // `router._abortController`, which belongs to the active navigation.
@@ -89,7 +90,7 @@ async function runChainLoaders(r: RouterInstance, path: string, request: Request
           // It has answered, with nothing: a layout of its own shows around the not-found page.
           notFoundThrown = true
         }
-        if (alive() && mayStorePrefetched(r, rec, resolved)) setLoaderData(r, rec, resolved, data)
+        if (alive()) setLoaderData(r, rec, resolved, data)
       }),
   )
   // The not-found chain needs no extra component loading: its layouts are a

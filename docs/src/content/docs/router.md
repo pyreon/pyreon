@@ -771,11 +771,20 @@ await api.deletePost(id)
 await router.revalidate()
 ```
 
-`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, and a loader that throws `redirect()` navigates (replace semantics). It waits for all of them, also for a `staleWhileRevalidate` one. When a navigation, a sign-out or `destroy()` overtakes it, the call resolves and nothing of it is used. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
+`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, and a loader that throws `redirect()` navigates (replace semantics). It waits for all of them, also for a `staleWhileRevalidate` one. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
 
-When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute and never over a navigation in flight; when it cannot happen (a hash or memory router, a navigation is in flight, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
+Since 0.64 a refresh belongs to the page on the screen, not to the navigation beside it. The same holds for the refresh of a `staleWhileRevalidate` page:
 
-A FAILURE keeps the data on screen. The route's `loader` failed, or for a server loader: it failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. The loaders that worked bring their new data, `onError` hears of each failure once, and `revalidate()` rejects with the first one. Returning `false` from `onError` changes nothing here: there is no navigation to cancel. So handle the rejection, above all where you do not await the call:
+- A navigation that is refused does not touch it.
+- When a navigation brings another page first, or after a sign-out or `destroy()`, the call resolves and nothing of it is used. Only a layout that stays gets its data. The `signal` of every loader whose data is not needed any more is aborted.
+- When a click that started before `revalidate()` changes the query, or the key of a layout's data, the loaders of what stays run again for the new address.
+- When the page has left, a part of it stays, and the server brought no data, the server is asked once more, for the page that shows now.
+- `await router.revalidate()` ends when its loaders have ended, and never waits for a navigation. So a guard or a `beforeLeave` can await it. When one of them throws `redirect()`, the router goes there next: at once, or when the navigation that runs has ended and the page, or the layout whose loader it is, is still there.
+- Of two answers for one address the one of the later load counts, whichever ends first. That is so for refreshes, navigations and prefetches.
+
+When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute. While a navigation is in flight, the route shows its error state at once, and the page reloads when that navigation has ended without leaving it. When it cannot reload (a hash or memory router, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
+
+A FAILURE keeps the data on screen. The route's `loader` failed, or for a server loader: it failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. The loaders that worked bring their new data, `onError` hears of each failure once (and once more for a click that waits for the same run of a loader), and `revalidate()` rejects with the first one. Returning `false` from `onError` changes nothing here: there is no navigation to cancel. So handle the rejection, above all where you do not await the call:
 
 ```ts
 router.revalidate().catch(() => toast('The list could not be refreshed'))
@@ -1919,7 +1928,7 @@ interface LoaderContext {
   path: string // Path of the page being loaded, without base, query and hash
   params: Record<string, string> // Route params
   query: Record<string, string> // Query string params. A route with a `search` gets `search` instead
-  signal: AbortSignal // Aborted when a newer navigation starts
+  signal: AbortSignal // Aborted when the load is not needed any more
   request?: Request // The incoming HTTP Request — server-side runs only, undefined for CSR loaders
 }
 ```
@@ -1933,7 +1942,7 @@ loaderKey: ({ path }) => extractLocaleFromPath(path).locale
 
 **What makes a loader run again.** A loader runs again when its cache key changes, also when it never reads the part that changed. On a route with a `search` the key holds the checked `search`. On a route without one it holds the whole query, so any change of the query counts; with `createRouter({ loaderKeys: queryReadKeys() })` only the parameters the loader reads count. A `loaderKey` decides alone: `loaderKey: ({ params }) => params.id` leaves both out.
 
-The `signal` is crucial for cancellation: if the user navigates away before the loader finishes, the signal is aborted. Always pass it to `fetch()` and other async operations.
+The `signal` is crucial for cancellation: if the user navigates away before the loader finishes, the signal is aborted. For the loaders of `revalidate()` and of `staleWhileRevalidate`, that is when the other page shows; the loader of a layout that stays goes on. Always pass it to `fetch()` and other async operations.
 
 `request` is populated when the loader runs **during SSR** (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for **serverLoaders run by the data endpoint** on client-side navigations — it is `undefined` for an isomorphic `loader` running in the browser. This lets a server loader read cookies and headers, and decide on a `redirect('/login')` *before* the layout renders:
 

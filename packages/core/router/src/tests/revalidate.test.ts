@@ -81,7 +81,7 @@ describe('router.revalidate()', () => {
     expect(router.currentRoute().path).toBe('/dash')
     expired = true
     await router.revalidate()
-    expect(router.currentRoute().path).toBe('/login')
+    await vi.waitFor(() => expect(router.currentRoute().path).toBe('/login'))
     router.destroy()
   })
 
