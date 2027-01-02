@@ -16,6 +16,7 @@ return <Button onPress={() => { seen.set('a', 1); runs++ }}>Count</Button>
 - Such a variable is no longer declared as state of the screen, which it never was on the web. A computed value can hold a cache or count its runs: on iOS it wrote state while the view was drawn, which Apple leaves undefined.
 - `const other = seen` is the same value on iOS too. Where something else holds a value that changes (`const box = { log }`, `signal(log)`), the iOS build stops and names both places: Swift copies the value there, and the change was lost without a message.
 - A `let` that may be `null` later (`let name: string | null = 'a'`, `let mode: 'on' | 'off' | null = null`) builds, and so does `signal<string | null>('a')` on Android.
+- A list of a union in a component (`const modes: Mode[] = ['on', 'off']`) builds on iOS. `modes.includes(mode)` and `modes.push('on')` build on both.
 - A `let` can hold a function: `let stop: (() => void) | undefined = undefined`, and `stop?.()` calls it.
 - A list that such a variable holds can be sorted with a comparator that reads the list. On iOS that ended the app.
 - A function that is kept (`const jobs = [() => log.length]`) reads the values of the time it runs.

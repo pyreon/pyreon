@@ -229,6 +229,7 @@ import {
   enumFromRawValue,
   enumRawValue,
   enumWithStringFallback,
+  elementArgument,
   isSignalRef,
   isStringKeyedIndex,
   knownNonMemberString,
@@ -984,7 +985,26 @@ function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
     return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
   }
 
-  return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+  const raw = enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+
+  return readsInlineField(sub) ? raw.replace(/rawValue$/, 'toString()') : raw
+}
+
+/**
+ * `row().mode` of a `signal<{ mode: Mode }>({ mode: 'a' })`: the class of a type without a name is made from the literal,
+ * where the field is a text. An enum class gives its text with `toString()` too, so that is right for both.
+ */
+function readsInlineField(e: ExprIR): boolean {
+  const read = unparenExpr(e)
+
+  return read.kind === 'member' && unwrapOptionalType(inferType(read.object, _kotlinExprInferCtx)).kind === 'object'
+}
+
+/** An argument of a method: a member of the union where the list holds such members (`elementArgument`). */
+function emitKotlinArgument(e: Extract<ExprIR, { kind: 'call' }>, arg: ExprIR, indent: number): string {
+  const member = elementArgument(e, arg, _kotlinExprInferCtx)
+
+  return member === undefined ? emitKotlinExpr(arg, indent) : emitKotlinAgainst(member, arg, indent)
 }
 
 /** Mirror of emit-swift's `swiftAssigned`. */
@@ -5433,7 +5453,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         markForEachBodyDiscarded(e, _discardedKotlin)
         // The arm of such a method writes its index callback itself: emitted here too, a body that returns would warn.
         const indexed = recvKind === 'array' && INDEXED_CALLBACK_METHODS.has(prop) ? indexedArrayCallback(e.args) : null
-        const argExprs = e.args.map((a) => (a === indexed ? '' : emitKotlinExpr(a, indent)))
+        const argExprs = e.args.map((a) => (a === indexed ? '' : emitKotlinArgument(e, a, indent)))
         const byValue = kotlinNumericSearch(e, prop, objDot, obj, argExprs)
         if (byValue !== undefined) return byValue
         warningsBeforeArms = _emitWarnings.length
@@ -5657,7 +5677,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           case 'push': {
             warnPushFit(e.callee.object, e.args, _kotlinExprInferCtx)
             // Re-emitted: the fit check may have widened an integer literal into the list's `Double`.
-            const pushed = e.args.map((a) => emitKotlinExpr(a, indent))
+            const pushed = e.args.map((a) => emitKotlinArgument(e, a, indent))
             // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
             // assigning the property (`var`), and answer the new length as the web does.
             if (objDot === '.' && (recvKind === 'array' || recvKind === undefined) && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
@@ -6311,7 +6331,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // An enum against a String that is not a case literal: compare its raw value (see the Swift twin).
       if (enumType !== undefined) {
         const isString = (x: ExprIR): boolean =>
-          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _kotlinExprInferCtx) && inferType(x, _kotlinExprInferCtx).kind === 'string'
+          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _kotlinExprInferCtx) && unwrapOptionalType(inferType(x, _kotlinExprInferCtx)).kind === 'string'
         if (isString(e.right)) leftStr = kotlinEnumRaw(e.left, leftStr) ?? leftStr
         else if (isString(e.left)) rightStr = kotlinEnumRaw(e.right, rightStr) ?? rightStr
       }
@@ -6384,7 +6404,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${kotlinElvisOperand(emitKotlinExpr(e.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinExpr(e.right, indent), 'right')})`
+          return `(${kotlinElvisOperand(emitKotlinExpr(e.left, indent), 'left')} ?: ${kotlinElvisOperand(kotlinAtStringPosition(inferType(e.left, _kotlinExprInferCtx), e.right, emitKotlinExpr(e.right, indent)), 'right')})`
         } finally {
           _activeEnumType = prev
         }
@@ -12472,7 +12492,7 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` list.
     warnPushFit(receiver, e.args, _kotlinExprInferCtx)
-    args = e.args.map((a) => emitKotlinExpr(a, c.indent))
+    args = e.args.map((a) => emitKotlinArgument(e, a, c.indent))
   }
   if (direct) {
     // A `MutableList`: its own in-place methods, and `run` for the web's result.

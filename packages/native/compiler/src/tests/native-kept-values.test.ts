@@ -14,6 +14,7 @@ import { Button, Stack, Text } from '@pyreon/primitives'
 type Person = { name: string; age: number }
 type Job = { rank: number; cost: (n: number) => number }
 type Mode = 'in-use' | 'free'
+type Seat = { id: number; mode: Mode; next?: Mode }
 
 function modeText(mode: Mode | null): string { return mode ?? 'none' }
 function modeLength(mode: Mode): number { return mode.length }
@@ -184,6 +185,30 @@ export function AMemberFromASignal() {
   let sure: Mode = 'free'
   return <Button onPress={() => { console.log(modeText(last)); last = shown(); sure = shown(); console.log(modeLength(sure)); shown.set(last === 'free' ? 'in-use' : 'free'); if (last !== null) console.log(modeLength(last)) }}>x</Button>
 }
+export function AMemberThatIsCompared() {
+  const shown = signal<Mode>('in-use')
+  const seats: Seat[] = [{ id: 1, mode: 'in-use' }, { id: 2, mode: 'free' }]
+  let last: Mode | null = null
+  let free: Mode | undefined = 'free'
+  return <Button onPress={() => { console.log(last !== shown() ? 'new' : 'known'); last = shown(); if (shown() === last) console.log('same'); for (const seat of seats) { if (seat.mode === last) console.log(seat.id) } console.log(seats.filter((s) => s.mode !== free).length); free = undefined; shown.set('free') }}>x</Button>
+}
+export function AMemberFromAList() {
+  const modes: Mode[] = ['in-use', 'free']
+  let mode: Mode | null = null
+  let i = 0
+  return <Button onPress={() => { mode = modes[i % 2]!; i++; console.log(mode); for (const m of modes) { if (m === mode) console.log(modeLength(m)) } }}>x</Button>
+}
+export function AMemberThatIsLookedFor() {
+  const shown = signal<Mode>('in-use')
+  const all = signal<Mode[]>(['free'])
+  const open: Mode[] = ['free']
+  const seats: Seat[] = [{ id: 1, mode: 'free', next: 'in-use' }, { id: 2, mode: 'free' }]
+  const past: Mode[] = []
+  const first = computed(() => open[0]!)
+  let mode: Mode | null = null
+  let i = 0
+  return <Button onPress={() => { console.log(mode ?? shown()); if (mode !== null && open.includes(mode)) console.log('open'); if (mode !== null) { past.push(mode); console.log(all().indexOf(mode)) } past.push('free'); console.log(past.join('-')); mode = seats[i % 2]!.next ?? first(); i++ }}>x</Button>
+}
 export function ACleanUpFunction() {
   let stop: (() => void) | undefined = undefined
   let end: (() => void) | null = null
@@ -208,6 +233,20 @@ export function AListOfAnObjectThatMayBeMissing() {
   let box: Numbers | null = { items: [3, 1, 2] }
   const rank = (n: number): number => (box === null ? 0 : n * box.items.length)
   return <Button onPress={() => { box?.items.sort((a, b) => rank(a) - rank(b)); console.log(box === null ? 'none' : box.items.join(',')); if (rank(1) > 3) box = null }}>x</Button>
+}
+`
+
+// The class of a type without a name holds the text itself on Android. iOS does not build this one.
+const FROM_A_TYPE_WITHOUT_A_NAME = `
+import { signal } from '@pyreon/reactivity'
+import { Button } from '@pyreon/primitives'
+
+type Mode = 'in-use' | 'free'
+
+export function AMemberFromAnObject() {
+  const seat = signal<{ mode: Mode }>({ mode: 'in-use' })
+  let last: Mode | null = null
+  return <Button onPress={() => { console.log(last === seat().mode ? 'same' : 'new'); last = seat().mode; console.log(last); seat.set({ mode: 'free' }) }}>x</Button>
 }
 `
 
@@ -246,6 +285,10 @@ describe('a value that a component changes in place is kept', () => {
     expect(pressInKotlin(SRC, 3)).toEqual(pressOnWeb(SRC, 3))
   })
 
+  it.skipIf(!isKotlincAvailable() || jvmPath() === undefined)('in Kotlin, for a member of a union in an object whose type has no name', () => {
+    expect(pressInKotlin(FROM_A_TYPE_WITHOUT_A_NAME, 3)).toEqual(pressOnWeb(FROM_A_TYPE_WITHOUT_A_NAME, 3))
+  })
+
   it('is a box of the view in Swift and remembered in Kotlin', () => {
     const map = ['const seen = new Map<string, number>()', "seen.set('a', 1)"]
 
@@ -274,6 +317,16 @@ describe('a value that a component changes in place is kept', () => {
     expect(emit('swift', mode)).toContain('mode = mode == "a" ? "b" : "a"')
     expect(emit('kotlin', mode)).toContain('var mode by remember { PyreonKept<String?>("a") }')
     expect(emit('kotlin', mode)).toContain('mode = if (mode == "a") "b" else "a"')
+  })
+
+  it('is compared as a text with a member of a union, and takes its text', () => {
+    const last = ["const shown = signal<Mode>('a')\n  const modes: Mode[] = ['a', 'b']\n  let last: Mode | null = null", "if (last !== shown()) console.log('new'); last = modes[0]!", "type Mode = 'a' | 'b'"]
+
+    expect(emit('swift', last)).toContain('if last != shown.rawValue {')
+    expect(emit('swift', last)).toContain('let modes: [Mode] = [.a, .b]')
+    expect(emit('kotlin', last)).toContain('if (last != shown.rawValue) {')
+    expect(emit('swift', last)).toContain('last = (([.a, .b] as [Mode])[0]).rawValue')
+    expect(emit('kotlin', last)).toContain('last = (modes[0]).rawValue')
   })
 
   it('is called where it holds a function, and a signal that holds one is read', () => {

@@ -14,9 +14,9 @@
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
 import { madeIdentifier } from './binding'
-import { inferType, unwrapOptionalType } from './infer-type'
+import { inferType, namedEnum, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
-import type { ExprIR } from './types'
+import type { ExprIR, TypeIR } from './types'
 
 /**
  * The case of the enum `enumName` whose raw value is the String `raw.text` (already emitted), for a String written into an
@@ -85,6 +85,20 @@ export function enumRawValue(emitted: string, optional: boolean): string {
   const receiver = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$`][\w$`-]*)*$/.test(emitted) ? emitted : `(${emitted})`
 
   return `${receiver}${optional ? '?.' : '.'}rawValue`
+}
+
+const TAKES_AN_ELEMENT = new Set(['includes', 'indexOf', 'lastIndexOf', 'push'])
+
+/**
+ * The type of `arg` in `modes.includes(mode)` or `modes.push('a')`, where the list holds members of a union: a text that
+ * is given to it becomes the member. `undefined` for every other call.
+ */
+export function elementArgument({ callee }: Extract<ExprIR, { kind: 'call' }>, arg: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  if (callee.kind !== 'member' || !TAKES_AN_ELEMENT.has(callee.property)) return undefined
+  const list = unwrapOptionalType(inferType(callee.object, ctx))
+  if (list.kind !== 'array' || namedEnum(list.element, ctx.enums) === undefined) return undefined
+
+  return typeIsOptional(inferType(arg, ctx)) ? { kind: 'union', branches: [list.element, { kind: 'null' }] } : list.element
 }
 
 /** `e` as the String TypeScript reads it: `String(e)`, which each target lowers to the raw value of an enum. */

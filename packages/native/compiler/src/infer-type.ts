@@ -177,6 +177,21 @@ export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undef
 }
 
 /**
+ * The list that `decl` starts with, as a literal that says what it holds, where the annotation knows it better: in
+ * `const jobs: Job[] = []` the literal names nothing, in `const modes: Mode[] = ['a', 'b']` its texts are members of the
+ * union, and in `const rows: Row[] = [{ id: 1, next: 'a' }, { id: 2 }]` a row may leave a field out.
+ */
+export function listOfItsAnnotation({ type, expr }: Extract<DeclIR, { kind: 'value' }>, ctx: Pick<InferenceCtx, 'enums' | 'structs'>): Extract<ExprIR, { kind: 'array' }> | undefined {
+  let made = expr
+  while (made.kind === 'paren') made = made.inner
+  if (type?.kind !== 'array' || made.kind !== 'array') return undefined
+  const { element } = type
+  const areRows = element.kind === 'typeRef' && ctx.structs.has(element.name) && made.elements.every((e) => e.kind === 'object')
+
+  return areRows || made.elements.length === 0 || namedEnum(element, ctx.enums) !== undefined ? { ...made, elementType: element } : undefined
+}
+
+/**
  * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
  * shadowed by a local), or a conditional / `??` / parenthesis whose every leaf is one, is already a value of the enum,
  * or is `undefined` / `null` (an optional enum's absent value).
@@ -651,11 +666,10 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      // `const jobs: Job[] = []` holds what its annotation says: the empty list names nothing.
-      const isOpen = d.type?.kind === 'array' && lit.kind === 'array' && lit.elements.length === 0
+      const list = listOfItsAnnotation(d, ctx)
       // `let user: User | null = { … }` that a function gives a new value: it may be `null` where it is read.
       const mayBeNull = d.kept === 'reassigned' && d.type !== undefined && typeIsOptional(d.type)
-      ctx.valueConsts.set(d.name, named || isOpen || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
+      ctx.valueConsts.set(d.name, named || list !== undefined || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -3218,13 +3232,10 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // array is `[that]`; a heterogeneous / un-inferrable / empty array
       // degrades to `unknown` (safe — the prior behaviour).
       const els = expr.elements
-      // A TYPED-EMPTY array (`[] as T[]`) carries its element type — mirror it so
-      // a computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
-      if (els.length === 0) {
-        return expr.elementType !== undefined
-          ? { kind: 'array', element: expr.elementType }
-          : { kind: 'unknown' }
-      }
+      // `[] as T[]`, and the list of a const with an annotation (`listOfItsAnnotation`), carry their element type: a
+      // computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
+      if (expr.elementType !== undefined) return { kind: 'array', element: expr.elementType }
+      if (els.length === 0) return { kind: 'unknown' }
       let elemType: TypeIR | undefined
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.

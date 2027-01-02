@@ -225,6 +225,7 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   holdsFunction,
+  listOfItsAnnotation,
   annotatedBindingType,
   keepsWrittenOptional,
   localBindingType,
@@ -242,6 +243,7 @@ import {
   enumFromRawValue,
   enumRawValue,
   enumWithStringFallback,
+  elementArgument,
   isSignalRef,
   isStringKeyedIndex,
   knownNonMemberString,
@@ -762,8 +764,9 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
-  // An empty list has its type only in the annotation.
-  const typed = d.type?.kind === 'array' && d.expr.kind === 'array' && d.expr.elements.length === 0 ? `: ${swiftType(d.type)}` : ''
+  // `[]` and `[.a, .b]` have their type only in the annotation.
+  const made = d.type?.kind === 'array' ? listOfItsAnnotation(d, _activeInferCtx) : undefined
+  const typed = made !== undefined && (made.elements.length === 0 || namedEnum(made.elementType, _enumTyping) !== undefined) ? `: ${swiftType(d.type!)}` : ''
 
   return `let ${swiftIdent(d.name)}${typed} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
@@ -1721,7 +1724,11 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     }
   }
 
-  return e.args.map((a) => emitSwiftExpr(a, indent))
+  return e.args.map((a) => {
+    const member = elementArgument(e, a, _activeInferCtx)
+
+    return member === undefined ? emitSwiftExpr(a, indent) : emitSwiftAgainst(member, a, indent)
+  })
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -2560,7 +2567,7 @@ function emitSwiftComponent(c: ComponentIR): string {
         (d): d is Extract<DeclIR, { kind: 'value' }> =>
           d.kind === 'value' && d.kept === undefined && !mutatedVars.has(d.name),
       )
-      .map((d) => [d.name, d.expr]),
+      .map((d) => [d.name, listOfItsAnnotation(d, inferCtx) ?? d.expr]),
   )
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
   // param) so the binary case can detect a mixed Int×Double operand pair and
@@ -7753,7 +7760,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // literal side already became a case above (enum-string.ts).
       if (enumType !== undefined) {
         const isString = (x: ExprIR): boolean =>
-          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _activeInferCtx) && inferType(x, _activeInferCtx).kind === 'string'
+          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _activeInferCtx) && unwrapOptionalType(inferType(x, _activeInferCtx)).kind === 'string'
         if (isString(e.right)) leftStr = swiftEnumRaw(e.left, leftStr) ?? leftStr
         else if (isString(e.left)) rightStr = swiftEnumRaw(e.right, rightStr) ?? rightStr
       }
@@ -7859,7 +7866,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent)))})`
+          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAtStringPosition(inferType(e.left, _activeInferCtx), e.right, swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent))))})`
         } finally {
           _activeEnumType = prev
         }
@@ -8083,12 +8090,15 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         (r) => `[${r}]`,
       )
       if (spreadConcat !== null) return spreadConcat
-      const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
+      const elT = _expectedType?.kind === 'array' ? _expectedType.element : e.elementType
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
 
-      return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+      const list = `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+
+      // `.a` alone names no type: a const's list of members that is written where the const is read.
+      return namedEnum(e.elementType, _enumTyping) === undefined ? list : `${list} as [${swiftType(e.elementType!)}]`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
