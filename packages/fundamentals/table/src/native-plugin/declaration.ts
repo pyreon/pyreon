@@ -167,7 +167,8 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
       const accessor = part.accessor === undefined ? undefined : accessorCode(target, part.accessor, element, ctx)
       if (swift) return `__pyColumns.append(PyreonTableColumn(id: ${id}${accessor === undefined ? '' : `, accessor: ${accessor}`}))`
 
-      return `add(PyreonTableColumn(${id})${accessor === undefined ? '' : ` ${accessor}`})`
+      // `this`: the component may have an `add` of its own.
+      return `this.add(PyreonTableColumn(${id})${accessor === undefined ? '' : ` ${accessor}`})`
     }
     if (part.kind === 'when') {
       const [then, otherwise] = [added(target, part.columns, element, ctx), added(target, part.otherwise, element, ctx)]
@@ -214,7 +215,7 @@ function columnList(target: Target, columns: TablePayload['columns'], element: T
   const type = `PyreonTableColumn<${ctx.rowType(element)}>`
   const statements = added(target, columns.parts, element, ctx)
 
-  return swift ? `{ () -> [${type}] in var __pyColumns: [${type}] = []; ${statements}; return __pyColumns }()` : `buildList<${type}> { ${statements} }`
+  return swift ? `{ () -> [${type}] in var __pyColumns: [${type}] = []; ${statements}; return __pyColumns }()` : `kotlin.collections.buildList<${type}> { ${statements} }`
 }
 
 function pageSizeCode(target: Target, pageSize: TablePayload['pageSize'], ctx: Emit): string | undefined {

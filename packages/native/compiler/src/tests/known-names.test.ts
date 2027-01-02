@@ -73,7 +73,7 @@ describe('a call by a bare name', () => {
 
   it('that a Swift runtime in the module of the app makes is on the list', () => {
     // What the language has, a case of an enum, a method that another file adds to the type, and a function that is a parameter.
-    const NO_FUNCTIONS_IN_SWIFT = words(`${KEYWORDS} accessibilityElement array bool canImport cb decodeBase64url handler internal modifier nonisolated number os private
+    const NO_FUNCTIONS_IN_SWIFT = words(`${KEYWORDS} accessibilityElement array bool canImport cb decodeBase64url handler internal modifier nonisolated number os private read
       subscript utsname`)
     const missing = new Map<string, string>()
     for (const file of globSync('packages/{core,fundamentals}/*/native/swift*/**/*.swift', { cwd: REPO })) {

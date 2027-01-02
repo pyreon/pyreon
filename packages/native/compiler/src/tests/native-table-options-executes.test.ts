@@ -260,7 +260,7 @@ ${selection}
     try {
       execFileSync('swiftc', ['-o', join(dir, 'run'), join(dir, 'PyreonTableState.swift'), ...runtime, join(dir, 'main.swift')], { stdio: 'pipe' })
     } catch (e) {
-      throw new Error(`the Swift table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`)
+      throw new Error(`the Swift table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`, { cause: e })
     }
 
     return execFileSync(join(dir, 'run'), { encoding: 'utf8' }).trim().split('\n')
@@ -316,7 +316,7 @@ ${selection}
     try {
       execFileSync('kotlinc', ['-nowarn', join(RUNTIME_KOTLIN, 'PyreonNumber.kt'), join(RUNTIME_KOTLIN, 'PyreonDate.kt'), join(dir, 'main.kt'), '-include-runtime', '-d', join(dir, 'p.jar')], { stdio: 'pipe' })
     } catch (e) {
-      throw new Error(`the Kotlin table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`)
+      throw new Error(`the Kotlin table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`, { cause: e })
     }
 
     return execFileSync(jvmPath()!, ['-cp', join(dir, 'p.jar'), 'MainKt'], { encoding: 'utf8' }).trim().split('\n')
@@ -547,10 +547,25 @@ const twice = (pick: (r: Item) => string, id: string) => ({ id: id + '2', access
       props: { ids: ['grace', 'alan'] },
     },
   ),
+  'functions of constants, put where a parameter and a callback of map have the names they read': scenario(
+    `{ data: () => rows(), columns: [...columnsFor('name'), ...props.ids.map((limit) => ({ id: 'c' + limit, accessor: PICK.accessor }))] }`,
+    [['sort', 'base'], ['sort', 'base'], ['sort', 'name'], ['sort', 'cgrace'], ['sort', 'calan'], ['filter', 'zulu'], ['filter', 'low']],
+    {
+      pre: `
+const prefix = 'z'
+const limit = 20
+const BASE = [{ id: 'base', accessor: (r: Item) => (r.code.startsWith(prefix) ? 'a' : r.code) }]
+const PICK = { accessor: (r: Item) => (r.score === limit ? 'low' : r.name) }
+const columnsFor = (prefix: string) => [...BASE, { id: prefix }]`,
+      params: 'props: { ids: string[] }',
+      props: { ids: ['grace', 'alan'] },
+    },
+  ),
   'a callback of map that takes the index': scenario(
-    `{ data: () => rows(), columns: props.ids.map((id, i) => ({ id: 'c' + id, accessor: (r) => (i === 0 ? r.code : i * 10 + r.score) })) }`,
+    `{ data: () => rows(), columns: props.ids.map((id, i) => ({ id: 'c' + id, accessor: (r) => (i === 0 ? r.code : add(i * 10, r.score)) })) }`,
     [['sort', 'cgrace'], ['sort', 'calan'], ['sort', 'calan'], ['filter', 'zulu'], ['filter', '30']],
-    { params: 'props: { ids: string[] }', props: { ids: ['grace', 'alan'] } },
+    // The list of the columns has an `add` too on Android.
+    { pre: `const add = (a: number, b: number): number => a + b`, params: 'props: { ids: string[] }', props: { ids: ['grace', 'alan'] } },
   ),
   'parameters with a default': scenario(
     `{ data: () => rows(), ...paged(), rowId: undefined, filterFn: undefined, columns: [column('name'), column('score', undefined, 'points'), column('code', (r) => r.score), keyed('grace'), keyed('Ada', props.label), keyed('Linus', props.other), named('Ada', props.other)] }`,

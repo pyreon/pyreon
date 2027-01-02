@@ -91,7 +91,7 @@ const CONDITION_INSIDE = {
   accessor: '(row) => (isShort ? row.code : row.name)',
   rowId: '(row) => (isShort ? row.code : row.name)',
   filterFn: '(row, query) => (isExact ? row.name === query : row.name.includes(query))',
-  data: '() => (isShort ? few() : all())',
+  data: '() => (isShort ? props.few : props.all)',
 } as const
 
 /** Stops the build for a function that a condition around it chooses: the engine keeps one function for the option. */
