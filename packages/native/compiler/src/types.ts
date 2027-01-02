@@ -537,6 +537,8 @@ export type StatementIR =
       kind: 'for-range'
       item: string
       from: ExprIR
+      /** The source says that `from` is a whole number, whatever its type is: `Math.floor(x)` is a Double. */
+      isWholeStart?: true
       to: ExprIR
       label?: string
       inclusive?: boolean
@@ -556,14 +558,15 @@ export type StatementIR =
    * `switch (x) { case 'a': …; default: … }` — Swift `switch x { case
    * "a": … }` / Kotlin `when (x) { "a" -> { … } }`. Each entry groups
    * consecutive `case` labels (`tests`) that share one body; `tests: []`
-   * is the `default` / `else` branch. JS fall-through is NOT modeled
-   * beyond empty-case label grouping (Swift/Kotlin don't fall through) —
-   * a trailing `break` per case is stripped at parse.
+   * is the `default` / `else` branch. Each body holds all that its case runs
+   * (`switch-case.ts`): Swift and Kotlin don't fall through.
    */
   | {
       kind: 'switch'
       discriminant: ExprIR
       cases: { tests: ExprIR[]; body: StatementIR[] }[]
+      /** A `break` stands where `when` of Kotlin cannot leave: a name that refuses the Android build (`Refusal`). */
+      refusedOnAndroid?: ExprIR
     }
   /**
    * `throw new Error(message)` / `throw 'message'` (`message`), or a rethrow of
@@ -1118,6 +1121,8 @@ export interface Refusal {
   readonly message: string
   /** Each cause, one line under the message. */
   readonly reasons: readonly string[]
+  /** The one target that cannot say it. Undefined: none can. */
+  readonly on?: TargetLanguage
 }
 
 export interface ParseResult {

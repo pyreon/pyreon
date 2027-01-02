@@ -37,7 +37,6 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
-  breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -269,6 +268,7 @@ import {
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { cutsAFraction, startsAtAFraction } from './whole-numbers'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -3729,6 +3729,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
+      const cut = cutsAFraction(s, inferType(s.target, _kotlinExprInferCtx))
+      if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
@@ -3744,6 +3746,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // `xs = xs.concat(ys)` is a new array).
       const lists = assignedLets.get(s)
       if (s.op === '=' && lists !== undefined && lists.length > 0 && lists.every(kotlinLetIsMutableList)) return `${target} = (${coerced}).toMutableList()`
+      // Kotlin takes a whole number into a sum of fractions, and not as the value of one.
+      if (coerced === value && s.op === '=' && kotlinNumericKind(s.target) === 'double' && kotlinNumericKind(s.value) === 'int') return `${target} = (${value}).toDouble()`
       // `x += y` over two integers through the overflow-safe helper, as the binary operator is (Kotlin's wraps).
       if (coerced === value && s.op.length === 2 && kotlinNumericKind(s.target) === 'int' && kotlinNumericKind(s.value) === 'int') {
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
@@ -3911,6 +3915,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     case 'for-range': {
       // Canonical count-loop. Step 1 → `F until T` / `F..T` (inclusive);
       // a literal step > 1 appends `step K`. Ranges keep break/continue.
+      const fraction = startsAtAFraction(s, inferType(s.from, _kotlinExprInferCtx))
+      if (fraction !== undefined) throw thrownIn(s.from, fraction)
       const pad = ' '.repeat(indent)
       // The counter is a whole number, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
       const from = kotlinRangeBound(s.from, indent)
@@ -3935,11 +3941,6 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
-      if (s.cases.some((c) => breaksSwitch(c.body))) {
-        _pushKotlinEmitWarning(
-          'A `break` inside an `if` in a `case` ends the `switch` on the web; Kotlin\'s `when` has no `break`, so on Android it ends the loop around the `switch`, or does not compile. Put what follows it in the case into an `else`.',
-        )
-      }
       const disc = emitKotlinExpr(s.discriminant, indent)
       const discT = inferType(s.discriminant, _kotlinExprInferCtx)
       const discEnumName =

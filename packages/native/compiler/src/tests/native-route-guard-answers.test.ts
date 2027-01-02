@@ -185,9 +185,6 @@ const ROWS: Record<string, Row> = {
     app: guard("(to) => { let ok = to.path === '/x'; for (const n of [1, 2]) { switch (n) { case 1: if (authed()) break; return false; default: ok = true } } return ok }"),
     states: AUTHED,
     answers: ['-', 'Admin'],
-    refused: /A `break` inside an `if` in a `case` ends the `switch` on the web/,
-    refusedOn: ['kotlin'],
-    instead: guard("(to) => { let ok = to.path === '/x'; for (const n of [1, 2]) { switch (n) { case 1: if (!authed()) return false; break; default: ok = true } } return ok }"),
   },
   'code after a `break`': {
     app: guard("(to) => { let ok = to.path === '/x'; switch (count()) { case 1: ok = true; break; ok = false; case 2: ok = false; break; default: ok = true } return ok }"),

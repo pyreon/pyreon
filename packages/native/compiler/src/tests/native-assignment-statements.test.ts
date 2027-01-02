@@ -52,13 +52,12 @@ describe('assignment statements', () => {
     }
   })
 
-  it('lowers arithmetic compound assignment (+= -= *= /= %=)', () => {
+  it('lowers arithmetic compound assignment (+= -= *= %=)', () => {
     const body = `  const f = () => {
     let s = 1
     s += 10
     s -= 2
     s *= 3
-    s /= 2
     s %= 5
     return s
   }`
@@ -67,6 +66,21 @@ describe('assignment statements', () => {
       expect(out).toMatch(/s = pyreonAdd\(s, 10L?\)/)
       expect(out).toMatch(/s = pyreonMul\(s, 3L?\)/)
       expect(out).toContain('s %= 5')
+    }
+  })
+
+  it('`/=` keeps the fraction: the local is a Double from its first value on', () => {
+    const body = `  const f = () => {
+    let s = 27
+    s /= 2
+    s %= 5
+    return s
+  }`
+    for (const tgt of ['swift', 'kotlin'] as const) {
+      const out = transform(app(body), { target: tgt }).code
+      expect(out).toContain('var s = 27.0')
+      expect(out).toContain('s /= 2')
+      expect(out).toMatch(/f\(\)(?: ->|:) Double/)
     }
   })
 

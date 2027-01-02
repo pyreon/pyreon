@@ -33,6 +33,9 @@ const ESCAPE_HATCHES_NOT_EMITTED: Readonly<Record<string, ReadonlySet<string>>> 
 
 const PLATFORM: Readonly<Record<string, string>> = { swift: 'iOS', kotlin: 'Android' }
 
+/** What `target` cannot say in `module`. */
+const refusalsOf = (module: ParseResult, target: string): readonly Refusal[] => (module.refusals ?? []).filter((r) => r.on === undefined || r.on === target)
+
 /** The escape hatches `target` drops. */
 export function escapeHatchesNotEmitted(target: string): ReadonlySet<string> {
   return ESCAPE_HATCHES_NOT_EMITTED[target] ?? new Set(['Web'])
@@ -44,7 +47,7 @@ export function escapeHatchesNotEmitted(target: string): ReadonlySet<string> {
  * Mutates `module`: one target's compile owns it.
  */
 export function raiseReachedRefusals(module: ParseResult, target: string): void {
-  const refusals = module.refusals ?? []
+  const refusals = refusalsOf(module, target)
   if (refusals.length === 0) return
   const skip = escapeHatchesNotEmitted(target)
   const declarations = new Map<string, Declaration>([...module.moduleDecls, ...module.helperFns].map((d) => [d.name, d]))
@@ -55,6 +58,8 @@ export function raiseReachedRefusals(module: ParseResult, target: string): void 
   }
   const left = leftOut(declarations, reached, refused, skip)
   if (left.size === 0) return
+  // What no target can say was a warning at the parse, before the target was known.
+  module.warnings.push(...refusals.filter((r) => r.on !== undefined).map((r) => r.message))
   for (const [name, cause] of left) {
     module.warnings.push(`\`${name}\` is left out of the ${PLATFORM[target] ?? target} build: nothing it emits reads \`${name}\`, and it cannot lower there. ${cause}`)
   }
@@ -119,17 +124,15 @@ export interface ModuleRefusals {
  * such a declaration out of the emit, so a read of the import names nothing there; it is raised where it is read.
  */
 export function importedRefusals(bindings: ReadonlyMap<string, ImportBinding>, load: (path: string) => ModuleRefusals | undefined, target: string): Refusal[] {
-  const skip = escapeHatchesNotEmitted(target)
-
   return [...bindings].flatMap(([local, binding]) => {
-    const carried = carriedRefusal(binding, load, skip, new Set())
+    const carried = carriedRefusal(binding, load, target, new Set())
 
     return carried === undefined ? [] : [{ names: [local], message: carried.message, reasons: [`\`${local}\` is imported from '${binding.spec}'`, ...carried.reasons] }]
   })
 }
 
 /** The refusal a read of the declaration `binding` resolves to would raise, or undefined when it can be emitted. */
-function carriedRefusal({ home }: ImportBinding, load: (path: string) => ModuleRefusals | undefined, skip: ReadonlySet<string>, seen: Set<string>): Refusal | undefined {
+function carriedRefusal({ home }: ImportBinding, load: (path: string) => ModuleRefusals | undefined, target: string, seen: Set<string>): Refusal | undefined {
   if (home === undefined) return undefined
   const key = `${home.path}\0${home.name}`
   if (seen.has(key)) return undefined
@@ -137,14 +140,14 @@ function carriedRefusal({ home }: ImportBinding, load: (path: string) => ModuleR
   const module = load(home.path)
   if (module === undefined) return undefined
   const { program, imports } = module
-  const refusals = (program.refusals ?? []).filter((r) => r.component === undefined)
+  const refusals = refusalsOf(program, target).filter((r) => r.component === undefined)
   const declarations = new Map<string, Declaration>([...program.moduleDecls, ...program.helperFns].map((d) => [d.name, d]))
   const candidates = new Set([...declarations.keys(), ...refusals.flatMap((r) => r.names), ...imports.keys()])
-  const read = readsThrough([home.name], declarations, candidates, skip)
+  const read = readsThrough([home.name], declarations, candidates, escapeHatchesNotEmitted(target))
   const own = refusals.find((r) => r.names.some((n) => read.has(n)))
   if (own !== undefined) return own
   for (const [local, next] of imports) {
-    const carried = read.has(local) ? carriedRefusal(next, load, skip, seen) : undefined
+    const carried = read.has(local) ? carriedRefusal(next, load, target, seen) : undefined
     if (carried !== undefined) return carried
   }
 

@@ -1708,27 +1708,28 @@ every warning; treat any warning as "this construct is outside v1."
 | anonymous object types in props | synthesize named structs (`UserPage`+`params` → `UserPageParam`); declared structs win on structural match |
 | generics beyond the recognized hooks' `<T>` slots | NOT supported |
 
-**Statements (function/computed bodies)**: since 0.64 every statement below gives
-the value it gives on the web, or the build stops with its line and what to write
-instead. None is left out.
+**Statements (function/computed bodies)**: since 0.64 a statement below gives
+the value it gives on the web, or the build stops and says what to write
+instead. None is left out. What the build does not see is at the end of this part.
 
 - **Loops**: `for`, `for…of`, `for…in`, `while`, `do…while`, with labels,
   `break` and `continue`. A `for` that only counts
-  (`for (let i = 0; i < n; i++)`, also downwards, `<=`/`>=`, a whole step) to an
-  end that no turn can change is a native range. Any other one is a `while`,
-  which asks for its limit before each turn.
+  (`for (let i = 0; i < n; i++)`, also downwards, `<=`/`>=`, a whole step) from
+  a whole number to an end that no turn can change is a native range. Any other
+  one is a `while`, which asks for its limit before each turn.
 - **`for…of`** takes a pattern (`for (const { id } of rows)`) and walks over
   pairs: a `Map`, `list.entries()`, `Object.entries(record)`. **`for…in`** walks
   over the keys of a `Record<string, …>` or of an object of a known type, also one
-  that is written out in the function. `Object.keys`, `Object.values` and
-  `Object.entries` take the same objects.
+  that is written out in the function. A field that is not there is no key, also
+  for `Object.keys`. `Object.values` and `Object.entries` take the same objects.
 - **Assignment**: `=`, `+=` and every other operator (`**=`, `??=`, `||=`,
   `&&=`, the bit operators), also as a value (`while ((x = next()) > 0)`,
-  `a = b = 0`) and to a pattern (`[a, b] = [b, a]`).
+  `a = b = 0`) and to a pattern (`[a, b] = [b, a]`). A `let` that starts at a
+  written number is a fraction when it is divided (`x /= 2`) or gets one.
 - **Patterns**: `const { a, b: { c = 1 } } = o`, `const [d, , ...e] = list`,
   and the same for an object in a parameter.
 - **Functions** declared inside a function, `if`/`else`, `switch` (also a
-  `case` that runs on into the next one), `return`, `{ … }` blocks, `type` and
+  `case` that runs on into the next one, and a `break` inside an `if`), `return`, `{ … }` blocks, `type` and
   `interface`, and several names in one `const`.
 
 What stops the build: a label on something other than a loop, `for await`, a
@@ -1738,11 +1739,18 @@ also used before the loop or in a block around it, an inner function that calls 
 that has a parameter with a default (`(n = 1) =>`) or a `...rest`, an
 object `...rest` in a pattern, a default in a pattern for a field that can be
 `null` (the web keeps the `null`; write `const a = o.a ?? 1`) or for a pattern
-in a pattern, a `for…of` over pairs, or with a
-pattern, whose body changes what it walks over (`list[i] = …` for the entry of
-this turn is fine), and `Object.is` with `0` or with two unknown numbers, because a whole
+in a pattern, a `for…of` or `for…in` that changes what it walks over, itself or
+in a function of the file that it calls (`list[i] = …` for the entry of this turn
+is fine), `/=` on a whole number in a field or a list, or on a count (declare
+`type Double = number` and give it that type), a `break` inside a `try` in a `case`
+on Android, and `Object.is` with `0` or with two unknown numbers, because a whole
 number has no `-0` natively. A function that nothing on a platform calls only
 gives a warning.
+
+What the build does not see: a loop whose list is changed by a function of another
+file, or by one that came in as an argument or a prop. A pattern that takes more
+than a list has (`const [a, b] = text.split(',')`) ends the app, where the web
+gives `undefined`.
 
 At component scope, `const [a, b] = xs()` reads each part where its name is
 used. Holes, rest, defaults and nested patterns warn by name there, and the

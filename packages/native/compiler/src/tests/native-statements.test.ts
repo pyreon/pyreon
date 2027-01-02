@@ -88,6 +88,36 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   inRecord: ["const r: Record<string, number> = { b: 1, a: 2 }; let s = ''; for (const k in r) { s += k + String(r[k]) } return s", 'b1a2'],
   inRecordWithTheFieldsOfAType: ["const r: Record<string, number> = { h: 1, d: 2 }; let s = ''; for (const k in r) { s += k + String(r[k]) } for (const [k, v] of Object.entries(r)) { s += k + String(v) } return s", 'h1d2h1d2'],
   inObject: ["const p = { x: 1, y: 2 }; let s = ''; for (const k in p) { s += k } return s", 'xy'],
+  // for…of, for…in: a function in the body, and what a turn may do
+  ofFunctionFillsAnotherList: ['const xs = [1, 2]; const out: number[] = []; const add = (n: number): void => { out.push(n * 2) }; for (const [i, x] of xs.entries()) { add(x + i) } for (const x of xs) { add(x) } return out.join()', '2,6,2,4'],
+  ofFunctionWritesItsOwnEntry: ['const xs = [1, 2, 3]; const double = (i: number): void => { xs[i] = xs[i] * 2 }; for (const [i] of xs.entries()) { double(i) } return xs.join()', '2,4,6'],
+  ofFunctionDeletesItsOwnEntry: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); const drop = (k: string): void => { m.delete(k) }; let s = ''; for (const k of m.keys()) { drop(k); s += k } return s + String(m.size)", 'xy0'],
+  ofMapDeletesItsOwnEntryInAFunction: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); const drop = (k: string): void => { m.delete(k) }; let s = ''; for (const [k, v] of m) { drop(k); s += k + String(v) } return s + String(m.size)", 'x1y20'],
+  ofFunctionsAreKept: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); const clear = (): void => { m.clear() }; const later: (() => void)[] = []; let s = ''; for (const k of m.keys()) { later.push(clear); s += k } for (const f of later) { f() } return s + String(m.size)", 'xy0'],
+  ofAnotherFieldIsWritten: ['const o = { xs: [1, 2], total: 0 }; for (const [i, x] of o.xs.entries()) { o.total += x + i } return String(o.total)', '4'],
+  ofListIsReplaced: ['let xs = [1, 2]; let s = 0; for (const [i, x] of xs.entries()) { xs = [5]; s += x + i } return String(s) + xs.join()', '45'],
+  ofACopy: ['const xs = [1, 2, 3]; const cut = (): void => { xs.pop() }; let s = 0; for (const [i, x] of [...xs].entries()) { cut(); s += x + i } return String(s) + String(xs.length)', '90'],
+  inFieldsThatAreThere: ["const o: Box = { k: 5, label: 'x' }; let s = ''; for (const key in o) { s += key } return s + Object.keys(o).join()", 'klabelk,label'],
+  // whole numbers
+  divideByAssignment: ['let a = 7; a /= 2; return String(a)', '3.5'],
+  divideInALoop: ["let x = 10; let k = 0; while (x > 1) { x /= 2; k += 1 } return String(x) + ' ' + String(k)", '0.625 4'],
+  divideInAFunction: ['let a = 7; const cut = (): void => { a /= 2 }; cut(); return String(a)', '3.5'],
+  divideAndRound: ['let a = 7; a /= 2; a = Math.floor(a); return String(a)', '3'],
+  divideExactly: ['let a = 8; a /= 2; return String(a)', '4'],
+  addAFractionInACallback: ['let sum = 0; [1, 2].forEach((x) => { sum += x / 2 }); return String(sum)', '1.5'],
+  wholeNumberIntoAFraction: ['const xs = [1, 2, 3]; let a = 0.5; a += xs.length; const b = a; a = xs.length; const c = a; a = 7.9; a |= 0; a -= xs[1]; return [b, c, a].join()', '3.5,3,5'],
+  restOfAFraction: ['let a = 7.5; a %= 2; return String(a)', '1.5'],
+  forStartsAtHalf: ["const sizes: Size[] = [{ d: 1 }]; const from = halves(sizes); let s = ''; for (let x = from; x < 3; x++) { s += String(x) + ' ' } return s", '0.5 1.5 2.5 '],
+  forStartsAtAQuotient: ["const xs = [1, 2, 3]; let s = ''; for (let x = xs.length / 2; x < 4; x++) { s += String(x) + ' ' } return s", '1.5 2.5 3.5 '],
+  forStartsAtAQuotientDownwards: ["const from = 5 / 2; let s = ''; for (let x = from; x > 0; x--) { s += String(x) + ' ' } return s", '2.5 1.5 0.5 '],
+  forStartsAtTheMiddle: ['const xs = [1, 2, 3, 4, 5]; const middle = Math.floor(xs.length / 2); let s = 0; for (let i = middle; i < xs.length; i++) { s = s * 10 + xs[i] } return String(s)', '345'],
+  // switch
+  switchBreaksInAnIf: ["let s = ''; for (const n of [1, 2, 3]) { switch (n) { case 1: if (s === '') break; s += 'x'; break; default: s += String(n) } s += '.' } return s", '.2.3.'],
+  switchBreaksInAnElse: ["let s = ''; for (const n of [1, 2, 3, 4]) { switch (n % 2) { case 1: if (n > 2) { s += 'a' } else if (n > 0) { s += 'b'; break } else { break } s += 'c'; break; default: s += String(n) } s += '.' } return s", 'b.2.ac.4.'],
+  switchBreaksAndRunsOn: ["let s = ''; for (const n of [1, 2, 3]) { switch (n) { case 1: if (s === 'z') break; s += 'a'; case 2: if (n === 2) break; s += 'b'; default: s += 'd' } s += '.' } return s", 'abd..d.'],
+  switchBreaksNextToAName: ["const by = 5; let s = 0; for (const n of [1, 2]) { switch (n) { case 1: if (s > 0) { break } else { const by = 1; s += by } s += by; break; default: s += 10 } } return String(s)", '16'],
+  switchBlockAndMore: ['const by = 5; let s = 0; switch (by) { case 5: { const by = 1; s += by } s += by; break; default: s = 100 } return String(s)', '6'],
+  switchTwoBlocks: ['const n = 1; let s = 0; switch (n) { case 1: { const a = 1; s += a } { const a = 2; s = s * 10 + a } break; default: s = 9 } return String(s)', '12'],
   // functions and blocks
   innerFunction: ['function twice(x: number): number { return x * 2 } return String(twice(4))', '8'],
   innerFunctionFirst: ['const r = twice(4); function twice(x: number): number { return x * 2 } return String(r)', '8'],
@@ -107,11 +137,15 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   forToNoNumber: ['const none = 0; let k = 0; for (let i = 0; i < none / none; i++) { k += 1 } return String(k)', '0'],
   assignOr: ['let on = false; on ||= true; return String(on)', 'true'],
   assignAnd: ['let on = true; on &&= false; return String(on)', 'false'],
+  assignOrToAField: ["const o: Box = { k: 0, label: '' }; o.k ||= 7; o.label ||= 'x'; return String(o.k) + o.label", '7x'],
+  assignAndToANumber: ["let n = 3; n &&= 0; let m = 0; m &&= 9; let t = 'a'; t &&= 'b'; let u = ''; u &&= 'b'; return String(n) + String(m) + t + u", '00b'],
+  assignInForEach: ['let last = 0; let sum = 0; [1, 2, 3].forEach((n) => (last = n)); [1, 2].forEach((n) => (sum += n)); return String(last) + String(sum)', '33'],
   assignBits: ['let a = 6; a &= 3; let b = 1; b |= 4; let c = 5; c ^= 1; let d = 1; d <<= 3; let e = -8; e >>= 1; return [a, b, c, d, e].join()', '2,5,4,8,-4'],
   assignSwap: ['let a = 1; let b = 2; [a, b] = [b, a]; return String(a) + String(b)', '21'],
   assignFibonacci: ['let a = 0; let b = 1; for (let i = 0; i < 9; i++) { [a, b] = [b, a + b] } return String(a)', '34'],
   assignTwoTypes: ["let a = 1; let t = 'x'; [a, t] = [a + 1, t + 'y']; return String(a) + t", '2xy'],
   assignPattern: ['let x = 0; let y = 0; const p = { x: 3, y: 4 }; ({ x, y } = p); return String(x * 10 + y)', '34'],
+  assignPatternReadsItsOwn: ['let a = 5; let b = 0; const xs: number[] = []; [a = 1, b = a] = xs; return String(a) + String(b)', '11'],
   // patterns
   patternNested: ['const o = { a: { b: 1 }, c: [2, 3] }; const { a: { b }, c: [d, e] } = o; return String(b) + String(d) + String(e)', '123'],
   patternDefault: ["const o: Box = { k: 5, label: 'x' }; const { m = 3, k = 4, label: text } = o; return String(m) + String(k) + text", '35x'],
@@ -152,6 +186,23 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a list whose next entry is written while it is walked', 'for (const [i, x] of xs.entries()) { xs[i + 1] = x }', /changes `xs` while it walks over it/],
     ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { if (pair[0] > 1) xs.pop() }', /changes `xs` while it walks over it/],
     ['a record that grows while for…in walks it', "const r: Record<string, number> = { a: 1 }; for (const k in r) { r[k + '!'] = 1 }", /changes entries of `r`/],
+    ['a list that a function makes longer while its entries are walked', 'const grow = (): void => { if (xs.length < 4) xs.push(7) }; for (const [i, x] of xs.entries()) { grow(); xs.at(i + x) }', /changes `xs` while it walks over it, in `grow`/],
+    ['a list that a function makes longer', 'const grow = (): void => { if (xs.length < 4) xs.push(7) }; for (const x of xs) { grow(); xs.at(x) }', /changes `xs` while it walks over it, in `grow`/],
+    ['a list that a function of a function changes', 'const cut = (): void => { xs.pop() }; const less = (): void => { cut() }; for (const x of xs) { less(); xs.at(x) }', /changes `xs` while it walks over it, in `less`/],
+    ['a list that a function changes, which a method calls', 'const cut = (): void => { xs.pop() }; for (const x of xs) { [x].forEach(cut) }', /changes `xs` while it walks over it, in `cut`/],
+    ['a list in an object, which a function changes', 'const o = { xs: [1, 2] }; const cut = (): void => { o.xs.pop() }; for (const [i] of o.xs.entries()) { if (i === 0) cut() }', /changes `o\.xs` while it walks over it, in `cut`/],
+    ['a later entry that a function writes', 'const zero = (i: number): void => { xs[i + 1] = 0 }; for (const [i] of xs.entries()) { zero(i) }', /changes `xs` while it walks over it, in `zero`/],
+    ['an entry of another turn, by the name of this one', 'for (let [i, x] of xs.entries()) { i += 1; xs[i] = x }', /changes `xs` while it walks over it/],
+    ['an entry of another turn, by a second name like the first', 'for (const [i, x] of xs.entries()) { for (const i of [2]) { xs[i] = x } xs.at(i) }', /changes `xs` while it walks over it/],
+    ['a map that a function makes smaller', "const own = new Map<string, number>([['a', 1], ['b', 2]]); const drop = (): void => { own.delete('b') }; for (const [k] of own) { drop(); xs.push(k.length) }", /changes `own` while it walks over it, in `drop`/],
+    ['a map with a later value that a function writes', "const own = new Map<string, number>([['a', 1], ['b', 2]]); const set = (): void => { own.set('b', 9) }; for (const v of own.values()) { set(); xs.push(v) }", /changes `own` while it walks over it, in `set`/],
+    ['a map whose entry is taken out and put in again', "const own = new Map<string, number>([['a', 1]]); for (const k of own.keys()) { own.delete(k); if (own.size < 4) own.set(k, 1) }", /changes `own` while it walks over it/],
+    ['a set that a function makes larger', 'const own = new Set([1, 2]); const more = (): void => { if (own.size < 4) own.add(own.size + 1) }; for (const v of own) { more(); xs.push(v) }', /changes `own` while it walks over it, in `more`/],
+    ['a record that a function changes while for…in walks it', "const r: Record<string, number> = { a: 1 }; const add = (): void => { r['z'] = 5 }; for (const k in r) { add(); xs.push(k.length) }", /changes entries of `r` while it walks over them, in `add`/],
+    ['the entries of an object with a field that can be absent', 'const o: { a?: number; b?: number } = { a: 1 }; for (const [k, v] of Object.entries(o)) { xs.push(k.length + v) }', /no field that can be absent/],
+    ['a whole number in a field that is divided', 'const p = { n: 7 }; p.n /= 2; xs.push(p.n)', /`p\.n \/= …` would cut the fraction off.*`type Double = number`/],
+    ['a whole number in a list that is divided', 'const ys = [7, 2]; ys[0]! /= 2; xs.push(ys.length)', /`ys\[…\] \/= …` would cut the fraction off/],
+    ['a whole number that is divided, and starts at a count', 'let n = xs.length; n /= 2; xs.push(1)', /`n \/= …` would cut the fraction off/],
     ['the entries of something without a known type', "const ys = [{ n: 'a' }]; for (const [i, { n }] of ys.entries()) { xs.push(i + n.length) }", /`ys\.entries\(\)` has to know what `ys` is.*`const ys: Row\[\] = …`/],
     ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`.*`map\.delete\(key\)`/],
     ['for await', 'const g = async (): Promise<void> => { for await (const x of xs) { xs.at(x) } }; g()', /Wait for the whole list first/],
@@ -176,6 +227,29 @@ describe('what no platform can say stops the build, with the line and what to wr
 
   it.each(STOPS)('%s', (_name, body, says) => {
     for (const target of TARGETS) expect(() => transform(inFunction(body), { target }), target).toThrow(says)
+  })
+
+  it('a start that a call makes a fraction', () => {
+    const source = "import { Text } from '@pyreon/primitives'\nfunction count(from: number): number { let n = 0; for (let x = from; x < 3; x++) { n += 1 } return n }\nexport function App() { return <Text>{count(0.5)}</Text> }"
+    for (const target of TARGETS) expect(() => transform(source, { target }), target).toThrow(/input\.tsx:2:\d+: .*starts at `from`, which can be a fraction.*Math\.floor\(from\)/)
+  })
+
+  it('a Set of a component that its functions change, and that a loop walks', () => {
+    const source = `import { Button, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function App() {
+  const n = signal(0)
+  const seen = new Set<number>()
+  const go = (): void => { seen.add(n()); for (const s of seen) { n.update((v) => v + s) } }
+  return <Button onPress={go}><Text>{n()}</Text></Button>
+}`
+    for (const target of TARGETS) expect(() => transform(source, { target }), target).toThrow(/The write to `seen` changes a .*`Set`/)
+  })
+
+  it('a break in a try in a case, on Android', () => {
+    const source = inFunction('for (const x of xs) { switch (x) { case 1: try { if (xs.length > 1) break; xs.at(0) } finally { xs.at(1) } xs.at(2); break; default: xs.at(3) } }')
+    expect(() => transform(source, { target: 'kotlin' })).toThrow(/input\.tsx:3:\d+: a `break` in the middle of a `case`.*into an `else`/)
+    expect(transform(source, { target: 'swift' }).warnings.join()).not.toContain('break')
   })
 
   it('a function that nothing on this platform calls is left out with the same words, and the build goes on', () => {

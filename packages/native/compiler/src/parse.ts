@@ -30,7 +30,8 @@ import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassign
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { refusedParameter } from './inner-arguments'
 import { writesTo } from './statement-tree'
-import { runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
+import { caseBody } from './switch-case'
+import { forEachThatAssigns, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -55,7 +56,7 @@ import {
   pluginCallReadType,
   pluginExprReduce,
 } from './registry-lookup'
-import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
+import { breaksSwitch, childStatementLists, rewriteCaughtMessage } from './throw-lowering'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
@@ -123,6 +124,7 @@ import type {
   StatementIR,
   StructIR,
   TypeIR,
+  TargetLanguage,
   ExtModuleItem,
 } from './types'
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
@@ -7612,8 +7614,18 @@ function refusedStatement(why: string, at: AnyNode, ctx: ParseCtx): StatementIR 
   return { kind: 'expr', expr: refusedHere(why, at, ctx) }
 }
 
+/** What stops the build of `target` alone, where it is reached. */
+function refusedOn(target: TargetLanguage, why: string, at: AnyNode, ctx: ParseCtx): ExprIR {
+  const name = `__pyreonRefused${ctx.refusals.length}`
+  ctx.refusals.push({ names: [name], message: `${placeInFile(at, ctx)}: ${why}`, reasons: [], on: target })
+
+  return madeIdentifier(name)
+}
+
+const placeInFile = (at: AnyNode, ctx: ParseCtx): string => `${ctx.filename ?? 'input.tsx'}:${locOf(at, ctx)}`
+
 function refusedHere(why: string, at: AnyNode, ctx: ParseCtx): ExprIR {
-  const message = `${ctx.filename ?? 'input.tsx'}:${locOf(at, ctx)}: this statement cannot be lowered to iOS/Android: ${why}`
+  const message = `${placeInFile(at, ctx)}: this statement cannot be lowered to iOS/Android: ${why}`
   ctx.warnings.push(message)
 
   return refusedCall(new DeferredRefusal(message, []), ctx)
@@ -7622,31 +7634,6 @@ function refusedHere(why: string, at: AnyNode, ctx: ParseCtx): ExprIR {
 /** Types that a function declares for itself. Nothing of them is left on the web either. */
 const LOCAL_TYPES = new Set(['TSDeclareFunction', 'TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 const DECLARED_KINDS = new Map([['ClassDeclaration', 'class'], ['TSEnumDeclaration', 'enum']])
-
-/** The statements of a `case`. Its braces go: Swift and Kotlin scope every case on their own. */
-const caseStatements = (part: AnyNode): AnyNode[] => ((part.consequent as AnyNode[] | undefined) ?? []).flatMap((st) => (st.type === 'BlockStatement' ? ((st.body as AnyNode[] | undefined) ?? []) : [st]))
-
-/** `statements` without the `break` that ends their `case`, and what stands after it. */
-function untilBreak(statements: readonly AnyNode[]): readonly AnyNode[] {
-  const end = statements.findIndex((st) => st.type === 'BreakStatement' && !st.label)
-
-  return end === -1 ? statements : statements.slice(0, end)
-}
-
-/** What runs from the case at `at` on. A native case ends where the next begins, so one that runs on has the statements of the next ones too. */
-function caseBody(cases: readonly AnyNode[], at: number): readonly AnyNode[] {
-  const own = caseStatements(cases[at]!)
-  if (at === cases.length - 1 || !runsPastEnd(own)) return untilBreak(own)
-  const blocks: AnyNode[] = []
-  for (const part of cases.slice(at)) {
-    const statements = caseStatements(part)
-    // Each in a block of its own: two cases can declare one name.
-    blocks.push({ ...part, type: 'BlockStatement', body: untilBreak(statements) })
-    if (!runsPastEnd(statements)) break
-  }
-
-  return blocks
-}
 
 function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
   const bindings: AnyNode[] = node.type === 'ForOfStatement' ? [node.left.declarations[0].id] : node.type === 'CountLoop' ? [{ type: 'Identifier', name: node.count.item }] : []
@@ -7749,6 +7736,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         kind: 'for-range',
         item: loop.item,
         from: parseExpr(loop.from, ctx),
+        ...(loop.isWholeStart ? { isWholeStart: true } : {}),
         to: parseExpr(loop.to, ctx),
         ...(loop.inclusive ? { inclusive: true } : {}),
         ...(loop.down ? { down: true } : {}),
@@ -7788,7 +7776,10 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       // Swift and Kotlin want the `default` last. No case runs on any more, so the order is free.
       const isDefault = (c: (typeof cases)[number]): boolean => c.tests.length === 0
 
-      return { kind: 'switch', discriminant, cases: [...cases.filter((c) => !isDefault(c)), ...cases.filter(isDefault)] }
+      const ordered = [...cases.filter((c) => !isDefault(c)), ...cases.filter(isDefault)]
+      if (!cases.some((c) => breaksSwitch(c.body))) return { kind: 'switch', discriminant, cases: ordered }
+
+      return { kind: 'switch', discriminant, cases: ordered, refusedOnAndroid: refusedOn('kotlin', 'a `break` in the middle of a `case` ends the `switch` on the web, and `when` on Android has no `break`. Put what follows it in the case into an `else`.', node, ctx) }
     }
     case 'ThrowStatement':
       return parseThrow(node.argument as AnyNode | undefined, ctx)
@@ -8724,8 +8715,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
 
       return boundIdentifier(node.name as string, parsedBinding(node))
     case 'CallExpression': {
-      const frozen = frozenLiteral(node)
-      if (frozen !== undefined) return parseExpr(frozen, ctx)
+      const same = frozenLiteral(node) ?? forEachThatAssigns(node)
+      if (same !== undefined) return parseExpr(same, ctx)
       // `Date.parse` / `Date.UTC` and the Date methods (`d.getFullYear()`, `d.toISOString()`, …) — see date-lowering.ts.
       {
         const date = lowerDateNode(node, (n) => parseExpr(n, ctx), dateIsShadowed(ctx))

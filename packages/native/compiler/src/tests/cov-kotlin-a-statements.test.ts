@@ -102,11 +102,18 @@ describe('Kotlin statements: for-range rounding when a bound is a Double', () =>
     expect(out).toContain('5L downTo pyreonLastTurn(end, inclusive = false, down = true)')
   })
 
-  it('a Double FROM bound walks as an Int: floor when descending, ceil when ascending', () => {
-    const out = kt(`    for (let i = lim(); i >= 0; i--) { n.set(i) }
-    for (let i = lim(); i < 9; i++) { n.set(i) }`)
-    expect(out).toContain('pyreonFirstTurn(lim, down = true) downTo 0')
-    expect(out).toContain('for (i in pyreonFirstTurn(lim) until 9L)')
+  it('a FROM bound that is a whole number of the type Double walks as an Int', () => {
+    const out = kt(`    for (let i = Math.floor(lim()); i >= 0; i--) { n.set(i) }
+    for (let i = Math.ceil(lim()); i < 9; i++) { n.set(i) }`)
+    expect(out).toMatch(/for \(i in pyreonFirstTurn\(.*lim.*, down = true\) downTo 0L?\)/)
+    expect(out).toMatch(/for \(i in pyreonFirstTurn\(.*lim.*\) until 9L\)/)
+  })
+
+  it('a FROM bound that can be a fraction counts from that fraction: no range', () => {
+    const out = kt(`    for (let i = lim(); i >= 0; i--) { n.set(i) }`)
+    expect(out).toContain('var i = lim')
+    expect(out).toContain('while (i >= 0')
+    expect(out).not.toContain('pyreonFirstTurn')
   })
 
   it('an INT bound is left alone, and a literal step > 1 appends `step K`', () => {

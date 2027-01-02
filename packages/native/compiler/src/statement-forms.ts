@@ -5,6 +5,7 @@
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
 import { isFixedLimit, type NamePlace } from './loop-limit'
+import { startOf } from './loop-start'
 import { madeName } from './parsed-binding'
 import {
   childrenOf,
@@ -14,14 +15,12 @@ import {
   isPropertyName,
   namesIn,
   NOT_A_CHILD,
-  rootNameOf,
   someNode,
-  targetsOf,
   unwrapped,
   writesTo,
   type AnyNode,
 } from './statement-tree'
-import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
+import { changeInTurn, nameOfWalked, walkedBy } from './walk-changes'
 
 export interface StatementPlace extends NamePlace {
   /** The block that holds the statement: a name of it is not free for a variable of a loop. */
@@ -141,6 +140,8 @@ const objectCall = (at: AnyNode, method: string, argument: AnyNode): AnyNode =>
 export interface CountLoop {
   readonly item: string
   readonly from: AnyNode
+  /** The source says that `from` is a whole number, and its type may not. Otherwise the type has the last word (`startsAtAFraction`). */
+  readonly isWholeStart: boolean
   readonly to: AnyNode
   readonly step?: number | undefined
   readonly inclusive: boolean
@@ -216,22 +217,22 @@ function countsAlone(loop: AnyNode, item: string, place: StatementPlace): boolea
 }
 
 /** What the head of `loop` says, when it counts one variable to an end in whole steps. */
-function headOf(loop: AnyNode): CountLoop | undefined {
+function headOf(loop: AnyNode, place: StatementPlace): CountLoop | undefined {
   const [counter, ...more] = loop.init?.type === 'VariableDeclaration' ? (loop.init.declarations as AnyNode[]) : []
   if (counter?.id?.type !== 'Identifier' || !counter.init || more.length > 0) return undefined
   const item = counter.id.name as string
   const end = rangeEnd(loop.test, item)
   const step = end && stepOf(loop.update, item, end.down)
-  const from = numberOf(counter.init)
-  if (end === undefined || step === undefined || (from !== undefined && !Number.isInteger(from))) return undefined
+  const start = startOf(counter.init, place)
+  if (end === undefined || step === undefined || start === 'fraction') return undefined
 
-  return { item, from: counter.init, step: step === 1 ? undefined : step, ...end }
+  return { item, from: counter.init, isWholeStart: start === 'whole' && numberOf(counter.init) === undefined, step: step === 1 ? undefined : step, ...end }
 }
 
 /** `loop` as a range, or undefined when it does more than count: the caller writes it as a `while` then. */
 function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undefined {
   const loop = withCachedBoundsInlined(written)
-  const head = headOf(loop)
+  const head = headOf(loop, place)
   if (head === undefined || !countsAlone(written, head.item, place) || identifiersRead(head.to).includes(head.item)) return undefined
   // `i < n` with `n = xs.length` in the head: the web reads that once too.
   if (loop !== written) return unwrapped(written.test.right).type === 'Identifier' ? head : undefined
@@ -342,28 +343,6 @@ const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
 
 // ---- `for … of` and `for … in` --------------------------------------------------------------------------------------------
 
-/** Does the body change `source` in a way that the web's walk would see? The entry of this turn (`source[key]`) has had its turn. */
-export function changesWhatItWalks(body: AnyNode, source: string, key: string | undefined): boolean {
-  return someNode(body, (at) => {
-    const targets = at.type === 'UnaryExpression' && at.operator === 'delete' ? [at.argument] : targetsOf(at)
-    if (targets.some((target) => rootNameOf(target) === source && !(key !== undefined && target.type === 'MemberExpression' && target.computed && target.property.name === key))) return true
-    if (at.type !== 'CallExpression' || at.callee.type !== 'MemberExpression' || rootNameOf(at.callee.object) !== source) return false
-    const method = at.callee.property.name as string
-    if (key !== undefined && (method === 'delete' || method === 'set') && at.arguments[0]?.name === key) return false
-
-    return MUTATING_METHODS.has(method) || COLLECTION_METHODS.has(method)
-  })
-}
-
-/** The variable whose list or `Map` a loop walks over itself: `xs` of `xs` and `xs.entries()`. Any other call gives a list of its own. */
-function walkedInPlace(of: AnyNode): string | undefined {
-  const isWalk = of.type === 'CallExpression' && of.callee.type === 'MemberExpression' && /^(?:entries|keys|values)$/.test(of.callee.property.name as string)
-  const source = isWalk ? of.callee.object : of
-  const name = someNode(source, (at) => at.type === 'CallExpression') ? undefined : rootNameOf(source)
-
-  return name === 'Object' ? undefined : name
-}
-
 /** `for (const { a, b } of xs)`, `for (const [k, v] of m)`, `for (x of xs)`: one name for the item, then what the author wrote. */
 function patternOf(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm | undefined {
   if (loop.await === true) return { stop: '`for await` has no form there. Wait for the whole list first, then walk over it.', at: loop }
@@ -372,10 +351,11 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
   const { left, right } = loop
   const pattern = left.type === 'VariableDeclaration' ? left.declarations[0].id : left
   const isName = pattern.type === 'Identifier'
-  // What a plain name walks over is judged with every other write (`value-alias.ts`).
-  const source = isName && right.type !== 'CallExpression' ? undefined : walkedInPlace(right)
-  if (source !== undefined && changesWhatItWalks(loop.body, source, isName ? pattern.name : pattern.type === 'ArrayPattern' ? pattern.elements[0]?.name : undefined)) {
-    return { stop: `this \`for…of\` changes \`${source}\` while it walks over it. The web walks over what is there at each turn, the platforms over what was there at the start. Collect the changes, and make them after the loop.`, at: loop }
+  const walked = walkedBy(loop)
+  const change = walked && changeInTurn(loop, walked, place)
+  // What the body itself does to a list with a plain name is judged with every other write (`value-alias.ts`).
+  if (change !== undefined && !(walked!.isPlain && change.by === undefined)) {
+    return { stop: `this \`for…of\` changes \`${nameOfWalked(walked!)}\` while it walks over it${change.by === undefined ? '' : `, in \`${change.by}\``}. The web walks over what is there at each turn, the platforms over what was there at the start. Collect the changes, and make them after the loop.`, at: loop }
   }
   if (isName && left.type === 'VariableDeclaration') return undefined
   const names = namesIn(pattern)
@@ -392,11 +372,11 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
 }
 
 /** `for (const k in record)`: its keys. The emitter stops the build when it is no record (`walksNothing`). */
-function keysOf(loop: AnyNode, label: string | undefined): StatementForm {
-  const source = walkedInPlace(loop.right)
-  const pattern = loop.left.type === 'VariableDeclaration' ? loop.left.declarations[0].id : loop.left
-  if (source !== undefined && changesWhatItWalks(loop.body, source, pattern.name)) {
-    return { stop: `this \`for…in\` changes entries of \`${source}\` while it walks over them. Collect the changes, and make them after the loop.`, at: loop }
+function keysOf(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm {
+  const walked = walkedBy(loop)
+  const change = walked && changeInTurn(loop, walked, place)
+  if (change !== undefined) {
+    return { stop: `this \`for…in\` changes entries of \`${nameOfWalked(walked!)}\` while it walks over them${change.by === undefined ? '' : `, in \`${change.by}\``}. Collect the changes, and make them after the loop.`, at: loop }
   }
 
   return { statements: [labelled({ ...loop, type: 'ForOfStatement', right: objectCall(loop.right, 'keys', loop.right) }, label)] }
@@ -420,6 +400,7 @@ export function withFunctionsFirst(statements: readonly AnyNode[]): readonly (An
     if (open.has(name)) {
       out.push({ stop: `\`${name}\` calls itself, or a function that calls it, and is declared inside another function. Move it to the top level of the file.`, at: f })
       functions.delete(name)
+      waiting.delete(name)
 
       return
     }
@@ -450,26 +431,33 @@ export function withFunctionsFirst(statements: readonly AnyNode[]): readonly (An
 
 const PATTERNS = new Set(['ObjectPattern', 'ArrayPattern'])
 
-/** `pattern` with each variable of it replaced. */
-function withTargets(pattern: AnyNode, replaced: (target: AnyNode) => AnyNode): AnyNode {
-  const inside = (part: AnyNode): AnyNode => withTargets(part, replaced)
+/** `pattern` with each variable of it replaced, from left to right, and each default by `inDefault` before the variable it is for. */
+function withTargets(pattern: AnyNode, replaced: (target: AnyNode) => AnyNode, inDefault: (value: AnyNode) => AnyNode): AnyNode {
+  const inside = (part: AnyNode): AnyNode => withTargets(part, replaced, inDefault)
   if (pattern.type === 'ArrayPattern') return { ...pattern, elements: (pattern.elements as (AnyNode | null)[]).map((part) => (part === null ? null : inside(part))) }
   if (pattern.type === 'ObjectPattern') return { ...pattern, properties: (pattern.properties as AnyNode[]).map((prop) => (prop.type === 'RestElement' ? inside(prop) : { ...prop, shorthand: false, value: inside(prop.value) })) }
   if (pattern.type === 'RestElement') return { ...pattern, argument: inside(pattern.argument) }
 
-  return pattern.type === 'AssignmentPattern' ? { ...pattern, left: inside(pattern.left) } : replaced(pattern)
+  if (pattern.type !== 'AssignmentPattern') return replaced(pattern)
+  const right = inDefault(pattern.right)
+
+  return { ...pattern, right, left: inside(pattern.left) }
 }
 
 /** `[a, b] = [b, a]`, `({ x, y } = point)`: everything is read first, then each variable is set. */
 function patternAssigned(assignment: AnyNode, place: StatementPlace): StatementForm {
   const { left, right } = assignment
   const sets: AnyNode[] = []
-  const held = withTargets(left, (target) => {
+  const heldBy = new Map<string, string>()
+  const hold = (target: AnyNode): AnyNode => {
     const value = nameNode(target, place.fresh())
+    if (target.type === 'Identifier') heldBy.set(target.name as string, value.name as string)
     sets.push(statement(target, node(target, 'AssignmentExpression', { operator: '=', left: target, right: value })))
 
     return value
-  })
+  }
+  // `[a, b = a] = xs`: the default reads the `a` of this assignment.
+  const held = withTargets(left, hold, (value) => [...heldBy].reduce((read, [name, now]) => renamed(read, name, now), value))
   const values: readonly (AnyNode | null)[] = left.type === 'ArrayPattern' && right.type === 'ArrayExpression' ? right.elements : []
   // Two values of two types are no list on a platform.
   const each = values.length > 0 && values.length === held.elements.length && values.every((value, i) => value !== null && value.type !== 'SpreadElement' && held.elements[i] !== null && held.elements[i].type !== 'RestElement')
@@ -478,7 +466,7 @@ function patternAssigned(assignment: AnyNode, place: StatementPlace): StatementF
   return { statements: [...reads, ...sets] }
 }
 
-/** `i++, j--`, and an assignment to a pattern. */
+/** `i++, j--`, `x ||= v`, and an assignment to a pattern. */
 function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | undefined {
   const inner = unwrapped(written.expression)
   if (inner.type === 'SequenceExpression') return { statements: (inner.expressions as AnyNode[]).map((part) => statement(part, part)) }
@@ -487,7 +475,24 @@ function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | 
     return { stop: '`delete` has no form there. Keep the entries in a `Map`, and write `map.delete(key)`.', at: inner }
   }
 
+  // `x ||= v` is `if (!x) x = v`, of any type.
+  if (inner.type === 'AssignmentExpression' && /^(?:\|\||&&)=$/.test(inner.operator as string) && !runsSomething(inner.left)) {
+    const test = inner.operator === '&&=' ? inner.left : node(inner, 'UnaryExpression', { operator: '!', prefix: true, argument: inner.left })
+
+    return { statements: [node(inner, 'IfStatement', { test, consequent: block(inner, [statement(inner, { ...inner, operator: '=' })]), alternate: null })] }
+  }
+
   return inner.type === 'AssignmentExpression' && PATTERNS.has(inner.left.type as string) ? patternAssigned(inner, place) : undefined
+}
+
+/** `xs.forEach((x) => (last = x))`: nothing takes what the function gives, and Swift allows none. Undefined for any other call. */
+export function forEachThatAssigns(call: AnyNode): AnyNode | undefined {
+  const [given, ...more] = call.arguments as AnyNode[]
+  if (call.callee.type !== 'MemberExpression' || call.callee.property.name !== 'forEach' || given?.type !== 'ArrowFunctionExpression' || more.length > 0) return undefined
+  const assignment = unwrapped(given.body)
+  if (assignment.type !== 'AssignmentExpression') return undefined
+
+  return { ...call, arguments: [{ ...given, expression: false, body: block(given.body, [statement(assignment, assignment)]) }] }
 }
 
 /** What `written` becomes, or undefined when the parser reads it as it is. */
@@ -503,7 +508,7 @@ export function statementForm(written: AnyNode, place: StatementPlace): Statemen
     return count === undefined ? anyFor(loop, label, place) : { statements: [labelled(node(loop, 'CountLoop', { count, body: loop.body }), label)] }
   }
   if (loop.type === 'ForOfStatement') return patternOf(loop, label, place)
-  if (loop.type === 'ForInStatement') return keysOf(loop, label)
+  if (loop.type === 'ForInStatement') return keysOf(loop, label, place)
   if (label !== undefined && !LOOPS.has(loop.type as string)) {
     return { stop: `a label (\`${label}\`) on something other than a loop has no form there. Put the statements into a function, and \`return\` where it says \`break ${label}\`.`, at: written }
   }

@@ -281,6 +281,7 @@ import {
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { cutsAFraction, startsAtAFraction } from './whole-numbers'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -4729,6 +4730,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
+      const cut = cutsAFraction(s, inferType(s.target, _activeInferCtx))
+      if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
@@ -4738,7 +4741,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         _pluginScope,
         () => swiftEmitContext(indent),
       )
+      const isFraction = numericFloatness(s.target) === 'double'
+      // Swift has no `%=` of fractions.
+      if (s.op === '%=' && isFraction && isReReadableExpr(s.target)) return emitSwiftStatement({ ...s, op: '=', value: { kind: 'binary', op: '%', left: s.target, right: s.value } }, indent)
       const target = emitSwiftExpr(s.target, indent)
+      if (spelled === undefined && isFraction && numericFloatness(s.value) === 'int' && unparenExpr(s.value).kind !== 'literal') return `${target} ${s.op} Double(${value})`
       // `x += y` over two integers through the overflow-safe helper, as the binary operator is.
       if (spelled === undefined && s.op.length === 2 && numericFloatness(s.target) === 'int') {
         const op = s.op[0]!
@@ -4893,6 +4900,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Canonical count-loop. Step 1 → the range literals (`0..<n` /
       // `0...n`); a literal step > 1 → `stride(from:to:by:)`
       // (inclusive → `through:`). Ranges keep break/continue semantics.
+      const fraction = startsAtAFraction(s, inferType(s.from, _activeInferCtx))
+      if (fraction !== undefined) throw thrownIn(s.from, fraction)
       const pad = ' '.repeat(indent)
       // The counter is an Int, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
       const from = swiftRangeBound(s.from, indent)
