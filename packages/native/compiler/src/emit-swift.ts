@@ -199,9 +199,7 @@ import {
   indexedArrayCallback,
   inferMapFromPairsType,
   inferReturnType,
-  callbackTypes,
-  countReturns,
-  inCallback,
+  listsBesideEmpty,
   inferType,
   mapFromPairsTypeProblem,
   logicalOrValueKind,
@@ -324,7 +322,6 @@ import {
   narrowingTernary,
   narrowStmts,
   planGuard,
-  provenPresent,
   readsName,
   readsSubject,
   statementBinder,
@@ -1656,10 +1653,10 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     // Typed in BOTH contexts (`withSwiftLocals`): a narrowing over the element (`v !== undefined && v.length > 1`,
     // #5078) reads the expression context.
     if (recvT.kind === 'array') {
-      const result = returnsAtSeveralPlaces(e) ? swiftCallbackResult(e) : undefined
+      const result = swiftFlatList(e)
 
       return withSwiftLocals([[cb.params[0]!, recvT.element]], () =>
-        e.args.map((a) => (a === cb && result !== undefined ? emitSwiftArrow(cb, indent, result, ` -> ${swiftType(result)}`) : emitSwiftExpr(a, indent))),
+        e.args.map((a) => (a === cb && typeof result === 'object' ? emitSwiftArrow(cb, indent, result, ` -> ${swiftType(result)}`) : emitSwiftExpr(a, indent))),
       )
     }
   }
@@ -1706,24 +1703,16 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
 }
 
 /**
- * `list.map(f)` or `list.flatMap(f)`, where `f` returns at several places. Swift has to hear what `f` gives then: it
- * takes `if n == 1 { return [] }` for one item of the result, and refuses a `nil` beside a value.
+ * The type of what `f` gives in `list.flatMap(f)` with an early `return []`. Swift has to hear it: it takes that `[]` for
+ * one item of the result. 'untyped': it has no type for Swift. Undefined for every other call.
  */
-function returnsAtSeveralPlaces(e: Extract<ExprIR, { kind: 'call' }>): boolean {
-  const f = e.args[0]
+function swiftFlatList(e: Extract<ExprIR, { kind: 'call' }>): TypeIR | 'untyped' | undefined {
+  if (e.callee.kind !== 'member' || e.callee.property !== 'flatMap') return undefined
+  const list = inferType(e.callee.object, _activeInferCtx)
+  const fits = list.kind === 'array' ? listsBesideEmpty(e.args[0], list.element, _activeInferCtx)?.fits : undefined
+  if (fits?.kind === 'unknown' || (fits?.kind === 'array' && swiftAnnotationIsUntyped(swiftType(fits)))) return 'untyped'
 
-  return e.callee.kind === 'member' && /^(?:flatMap|map)$/.test(e.callee.property) && f?.kind === 'arrow' && f.params.length < 2 && f.stmts !== undefined && countReturns(f.stmts) > 1
-}
-
-/** What the callback of such a call gives, when Swift has a type for it. */
-function swiftCallbackResult(e: Extract<ExprIR, { kind: 'call' }>): TypeIR | undefined {
-  const list = e.callee.kind === 'member' ? inferType(e.callee.object, _activeInferCtx) : undefined
-  const f = e.args[0]
-  if (list?.kind !== 'array' || f?.kind !== 'arrow' || f.stmts === undefined) return undefined
-  const { stmts, locals } = provenPresent(f.stmts, inCallback(f, list.element, _activeInferCtx), _activePropsParamName)
-  const result = callbackTypes({ ...f, stmts: [...stmts] }, list.element, { ..._activeInferCtx, locals: new Map([..._activeInferCtx.locals, ...locals]) }).fits
-
-  return result.kind === 'unknown' || swiftAnnotationIsUntyped(swiftType(result)) ? undefined : result
+  return fits?.kind === 'array' ? fits : undefined
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -6598,7 +6587,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // The type of what it gives is not known. `map` has one meaning only, `joined` takes the lists apart, and a
         // `filter` that keeps all makes a list of them (`map { $0 }` could make each one optional). Nothing stands
         // around it, so `o.rows?.flatMap(…).length` stays one chain.
-        if (prop === 'flatMap' && returnsAtSeveralPlaces(e) && swiftCallbackResult(e) === undefined) return `${obj}${objDot}map(${argExprs.join(', ')}).joined().filter({ _ in true })`
+        if (prop === 'flatMap' && swiftFlatList(e) === 'untyped') return `${obj}${objDot}map(${argExprs.join(', ')}).joined().filter({ _ in true })`
         const byValue = swiftNumericSearch(e, prop, objDot, obj, argExprs)
         if (byValue !== undefined) return byValue
         const warningsBeforeArms = _emitWarnings.length

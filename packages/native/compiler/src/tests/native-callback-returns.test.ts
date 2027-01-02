@@ -1,13 +1,17 @@
-// A callback with statements can return at several places, and one of them alone does not say what it gives: `[]` is a list
-// of nothing, and `0` can stand beside a fraction. Each case gives the web's value on both platforms.
+// An early `return []` in a callback of `flatMap` is a list of nothing and does not say what the items are. Each case gives
+// the web's value on both platforms.
 import { describe, expect, it } from 'vitest'
+import { transform } from '../index'
 import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
 
-const TYPES = `interface Row { id: number; k?: number; tags: string[] }
+const TYPES = `interface Row { id: number; k?: number; tags: string[]; name?: string }
 interface Tag { id: number; name: string }
 interface Bag { rows?: number[] }
 const NAMES = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]
-const ROWS: Row[] = [{ id: 1, tags: ['a'] }, { id: 2, k: 5, tags: ['b', 'c'] }, { id: 3, tags: [] }]
+type Mood = 'calm' | 'loud'
+interface Felt { id: number; mood: Mood }
+const MOODS: Mood[] = ['calm', 'loud']
+const ROWS: Row[] = [{ id: 1, tags: ['a'] }, { id: 2, k: 5, tags: ['b', 'c'], name: 'x' }, { id: 3, tags: [] }]
 `
 
 /** The body of a function that returns text, and what the web returns. */
@@ -37,14 +41,15 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   emptyInATry: ["return ['', 'a', 'b'].flatMap((s) => { try { if (s === '') return []; return [s] } catch { return ['x'] } }).join()", 'a,b'],
   counted: ['const ys = [1, 2, 3].flatMap((n) => { if (n === 1) return []; return [n, n] }); return String(ys.length) + String(ys[0]! + 1)', '43'],
   withAWrittenResult: ['return [1, 2, 3].flatMap((n): number[] => { if (n === 1) return []; return [n] }).join()', '2,3'],
-  // the others
-  mapToAFraction: ['return [1, 2, 3].map((n) => { if (n === 1) return 0; return n / 2 }).join()', '0,1,1.5'],
-  mapToAFractionFirst: ['return [1, 2, 3].map((n) => { if (n > 1) return n / 2; return 0 }).join()', '0,1,1.5'],
-  mapToLists: ['return [1, 2, 3].map((n) => { if (n === 1) return []; return [n, n] }).map((own) => own.length).join()', '0,2,2'],
-  mapToNull: ['return [1, 2, 3].map((n) => { if (n === 1) return null; return n }).filter((n) => n !== null).length.toString()', '2'],
-  mapToNullAndJoin: ['return [1, 2, 3].map((n) => { if (n === 1) return null; return n }).filter((n) => n !== null).join()', '2,3'],
-  mapToUndefinedFirst: ["return ['a', 'b'].map((n) => { if (n === 'a') return undefined; return n }).map((n) => n ?? '-').join()", '-,b'],
-  mapToANarrowedValue: ["return ROWS.map((r) => { if (r.k === undefined) return 0; return r.k }).map((k) => k + 1).join()", '1,6,1'],
+  emptyBeforeAnElse: ['return ROWS.flatMap((r) => { if (r.k === undefined) { return [] } else { return [r.k] } }).map((k) => k + 1).join()', '6'],
+  emptyInNestedTests: ['return ROWS.flatMap((r) => { if (r.id > 1) { if (r.k === undefined) return []; return [r.k] } else if (r.k) { return [r.k] } return [] }).map((k) => k + 1).join()', '6'],
+  emptyAfterALoop: ["return ROWS.flatMap((r) => { for (const t of r.tags) { if (t === 'b') return [t] } return [] }).join()", 'b'],
+  countedNarrowed: ['const ks = ROWS.flatMap((r) => { if (r.k === undefined) return []; return [r.k] }); return String(ks[0]! + 1)', '6'],
+  emptyAndAWrittenUnionOfTexts: ["return [1, 2, 3].flatMap((n): Mood[] => { if (n === 1) return []; if (n === 2) return ['calm']; return ['loud'] }).join()", 'calm,loud'],
+  emptyAndValuesOfAUnionOfTexts: ["return MOODS.flatMap((m) => { if (m === 'calm') return []; return [m, m] }).join()", 'loud,loud'],
+  emptyAndObjectsWithAUnionOfTexts: ["return [1, 2].flatMap((n): Felt[] => { if (n === 1) return []; return [{ id: n, mood: 'calm' }] }).map((f) => f.mood + String(f.id)).join()", 'calm2'],
+  // the others stay as they are
+  mapToNullBesideAnUndefined: ["return ROWS.map((r) => { if (r.name === undefined) { return null } else { return r.name } }).map((n) => (n === null ? '-' : n)).join()", '-,x,-'],
   mapToObjects: ["return ROWS.map((r) => { if (r.id === 1) return { a: 1 }; return { a: r.id * 2 } }).map((o) => o.a).join()", '1,4,6'],
   mapToTexts: ["return [1, 2, 3].map((n) => { if (n === 1) return 'one'; return String(n) }).join()", 'one,2,3'],
   filterLeavesEarly: ['return [1, 2, 9].filter((n) => { if (n === 1) return false; return n < 9 }).join()', '2'],
@@ -65,4 +70,12 @@ describe('a callback that returns at several places gives the web result', () =>
   it.each(['swift', 'kotlin'] as const)('nothing is said about any of them (%s)', (target) => expect(emitCorpus(CORPUS, target).warnings).toEqual([]))
   it.runIf(canRunSwift())('Swift', { timeout: 180_000 }, () => expect(mismatches(names, web, runSwift(CORPUS))).toEqual([]))
   it.runIf(canRunKotlin())('Kotlin', { timeout: 180_000 }, () => expect(mismatches(names, web, runKotlin(CORPUS))).toEqual([]))
+})
+
+describe('a `flatMap` whose callback returns a nil stops the build', () => {
+  // On the web the nil is an item of the result. Swift would leave it out.
+  it.each([['undefined', 'undefined'], ['null', 'null'], ['', 'undefined']])('return %s', (value, name) => {
+    const source = `export const count = (): number => [1, 2, 3].flatMap((n) => { if (n === 1) return ${value}; return [n, n] }).length`
+    for (const target of ['swift', 'kotlin'] as const) expect(() => transform(source, { target })).toThrow(`a callback of \`flatMap\` returns \`${name}\``)
+  })
 })

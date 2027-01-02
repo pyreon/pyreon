@@ -23,6 +23,7 @@ import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
+import { provenPresent } from './optional-narrowing'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
@@ -802,9 +803,9 @@ function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
   return []
 }
 
-/** How many `return`s give the value of these statements. */
-export const countReturns = (stmts: readonly StatementIR[]): number =>
-  stmts.reduce((sum, s) => sum + (s.kind === 'return' ? 1 : childReturnLists(s).reduce((inner, body) => inner + countReturns(body), 0)), 0)
+/** What the `return`s of these statements give, in the order they are written. */
+export const returnedValues = (stmts: readonly StatementIR[]): readonly (ExprIR | undefined)[] =>
+  stmts.flatMap((s) => (s.kind === 'return' ? [s.expr] : childReturnLists(s).flatMap(returnedValues)))
 
 export function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
   // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
@@ -860,53 +861,35 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx, typ
   return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
 }
 
-type Callback = Extract<ExprIR, { kind: 'arrow' }>
-
-/** `ctx` inside of `cb`, which gets an `item` of the list. */
-export const inCallback = (cb: Callback, item: TypeIR, ctx: InferenceCtx): InferenceCtx => ({
-  ...ctx,
-  locals: new Map([...ctx.locals, ...(cb.params[0] === undefined ? [] : [[cb.params[0], item] as const])]),
-  objectLocals: new Map(ctx.objectLocals),
-})
-
-const holdsNil = (t: TypeIR): boolean => typeIsOptional(t) || (t.kind === 'array' && holdsNil(t.element))
+const isEmptyList = (e: ExprIR | undefined): boolean => e?.kind === 'array' && e.elements.length === 0
 
 /**
- * What the callback of `map` or `flatMap` gives, with `item` as its first parameter. `fits`: its written type, or the
- * one that all of its `return`s fit, where `if (n === 1) return []` says nothing of the items. `first`: that of the
- * first `return` that has one.
+ * What the callback of `list.flatMap(f)` gives, where one of its `return`s is `[]`: that one says nothing of the items.
+ * `fits`: its written type, or the one that all of its `return`s fit after their tests (`if (r.k === undefined) return
+ * []; return [r.k]` gives no optional). `first`: that of the first `return` that has one. Undefined for every other
+ * callback.
  */
-export function callbackTypes(cb: Callback, item: TypeIR, ctx: InferenceCtx): { readonly fits: TypeIR; readonly first: TypeIR } {
-  const scratch = inCallback(cb, item, ctx)
-  if (cb.stmts === undefined) {
-    const body = inferType(cb.body, scratch)
-
-    return { fits: body, first: body }
-  }
+export function listsBesideEmpty(cb: ExprIR | undefined, item: TypeIR, ctx: InferenceCtx): { readonly fits: TypeIR; readonly first: TypeIR } | undefined {
+  if (cb?.kind !== 'arrow' || cb.stmts === undefined || cb.params.length > 1) return undefined
+  const returned = returnedValues(cb.stmts)
+  const written = cb.returnAnnot?.kind === 'unknown' ? undefined : cb.returnAnnot
+  if (returned.length < 2 || !returned.some(isEmptyList)) return undefined
+  // The items of `(n): Mood[] =>` stay texts, so Swift must not hear that type.
+  if (written?.kind === 'array' && namedEnum(written.element, ctx.enums) !== undefined) return { fits: { kind: 'unknown' }, first: { kind: 'unknown' } }
+  const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+  if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], item)
+  const { stmts, locals } = provenPresent(cb.stmts, scratch)
+  for (const [name, type] of locals) scratch.locals.set(name, type)
   let first: TypeIR = { kind: 'unknown' }
-  let isOpen = false
-  const all = unifiedReturnType(cb.stmts, scratch, (e, at) => {
-    const isNil = isNilLiteral(e)
-    const type: TypeIR = isNil ? { kind: e.kind === 'literal' && e.undefined === true ? 'undefined' : 'null' } : evidenceType(e, at)
-    const isEmpty = type.kind === 'array' && type.element.kind === 'unknown'
-    isOpen ||= isNil || isEmpty
-    if (first.kind === 'unknown' && !isNil && !isEmpty) first = type
+  const all = unifiedReturnType(stmts, scratch, (e, at) => {
+    const type = evidenceType(e, at)
+    if (first.kind === 'unknown' && !isEmptyList(e)) first = type
 
     return type
   })
+
   // `(n): number[] =>` with a fraction in it gives fractions.
-  if (cb.returnAnnot !== undefined && cb.returnAnnot.kind !== 'unknown') return { fits: unifyTypes([cb.returnAnnot, all]) ?? cb.returnAnnot, first }
-
-  // `if (r.k === undefined) return 0; return r.k`: the type of `r.k` does not say that it is there. Beside a `null` or a
-  // `[]` Swift has to hear a type, and an optional one is right.
-  return { fits: holdsNil(all) && !isOpen ? { kind: 'unknown' } : all, first }
-}
-
-/** The type of what such a callback gives, for the list that the call gives. */
-function callbackItem(cb: Callback, item: TypeIR, ctx: InferenceCtx): TypeIR {
-  const types = callbackTypes(cb, item, ctx)
-
-  return types.fits.kind === 'unknown' ? types.first : types.fits
+  return { fits: written === undefined ? all : (unifyTypes([written, all]) ?? written), first }
 }
 
 /** A value's type as evidence for a type: `[]` is an array whose element the other evidence names. */
@@ -2594,7 +2577,15 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const bodyType = callbackItem(cb, objType.element, ctx)
+                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
+                scratch.locals.set(cb.params[0]!, objType.element)
+                let bodyType: TypeIR = { kind: 'unknown' }
+                if (cb.stmts !== undefined) {
+                  const ret = findFirstReturnExpr(cb.stmts, scratch)
+                  if (ret) bodyType = inferType(ret, scratch)
+                } else {
+                  bodyType = inferType(cb.body, scratch)
+                }
                 if (bodyType.kind !== 'unknown') return { kind: 'array', element: bodyType }
               }
 
@@ -2610,8 +2601,19 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // `.length` / typed use failed). The `cond ? [x] : []` filter-map
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
+              const lists = listsBesideEmpty(cb, objType.element, ctx)
+              const list = lists?.fits.kind === 'unknown' ? lists.first : lists?.fits
+              if (list?.kind === 'array') return list
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const bodyType = callbackItem(cb, objType.element, ctx)
+                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
+                scratch.locals.set(cb.params[0]!, objType.element)
+                let bodyType: TypeIR = { kind: 'unknown' }
+                if (cb.stmts !== undefined) {
+                  const ret = findFirstReturnExpr(cb.stmts, scratch)
+                  if (ret) bodyType = inferType(ret, scratch)
+                } else {
+                  bodyType = inferType(cb.body, scratch)
+                }
                 if (bodyType.kind === 'array') return bodyType
               }
 

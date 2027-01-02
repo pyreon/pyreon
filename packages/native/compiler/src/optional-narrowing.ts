@@ -706,29 +706,37 @@ export function planGuard(
  * `if (r.k === undefined) return []; return [r.k]` gives `[k]`, where `k` is no optional. For a question about the
  * types only: the emitters plan each test themselves.
  */
-export function provenPresent(stmts: readonly StatementIR[], ctx: InferenceCtx, propsParamName: string | undefined): { readonly stmts: readonly StatementIR[]; readonly locals: ReadonlyMap<string, TypeIR> } {
+export function provenPresent(stmts: readonly StatementIR[], ctx: InferenceCtx): { readonly stmts: readonly StatementIR[]; readonly locals: ReadonlyMap<string, TypeIR> } {
   const locals = new Map<string, TypeIR>()
-  const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+
+  return { stmts: presentIn(stmts, ctx, locals), locals }
+}
+
+/** One list of `provenPresent`, and the ones in its `if`s. `locals` gets the names. */
+function presentIn(stmts: readonly StatementIR[], outer: InferenceCtx, locals: Map<string, TypeIR>): readonly StatementIR[] {
+  const inner: InferenceCtx = { ...outer, locals: new Map(outer.locals), objectLocals: new Map(outer.objectLocals) }
   let left = stmts
   const out: StatementIR[] = []
   while (left.length > 0) {
     const s = left[0]!
     left = left.slice(1)
     if (s.kind === 'let') bindReturnWalkLocal(s, inner)
-    const test = s.kind === 'if' ? narrowingFor(s.cond, inner, propsParamName) : null
-    if (s.kind !== 'if' || test === null) {
+    if (s.kind !== 'if') {
       out.push(s)
       continue
     }
+    const test = narrowingFor(s.cond, inner, inner.propsParamName)
     // No name of the author has a space.
     const name = `present ${locals.size}`
-    const reads = (then: readonly StatementIR[]): readonly StatementIR[] => narrowStmts(then, test.subject, name) ?? then
-    out.push(test.presentWhenTrue ? { ...s, then: [...reads(s.then)] } : s)
-    if (!test.presentWhenTrue && s.elseBody === undefined && exits(s.then)) left = reads(left)
-    for (const known of [locals, inner.locals]) known.set(name, test.unwrapped)
+    if (test !== null) for (const known of [locals, inner.locals]) known.set(name, test.unwrapped)
+    const reads = (part: readonly StatementIR[]): readonly StatementIR[] => (test === null ? part : (narrowStmts(part, test.subject, name) ?? part))
+    const then = test?.presentWhenTrue === true ? reads(s.then) : s.then
+    const other = test?.presentWhenTrue === false && s.elseBody !== undefined ? reads(s.elseBody) : s.elseBody
+    out.push({ ...s, then: [...presentIn(then, inner, locals)], ...(other === undefined ? {} : { elseBody: [...presentIn(other, inner, locals)] }) })
+    if (test?.presentWhenTrue === false && exits(s.then)) left = reads(left)
   }
 
-  return { stmts: out, locals }
+  return out
 }
 
 /** Every expression a statement list contains, shallowly enough for "does it read X". */
