@@ -384,9 +384,10 @@ internal class PyreonStreamHop(
  * was used before breaks, and the server may have acted on the first one. With
  * a length that is set up front it keeps nothing and reports the error.
  *
- * It cannot follow a redirect with such a body, and Android's never follows a
- * 307 or 308 after a POST. So the redirects are followed here
- * ([PyreonStreamHop]), at most 20 as in `fetch`.
+ * It does not follow redirects as `fetch` does. With such a body the JVM's
+ * follows none. Android's makes a GET without a body out of a PUT after a 302,
+ * and ends with the status at a 307 or 308 after a POST. So the redirects are
+ * followed here ([PyreonStreamHop]), at most 20 as in `fetch`.
  */
 public object PyreonStreamHttpTransport : PyreonStreamTransport {
     private const val MAX_REDIRECTS = 20

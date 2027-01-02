@@ -278,6 +278,11 @@ stream.lastEventId()                   // persist it to resume later
   line without a newline still counts, and a bad line throws a
   `StreamParseError` naming its line number. It never reconnects — there is no
   resume id, so a retry would replay.
+- **A `POST` goes out once** for each connection that the stream opens, on
+  Android too: when a connection breaks, only `reconnect` decides about another
+  one. A browser can still repeat it by itself: Chromium may send the `POST` a
+  second time when a connection that was used before breaks. What must not happen
+  twice carries an id that the server checks.
 - **Cancellation**: `break`, `stream.close()` or `options.signal` abort the
   request and cancel the body, so the server sees the socket close. `ctx.signal`
   aborts with an `AbortError` on `break` / `close()`, and with the external
