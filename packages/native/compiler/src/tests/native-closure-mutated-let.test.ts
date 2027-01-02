@@ -25,6 +25,7 @@ export function Pair() {
   const swap = () => { [first, second] = [second, first] }
   return (<VStack><Text>{shown()}</Text><Button onPress={() => { swap(); shown.set(first - second) }}>go</Button></VStack>)
 }`
+
 const LOOPED = `import { Button, Text, VStack } from '@pyreon/primitives'
 import { signal } from '@pyreon/reactivity'
 export function Last() {
@@ -33,6 +34,7 @@ export function Last() {
   const walk = () => { for (last of [4, 5]) { shown.set(shown() + 1) } }
   return (<VStack><Text>{shown()}</Text><Button onPress={() => { walk(); shown.set(last) }}>go</Button></VStack>)
 }`
+
 const WRITTEN = [
   ['[first, second] = [second, first]', SWAPPED, ['first', 'second']],
   ['for (last of …)', LOOPED, ['last']],
