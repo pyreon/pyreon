@@ -2082,7 +2082,6 @@ export function createRouter<TNames extends string = string>(
       runLoaderTracked(r, loaderContext(r, to, ac.signal), to)
         .then(({ data, key }) => {
           if (!ac.signal.aborted && !isOlder(since, r)) {
-            hasAnswered(since, r)
             setLoaderData(router, r, to, data)
             // Update cache with fresh data
             loaderCacheSet(key, data)
