@@ -374,7 +374,7 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
   return { statements: [labelled(of, label)] }
 }
 
-/** `for (const k in record)`: the keys that are there at the start, on the web too. The emitter stops the build when it is no record (`walksNothing`). */
+/** `for (const k in record)`: the keys that are there at the start. On the web a key that is taken out before its turn has none, and `delete` stops the build. The emitter stops the build when it is no record (`walksNothing`). */
 const keysOf = (loop: AnyNode, label: string | undefined): StatementForm => ({
   statements: [labelled({ ...loop, type: 'ForOfStatement', right: objectCall(loop.right, 'keys', loop.right) }, label)],
 })

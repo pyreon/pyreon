@@ -70,8 +70,31 @@ function returnsOf(f: AnyNode): AnyNode[] {
   return out
 }
 
+/** What one search has found out about the callee of each call. */
+interface Callees {
+  /** As far as the turn before this one got. */
+  readonly before: ReadonlyMap<AnyNode, Behind>
+  /** `undefined`: the search is in it. */
+  readonly now: Map<AnyNode, Behind | undefined>
+}
+
+const NOTHING: Behind = { functions: [], isUnknown: true }
+
+const countOf = (found: ReadonlyMap<AnyNode, Behind | undefined>): number => [...found.values()].reduce((sum, one) => sum + (one?.functions.length ?? 0), 0)
+
 /** The functions behind `value`. `without`: a declaration that is not followed. */
-export function functionsBehind(value: AnyNode, place: NamePlace, without?: AnyNode, calls: ReadonlySet<AnyNode> = new Set()): Behind {
+export function functionsBehind(value: AnyNode, place: NamePlace, without?: AnyNode): Behind {
+  // Each call is looked at once in a turn. `s = s.trim()`: what one gives can depend on itself, so again while there is more.
+  let before: ReadonlyMap<AnyNode, Behind> = new Map()
+  for (;;) {
+    const now = new Map<AnyNode, Behind | undefined>()
+    const found = search(value, place, without, { before, now })
+    if (countOf(now) <= countOf(before)) return found
+    before = now as Map<AnyNode, Behind>
+  }
+}
+
+function search(value: AnyNode, place: NamePlace, without: AnyNode | undefined, callees: Callees): Behind {
   const functions = new Set<AnyNode>()
   const seen = new Map<AnyNode, Set<string>>()
   let isOutside = false
@@ -115,12 +138,20 @@ export function functionsBehind(value: AnyNode, place: NamePlace, without?: AnyN
     }
   }
 
+  const calleeOf = (call: AnyNode): Behind => {
+    const { before, now } = callees
+    if (!now.has(call)) {
+      now.set(call, undefined)
+      now.set(call, search(unwrapped(call.callee), place, without, callees))
+    }
+
+    return now.get(call) ?? before.get(call) ?? NOTHING
+  }
+
   /** What a call gives: what its function returns, or something that it was called with or on. */
   const visitCall = (at: AnyNode, field?: string): void => {
-    // `rows.push(rows.at(0))`: what is in `rows` depends on itself.
-    if (calls.has(at)) return
     const callee = unwrapped(at.callee)
-    const called = functionsBehind(callee, place, without, new Set([...calls, at]))
+    const called = calleeOf(at)
     isOutside ||= called.functions.length === 0 && !called.isUnknown
     for (const given of called.functions.flatMap(returnsOf)) if (given !== null && isNew(given, `.${field}`)) visit(given, field)
     // `rows.find(…)` of what this gives runs none of the functions in it.

@@ -213,6 +213,8 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a list that a function changes, which another one makes', 'const make = (): (() => void) => () => { xs.pop() }; for (const [i] of xs.entries()) { make()(); xs.at(i) }', /changes `xs` while it walks over it, in `make`/],
     ['a list that a function changes, which the file cannot tell', 'const fs: (() => void)[] = []; const same = fs; same.push(() => { xs.pop() }); for (const [i] of xs.entries()) { fs[0]!(); xs.at(i) }', /changes `xs` while it walks over it, in `fs`/],
     ['a list that a function changes, which goes to one called `set`', 'const cut = (): void => { xs.pop() }; const set = (f: () => void): void => { f() }; for (const [i] of xs.entries()) { set(cut); xs.at(i) }', /changes `xs` while it walks over it, in `cut`/],
+    ['a list that a function changes, which two functions give each other', 'let a = (n: number): (() => void) => () => {}; let b = a; a = (n) => (n > 0 ? b(n - 1) : () => {}); b = (n) => (n > 0 ? a(n - 1) : () => { xs.pop() }); for (const [i] of xs.entries()) { a(2)(); xs.at(i) }', /changes `xs` while it walks over it, in `a`/],
+    ['a list that changes in a `try` that goes on in its `catch`', "const cut = (): void => { xs.pop() }; for (const [i, x] of xs.entries()) { try { cut(); if (i < 1) throw new Error('x'); return i } catch { xs.at(x) } }", /changes `xs` while it walks over it, in `cut`/],
     ['a list that changes before another turn', 'const cut = (): void => { xs.pop() }; for (const x of xs) { if (x > 1) { cut(); if (x > 2) continue; break } }', /changes `xs` while it walks over it, in `cut`/],
     ['the entries of an object with a field that can be absent', 'const o: { a?: number; b?: number } = { a: 1 }; for (const [k, v] of Object.entries(o)) { xs.push(k.length + v) }', /no field that can be absent/],
     ['a whole number in a field that is divided', 'const p = { n: 7 }; p.n /= 2; xs.push(p.n)', /`p\.n \/= …` would cut the fraction off.*`type Double = number`/],
@@ -272,6 +274,19 @@ export function App() {
   it('a function that nothing on this platform calls is left out with the same words, and the build goes on', () => {
     const source = "import { Text } from '@pyreon/primitives'\nfunction unused(): number { done: { break done } return 0 }\nexport function App() { return <Text>x</Text> }"
     for (const target of TARGETS) expect(transform(source, { target }).warnings.join('\n'), target).toMatch(/a label \(`done`\)/)
+  })
+})
+
+describe('a loop whose body has many calls', () => {
+  // Each line gives `s` a value that depends on all the others. A search that goes every way takes minutes here.
+  it.each([
+    ['a text', "''", (i: number) => `s = s.replace('${i}', String(x));`],
+    ['a list', '[1]', (i: number) => `s = s.filter((n) => n !== x + ${i});`],
+  ] as const)('ten lines that set %s from itself take no time', (_name, start, line) => {
+    const before = performance.now()
+    const { warnings } = emitCorpus(`export function c_all(xs: number[]): number { let s = ${start}; for (const x of xs) { ${Array.from({ length: 10 }, (_, i) => line(i)).join(' ')} } return s.length }`, 'swift')
+    expect(warnings).toEqual([])
+    expect(performance.now() - before).toBeLessThan(5000)
   })
 })
 

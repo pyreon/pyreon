@@ -98,7 +98,9 @@ function partsThatLeave(loop: AnyNode): ReadonlySet<AnyNode> {
     const last = at.type === 'BlockStatement' ? at.body.at(-1) : undefined
     const leaves = last?.type === 'ReturnStatement' || (last?.type === 'BreakStatement' && !last.label && !isInner)
     if (at.type === 'ReturnStatement' || (leaves && !someNode(at, (one) => one.type === 'ContinueStatement'))) out.add(at)
-    for (const [, child] of childrenOf(at)) visit(child, isInner || /^(?:For|While|DoWhile|Switch)/.test(at.type as string))
+    // What a `try` holds can go on in its `catch`, and a `finally` can go on after both.
+    const parts = at.type === 'TryStatement' ? [at.finalizer ?? at.handler] : childrenOf(at).map(([, child]) => child)
+    for (const part of parts) visit(part, isInner || /^(?:For|While|DoWhile|Switch)/.test(at.type as string))
   }
   visit(loop.body, false)
 
