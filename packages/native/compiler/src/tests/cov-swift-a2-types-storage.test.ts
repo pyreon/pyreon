@@ -83,8 +83,9 @@ export function App() {
 
   it('`T | null` is native iff T is — the optional arm recurses', () => {
     const out = swift(STORE)
-    expect(out).toContain('@AppStorage("k5") private var e: String?')
-    expect(out).toContain('@AppStorage("k8") private var g: Side?')
+    // SwiftUI's `@AppStorage` takes no default for an optional, so these have the library's wrapper for them
+    expect(out).toContain('@PyreonNullableStorage("k5") private var e: String? = nil')
+    expect(out).toContain('@PyreonNullableStorage("k8") private var g: Side? = nil')
     // an optional STRUCT is not native, so the bridge takes it
     expect(out).toContain('@PyreonAppStorage("k9") private var h: Todo?')
   })

@@ -25,6 +25,22 @@ describe('useStorage (localStorage)', () => {
     expect(theme()).toBe('dark')
   })
 
+  // The rule that iOS and Android follow for `useStorage<string | null>`.
+  it('a stored null is null after a reload, and nothing stored is the default', () => {
+    const reload = (): (() => string | null) => {
+      _resetRegistry()
+
+      return useStorage<string | null>('draft', 'Dear')
+    }
+    const draft = useStorage<string | null>('draft', 'Dear')
+    expect(draft()).toBe('Dear')
+    draft.set(null)
+    expect(draft()).toBeNull()
+    expect(reload()()).toBeNull()
+    localStorage.removeItem('draft')
+    expect(reload()()).toBe('Dear')
+  })
+
   it('.set() updates signal and localStorage', () => {
     const theme = useStorage('theme', 'light')
     theme.set('dark')

@@ -616,6 +616,20 @@ Use these instead:
 
 On iOS and Android (PMTC), the `useStorage` family lowers to the native storage runtimes — `@PyreonAppStorage` (Swift) and `rememberPyreonStorage` (Kotlin) — with persistence device-proven on both platforms.
 
+A value can be `null`, with any default:
+
+```tsx
+const user = useStorage<string | null>('user', null)
+const draft = useStorage<string | null>('draft', 'Dear …')
+```
+
+The web, iOS and Android follow the same rule:
+
+- Nothing is stored under the key: the value is the default.
+- `null` is stored, for example by `draft.set(null)`: the value is `null`, also after a restart. It is not the default.
+
+On iOS a text, a number, a boolean or a string union that can be `null` uses `@PyreonNullableStorage`, because SwiftUI's own `@AppStorage` takes no default for an optional value.
+
 ## API Reference
 
 ### Hooks

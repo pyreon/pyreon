@@ -2,6 +2,7 @@
 // the co-source verify gate compiles with ../swift/{PyreonStorage,PyreonSecureStorage}.swift
 // (-parse-as-library) and runs. Covers the pure codec, the UserDefaults
 // read/write facade, and the secure-store facade over InMemorySecureBackend.
+// `@PyreonNullableStorage` runs here outside a view, where it reads and writes the store directly.
 // The SwiftUI `@PyreonAppStorage` property wrapper + the live `KeychainSecureBackend`
 // SecItem I/O are device/host territory (asserted by the iOS device gate), not here.
 // What `KeychainSecureBackend` asks the Keychain for (accessibility class, the upgrade
@@ -12,6 +13,7 @@
 
 import Foundation
 import PyreonRuntime
+import SwiftUI
 
 /// A model of the data-protection Keychain for generic passwords, faithful to what the backend relies on:
 /// - an item's identity is (service, account); the accessibility class is an ATTRIBUTE, not part of the identity,
@@ -108,6 +110,29 @@ final class KeychainModel: PyreonKeychainAPI {
     func value(_ account: String) -> String? { item(account).map { String(decoding: $0.data, as: UTF8.self) } }
 }
 
+enum StoredTone: String, Codable { case dark, light }
+
+/// The lines the compiler writes for `useStorage<T | null>('k', null)` and for one with another default, for each type
+/// SwiftUI's `@AppStorage` can hold, so that the real SwiftUI builds them here.
+struct StoredNullables: View {
+    @PyreonNullableStorage("a") private var text: String? = nil
+    @PyreonNullableStorage("b") private var whole: Int? = nil
+    @PyreonNullableStorage("c") private var part: Double? = nil
+    @PyreonNullableStorage("d") private var yes: Bool? = nil
+    @PyreonNullableStorage("e") private var tone: StoredTone? = nil
+    @PyreonNullableStorage("f") private var textGiven: String? = "a"
+    @PyreonNullableStorage("g") private var wholeGiven: Int? = 1
+    @PyreonNullableStorage("h") private var partGiven: Double? = 1.5
+    @PyreonNullableStorage("i") private var yesGiven: Bool? = true
+    @PyreonNullableStorage("j") private var toneGiven: StoredTone? = .dark
+    var body: some View {
+        Button("x") {
+            text = nil; whole = 2; part = nil; yes = false; tone = .light
+            textGiven = nil; wholeGiven = 2; partGiven = nil; yesGiven = false; toneGiven = .light
+        }
+    }
+}
+
 @main
 struct PyreonStorageTests {
     struct TestTodo: Codable, Equatable {
@@ -126,6 +151,77 @@ struct PyreonStorageTests {
         let store = UserDefaults(suiteName: suite)!
         store.removePersistentDomain(forName: suite)
         return store
+    }
+
+    /// `useStorage<T | null>('k', first)`: a new wrapper over the same store is what a restart sees.
+    static func testNullable<T: Codable & Equatable>(
+        _ name: String, _ first: T, _ next: T, _ make: (UserDefaults) -> PyreonNullableStorage<T>
+    ) {
+        let store = freshStore()
+        eq(make(store).wrappedValue, first, "\(name): nothing stored is the default")
+        make(store).wrappedValue = next
+        eq(make(store).wrappedValue, next, "\(name): a stored value is kept")
+        make(store).wrappedValue = nil
+        check(make(store).wrappedValue == nil, "\(name): a stored nil is nil, not the default")
+        make(store).projectedValue.wrappedValue = next
+        eq(make(store).projectedValue.wrappedValue, next, "\(name): a value after nil, through the binding")
+        // One press that sets and reads in turn, before the view is drawn again: the same wrapper reads what it wrote last.
+        let one = make(store)
+        one.wrappedValue = nil
+        check(one.wrappedValue == nil, "\(name): nil, read by the wrapper that set it")
+        one.wrappedValue = next
+        eq(one.wrappedValue, next, "\(name): a value after nil, read by the wrapper that set it")
+        one.wrappedValue = first
+        eq(one.wrappedValue, first, "\(name): a second value, read by the wrapper that set it")
+        one.wrappedValue = nil
+        check(one.wrappedValue == nil, "\(name): nil after a value, read by the wrapper that set it")
+        one.wrappedValue = next
+        eq(make(store).wrappedValue, next, "\(name): and the last one is what is stored")
+        store.removeObject(forKey: "k")
+        eq(make(store).wrappedValue, first, "\(name): a removed key is the default again")
+        store.set(Data("not json".utf8), forKey: "k")
+        eq(make(store).wrappedValue, first, "\(name): bytes that cannot be read are the default")
+        try! PyreonStorage.write(next, key: "k", store: store)
+        eq(make(store).wrappedValue, next, "\(name): a value that @PyreonAppStorage wrote is read")
+    }
+
+    static func testNullableStorage() {
+        testNullable("text", "a", "b") { PyreonNullableStorage(wrappedValue: "a", "k", store: $0) }
+        testNullable("whole", 1, 2) { PyreonNullableStorage(wrappedValue: 1, "k", store: $0) }
+        testNullable("part", 1.5, 2) { PyreonNullableStorage(wrappedValue: 1.5, "k", store: $0) }
+        testNullable("yes", true, false) { PyreonNullableStorage(wrappedValue: true, "k", store: $0) }
+        testNullable("tone", StoredTone.dark, .light) { PyreonNullableStorage(wrappedValue: .dark, "k", store: $0) }
+
+        // An update of the app that makes a stored type optional keeps what `@AppStorage` stored before it, for each type.
+        // With a default of nil, and with one that is the type's own empty value.
+        let store = freshStore()
+        AppStorage(wrappedValue: "", "text", store: store).wrappedValue = "kept"
+        AppStorage(wrappedValue: "x", "empty", store: store).wrappedValue = ""
+        AppStorage(wrappedValue: 1, "whole", store: store).wrappedValue = 0
+        AppStorage(wrappedValue: 1.5, "part", store: store).wrappedValue = 0.25
+        AppStorage(wrappedValue: true, "yes", store: store).wrappedValue = false
+        AppStorage(wrappedValue: StoredTone.dark, "tone", store: store).wrappedValue = .light
+        eq(PyreonNullableStorage<String>(wrappedValue: nil, "text", store: store).wrappedValue, "kept", "a text from before")
+        eq(PyreonNullableStorage(wrappedValue: "a", "empty", store: store).wrappedValue, "", "an empty text from before")
+        eq(PyreonNullableStorage(wrappedValue: 7, "whole", store: store).wrappedValue, 0, "a zero from before")
+        eq(PyreonNullableStorage(wrappedValue: 7, "part", store: store).wrappedValue, 0.25, "a fraction from before")
+        eq(PyreonNullableStorage(wrappedValue: true, "yes", store: store).wrappedValue, false, "a false from before")
+        eq(PyreonNullableStorage<StoredTone>(wrappedValue: .dark, "tone", store: store).wrappedValue, StoredTone.light, "a string union from before")
+        // A whole number whose type has fractions after the update.
+        eq(PyreonNullableStorage<Double>(wrappedValue: 7, "whole", store: store).wrappedValue, 0, "a whole number, read as one with fractions")
+        // A string union that no longer has the stored member: the default.
+        store.set("grey", forKey: "tone")
+        eq(PyreonNullableStorage<StoredTone>(wrappedValue: .dark, "tone", store: store).wrappedValue, StoredTone.dark, "a member that is gone")
+        // A default that is nil, and one that changed in an update: what was stored stays what it was.
+        let none = freshStore()
+        check(PyreonNullableStorage<Int>(wrappedValue: nil, "k", store: none).wrappedValue == nil, "a default of nil")
+        PyreonNullableStorage<Int>(wrappedValue: 3, "k", store: none).wrappedValue = nil
+        check(PyreonNullableStorage<Int>(wrappedValue: nil, "k", store: none).wrappedValue == nil, "a stored nil, read with a default of nil")
+        PyreonNullableStorage<Int>(wrappedValue: nil, "k", store: none).wrappedValue = nil
+        check(PyreonNullableStorage(wrappedValue: 3, "k", store: none).wrappedValue == nil, "a stored nil, read with another default")
+        // The text "null" is a text.
+        PyreonNullableStorage(wrappedValue: "a", "k", store: store).wrappedValue = "null"
+        eq(PyreonNullableStorage(wrappedValue: "a", "k", store: store).wrappedValue, "null", "the text null is not nil")
     }
 
     static func main() {
@@ -174,6 +270,8 @@ struct PyreonStorageTests {
         var threw = false
         do { _ = try PyreonStorage.read([TestTodo].self, key: "corrupt", store: s2) } catch { threw = true }
         check(threw, "read throws on corrupt stored data")
+
+        testNullableStorage()
 
         // PyreonSecureStorage facade over InMemorySecureBackend
         let sec = PyreonSecureStorage(backend: InMemorySecureBackend())
