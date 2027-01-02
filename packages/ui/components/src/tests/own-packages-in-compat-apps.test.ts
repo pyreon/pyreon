@@ -97,6 +97,7 @@ const flowOf = () =>
   })
 
 const DAY = '2026-11-18'
+
 const calendarOn = (view: ViewName, ids = ['one'], title = (id: string) => id) =>
   createCalendar({
     events: () => ids.map((id) => ({ id, title: title(id), start: `${DAY}T09:00`, end: `${DAY}T12:00`, resourceId: 'a' })),
