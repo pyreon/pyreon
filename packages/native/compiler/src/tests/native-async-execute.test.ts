@@ -217,6 +217,9 @@ export function WaitsWhereAValueIsMissing() {
     console.log(k ? k.name : await send(1))
     const u = atonce(1)
     console.log(u === undefined ? await send(2) : u)
+    console.log(\`<\${k === undefined ? await send(1) : k.name}>\`)
+    const id = 2
+    console.log(atonce(id) === undefined ? await send(1) : atonce(id))
     console.log(k ? (await row(k.id)).name : 'none')
     kept.set({ id: 1, name: 'kept' })
     const now = kept()

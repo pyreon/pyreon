@@ -4663,12 +4663,25 @@ function emitSwiftWaitingLogical(e: Extract<ExprIR, { kind: 'logical' }>, indent
   return `(try await { () async throws${type.kind === 'unknown' ? '' : ` -> ${swiftType(type)}`} in let __pyLeft = ${emitSwiftExpr(e.left, indent)}; ${chosen}; return ${emitSwiftExpr(e.right, indent)} }())`
 }
 
+/** `code` without line breaks, which a Swift text cannot hold in its `\(…)`: a statement ends with a `;` there. */
+const onOneLine = (code: string): string =>
+  code
+    .split('\n')
+    .map((line) => line.trim())
+    .reduce((out, line) => `${out}${/(?:[{([,]| in)$/.test(out) || /^[})\].]/.test(line) ? ' ' : '; '}${line}`)
+
 /**
  * `v === undefined ? await f() : v`, and `v ? v.name : await f()`. In an expression a test for a missing value is written
  * with `??` or `map`, and neither can wait, so such a choice is an `if` with two `return`s. Undefined for any other choice.
  */
 function emitSwiftWaitingChoice(e: Extract<ExprIR, { kind: 'ternary' }>, indent: number): string | undefined {
-  if (!containsAwait([e.then, e.otherwise]) || narrowingFor(e.cond, _exprInferCtx, _activePropsParamName) === null) return undefined
+  if (!containsAwait([e.then, e.otherwise])) return undefined
+  if (narrowingFor(e.cond, _exprInferCtx, _activePropsParamName) === null) {
+    // `find(id) === undefined ? await load() : find(id)`: a call is no name to unwrap, and is asked once, as without the wait.
+    const kept = nilCoalesceTernary(e, _exprInferCtx)
+
+    return kept === null ? undefined : emitSwiftWaitingLogical({ kind: 'logical', op: '??', left: kept.opt, right: kept.fallback }, indent)
+  }
   const type = inferType(e, _activeInferCtx)
   const stmts: StatementIR[] = [{ kind: 'if', cond: e.cond, then: [{ kind: 'return', expr: e.then }] }, { kind: 'return', expr: e.otherwise }]
   const lines = swiftPromises.lines(stmts, indent + 2, { value: type, label: '', params: [] })
@@ -7794,7 +7807,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       let s = '"'
       for (let i = 0; i < e.quasis.length; i++) {
         s += escapeSwiftStringSegment(e.quasis[i] ?? '')
-        if (i < e.exprs.length) s += `\\(${swiftTemplatePart(e.exprs[i]!, indent)})`
+        if (i < e.exprs.length) s += `\\(${onOneLine(swiftTemplatePart(e.exprs[i]!, indent))})`
       }
 
       return s + '"'
