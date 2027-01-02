@@ -1,12 +1,12 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- a scrollable region with a name: a <section> would not be keyboard-scrollable without tabindex, and the role is what names it */
-import { For, onMount } from '@pyreon/core'
+import { For, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatTime } from '@pyreon/format'
 import { computed, signal } from '@pyreon/reactivity'
 import type { AgendaDay } from './agenda'
 import { dayLabel, eventLabel } from './labels'
 import { daySpan } from './lanes'
-import { eventContent, newest, useOccurrences } from './live-event'
+import { createEventContent, newest, useOccurrences } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import type { EventOccurrence } from './types'
@@ -30,7 +30,7 @@ function AgendaEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => Ev
   const clock = (at: EventOccurrence['start']): string => formatTime(at, { locale: calendar.locale(), timeStyle: 'short' })
   const time = (): string => (event().allDay ? calendar.messages().allDay : calendar.messages().range(clock(event().start), clock(event().end)))
 
-  const content = (): VNodeChild => eventContent(props.view.renderEvent, event, label, before, after)
+  const content = createEventContent(() => props.view, event, label, before, after)
 
   return (
     <li class="pcal-agenda-item">
@@ -63,7 +63,7 @@ function Day<Meta>(props: { first: AgendaDay; find: () => AgendaDay | undefined;
  * first. A list of headings and buttons, not a grid: Tab walks the events. Only the days near the viewport are in the page (the
  * heights are known, so it is windowed with a binary search over the running total), so a year of events costs what a screenful does.
  */
-export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
+export const AgendaView = /* @__PURE__ */ nativeCompat(function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
   const view = useOneCalendar(props)
   const { calendar } = view
   const scroll = signal(0)
@@ -111,4 +111,4 @@ export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
       }
     </div>
   )
-}
+})

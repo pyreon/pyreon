@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "@pyreon/attrs": "workspace:^",
+    "@pyreon/calendar": "workspace:^",
     "@pyreon/code": "workspace:^",
     "@pyreon/command": "workspace:^",
     "@pyreon/compiler": "workspace:^",

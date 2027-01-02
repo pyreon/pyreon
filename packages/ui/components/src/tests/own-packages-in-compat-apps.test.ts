@@ -7,6 +7,8 @@
  */
 import { readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createCalendar, type ViewName } from '@pyreon/calendar'
+import * as calendar from '@pyreon/calendar/components'
 import * as code from '@pyreon/code'
 import { createCommands, createPalette, type Palette } from '@pyreon/command'
 import * as command from '@pyreon/command/components'
@@ -14,6 +16,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { isNativeCompat } from '@pyreon/core/compat'
 import * as flow from '@pyreon/flow'
 import type * as react from '@pyreon/react-compat'
+import { signal } from '@pyreon/reactivity'
 import { RichText } from '@pyreon/rich-text'
 import { createRouter, RouterProvider } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
@@ -88,6 +91,17 @@ const flowOf = () =>
     edges: [{ id: 'ab', source: 'a', target: 'b' }],
   })
 
+const DAY = '2026-11-18'
+const calendarOn = (view: ViewName, ids = ['one'], title = (id: string) => id) =>
+  createCalendar({
+    events: () => ids.map((id) => ({ id, title: title(id), start: `${DAY}T09:00`, end: `${DAY}T12:00`, resourceId: 'a' })),
+    monthCapacity: 2,
+    resources: () => [{ id: 'a', title: 'A' }],
+    date: DAY,
+    view,
+    now: () => Date.UTC(2026, 10, 18, 8),
+  })
+
 /** A view of each component. The first word is its name. `panel()` is a component of the app, with a field and a state. */
 const views = (jsx: Make, panel: () => VNodeChild): [string, () => View][] => {
   const inFlow = (part: View) => (): View => {
@@ -101,7 +115,33 @@ const views = (jsx: Make, panel: () => VNodeChild): [string, () => View][] => {
     return (n) => jsx(command.CommandPalette, { palette, children: part(n) })
   }
 
+  /** A view of a calendar on `view`. `own` are functions of the app, so they are new ones with each render. */
+  const ofCalendar = (component: unknown, view: ViewName, own: () => Props, ids?: string[]) => (): View => {
+    const instance = calendarOn(view, ids)
+
+    return (n) => jsx(component, { calendar: instance, class: `t${n}`, ...own() })
+  }
+
   return [
+    ['Calendar', ofCalendar(calendar.Calendar, 'month', () => ({ renderEvent: () => panel(), views: ['month', 'week'] }))],
+    ['Calendar on the timeline', ofCalendar(calendar.Calendar, 'timeline', () => ({ renderEvent: () => panel() }))],
+    ['CalendarToolbar', ofCalendar(calendar.CalendarToolbar, 'month', () => ({ views: ['month', 'week'] }))],
+    ['MonthView', ofCalendar(calendar.MonthView, 'month', () => ({ renderEvent: () => panel(), onMore: () => {} }))],
+    ['MonthView with days of the app', ofCalendar(calendar.MonthView, 'month', () => ({ renderDay: ({ date }: calendar.DayCell) => (date === DAY ? panel() : date) }))],
+    ['MonthView with a button of the app for more events', ofCalendar(calendar.MonthView, 'month', () => ({ renderMore: () => panel() }), ['one', 'two', 'three'])],
+    ['TimeGridView', ofCalendar(calendar.TimeGridView, 'week', () => ({ renderEvent: () => panel() }))],
+    ['WeekView', ofCalendar(calendar.WeekView, 'week', () => ({ renderEvent: () => panel() }))],
+    ['DayView', ofCalendar(calendar.DayView, 'day', () => ({ renderEvent: () => panel() }))],
+    ['AgendaView', ofCalendar(calendar.AgendaView, 'agenda', () => ({ renderEvent: () => panel() }))],
+    ['TimelineView', ofCalendar(calendar.TimelineView, 'timeline', () => ({ renderEvent: () => panel() }))],
+    ['YearView', ofCalendar(calendar.YearView, 'year', () => ({ onDayClick: () => {} }))],
+    ['DayPopover', () => {
+      const instance = calendarOn('month')
+      const state = { date: DAY, anchor: document.body, left: 0, top: 0 }
+
+      return (n) => jsx('div', { title: `t${n}`, children: jsx(calendar.DayPopover, { calendar: instance, state, view: { calendar: instance, renderEvent: () => panel() }, onClose: () => {} }) })
+    }],
+
     ['CodeEditor', () => {
       const instance = code.createEditor({ value: 'one' })
 
@@ -240,7 +280,7 @@ const exported = async (): Promise<[string, unknown][]> => {
 }
 
 /** Parts that only their own package shows. No app gives them to a layer. */
-const inside = ['Present', 'Virtual']
+const inside = ['Handles', 'Present', 'Virtual']
 
 /** Their children can be a function, and for a new one a layer mounts a marked component again. What they make lasts over the runs. */
 const unmarked = ['FileDrop', 'FilePicker']
@@ -326,6 +366,19 @@ describe.each(layers)('in a %s app', (_, load) => {
     for (const stop of stops.splice(0)) stop()
     await settled()
     expect(log).toEqual(hasPanel ? ['+1', '-1'] : [])
+  })
+
+  it('what the app draws in an event follows the event, and keeps its state', async () => {
+    const title = signal('one')
+    const instance = calendarOn('month', undefined, () => title())
+    const Chip = ({ text }: { text: string }) => jsx('i', { id: 'chip', children: `${layer.useState(() => ++made)[0]} ${text}` })
+    made = 0
+    stops.push(mount(jsx(calendar.Calendar, { calendar: instance, renderEvent: (event: calendar.EventSlotContext) => jsx(Chip, { text: event.label }) }), document.body.appendChild(document.createElement('div'))))
+    await settled()
+    expect(query(document.body, '#chip').textContent).toMatch(/^1 one/)
+    title.set('another')
+    await settled()
+    expect(query(document.body, '#chip').textContent).toMatch(/^1 another/)
   })
 
   it.each([

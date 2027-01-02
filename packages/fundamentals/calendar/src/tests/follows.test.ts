@@ -4,6 +4,7 @@
  */
 import { setLocale, setTimeZone } from '@pyreon/ambient'
 import { h } from '@pyreon/core'
+import type { Props } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { queryAll } from '@pyreon/test-utils'
@@ -147,7 +148,7 @@ it.each(['toolbar', 'views', 'the same views'])('the toolbar keeps its buttons a
     },
   }
   const root = document.body.appendChild(document.createElement('div'))
-  const end = mount(h(Calendar, cases[name]!), root)
+  const end = mount(h(Calendar, cases[name] as CalendarProps & Props), root)
   const buttons = () => queryAll<HTMLButtonElement>(root, '.pcal-toolbar button')
   const before = buttons()
   const week = root.querySelector<HTMLButtonElement>('[data-view="week"].pcal-view')!

@@ -1,7 +1,7 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
-import { For, h, splitProps } from '@pyreon/core'
+import { For, h, nativeCompat, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
-import type { Calendar, DayCell } from './calendar-types'
+import type { Calendar as CalendarState, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
 import type { CalendarMessages } from './messages'
 import { AgendaView } from './agenda-view'
@@ -34,22 +34,22 @@ const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padd
 type Slots<Meta> = Pick<ViewProps<Meta>, 'renderEvent' | 'renderDay' | 'renderMore'> & Pick<MonthViewProps<Meta>, 'onMore'>
 
 export interface CalendarViewProps<Meta = unknown> extends Slots<Meta> {
-  calendar: Calendar<Meta>
+  calendar: CalendarState<Meta>
   class?: string
 }
 
 /** The time grid of the week: use it with `view: 'week'` (or 'workWeek'); it shows the dates the calendar's window has. */
-export function WeekView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
+export const WeekView = /* @__PURE__ */ nativeCompat(function WeekView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
   return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
-}
+})
 
 /** The time grid of one day (or `days(n)` days): the same view as `WeekView` with the window of the calendar's `day` view. */
-export function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
+export const DayView = /* @__PURE__ */ nativeCompat(function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
   return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
-}
+})
 
 export interface CalendarToolbarProps<Meta = unknown> {
-  calendar: Calendar<Meta>
+  calendar: CalendarState<Meta>
   /** The views the switch offers, in order. Default month, week and day; an empty list hides the switch. */
   views?: readonly ViewName[] | undefined
   class?: string
@@ -58,7 +58,7 @@ export interface CalendarToolbarProps<Meta = unknown> {
 const DEFAULT_VIEWS: readonly ViewName[] = ['month', 'week', 'day']
 
 /** The title with Today, Previous and Next buttons and an optional switch of the view (buttons, `aria-pressed`). */
-export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta>): VNodeChild {
+export const CalendarToolbar = /* @__PURE__ */ nativeCompat(function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
   const text = (): CalendarMessages => calendar.messages()
   const views = (): readonly ViewName[] => props.views ?? DEFAULT_VIEWS
@@ -92,7 +92,7 @@ export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta
       ) : null}
     </div>
   )
-}
+})
 
 export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
   /** Render the toolbar above the view. Default true. */
@@ -112,7 +112,7 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
  * days; the agenda; the year; the resource timeline), the "+N more" popover of the month, and a polite live region that says
  * where navigation went ("December 2026, month").
  */
-export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
+export const Calendar = /* @__PURE__ */ nativeCompat(function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
   const [shared] = splitProps(useOneCalendar(props), ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
   /** A computed, because the toolbar stays while the answer does (see its own `hasViews`). */
@@ -164,4 +164,4 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
       </output>
     </div>
   )
-}
+})

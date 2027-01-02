@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the WAI-ARIA grid pattern: the grid's keyboard is handled once on the grid element and its cells are the roving focus targets (exactly one has tabindex 0) */
-import { For } from '@pyreon/core'
+import { For, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { TimeGridDay, TimeGridModel } from './calendar-types'
@@ -217,7 +217,7 @@ function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
  * ambient clock. The arrows move by slot and day, Home and End to the first and last slot, PageUp and PageDown by a week of
  * columns, Shift with them selects a range of slots, Enter selects, Escape clears.
  */
-export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
+export const TimeGridView = /* @__PURE__ */ nativeCompat(function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
   const view = useOneCalendar(props)
   const { calendar } = view
   let root: HTMLElement | null = null
@@ -267,4 +267,4 @@ export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VN
       </div>
     </div>
   )
-}
+})
