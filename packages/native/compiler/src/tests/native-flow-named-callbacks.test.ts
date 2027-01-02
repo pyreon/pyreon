@@ -51,6 +51,25 @@ const LISTENERS = app(
   const firsts = () => flow.nodes().filter(isFirst).length`,
 ).replace('<Flow instance', '<><Text>{String(firsts())}</Text><Flow instance').replace('</Flow>\n', '</Flow></>\n')
 
+/** Arrows at the top of a file that return nothing. */
+const TOP = `const open = (n: FlowNode) => { console.log('open-' + n.id) }
+const show = (n: { id: string }) => { console.log(n.id); console.log('shown') }
+const close = () => { console.log('close') }`
+
+/** `limit` is a constant of the file and a prop: a function that stands there by its name reads its own. */
+const LONG = `${HEAD}const limit = 2
+function isLong(s: string): boolean { return s.length === limit }
+const isFirst = (n: { id: string }) => n.id === 'a'
+export function Board(props: { limit: number }) {
+  const flow = createFlow({ nodes: [{ id: '😀', position: { x: 0, y: 0 }, data: { label: 'a' } }], edges: [] })
+  const count = () => CHAIN.length
+  return <><Text>{String(count() + props.limit)}</Text><Flow instance={flow} /></>
+}
+`
+
+/** What both compilers take. */
+const BUILT = [app(COLOR['a node of the package'], 'nodeColor={color}'), LISTENERS, app(TOP, 'nodeColor="#ff0000"', 'onMount(() => { flow.onNodeClick(open); flow.onEdgeClick(show); flow.onPaneClick(close) })'), LONG.replace('CHAIN', 'flow.nodes().map((n) => n.id).filter(isLong)')]
+
 describe('a function given to a flow by its name', () => {
   it.each(TARGETS.flatMap((target) => Object.keys(COLOR).map((form) => [target, form] as const)))('%s: nodeColor of %s is the same as the arrow written there', (target, form) => {
     const named = emitted(app(COLOR[form as keyof typeof COLOR], 'nodeColor={color}'), target)
@@ -59,6 +78,37 @@ describe('a function given to a flow by its name', () => {
     expect(minimapOf(named.code)).not.toBe('')
     expect(minimapOf(named.code)).toBe(minimapOf(inline.code))
     expect(named.warnings).toEqual(inline.warnings)
+  })
+
+  it.each(TARGETS)('%s: an arrow at the top of the file that returns nothing is one too', (target) => {
+    const boardOf = (code: string): string => code.slice(code.search(/(?:struct|fun) Board\b/))
+    const wire = (declaration: string): string => app(declaration, 'nodeColor="#ff0000"', 'onMount(() => { flow.onNodeClick(open) })')
+    const inline = emitted(app('', 'nodeColor="#ff0000"', `onMount(() => { flow.onNodeClick((n) => { console.log('open-' + n.id) }) })`), target)
+
+    for (const type of ['n: FlowNode', 'n: { id: string }', 'n']) {
+      const named = emitted(wire(`const open = (${type}) => { console.log('open-' + n.id) }`), target)
+
+      expect(boardOf(named.code)).toBe(boardOf(inline.code))
+      expect(named.code).not.toMatch(/(?:let|val) `?open\b/)
+      expect(named.warnings).toEqual([])
+    }
+    expect(emitted(wire(`const open = () => { console.log('open') }`), target).code).toMatch(/onNodeClick\(\{ _ (?:in|->) `?open`?\(\) \}\)/)
+  })
+
+  it.each(TARGETS)('%s: a list that holds something else than nodes takes the function by its name', (target) => {
+    const filtered = (chain: string): string => {
+      const { code, warnings } = emitted(LONG.replace('CHAIN', chain), target)
+      expect(warnings).toEqual([])
+
+      return code.split('\n').find((line) => line.includes('count()')) ?? ''
+    }
+    const byName = target === 'swift' ? '.filter(isLong)' : '.filter(::isLong)'
+
+    expect(filtered('flow.nodes().map((n) => n.id).filter(isLong)')).toContain(byName)
+    expect(filtered('flow.nodes().filter(isFirst).map((n) => n.id).filter(isLong)')).toContain(byName)
+    expect(filtered('flow.selectedNodes().filter(isLong)')).toContain(byName)
+    for (const chain of ['flow.nodes()', 'flow.nodes.peek()', '(flow.nodes()).slice(0, 1)', `flow.getIncomers('a')`]) expect(filtered(`${chain}.filter(isFirst)`)).not.toContain('isFirst')
+    expect(filtered('flow.nodes().filter(isFirst).filter(isFirst)')).not.toContain('isFirst')
   })
 
   it.each(TARGETS)('%s: a listener and a filter take one too', (target) => {
@@ -100,18 +150,29 @@ describe('a function given to a flow by its name', () => {
   it.each(TARGETS)('%s: a function of another file is refused, one without parameters is not', (target) => {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-flow-callbacks-'))
     try {
-      const colors = `export function color(n: { id: string }): string { return n.id === 'a' ? '#ff0000' : '#ffffff' }\nexport function opened(): void { console.log('opened') }\n`
-      const board = (minimap: string): string => app(`import { color, opened } from './Colors'`, minimap, 'onMount(() => { flow.onNodeClick(opened) })')
+      const colors = `export function color(n: { id: string }): string { return n.id === 'a' ? '#ff0000' : '#ffffff' }
+export function opened(): void { console.log('opened') }
+export const show = (n: { id: string }) => { console.log(n.id) }
+export const closed = () => { console.log('closed') }
+export const isLong = (s: string) => s.length === 2
+`
+      const board = (minimap: string, listener = 'opened'): string =>
+        app(`import { closed, color, isLong, opened, show } from './Colors'`, minimap, `onMount(() => { flow.onNodeClick(${listener}); flow.onPaneClick(closed); console.log(String(flow.nodes().map((n) => n.id).filter(isLong).length)) })`)
       const files = ['Colors.tsx', 'Board.tsx'].map((name) => join(dir, name))
-      const compile = (minimap: string): string => {
+      const compile = (...args: Parameters<typeof board>): string => {
         writeFileSync(files[0]!, colors)
-        writeFileSync(files[1]!, board(minimap))
+        writeFileSync(files[1]!, board(...args))
 
-        return transform(board(minimap), { target, filename: files[1]!, compiledModules: files }).code!
+        return transform(board(...args), { target, filename: files[1]!, compiledModules: files }).code!
       }
+      const refused = 'it is declared in another file, where its parameter has another type'
 
-      expect(() => compile('nodeColor={color}')).toThrow('it is declared in another file, where its parameter has another type')
-      expect(compile('nodeColor="#ff0000"')).toContain('opened()')
+      expect(() => compile('nodeColor={color}')).toThrow(refused)
+      expect(() => compile('nodeColor="#ff0000"', 'show')).toThrow(refused)
+      const code = compile('nodeColor="#ff0000"')
+      expect(code).toContain('opened()')
+      expect(code).toContain('closed()')
+      expect(code).toMatch(/\.filter\((?:::)?isLong\)/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -172,14 +233,14 @@ export function Board() {
   })
 
   it.skipIf(!isSwiftcAvailable())('compiles in Swift', () => {
-    for (const source of [app(COLOR['a node of the package'], 'nodeColor={color}'), LISTENERS]) {
+    for (const source of BUILT) {
       const v = validateSwiftWithStubs(emitted(source, 'swift').code)
       expect(v.ok, v.error ?? '').toBe(true)
     }
   })
 
   it.skipIf(!isKotlincAvailable())('compiles in Kotlin', () => {
-    for (const source of [app(COLOR['a node of the package'], 'nodeColor={color}'), LISTENERS]) {
+    for (const source of BUILT) {
       const v = validateKotlin(emitted(source, 'kotlin').code)
       expect(v.ok, v.error ?? '').toBe(true)
     }

@@ -376,8 +376,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
-  /** The functions that sibling files export and this one imports. */
-  readonly importedFunctions?: readonly Extract<DeclIR, { kind: 'function' }>[] | undefined
+  /** The functions and constants that sibling files export and this one imports. */
+  readonly importedValues?: readonly (Extract<DeclIR, { kind: 'function' }> | ModuleDeclIR)[] | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -395,7 +395,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedFunctions' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedValues' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -886,9 +886,10 @@ function parsePyreonClassic(
   // the return already inferred over the Int one.
   const callbacks = namedCallbacks({
     helperFns: ctx.helperFns,
+    moduleDecls,
     components,
-    module: [moduleDecls, moduleItems],
-    imported: reader.importedFunctions ?? [],
+    module: moduleItems,
+    imported: reader.importedValues ?? [],
     warnings: ctx.warnings,
     isForeign: (t) => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name),
     placeOf: (node) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, node)].filter((part) => part !== undefined).join(':'),

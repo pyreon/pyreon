@@ -71,7 +71,7 @@ describe('a pure sibling seed is substituted IN, through every container kind', 
     expect(code).toContain('@State private var idx: Int = [1, 2][(2)]')
     expect(code).toContain('@State private var arr: [Int] = [(2), 3]')
     expect(code).toContain('v: (2)')
-    expect(code).toContain('[1].map({ (2) })')
+    expect(code).toContain('[1].map({ _ in (2) })')
     expect(code).toContain('true ? (2) : 0')
     expect(code).toContain('false ? 1 : (2)')
     // none of these needed the loud fallback

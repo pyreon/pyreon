@@ -403,6 +403,39 @@ export function FunctionInASignal() {
   const next = signal<() => void>(mine)
   return <Button onPress={() => { next()(); next.set(yours); next()() }}>x</Button>
 }
+export function LocalInASignal() {
+  const mine = () => { console.log('mine') }
+  const yours = (): void => console.log('yours')
+  const next = signal(mine)
+  return <Button onPress={() => { next()(); next.set(yours); next()() }}>x</Button>
+}
+export function ArrowInASignal() {
+  const next = signal(() => { console.log('first') })
+  return <Button onPress={() => { next()(); next.set(top); next()() }}>x</Button>
+}
+export function ChoiceInASignal(props: { isNew?: boolean }) {
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const next = signal<() => void>(props.isNew === true ? mine : yours)
+  const other = signal(props.isNew === true ? mine : yours)
+  return <Button onPress={() => { next()(); next.set(mine); next()(); other()() }}>x</Button>
+}
+export function ResultInASignal() {
+  const half = signal(0.5)
+  const label = (n: number) => 'n' + String(n)
+  const sum = (n: number) => { let all = 0; all += n * half(); return all }
+  const next = signal(label)
+  const count = signal(sum)
+  const twice = signal((n: number) => 'twice-' + String(n) + String(n))
+  return <Button onPress={() => { console.log(next()(1)); next.set((n) => 'm' + String(n)); console.log(next()(2)); console.log(String(count()(3))); console.log(twice()(4)) }}>x</Button>
+}
+export function ResultInAListAndAField() {
+  const label = (n: number) => 'n' + String(n)
+  const again = (n: number) => label(n) + '!'
+  const all = signal([label, again])
+  const row = { run: label }
+  return <Button onPress={() => { for (const give of all()) console.log(give(1)); console.log(row.run(2)) }}>x</Button>
+}
 export function ListOfFileArrows() { return <Button onPress={() => { for (const job of arrows) job() }}>x</Button> }
 export function RowsOfTheFile() { return <Button onPress={() => { for (const row of fileRows) { console.log(row.name); row.run() } }}>x</Button> }
 export function RowsOfFunctions() {

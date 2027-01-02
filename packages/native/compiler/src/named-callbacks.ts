@@ -6,13 +6,17 @@
 import { type Binding, bindingOf } from './binding'
 import { scopeAt, walkScoped } from './scope-resolve'
 import { cloneIr } from './source-location'
-import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, ModuleDeclIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
+type Arrow = Extract<ExprIR, { kind: 'arrow' }>
+
+/** What declares a name: a part of a component, a function of the file, or a constant of the file. */
+type Declared = DeclIR | ModuleDeclIR
 
 /** A function written out: the list that declares it, and what a name that stands for it is bound to. */
 interface Written {
-  readonly list: DeclIR[]
+  readonly list: Declared[]
   readonly binding: Binding
 }
 
@@ -51,7 +55,7 @@ type IsHidden = (name: string) => boolean
 
 /** A function or another declaration that a name stands for in a place. */
 interface Named extends Written {
-  readonly fn: DeclIR
+  readonly fn: Declared
   /** Whether this file declares it. */
   readonly isHere: boolean
   readonly isHidden: IsHidden
@@ -70,11 +74,19 @@ function hiddenName(fn: ExprIR | FunctionDecl, isHidden: IsHidden): string | und
   return hidden
 }
 
-function parameterTypes(fn: DeclIR): readonly (TypeIR | undefined)[] {
-  if (fn.kind === 'function') return fn.params.map((p) => p.type)
-  const arrow = fn.kind === 'value' && fn.expr.kind === 'arrow' ? fn.expr : undefined
+/** The function that a declaration gives its name, `undefined` where it is none. */
+function functionOf(d: Declared): FunctionDecl | Arrow | undefined {
+  if (!('kind' in d)) return d.reactive === undefined && !d.mutable && d.initial.kind === 'arrow' ? d.initial : undefined
+  if (d.kind === 'function') return d
 
-  return arrow?.params.map((_, i) => arrow.paramTypes?.[i]) ?? []
+  return d.kind === 'value' && d.expr.kind === 'arrow' ? d.expr : undefined
+}
+
+function parameterTypes(d: Declared): readonly (TypeIR | undefined)[] {
+  const fn = functionOf(d)
+  const stated = 'kind' in d || d.type.kind !== 'function' ? [] : d.type.params
+
+  return fn?.kind === 'arrow' ? fn.params.map((_, i) => fn.paramTypes?.[i] ?? stated[i]?.type) : (fn?.params.map((p) => p.type) ?? [])
 }
 
 const namesOf = (fn: FunctionDecl): string[] => fn.params.map((p) => p.name)
@@ -94,11 +106,13 @@ const parameterWarning = (name: string): string => `Helper function \`${name}\`:
 /** What a file knows of the functions that its places of a runtime may name. */
 export interface CallbackSources {
   readonly helperFns: FunctionDecl[]
+  /** The constants of the file: an arrow that returns nothing is one of them. */
+  readonly moduleDecls: ModuleDeclIR[]
   readonly components: readonly ComponentIR[]
   /** Every other part of the file that may name a function. */
   readonly module: readonly unknown[]
-  /** The functions that other files of the app export and this one imports. */
-  readonly imported: readonly FunctionDecl[]
+  /** The functions and constants that other files of the app export and this one imports. */
+  readonly imported: readonly (FunctionDecl | ModuleDeclIR)[]
   /** The warnings raised so far. */
   readonly warnings: string[]
   /** Whether a type is one of a package that has no native form (`FlowNode`). */
@@ -107,8 +121,8 @@ export interface CallbackSources {
   readonly placeOf: (node: object) => string
 }
 
-export function namedCallbacks({ helperFns, components, module, imported, warnings, isForeign, placeOf }: CallbackSources): NamedCallbacks {
-  const written = new Map<DeclIR, Written>()
+export function namedCallbacks({ helperFns, moduleDecls, components, module, imported, warnings, isForeign, placeOf }: CallbackSources): NamedCallbacks {
+  const replaced = new Map<Declared, Written>()
 
   const refuse = (at: object, name: string, why: string): never => {
     throw new Error(`[Pyreon] ${placeOf(at)}: The function \`${name}\` is called by a runtime of iOS and Android with a value of its own type, and ${why}. Write the arrow inline: \`(value) => …\`.`)
@@ -119,7 +133,7 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
     const binding = bindingOf(e)
     const scope = scopeAt(component, e)
     if (scope === undefined || (binding?.kind !== 'app' && binding?.kind !== 'local')) return undefined
-    const isDeclared = (d: DeclIR): boolean => 'name' in d && d.name === e.name
+    const isDeclared = (d: Declared): boolean => 'name' in d && d.name === e.name
     // A function of the component reads the same names as the place, but for those that something around the place binds.
     if (binding.kind === 'local') {
       const fn = scope(e.name).own === true ? component.decls.find(isDeclared) : undefined
@@ -127,9 +141,10 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
       return fn && { fn, list: component.decls, binding, isHere: true, isHidden: (name) => scope(name).kind === 'local' && scope(name).own !== true }
     }
     const isHere = binding.from === undefined
-    const fn = (isHere ? helperFns : imported).find(isDeclared)
+    const list: Declared[] = isHere && moduleDecls.some(isDeclared) ? moduleDecls : helperFns
+    const fn = (isHere ? list : imported).find(isDeclared)
 
-    return fn && { fn, list: helperFns, binding, isHere, isHidden: (name) => scope(name).kind === 'local' || component.props.some((prop) => prop.name === name) }
+    return fn && { fn, list, binding, isHere, isHidden: (name) => scope(name).kind === 'local' || component.props.some((prop) => prop.name === name) }
   }
 
   const arrowOf = (e: ExprIR, component: ComponentIR): ExprIR => {
@@ -137,25 +152,26 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
     const named = e.kind === 'identifier' ? namedBy(e, component) : undefined
     if (e.kind !== 'identifier' || named === undefined) return e
     const { fn, list, binding, isHere, isHidden } = named
-    if (fn.kind === 'function' && fn.params.length === 0) return { kind: 'arrow', params: [], body: { kind: 'call', callee: e, args: [] } }
-    const arrow = fn.kind === 'value' ? fn.expr : fn
-    if (arrow.kind !== 'function' && arrow.kind !== 'arrow') return e
+    const written = functionOf(fn)
+    if (written === undefined) return e
+    if (written.params.length === 0 && !('kind' in fn && fn.kind === 'value')) return { kind: 'arrow', params: [], body: { kind: 'call', callee: e, args: [] } }
     if (!isHere) refuse(e, e.name, 'it is declared in another file, where its parameter has another type')
-    if (fn.kind === 'function' && fn.params.some((p) => p.defaultValue !== undefined)) refuse(e, e.name, 'one of its parameters has a default value')
-    const hidden = hiddenName(arrow, isHidden)
+    if (written.kind === 'function' && written.params.some((p) => p.defaultValue !== undefined)) refuse(e, e.name, 'one of its parameters has a default value')
+    const hidden = hiddenName(written, isHidden)
     if (hidden !== undefined) refuse(e, e.name, `it reads \`${hidden}\`, which is something else in this place`)
-    written.set(fn, { list, binding })
+    replaced.set(fn, { list, binding })
 
-    return arrow.kind === 'arrow' ? cloneIr(arrow) : asArrow(arrow)
+    return written.kind === 'arrow' ? cloneIr(written) : asArrow(written)
   }
 
   const settle = (): void => {
-    for (const [fn, { list, binding }] of written) {
+    for (const [fn, { list, binding }] of replaced) {
       const name = (fn as { name: string }).name
       const isTyped = parameterTypes(fn).every((t) => t !== undefined && t.kind !== 'unknown')
       const isOfRuntime = parameterTypes(fn).some((t) => t !== undefined && isForeign(t)) || (list === helperFns && warnings.some((w) => w.startsWith(parameterWarning(name))))
-      if (isTyped && !isOfRuntime) continue
-      const others = [...components.flatMap((c) => [c.returnExpr, ...c.decls]), ...helperFns, ...module].filter((part) => part !== fn)
+      // A constant of the file is a closure without types: only where the name is used does anything need it.
+      if (isTyped && !isOfRuntime && list !== moduleDecls) continue
+      const others = [...components.flatMap((c) => [c.returnExpr, ...c.decls]), ...helperFns, ...moduleDecls, ...module].filter((part) => part !== fn)
       const other = others.map((part) => namedIn(part, binding)).find((found) => found !== undefined)
       if (other !== undefined && isOfRuntime) refuse(other, name, 'it is used here too, where its parameter has no native type')
       if (other !== undefined) continue
