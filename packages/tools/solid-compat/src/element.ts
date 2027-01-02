@@ -72,18 +72,40 @@ function joinClasses(props: Props): void {
   delete props.classList
 }
 
-/** `use:model={value()}`: the directive gets the element, and a function for its value. */
-type Directive = readonly [call: (el: Element, value: () => unknown) => void, value: () => unknown]
+/** `use:model={value()}`: the directive gets the element, and a function for its value. `isLast`: after each `ref`. */
+type Directive = readonly [call: ((el: Element, value: () => unknown) => void) & { isLast?: true }, value: () => unknown]
 
-/** Solid calls a ref with an element, never with `null` when that goes. */
-function refOf(ref: unknown, directives: Directive[]): unknown {
-  const isCall = typeof ref === 'function'
-  if (!isCall && directives.length === 0) return ref
+/** Takes the `ref` and the directives out of the props, in the order in which Solid calls them: the last one first. */
+export function takeRefs(props: Props): unknown[] {
+  const refs: unknown[] = []
+  const last: unknown[] = []
+  for (const name of Object.keys(props)) {
+    if (name !== 'ref' && !/^_use\d/.test(name)) continue
+    const given = props[name]
+    delete props[name]
+    if (name === 'ref') refs.unshift(given)
+    else {
+      const [call, value] = given as Directive
+      const use = (el: Element): void => runUntracked(() => call(el, value))
+      if (call.isLast) last.push(use)
+      else refs.unshift(use)
+    }
+  }
 
-  return elementRef<Element>(ref, (el) => {
-    if (!el) return
-    for (const [call, value] of directives) runUntracked(() => call(el, value))
-    if (isCall) (ref as (el: Element) => void)(el)
+  return [...refs, ...last]
+}
+
+/** One `ref` for all of them. Solid calls a ref with an element, never with `null` when that goes: only `end` hears of it. */
+export function refOf(refs: readonly unknown[], end?: unknown): unknown {
+  const all = end ? [...refs, end] : refs
+  if (all.length === 1 && (end || typeof all[0] !== 'function')) return all[0]
+
+  return elementRef<Element>(all[0], (el) => {
+    for (const ref of all) {
+      if (typeof ref !== 'function') {
+        if (ref) (ref as { current: Element | null }).current = el
+      } else if (el || ref === end) ref(el)
+    }
   })
 }
 
@@ -130,12 +152,7 @@ export function elementProps(tag: string | symbol, props: Props): Props {
   }
   if ('classList' in props) joinClasses(props)
   if (tag === 'input' && 'value' in props) valueLast(props)
-  const directives: Directive[] = []
-  for (let at = 0; `_use${at}` in props; at++) {
-    directives.push(props[`_use${at}`] as Directive)
-    delete props[`_use${at}`]
-  }
-  if (typeof tag === 'string' && ('ref' in props || directives.length > 0)) props.ref = refOf(props.ref, directives)
+  if (typeof tag === 'string' && ('ref' in props || '_use0' in props)) props.ref = refOf(takeRefs(props))
 
   return props
 }

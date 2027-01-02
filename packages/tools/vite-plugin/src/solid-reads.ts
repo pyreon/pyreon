@@ -176,7 +176,7 @@ class Rule {
   }
 
   #isReadAtOnce(item: JSXAttributeItem, isPart: boolean): boolean {
-    if (item.type === 'JSXSpreadAttribute') return isLiveSpread(item.argument, this)
+    if (item.type === 'JSXSpreadAttribute') return true
     const value = item.value?.type === 'JSXExpressionContainer' ? item.value.expression : undefined
     if (!value || nameOf(item) === 'ref') return false
 
@@ -204,11 +204,6 @@ function readsBelow(node: Node, tags: boolean): boolean {
   }
 
   return nodesIn(node).some((inside) => readsBelow(inside, tags))
-}
-
-/** Props that go on, `{...props}`, are live too: they hold the getters of the component. */
-function isLiveSpread(value: Node, rule: Rule): boolean {
-  return rule.isLive(value) || bareValue(value).type === 'Identifier'
 }
 
 // ─── The edits ───────────────────────────────────────────────────────────────
@@ -288,7 +283,7 @@ function attributes(jsx: JSXElement, part: Part | undefined, rule: Rule, text: W
   let directives = 0
   for (const item of jsx.openingElement.attributes) {
     if (item.type === 'JSXSpreadAttribute') {
-      if (isLiveSpread(item.argument, rule)) spread(item, spreads++, rule, text, part === 'place' ? 'placed' : 'spread')
+      spread(item, spreads++, rule, text, part === 'place' ? 'placed' : 'spread')
       continue
     }
     const directive = part ? undefined : directiveOf(item, text)
@@ -298,7 +293,10 @@ function attributes(jsx: JSXElement, part: Part | undefined, rule: Rule, text: W
   }
 }
 
-/** Read by the runtime, at its place among the attributes. */
+/**
+ * Read by the runtime, at its place among the attributes: the props of a component hold getters, as an object written here may, and
+ * one that is `undefined` leaves the attribute before it.
+ */
 function spread(item: Spread, at: number, rule: Rule, text: Wraps, as: 'spread' | 'placed'): void {
   const isCall = rule.isLive(item.argument)
   text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${at}={${text.helper(as)}(${isCall ? '() => ' : ''}(`)

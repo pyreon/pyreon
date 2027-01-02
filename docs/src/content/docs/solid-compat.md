@@ -132,13 +132,15 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 | `createComputed` and `createRenderEffect` that read the same signal | All computations first | In the order in which they were made |
 | `catchError` | Its handler hears of an error after the page is right | At once |
 | `ref` on content that comes with an update | Before the element is in the page | The element is in the page already |
+| `ref` and `use:` beside attributes that follow a signal, or beside a spread | Before these attributes are written | The element has them already |
+| An effect that throws, without an `<ErrorBoundary>` | The setter throws the error, and the other effects of the update do not run | The error is reported in the console, and the others run |
 | A memo in content that the same update takes away | May not run | May run once more, with the value that is new. An error in that run is dropped |
 | A component in content that one update brings and takes away again | May start and end | Does not start |
 | `<select value="b">` with a value that never changes | The first option | The option with that value |
 
 **Waiting.** Effects in an inner `<Suspense>` wait until the outer one shows its content, so they always find their elements on the page. In a transition the page stays as it is, and `resource.state` says `refreshing` during it. See [Transitions](#transitions) and [Resources and Suspense](#resources-and-suspense).
 
-**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `value={undefined}` leaves a field empty, where Solid writes the word `undefined` into it. `id={false}` leaves the attribute out, where Solid writes `false`. Several spaces in a row in the text of JSX stay, which only `white-space: pre` shows. `key` on a component does nothing, as in Solid.
+**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `value={undefined}` leaves a field empty, where Solid writes the word `undefined` into it. `id={false}` leaves the attribute out, where Solid writes `false`, and `title={true}` writes an empty one, where Solid writes `true`. On an element with a `-` in its name, a text, a number or `true` becomes an attribute when the element has no property of that name. Solid always sets the property, as `prop:name={…}` does here. Several spaces in a row in the text of JSX stay, which only `white-space: pre` shows. A click in a [`<Portal>`](#portal) does not reach the `onClick` of the element around the portal, as it does in Solid: give the handler to the content of the portal too. `key` on a component does nothing, as in Solid.
 
 **`onMount`** runs a function that it gets back when the component goes. Solid ignores it.
 
