@@ -11,6 +11,8 @@ import { constInitializer } from './const-initializer'
 import type { ImportResolution } from './module-index'
 import type { TypeIR } from './types'
 
+export { frozenLiteral } from './const-initializer'
+
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
 type Node = any
