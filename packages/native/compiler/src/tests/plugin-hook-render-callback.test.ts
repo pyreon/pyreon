@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createCompiler, type CompilerPlugin } from '../index'
 
 // A hook a PLUGIN recognizes extracts only at component-body scope, exactly like a built-in one: declared inside a
-// `<For>` render callback it would be dropped, so the author is told to lift it. The warning's hook-name set used to
-// be hand-written, so a hook that moved into a plugin lost the diagnostic silently.
+// `<For>` render callback it would be dropped, so the build stops and the author is told to lift it.
 const toy: CompilerPlugin = {
   name: '@acme/toy',
   apiVersion: 2,
@@ -20,8 +19,7 @@ export function App(props: { xs: number[] }) {
 
 describe('plugin-recognized hooks declared inside a render callback', () => {
   it('are named and told to be lifted, like built-in hooks', () => {
-    const warnings = createCompiler({ plugins: [toy] }).transform(SRC, { target: 'swift' }).warnings
-    expect(warnings.some((w) => w.includes('Hook `useToy(…)` declared inside <For> render callback'))).toBe(true)
+    expect(() => createCompiler({ plugins: [toy] }).transform(SRC, { target: 'swift' })).toThrow('`useToy()` is called inside other code, and native code has what a hook gives only under a name of its own. Declare it in the component, `const toy = useToy()`')
   })
 
   it('without the plugin the name is not a hook, so nothing is said', () => {

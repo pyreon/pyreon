@@ -1,7 +1,6 @@
 import { createPermissions, usePermissions, PermissionsProvider, type PermissionsOptions } from '@pyreon/permissions'
 import { Text } from '@pyreon/primitives'
 
-const can = usePermissions(['top.level'])
 const perms = createPermissions({ a: true })
 
 export function Imported() {

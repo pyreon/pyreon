@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createModuleIndex } from '../module-index'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-http-cross-file-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -491,9 +491,13 @@ function Inner() {
     const head = `import { useQuery } from '@pyreon/query'
 import { Stack, Text, Button } from '@pyreon/primitives'
 `
+    const second = (exp: string) => `${exp}const rest = other\n${exp}const ship = ping\n`
+    const bodyOfSecond = body.replace('  const listItems = other\n  const send = ping\n', '').replace('useQuery<Items>(() => listItems.query())\n  return <Button', 'useQuery<Items>(() => rest.query())\n  return <Button').replace('send()', 'ship()')
     const layouts = {
       'one file': { 'App.tsx': head + decls('') + body },
       imported: { 'data.tsx': decls('export '), 'App.tsx': head + `import { listItems, other, ping, type Items } from './data'\n` + body },
+      'an alias of the file': { 'App.tsx': head + decls('') + second('') + bodyOfSecond },
+      'an alias that another file exports': { 'data.tsx': decls('export ') + second('export '), 'App.tsx': head + `import { listItems, rest, ship, type Items } from './data'\n` + bodyOfSecond },
     }
     for (const [label, files] of Object.entries(layouts)) {
       const built = build(files)
@@ -501,7 +505,7 @@ import { Stack, Text, Button } from '@pyreon/primitives'
         it(`${target}, ${label}: no alias declaration, /other queried, /ping sent, no warning, compiles`, () => {
           const app = built['App.tsx']![target]
           expect(app.warnings).toEqual([])
-          expect(app.code).not.toMatch(/(let|val) (listItems|send) =/)
+          expect(app.code).not.toMatch(/(let|val) (listItems|send|rest|ship) =/)
           expect(app.code).toContain('http://localhost:8080/other')
           expect(app.code).toContain('http://localhost:8080/ping')
           const codes = Object.values(built).map((f) => f[target].code)
@@ -518,25 +522,27 @@ import { Stack, Text, Button } from '@pyreon/primitives'
     }
   })
 
-  // An endpoint READ as a value (#5267's shapes) has nothing native to name: the read is named, never a dangling identifier.
-  describe('an endpoint read as a value is named', () => {
+  // An endpoint READ as a value (#5267's shapes) has nothing native to name: the build stops at the place, with what to write.
+  describe('an endpoint read as a value stops the build', () => {
     const decls = `import { createHttp } from '@pyreon/http'
 const http = createHttp({ baseUrl: 'http://localhost:8080' })
 const other = http.endpoint('POST /other')
 `
-    const shapes: Record<string, [string, string]> = {
+    const shapes: Record<string, [body: string, name: string, what?: string]> = {
       'passed to a function': [`  return <Button onPress={() => { const run = (f: () => void) => { f() }; run(other) }}><Text>b</Text></Button>`, 'other'],
       'in an array': [`  return <Button onPress={() => { [other].forEach((ep) => { ep() }) }}><Text>b</Text></Button>`, 'other'],
       'as a prop': [`  return <Button onPress={other}><Text>b</Text></Button>`, 'other'],
       'through an alias': [`  const send = other\n  return <Button onPress={() => { const g = (f: () => void) => f(); g(send) }}><Text>b</Text></Button>`, 'send'],
+      'under a name that can change': [`  let send = other\n  return <Button onPress={() => { send() }}><Text>b</Text></Button>`, 'other'],
+      'under a name in a handler': [`  return <Button onPress={() => { const send = other; send() }}><Text>b</Text></Button>`, 'other'],
+      'as a method that is not called': [`  return <Button onPress={() => { const run = (f: unknown) => 1; run(other.query) }}><Text>b</Text></Button>`, 'other', '`other.query` is used here as a value'],
+      'as a method it does not have': [`  return <Button onPress={() => { other.invalidate() }}><Text>b</Text></Button>`, 'other', 'the request `other` has no `invalidate` in native code'],
     }
-    for (const [label, [body, name]] of Object.entries(shapes)) {
+    for (const [label, [body, name, what = `the request \`${name}\` is used as a value`]] of Object.entries(shapes)) {
       const src = `import { Text, Button } from '@pyreon/primitives'\n${decls}export function App() {\n${body}\n}\n`
       for (const target of ['swift', 'kotlin'] as const) {
-        it(`${target}, ${label}: the read is named, and no dangling \`${name}\` is emitted`, () => {
-          const app = build({ 'App.tsx': src })['App.tsx']![target]
-          expect(app.warnings.some((w) => w.includes(`the request \`${name}\` used as a value`))).toBe(true)
-          expect(app.code).not.toMatch(new RegExp(`[(\\[{=,]\\s*${name}\\b(?!\\s*[(:])`))
+        it(`${target}, ${label}`, () => {
+          expect(() => transform(src, { target, filename: 'App.tsx' })).toThrow(`${what}, and a request declares nothing natively: only its calls lower. Write \`await ${name}(…)\``)
         })
       }
     }

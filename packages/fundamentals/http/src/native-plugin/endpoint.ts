@@ -502,12 +502,16 @@ function recordClientKeyScopeAndTimeout(name: string, cfg: AnyNode | undefined, 
  * /path/:x', <opts>?)` — where `<client>` is a known createHttp client — into
  * `facts.endpoints`. Splits the spec on the FIRST space (method + path),
  * uppercases the method, and extracts `:param` names (`:name.json` → `name`).
+ * `const send = ping` is the endpoint `ping` under a second name.
  */
 function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
   for (const node of body) {
+    const isConstant = (node.declaration ?? node).kind === 'const'
     for (const decl of topLevelDeclarators(node)) {
       const name = decl.id?.name as string | undefined
       const init = decl.init as AnyNode | undefined
+      const other = isConstant ? facts.endpoints.get((unwrapTypeLayers(init) as AnyNode | undefined)?.name) : undefined
+      if (name && other !== undefined) facts.endpoints.set(name, other)
       if (!name || init?.type !== 'CallExpression') continue
       const callee = init.callee as AnyNode | undefined
       if (callee?.type !== 'MemberExpression' || callee.computed) continue

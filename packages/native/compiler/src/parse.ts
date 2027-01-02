@@ -110,6 +110,7 @@ import type {
   DeclIR,
   EnumIR,
   ExprIR,
+  IdentifierIR,
   ModuleDeclIR,
   ParseResult,
   Refusal,
@@ -236,6 +237,10 @@ interface ParseCtx {
   declinedReads?: { readonly name: string; readonly message: string; readonly reasons: readonly string[] }[] | undefined
   /** What cannot lower, raised per target where the emit reaches it (`Refusal`, refusals.ts). */
   refusals: Refusal[]
+  /** The hooks that are called outside a declaration (`[usePayments()]`), each with its call as a message says it. */
+  hooksAsValues: Map<string, string>
+  /** The initializers of declarations whose hook call the plugin has not lowered, and said why. */
+  declinedCalls: WeakSet<object>
   /**
    * Next index for a destructured callback parameter's synthesized name (`__pN`). Unique per file, so a nested
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
@@ -537,6 +542,8 @@ function parsePyreonClassic(
     helperFns: [],
     moduleItems: [],
     refusals: [],
+    hooksAsValues: new Map(),
+    declinedCalls: new WeakSet(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -996,7 +1003,7 @@ function parsePyreonClassic(
     aliasImports,
     typeImports,
     helperFns: ctx.helperFns,
-    refusals: ctx.refusals,
+    refusals: [...ctx.refusals, ...[...ctx.hooksAsValues].map(([hook, call]) => hookAsValue(hook, call))],
     warnings: ctx.warnings,
     ...(ctx.ownNames.size > 0 ? { ownNames: ctx.ownNames } : {}),
     ...(guardReads !== undefined ? { guardReads } : {}),
@@ -2901,6 +2908,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     helperFns: [],
     moduleItems: [],
     refusals: [],
+    hooksAsValues: new Map(),
+    declinedCalls: new WeakSet(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -4777,11 +4786,21 @@ class DeferredRefusal extends NativeCompileError {
  * refusal so `raiseReachedRefusals` fails the compile for a target whose emit reads it. Unreached (inside `<Web>`, the
  * other platform's escape hatch, or a helper nothing calls), it is never emitted, and its reasons stay warnings.
  */
-function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): ExprIR {
+function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): IdentifierIR {
   const name = `__pyreonRefused${ctx.refusals.length}`
   ctx.refusals.push({ names: [name], message: refusal.refusal, reasons: refusal.reasons })
 
   return madeIdentifier(name)
+}
+
+/** A place that reads a request (an endpoint) and is none of the calls that lower: the request itself declares nothing natively. */
+function refusedRequest(what: string, request: string, node: AnyNode, ctx: ParseCtx): ExprIR {
+  const calls = `\`await ${request}(…)\`, \`useQuery(() => ${request}.query(…))\` or \`useMutation(${request}.mutation())\``
+
+  const { name } = refusedCall(new DeferredRefusal(`[${locOf(node, ctx)}] ${what}, and a request declares nothing natively: only its calls lower. Write ${calls} where it is used. \`const x = ${request}\` in a component or a file gives it another name.`, []), ctx)
+
+  // It keeps what it stands for: a plugin that reads the place can say which request it is.
+  return boundIdentifier(name, parsedBinding(node.type === 'MemberExpression' ? node.object : node))
 }
 
 /** Run an expression-position recognizer, turning its `fail` into a recorded refusal (`refusedCall`). */
@@ -5436,6 +5455,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       return null
     }
     if (spec !== undefined) return declFromSpec(recognized.owner, name, spec, init, ctx)
+    if (ctx.warnings.length > reported) ctx.declinedCalls.add(init)
   }
   // Phase 4 — `const scheme = useColorScheme()` from `@pyreon/hooks`
   // → platform-native dark-mode read. No arguments. NO runtime port
@@ -5648,6 +5668,28 @@ function failIfDeclinedIsRead(name: string, init: AnyNode, ctx: ParseCtx, reason
 function recordHelperRefusal(name: string, fn: AnyNode, helper: DeclIR | undefined, ctx: ParseCtx): void {
   const message = helperCallsAHook(name, fn) ?? (helper === undefined ? undefined : helperCallsAPluginDeclaration(name, helper, ctx))
   if (message !== undefined) ctx.refusals.push({ names: [name], message, reasons: [] })
+}
+
+/** Whether `name` is a hook that native code has only where a component calls it itself: a service, or a hook of a plugin. */
+function isComponentHook(name: string): boolean {
+  const { calls, patternCalls, statementCalls } = activeRegistries().calls
+
+  return findService(name) !== undefined || (/^use[A-Z]/.test(name) && (calls.has(name) || patternCalls.has(name) || statementCalls.has(name)))
+}
+
+/**
+ * A hook lowers where a component declares what it gives (`const payments = usePayments()`), or, when it gives nothing, as
+ * a statement of the component (`useHotkey(…)`). Called anywhere else, in a list, an argument, a branch or a handler, its
+ * bare name would be in the output, and nothing native has it.
+ */
+function hookAsValue(hook: string, call: string): Refusal {
+  const { calls, statementCalls } = activeRegistries().calls
+  const name = hook.charAt(3).toLowerCase() + hook.slice(4)
+  const why = statementCalls.has(hook) && !calls.has(hook)
+    ? `it gives nothing in native code. Call it in the component, as a statement of its own: \`${call}\`.`
+    : `native code has what a hook gives only under a name of its own. Declare it in the component, \`const ${name} = ${call}\`, and use \`${name}\` there.`
+
+  return { names: [hook], message: `\`${call}\` is called inside other code, and ${why}`, reasons: [] }
 }
 
 const useName = (name: string): string => `use${name.charAt(0).toUpperCase()}${name.slice(1)}`
@@ -9067,12 +9109,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // `[other]`, a prop) it named a declaration no native code makes, and neither target built, with no warning.
         const request = requestValueName(node, ctx)
         if (request !== undefined) {
-          return unsupportedExpr(
-            ctx,
-            node,
-            `the request \`${request}\` used as a value`,
-            `a request (an @pyreon/http endpoint) declares nothing natively; only its calls lower. Call it where it is used (\`await ${request}(…)\`, \`${request}.query()\`, \`${request}.mutation()\`); an alias \`const x = ${request}\` in a component lowers the same calls of \`x\`.`,
-          )
+          return refusedRequest(`the request \`${request}\` is used as a value`, request, node, ctx)
         }
       }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
@@ -9159,6 +9196,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         parsedCallee.kind === 'identifier' ? functionIrName(parsedCallee.name) : undefined
       const callee =
         irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee))
+      if (callee.kind === 'identifier' && isComponentHook(callee.name) && !ctx.declinedCalls.has(node)) {
+        ctx.hooksAsValues.set(callee.name, `${callee.name}(${node.arguments.length > 0 ? '…' : ''})`)
+
+        // The build stops at the hook. What its arguments hold (`useQuery(() => items.query())`) is not what is wrong.
+        return { kind: 'call', callee, args: [] }
+      }
       const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
       const [each] = args
       if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {
@@ -9173,6 +9216,13 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         : { kind: 'call', callee, args }
     }
     case 'MemberExpression': {
+      const request = node.computed !== true && node.object.type === 'Identifier' ? requestValueName(node.object, ctx) : undefined
+      if (request !== undefined) {
+        const member = node.property.name as string
+        const isCall = member === 'query' || member === 'mutation'
+
+        return refusedRequest(isCall ? `\`${request}.${member}\` is used here as a value` : `the request \`${request}\` has no \`${member}\` in native code`, request, node, ctx)
+      }
       const object = parseExpr(node.object, ctx)
       // Computed access (`xs[i]`) — the property is an EXPRESSION, not
       // a name. Pre-PR-D this fell through to the member case with

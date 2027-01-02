@@ -243,14 +243,17 @@ export class ParsedNames {
     return { ...(this.requestOf(declaration) ?? this.file.meaning(declaration)), written: writtenName(this.file.text, offset, name) } as Binding
   }
 
-  /** The request that `declaration` is, or only gives another name (`const load = getUser`). */
+  /** The request that `declaration` is, or gives another name (`const load = getUser`): the one at the end of such names. */
   private requestOf(declaration: Declaration | null): Meaning | null {
     if (this.isRequest === undefined) return null
     const passed: Declaration[] = []
-    let request: Meaning | null | undefined
-    for (let at: Declaration | null | undefined = declaration; at && request === undefined; at = this.file.held(at)) {
-      request = this.requests.get(at)
-      if (request !== undefined) break
+    let request: Meaning | null = null
+    for (let at: Declaration | null | undefined = declaration; at; at = this.file.held(at)) {
+      const known = this.requests.get(at)
+      if (known !== undefined) {
+        request = known ?? request
+        break
+      }
       const meaning = this.file.meaning(at)
       if (meaning.kind !== 'app' || meaning.is !== 'value') break
       if (this.isRequest(at.id.name)) request = { ...meaning, is: 'endpoint' }
@@ -258,9 +261,9 @@ export class ParsedNames {
       this.requests.set(at, null)
       passed.push(at)
     }
-    for (const one of passed) this.requests.set(one, request ?? null)
+    for (const one of passed) this.requests.set(one, request)
 
-    return request ?? null
+    return request
   }
 
   /** What `.name` read off `object` stands for. */

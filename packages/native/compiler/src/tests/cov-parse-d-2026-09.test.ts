@@ -396,11 +396,11 @@ describe('parse.ts — parseJsxElement / parseJsxAttr / parseJsxChild', () => {
 
   it('hook-in-render-callback: only a hook CALL declared in a block-body arrow child is flagged', () => {
     const r = swift(
-      `import { Text, Stack, For } from '@pyreon/primitives'\nconst xs = [1]\nexport function App(){ return <Stack><For each={xs} by={(x) => x}>{(x) => { const o = useOnline(); const z = 1; const w = String(x); log(); return <Text>{x}</Text> }}</For><For each={xs} by={(x) => x}>{xs}</For></Stack> }`,
+      `import { Text, Stack, For } from '@pyreon/primitives'\nconst xs = [1]\nexport function App(){ return <Stack><For each={xs} by={(x) => x}>{(x) => { const o = signal(0); const z = 1; const w = String(x); log(); return <Text>{x}</Text> }}</For><For each={xs} by={(x) => x}>{xs}</For></Stack> }`,
     )
     const hookWarns = r.warnings.filter((w) => w.includes('declared inside <For> render callback'))
     expect(hookWarns).toHaveLength(1)
-    expect(hookWarns[0]).toContain('`useOnline(…)`')
+    expect(hookWarns[0]).toContain('`signal(…)`')
   })
 })
 

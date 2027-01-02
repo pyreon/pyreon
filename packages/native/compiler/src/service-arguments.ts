@@ -343,9 +343,8 @@ export const hidesService = (ref: object): boolean => hiddenServiceNames.has(ref
  *    `const actions = { … }` passed as `pay.connect(() => actions)` is a `PyreonPaymentActions`, exactly as if it were
  *    annotated. Only an un-annotated component `const` whose value is an object literal is typed; any other value keeps
  *    its own type, and the argument check decides.
- *  - The method read as a value (`onReady={pay.connect}`) or called on a fresh hook result
- *    (`usePayments().connect(…)`) is a compile error: the argument building needs the call on the bound service. A
- *    method with nothing to build may be read as a value (`isPlainMethod`).
+ *  - The method read as a value (`onReady={pay.connect}`) is a compile error: the argument building needs the call on the
+ *    bound service. A method with nothing to build may be read as a value (`isPlainMethod`).
  */
 export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMap<string, ServiceDescriptor>): void {
   const values = new Map<string, Extract<ComponentIR['decls'][number], { kind: 'value' }>>()
@@ -407,8 +406,6 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
 
     return arg
   }
-  const hooks = new Map<string, ServiceDescriptor>()
-  for (const { descriptor } of activeRegistries().services.values()) hooks.set(descriptor.hook, descriptor)
   const declared = (svc: ServiceDescriptor | undefined, method: string): readonly ServiceParam[] | undefined =>
     svc?.methodParams?.[method]
   // A name in a nested scope may hide the service (`rows.forEach((pay) => pay.connect)`): only a reference to the
@@ -430,14 +427,6 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
     const e = n as ExprIR
     if (e.kind === 'call' && e.callee.kind === 'member') {
       const { object, property } = e.callee
-      const fresh = object.kind === 'call' && object.callee.kind === 'identifier' ? hooks.get(object.callee.name) : undefined
-      if (declared(fresh, property) !== undefined) {
-        refuse(
-          `\`${fresh!.hook}().${property}(…)\``,
-          'the method is called on a fresh hook result',
-          `Bind the service first (\`const s = ${fresh!.hook}()\`) and call \`s.${property}(…)\`.`,
-        )
-      }
       const params = object.kind === 'identifier' ? declared(serviceAt(object), property) : undefined
       if (params !== undefined) {
         e.args.forEach((a, i) => {

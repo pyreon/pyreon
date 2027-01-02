@@ -131,7 +131,7 @@ These optional fields extend the plugin protocol:
   number for an integer parameter is refused. An argument the parameter cannot
   be built from (a wrong argument count, a spread, a value of another type, a
   closure that does more than return the struct, a literal with an unknown or
-  missing field, the method read as a value or called on a fresh hook result)
+  missing field, the method read as a value)
   stops the compile with an error that names the call and says how to write it
   (#5306).
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
