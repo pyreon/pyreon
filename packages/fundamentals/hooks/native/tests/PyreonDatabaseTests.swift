@@ -441,6 +441,11 @@ enum PyreonDatabaseTests {
             for name in ["\u{540D}", long] { expect(relaunched.all(name).map(\.id) == ["before", "new"], "nothing is lost") }
             expect(relaunched.all("\u{010D}").map(\.id) == ["other"], "each has its own")
             expect(relaunched.all("my list").isEmpty, "it does not come back")
+            // The app went back to the earlier version for a while, which wrote its own file again.
+            let old = dir.appendingPathComponent("%0D.json")
+            try? #"[{"fields":{},"id":"meanwhile"}]"#.write(to: old, atomically: true, encoding: .utf8)
+            expect(FileDatabaseBackend(directory: dir).all("\u{540D}").map(\.id) == ["before", "new"], "its own file counts")
+            expect(FileManager.default.fileExists(atPath: old.path), "the old one stays")
         }
     }
 

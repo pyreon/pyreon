@@ -562,6 +562,10 @@ fun testTheFileOfAnEarlierVersionGoesToOneCollection() {
         for (name in listOf("\u540D", long)) check(relaunched.all(name).map { it.id } == listOf("before", "new")) { "nothing is lost" }
         check(relaunched.all("\u010D").map { it.id } == listOf("other")) { "each has its own" }
         check(relaunched.all("my list").isEmpty()) { "it does not come back" }
+        // The app went back to the earlier version for a while, which wrote its own file again.
+        val old = File(dir, "%0D.json").apply { writeText(PyreonRecordJson.encode(listOf(PyreonRecord("meanwhile")))) }
+        check(FileDatabaseBackend(dir).all("\u540D").map { it.id } == listOf("before", "new")) { "its own file counts" }
+        check(old.exists()) { "the old one stays" }
     } finally {
         dir.deleteRecursively()
     }
