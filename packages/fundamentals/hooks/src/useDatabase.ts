@@ -23,14 +23,17 @@
 // HONEST LIMITS, stated because a storage layer that quietly stops persisting
 // is worse than one that never claimed to:
 //   - `localStorage` is ~5 MB per origin. This is for app state and small
-//     record sets, not a real database.
+//     record sets, not a real database. A change it does not take can still be
+//     read until the page is reloaded, and `insert` and `delete` say `false`.
+//   - A private window takes every write and forgets it when it is closed. No
+//     browser says so, so the answer there is `true`.
 //   - Values are strings on every target (the native `PyreonRecord.fields` is
 //     `[String: String]`), so numbers and dates must be serialised by the
 //     caller. Matching the narrower native type keeps one source valid.
 //   - No indexes: `find` is a linear scan, as it is natively.
 
 import { getCurrentScope, isServer } from '@pyreon/reactivity'
-import { _claimUserData, _forUser, _held, _localStorage, _removeUserKey, _userStamp } from '@pyreon/reactivity/internal'
+import { _claimUserData, _forUser, _held, _localStorage, _removeUserKey } from '@pyreon/reactivity/internal'
 
 /** One stored document. Mirrors the native `PyreonRecord` exactly. */
 export interface PyreonRecord {
@@ -45,13 +48,24 @@ export interface PyreonRecord {
  * `PyreonDatabase` container so one source works on all three targets.
  */
 export interface UseDatabaseResult {
-  /** Insert or replace by `id`. */
-  insert(collection: string, record: PyreonRecord): void
+  /**
+   * Insert or replace by `id`. `true`: the record is saved. `false`: it is not,
+   * because the storage is full or blocked. It can still be read until the page
+   * is reloaded or the app is closed, and the next change of the collection that
+   * leaves room for it saves it too. If another tab saves the same record first,
+   * that one counts.
+   */
+  insert(collection: string, record: PyreonRecord): boolean
   /** Fetch by id, or `null` when absent (native returns an Optional). */
   get(collection: string, id: string): PyreonRecord | null
   /** Every record in insertion order. */
   all(collection: string): PyreonRecord[]
-  /** Remove by id; `true` when something was removed. */
+  /**
+   * Remove by id. `true`: the record was there and is gone for good. `false`:
+   * there was none, or the storage did not take the change. Then the record is
+   * gone until the page is reloaded or the app is closed, and the next change of
+   * the collection that saves the deletion too removes it for good.
+   */
   delete(collection: string, id: string): boolean
   /** Linear scan for `fields[field] === equals`. */
   find(collection: string, field: string, equals: string): PyreonRecord[]
@@ -62,79 +76,190 @@ export interface UseDatabaseResult {
 /** Namespaced so a collection cannot collide with unrelated app keys. */
 const KEY_PREFIX = 'pyreon:db:'
 
+/** A change that the storage did not take. */
+interface Refused {
+  /** The record as JSON, so that it reads like one that is saved: a copy, not the object of the caller. `null`: it is deleted. */
+  readonly text: string | null
+  /** It was deleted before it was inserted, so its place is at the end. */
+  readonly isLast: boolean
+  /** What the storage held for this id at that moment, as JSON, or `null`. The change counts for as long as it still does. */
+  readonly over: string | null
+}
+
+/** What this page remembers of a collection it has changed. */
+interface Held extends UseDatabaseOptions {
+  /** The collection after the last change, as JSON: the answer when the storage cannot be read any more. */
+  readonly text: string
+  /** By id, on top of what the storage holds. Empty once a write worked. */
+  readonly refused: Map<string, Refused>
+}
+
 /**
- * In-memory fallback, used when `localStorage` is unavailable — during SSR, and
- * in browsers where storage is blocked (Safari private mode throws on write).
+ * What the storage did not take: it is full, or the browser blocks it. Without
+ * this an insert would be gone at the next read.
  *
- * Module-scoped so reads and writes within one page agree with each other. A
- * per-call store would make `insert` then `get` fail whenever persistence was
- * unavailable, which is a worse failure than not persisting.
+ * Module-scoped, so all handles of a page agree with each other.
  *
  * CLIENT ONLY. "One page" is one process in a browser and every request in a
  * server, so neither arm of the server path touches this map — see
  * `readCollection` / `writeCollection`.
  */
-const memory = /* @__PURE__ */ _held(new Map<string, PyreonRecord[] & UseDatabaseOptions>(), (kit, collections) => {
-  for (const [key, records] of collections) if (!kit.keeps(records)) collections.delete(key)
+const memory = /* @__PURE__ */ _held(new Map<string, Held>(), (kit, collections) => {
+  for (const [key, held] of collections) if (!kit.keeps(held)) collections.delete(key)
 })
 
-function readCollection(collection: string, options: UseDatabaseOptions): PyreonRecord[] {
-  const key = KEY_PREFIX + collection
+function parseCollection(text: string | null | undefined): PyreonRecord[] {
+  const parsed: unknown = JSON.parse(text ?? '[]')
+  if (!Array.isArray(parsed)) return []
+
+  // Tolerate hand-edited or foreign data rather than throwing: a corrupt
+  // entry should cost one record, not crash the app on load. One without
+  // fields has none, as on iOS and Android.
+  return parsed
+    .filter((r: Partial<PyreonRecord> | null): r is PyreonRecord => typeof r?.id === 'string')
+    .map((r) => (r.fields ? r : { id: r.id, fields: {} }))
+}
+
+function readCollection(key: string, options: UseDatabaseOptions): PyreonRecord[] {
   // The SERVER has no localStorage AND no per-request scope here, so it must
   // not consult `memory` — that map is process-global, so one request's records
   // would be served to the next visitor. An empty collection is the honest
   // answer: this store is localStorage-backed by definition, and nothing was
-  // ever persisted on the server. Exercised by `useDatabase.ssr.test.ts`, which
-  // flips the flag with a per-file mock the way `useCamera.ssr.test.ts` does.
+  // ever persisted on the server. See `server-store-isolation.ssr.test.ts`.
   if (isServer) return []
+  const held = memory.get(key)
+  let records: PyreonRecord[]
   try {
     const store = globalThis.localStorage
-    // No localStorage at all (blocked / non-browser) — the mirror IS the store.
-    if (store === undefined) return memory.get(key) ?? []
+    // No localStorage at all (blocked / non-browser): what this page holds IS the store.
+    if (store === undefined) return parseCollection(held?.text)
     if (options.perUser !== false && !_claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key))) return []
-    const raw = store.getItem(key)
-    // A MISS is authoritative, not a reason to consult the mirror. Falling back
-    // here made the mirror shadow a legitimately-cleared store: after a user
-    // clears site data, deleted records would resurrect for the rest of the
-    // session. The mirror exists for when persistence is UNAVAILABLE, not when
-    // it answers "no such key".
-    if (raw == null) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    // Tolerate hand-edited or foreign data rather than throwing: a corrupt
-    // entry should cost one record, not crash the app on load.
-    return parsed.filter(
-      (r): r is PyreonRecord =>
-        typeof r === 'object' && r !== null && typeof (r as PyreonRecord).id === 'string',
-    )
+    // A MISS is authoritative, not a reason to consult `held.text`: after a user
+    // clears site data, records that were deleted there would come back for the
+    // rest of the session.
+    records = parseCollection(store.getItem(key))
   } catch {
-    return memory.get(key) ?? []
+    // It cannot be read, or not as JSON.
+    return parseCollection(held?.text)
+  }
+  if (held === undefined || held.refused.size === 0) return records
+  // Another tab may have written in between, so the changes go on top one by one.
+  const byId = recordsById(records)
+  for (const [id, change] of held.refused) {
+    // What another tab saved since for the same record is newer.
+    if (change.over === textOf(byId.get(id))) apply(byId, id, change)
+    else held.refused.delete(id)
+  }
+
+  return [...byId.values()]
+}
+
+const recordsById = (records: readonly PyreonRecord[]): Map<string, PyreonRecord> => new Map(records.map((r) => [r.id, r]))
+
+/** A record as JSON, or `null` when there is none. */
+const textOf = (record: PyreonRecord | undefined): string | null => (record === undefined ? null : JSON.stringify(record))
+
+function apply(byId: Map<string, PyreonRecord>, id: string, { text, isLast }: Refused): void {
+  if (text === null || isLast) byId.delete(id)
+  if (text !== null) byId.set(id, JSON.parse(text) as PyreonRecord)
+}
+
+/**
+ * What the storage holds for `id`. When it cannot be read: what this page knew
+ * of it. A page that has written nothing knows nothing, so once the storage can
+ * be read again the record in it counts, and the change does not.
+ */
+function storedText(key: string, id: string, held: Held | undefined): string | null {
+  try {
+    return textOf(recordsById(parseCollection(globalThis.localStorage.getItem(key))).get(id))
+  } catch {
+    const earlier = held?.refused.get(id)
+
+    return earlier === undefined ? textOf(recordsById(parseCollection(held?.text)).get(id)) : earlier.over
   }
 }
 
-function writeCollection(collection: string, records: PyreonRecord[], options: UseDatabaseOptions): void {
-  const key = KEY_PREFIX + collection
-  // Server first, BEFORE the mirror. `memory` is module-scoped, which is the
-  // right scope for a browser (one process, one user) and the wrong one for a
-  // server (one process, everyone) — mirroring here left an SSR insert visible
-  // to every later request. Nothing persists on the server anyway, so the write
-  // is a no-op rather than a shared one.
-  if (isServer) return
-  // Another tab signed the user of this page out: this page is about to start over.
-  if (options.perUser !== false && _userStamp(_localStorage()) === undefined) return
-  // Mirror into memory: if the write below fails (quota, private mode) the data
-  // still round-trips for this page rather than vanishing between an insert and
-  // the next read.
-  memory.set(key, Object.assign([...records], { perUser: options.perUser }))
+/** Throws when the storage does not take it. `false`: another tab signed the user of this page out, and it is about to start over. */
+function save(key: string, text: string, perUser: boolean | undefined): boolean {
+  const store = globalThis.localStorage
+  const write = (): void => store.setItem(key, text)
+  if (perUser === false) write()
+
+  return perUser === false || _claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)
+}
+
+/**
+ * All that waits is too much, so only the change of `id` goes on top of what the
+ * storage holds: a record that is deleted to make room is gone for good, also
+ * while a larger one still waits. What fits into the room it leaves goes along.
+ * Those that are saved leave `waiting`.
+ */
+function saveAlone(key: string, id: string, waiting: Map<string, Refused>, perUser: boolean | undefined): boolean {
+  const change = waiting.get(id)!
+  // Deleted before it got into the storage: there is nothing to remember.
+  const wasNeverIn = change.text === null && change.over === null
+  if (wasNeverIn) waiting.delete(id)
+  let isSaved = false
   try {
-    const store = globalThis.localStorage
-    const write = (): void => store?.setItem(key, JSON.stringify(records))
-    if (store === undefined || options.perUser === false) write()
-    else _claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)
+    // Throws when it is blocked.
+    const before = globalThis.localStorage.getItem(key)
+    if (wasNeverIn) return true
+    // Nothing else waits: that was the write that did not work.
+    if (waiting.size === 1) return false
+    const byId = recordsById(parseCollection(before))
+    const write = (): boolean => save(key, JSON.stringify([...byId.values()]), perUser)
+    apply(byId, id, change)
+    if (!write()) return false
+    isSaved = waiting.delete(id)
+    let room = lengthOf(change.over) - lengthOf(change.text)
+    const fitting = [...waiting].filter(([other, one]) => {
+      const needs = lengthOf(one.text) - lengthOf(one.over)
+      if (needs > room) return false
+      room -= needs
+      apply(byId, other, one)
+
+      return true
+    })
+    // The storage held as much before, so it takes this. If not, they go on waiting.
+    if (fitting.length > 0 && write()) for (const [other] of fitting) waiting.delete(other)
   } catch {
-    // Quota exceeded or storage blocked. The memory mirror above keeps the
-    // session consistent; persistence is best-effort, never fatal.
+    // Full, or it cannot be read.
   }
+
+  return isSaved
+}
+
+/** In the storage, with the comma. */
+const lengthOf = (text: string | null): number => (text === null ? 0 : text.length + 1)
+
+/** Store `records`, in which `record` is new or changed, or the one with this `id` is gone. The answer: is it saved? */
+function writeCollection(key: string, records: PyreonRecord[], id: string, record: PyreonRecord | null, options: UseDatabaseOptions): boolean {
+  // Server first, before `memory`, which is module-scoped: the right scope for a
+  // browser (one process, one user) and the wrong one for a server (one process,
+  // everyone). A record kept there would be visible to every later request.
+  if (isServer) return false
+  const text = JSON.stringify(records)
+  const { perUser } = options
+  const held = memory.get(key)
+  const waiting = new Map(held?.refused)
+  let isSaved = true
+  try {
+    if (!save(key, text, perUser)) return false
+    // `records` was read with the earlier changes on top, so those are saved too.
+    waiting.clear()
+  } catch {
+    // Full, blocked, or there is none. It costs the change its place in the storage, never the page.
+    const earlier = waiting.get(id)
+    const wasDeleted = earlier?.text === null
+    const change = { text: record && JSON.stringify(record), isLast: wasDeleted || earlier?.isLast === true, over: storedText(key, id, held) }
+    // Its place in the map is the order in which it is put on top.
+    if (record === null || wasDeleted) waiting.delete(id)
+    waiting.set(id, change)
+    isSaved = saveAlone(key, id, waiting, perUser)
+  }
+  memory.set(key, { text, refused: waiting, perUser })
+
+  return isSaved
 }
 
 export interface UseDatabaseOptions {
@@ -162,35 +287,38 @@ export function useDatabase(options: UseDatabaseOptions = {}): UseDatabaseResult
 
   return {
     insert(collection, record) {
-      if (signedOut()) return
-      const records = readCollection(collection, options)
+      if (signedOut()) return false
+      const key = KEY_PREFIX + collection
+      const records = readCollection(key, options)
       const at = records.findIndex((r) => r.id === record.id)
       // Replace-by-id, matching the native upsert: inserting the same id twice
       // must not produce two records that `get` can never disambiguate.
       if (at >= 0) records[at] = record
       else records.push(record)
-      writeCollection(collection, records, options)
+
+      return writeCollection(key, records, record.id, record, options)
     },
     get(collection, id) {
-      return readCollection(collection, options).find((r) => r.id === id) ?? null
+      return readCollection(KEY_PREFIX + collection, options).find((r) => r.id === id) ?? null
     },
     all(collection) {
-      return readCollection(collection, options)
+      return readCollection(KEY_PREFIX + collection, options)
     },
     delete(collection, id) {
       if (signedOut()) return false
-      const records = readCollection(collection, options)
+      const key = KEY_PREFIX + collection
+      const records = readCollection(key, options)
       const at = records.findIndex((r) => r.id === id)
       if (at < 0) return false
       records.splice(at, 1)
-      writeCollection(collection, records, options)
-      return true
+
+      return writeCollection(key, records, id, null, options)
     },
     find(collection, field, equals) {
-      return readCollection(collection, options).filter((r) => r.fields[field] === equals)
+      return readCollection(KEY_PREFIX + collection, options).filter((r) => r.fields[field] === equals)
     },
     count(collection) {
-      return readCollection(collection, options).length
+      return readCollection(KEY_PREFIX + collection, options).length
     },
   }
 }

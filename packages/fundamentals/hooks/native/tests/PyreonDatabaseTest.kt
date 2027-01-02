@@ -80,8 +80,10 @@ fun testDbFacadeRoutesThroughBackend() {
     var finds = 0
     val spy = object : PyreonDatabaseBackend {
         private val inner = InMemoryDatabaseBackend()
-        override fun insert(collection: String, record: PyreonRecord) {
-            inserts++; inner.insert(collection, record)
+        override fun insert(collection: String, record: PyreonRecord): Boolean {
+            inserts++
+            inner.insert(collection, record)
+            return record.id != "refused"
         }
         override fun get(collection: String, id: String) = inner.get(collection, id)
         override fun all(collection: String) = inner.all(collection)
@@ -91,9 +93,10 @@ fun testDbFacadeRoutesThroughBackend() {
         }
     }
     val db = PyreonDatabase(spy)
-    db.insert("c", PyreonRecord("1", mapOf("k" to "v")))
+    check(db.insert("c", PyreonRecord("1", mapOf("k" to "v")))) { "the answer of insert is the backend's" }
+    check(!db.insert("c", PyreonRecord("refused"))) { "the answer of insert is the backend's" }
     db.find("c", "k", "v")
-    check(inserts == 1) { "insert routed through backend" }
+    check(inserts == 2) { "insert routed through backend" }
     check(finds == 1) { "find routed through backend" }
 }
 
@@ -167,6 +170,174 @@ fun testFileBackendPersistsDeletes() {
     }
 }
 
+fun testFileBackendSaysWhetherAChangeIsSaved() {
+    // As with a full disk no write works: a FILE lies where the directory
+    // belongs. PyreonDatabaseTests.swift has the same steps.
+    val dir = tempDbDir("refused")
+    val place = File(dir, "db")
+    try {
+        place.writeText("in the way")
+        val reported = mutableListOf<String>()
+        val db = PyreonDatabase(FileDatabaseBackend(place) { op, _ -> reported.add(op) })
+        check(!db.insert("notes", PyreonRecord("1", mapOf("text" to "one")))) { "an insert that is not saved returns false" }
+        check(db.get("notes", "1")?.fields?.get("text") == "one") { "but the record can be read" }
+        check(!db.insert("notes", PyreonRecord("1", mapOf("text" to "changed")))) { "a change that is not saved returns false" }
+        check(db.all("notes").map { it.fields["text"] } == listOf("changed")) { "but it can be read" }
+        check(!db.insert("notes", PyreonRecord("2"))) { "each write is tried" }
+        check(!db.delete("notes", "2")) { "a delete that is not saved returns false" }
+        check(db.get("notes", "2") == null) { "but the record is gone" }
+        check(reported == List(4) { "flush:notes" }) { "each failed write is reported: $reported" }
+
+        check(place.delete() && place.mkdirs()) { "setup: from here on writes work" }
+        check(db.insert("notes", PyreonRecord("3"))) { "an insert that is saved returns true" }
+        check(db.delete("notes", "3")) { "a delete that is saved returns true" }
+        check(FileDatabaseBackend(place).all("notes") == listOf(PyreonRecord("1", mapOf("text" to "changed")))) {
+            "what was only in memory is saved with the next change"
+        }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testFileBackendKeepsTheFileWhenAWriteFails() {
+    val dir = tempDbDir("intact")
+    try {
+        FileDatabaseBackend(dir).insert("notes", PyreonRecord("1"))
+        // The write goes to this name first, and cannot.
+        val tmp = File(dir, "notes.json.tmp")
+        check(tmp.mkdirs() && File(tmp, "x").createNewFile()) { "setup" }
+        val db = FileDatabaseBackend(dir)
+        check(!db.insert("notes", PyreonRecord("2"))) { "not saved" }
+        check(!db.delete("notes", "1")) { "not saved" }
+        check(FileDatabaseBackend(dir).all("notes").map { it.id } == listOf("1")) { "what was saved before stays" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testFileBackendDoesNotWriteOverAFileItCannotRead() {
+    // A locked file, or a disk with an error: it is there, and it may still hold
+    // everything. A directory in its place fails in the same way for every user.
+    val dir = tempDbDir("unreadable")
+    try {
+        val file = File(dir, "notes.json")
+        FileDatabaseBackend(dir).apply { insert("notes", PyreonRecord("1")); insert("notes", PyreonRecord("2", mapOf("text" to "saved"))) }
+        val aside = File(dir, "aside")
+        check(file.renameTo(aside) && file.mkdirs()) { "setup: the file cannot be read" }
+
+        val reported = mutableListOf<String>()
+        val db = FileDatabaseBackend(dir) { op, _ -> reported.add(op) }
+        check(db.all("notes").isEmpty()) { "nothing is known" }
+        check(!db.insert("notes", PyreonRecord("2", mapOf("text" to "default")))) { "nothing can be saved" }
+        check(!db.insert("notes", PyreonRecord("3"))) { "nothing can be saved" }
+        check(db.all("notes").map { it.id } == listOf("2", "3")) { "but it can be read" }
+        check(reported.toSet() == setOf("load:notes")) { "reported, and no write tried: $reported" }
+
+        check(file.delete() && aside.renameTo(file)) { "setup: the file can be read" }
+        check(db.all("notes").map { it.id } == listOf("1", "2", "3")) { "what the file does not have is added to it" }
+        check(db.get("notes", "2")?.fields?.get("text") == "saved") { "what it has counts" }
+        check(db.insert("notes", PyreonRecord("4"))) { "saved" }
+        val relaunched = FileDatabaseBackend(dir)
+        check(relaunched.all("notes").map { it.id } == listOf("1", "2", "3", "4")) { "nothing is lost" }
+        check(relaunched.get("notes", "2")?.fields?.get("text") == "saved") { "nobody knew the saved one, so it stays" }
+        check(db.insert("notes", PyreonRecord("2", mapOf("text" to "changed")))) { "now it is known, and can be replaced" }
+        check(FileDatabaseBackend(dir).get("notes", "2")?.fields?.get("text") == "changed") { "it is replaced" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testWhatIsSavedIsOnTheDisk() {
+    // Java records each request to put a file on the disk. Android has no such record.
+    val dir = tempDbDir("synced")
+    try {
+        val events = File(dir, "events.jfr").toPath()
+        jdk.jfr.Recording().use {
+            it.enable("jdk.FileForce").withoutThreshold()
+            it.start()
+            check(FileDatabaseBackend(File(dir, "db")).insert("notes", PyreonRecord("1"))) { "saved" }
+            it.stop()
+            it.dump(events)
+        }
+        val synced = jdk.jfr.consumer.RecordingFile.readAllEvents(events).map { File(it.getString("path")).name }
+        check(synced == listOf("notes.json.tmp")) { "before the file gets its name: $synced" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testScreensOfAnAppDoNotDropEachOthersRecords() {
+    // `PyreonDatabase(context)` of two screens. Each used to read the file once,
+    // and to write back what it knew.
+    val dir = tempDbDir("screens")
+    try {
+        val list = PyreonDatabase(FileDatabaseBackend.sharedOver(dir, null))
+        val editor = PyreonDatabase(FileDatabaseBackend.sharedOver(dir, null))
+        list.insert("notes", PyreonRecord("1"))
+        check(editor.count("notes") == 1L) { "a screen sees what another one inserted" }
+        check(list.insert("notes", PyreonRecord("2"))) { "saved" }
+        check(editor.insert("notes", PyreonRecord("3"))) { "saved" }
+        check(list.all("notes").map { it.id } == listOf("1", "2", "3")) { "every screen has all of them" }
+        check(FileDatabaseBackend(dir).all("notes").map { it.id } == listOf("1", "2", "3")) { "saved means still there after a relaunch" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testAFileThatIsGoneIsAnEmptyCollection() {
+    // An app that empties its database deletes the files, or the directory.
+    val dir = tempDbDir("gone")
+    val place = File(dir, "db")
+    try {
+        val list = PyreonDatabase(FileDatabaseBackend.sharedOver(place, null))
+        val editor = PyreonDatabase(FileDatabaseBackend.sharedOver(place, null))
+        list.insert("notes", PyreonRecord("1"))
+        list.insert("cities", PyreonRecord("1"))
+        check(File(place, "notes.json").delete()) { "setup" }
+        check(editor.all("notes").isEmpty()) { "nothing is read" }
+        check(list.get("notes", "1") == null) { "on no screen" }
+        check(list.count("cities") == 1L) { "another collection stays" }
+        check(editor.insert("notes", PyreonRecord("2"))) { "saved" }
+        check(FileDatabaseBackend(place).all("notes").map { it.id } == listOf("2")) { "only what is new is written" }
+
+        check(place.deleteRecursively()) { "setup" }
+        check(!list.delete("notes", "2")) { "there is none" }
+        check(list.insert("notes", PyreonRecord("3"))) { "the directory is made again" }
+        check(list.count("cities") == 0L) { "every collection is empty" }
+        check(FileDatabaseBackend(place).all("notes").map { it.id } == listOf("3")) { "only what is new is written" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testAFileThatHasComeBackIsReadAgain() {
+    // A memory card that was taken out and put in again.
+    val dir = tempDbDir("back")
+    val place = File(dir, "db")
+    val away = File(dir, "away")
+    fun ids(backend: FileDatabaseBackend): List<String> = backend.all("notes").map { it.id }
+    try {
+        val db = FileDatabaseBackend(place)
+        db.insert("notes", PyreonRecord("1"))
+
+        check(place.renameTo(away)) { "setup" }
+        check(ids(db).isEmpty()) { "nothing is read while it is gone" }
+        check(away.renameTo(place)) { "setup" }
+        check(db.insert("notes", PyreonRecord("2"))) { "saved" }
+        check(ids(FileDatabaseBackend(place)) == listOf("1", "2")) { "nothing is written over" }
+
+        check(place.renameTo(away)) { "setup" }
+        place.writeText("in the way")
+        check(!db.insert("notes", PyreonRecord("3"))) { "not saved while it is gone" }
+        check(place.delete() && away.renameTo(place)) { "setup" }
+        check(ids(db) == listOf("1", "2", "3")) { "what was inserted meanwhile goes on top" }
+        check(db.delete("notes", "1")) { "saved" }
+        check(ids(FileDatabaseBackend(place)) == listOf("2", "3")) { "all of it is saved" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 fun testFileBackendRejectsPathTraversal() {
     // A collection name is app data. "../escape" must land inside the
     // backend's own directory, not walk out of it.
@@ -203,7 +374,7 @@ fun testFileBackendSurvivesCorruptFile() {
 
 fun testOnDiskFormatMatchesSwiftBytes() {
     // The Swift backend writes these EXACT bytes for this exact input
-    // (JSONSerialization + .sortedKeys); PyreonRuntimeTests asserts the same
+    // (JSONSerialization + .sortedKeys); PyreonDatabaseTests asserts the same
     // string. Two independent encoders drift the moment nothing compares them.
     val dir = tempDbDir("format")
     try {
@@ -252,6 +423,13 @@ fun main() {
     testFileBackendPersistsAcrossInstances()
     testFileBackendPersistsOrderAndUpserts()
     testFileBackendPersistsDeletes()
+    testFileBackendSaysWhetherAChangeIsSaved()
+    testFileBackendKeepsTheFileWhenAWriteFails()
+    testFileBackendDoesNotWriteOverAFileItCannotRead()
+    testWhatIsSavedIsOnTheDisk()
+    testScreensOfAnAppDoNotDropEachOthersRecords()
+    testAFileThatIsGoneIsAnEmptyCollection()
+    testAFileThatHasComeBackIsReadAgain()
     testFileBackendRejectsPathTraversal()
     testFileBackendSurvivesCorruptFile()
     testOnDiskFormatMatchesSwiftBytes()

@@ -25,9 +25,11 @@ import java.io.File
 /** Persistent database rooted at the app's private `filesDir` — app-scoped,
  * included in Android backup, and needs no permission. This is what
  * `useDatabase()` lowers to, so a scaffolded app persists without the author
- * wiring a backend. */
+ * wiring a backend. Every screen makes its own, and all of them share what they
+ * know: a record that one inserts is there for the others, and none writes over
+ * it. */
 @Suppress("FunctionName")
 public fun PyreonDatabase(
     context: Context,
     onError: ((String, Throwable) -> Unit)? = null,
-): PyreonDatabase = PyreonDatabase(FileDatabaseBackend(File(context.filesDir, "PyreonDatabase"), onError))
+): PyreonDatabase = PyreonDatabase(FileDatabaseBackend.sharedOver(File(context.filesDir, "PyreonDatabase"), onError))

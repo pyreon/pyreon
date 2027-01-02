@@ -53,6 +53,7 @@ struct PyreonBluetoothTests {
         PyreonRateLimitTests.runAll()
         PyreonLinkingTests.runAll()
         PyreonFilePickerTests.runAll()
+        PyreonDatabaseTests.runAll()
     }
 
     @available(iOS 17.0, macOS 14.0, *)
