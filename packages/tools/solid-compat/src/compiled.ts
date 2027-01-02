@@ -3,8 +3,8 @@ import { _child, _rp, h, makeReactiveProps, type Props, type VNode, type VNodeCh
 import { computed } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
-import { elementProps, type Given, type LiveChildren, ownChild } from './element'
-import { derived, runAtEnd, withoutScope } from './owner'
+import { elementProps, type Given, type LiveChildren, ownChild, refOf, takeRefs } from './element'
+import { createRoot, derived, runAtEnd, withoutScope } from './owner'
 import { createRenderEffect } from './primitives'
 import { merge, mergeProps } from './props'
 import { counted } from './reads'
@@ -92,18 +92,81 @@ function withFunctions(props: Props): Props {
   return props
 }
 
+/**
+ * `attr:title` and `bool:hidden` are attributes. What `on:`, `oncapture:` and `prop:` name is no attribute: it is taken out, for
+ * `direct()`.
+ */
+function takeDirect(props: Props): Props | undefined {
+  let taken: Props | undefined
+  for (const name of Object.keys(props)) {
+    const [, kind, of] = /^(attr|bool|on|oncapture|prop):(.+)/.exec(name) ?? []
+    if (!kind || !of) continue
+    const own = Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor
+    const { get } = own
+    delete props[name]
+    if (kind === 'bool') Object.defineProperty(props, of, get ? { ...own, get: () => !!get() } : { ...own, value: !!own.value })
+    else Object.defineProperty(kind === 'attr' ? props : (taken ??= {}), kind === 'attr' ? of : name, own)
+  }
+
+  return taken
+}
+
+/**
+ * The listeners and properties of a spread, on the element itself. They follow their signals until the returned function is called.
+ * `known`: what the element has by now. A value that is the same is not written again, as that would undo what somebody typed.
+ */
+function direct(el: Element, props: Props, known: Props): () => void {
+  const write = (name: string, value: unknown): void => {
+    const last = known[name]
+    if (value === last) return
+    known[name] = value
+    const [kind, of] = name.split(/:(.*)/) as [kind: string, of: string]
+    if (kind === 'prop') return setProperty(el, of, value)
+    const isCapture = kind === 'oncapture' || undefined
+    listen('remove', el, of, last as Listener, isCapture)
+    listen('add', el, of, value as Listener, isCapture)
+  }
+
+  return createRoot((end) => {
+    for (const name of new Set([...Object.keys(known), ...Object.keys(props)])) {
+      createRenderEffect(() => write(name, name in props ? props[name] : null))
+    }
+
+    return end
+  })
+}
+
 /** A prop that is `undefined` leaves the one before it, as in Solid. A spread may have other names later. */
-function spreadElement(tag: string, props: Props, children: VNodeChild[]): VNode {
-  const sources = sourcesOf(withGetters(props))
+function spreadElement(tag: string, given: Props, children: VNodeChild[]): VNode {
+  const named = withGetters(given)
+  // Called once. What the spreads have is called again when they change.
+  const own = takeRefs(named)
+  const sources = sourcesOf(named)
   let hasChildren = false
+  let known: WeakMap<Element, Props> | undefined
   const all = (): Props => {
     const now = merge(sources.map(propsOf)) as Props
     hasChildren ||= 'children' in now
     delete now.children
+    const taken = takeDirect(now)
+    const props = elementProps(tag, withFunctions(now))
+    if (taken) known ??= new WeakMap()
+    // Also when none is left: a listener that is gone is taken off.
+    if (!known) return props
+    const ofElement = known
+    const ends: (() => void)[] = []
+    props.ref = refOf([props.ref], (el: Element | null) => {
+      if (el) {
+        const last = ofElement.get(el) ?? {}
+        ofElement.set(el, last)
+        ends.push(direct(el, taken ?? {}, last))
+      } else ends.pop()?.()
+    })
 
-    return elementProps(tag, withFunctions(now))
+    return props
   }
   const made = _requestOwner() ? h(tag, all()) : _liveSpread(h(tag, { _spread0: all }))
+  if (own.length > 0) made.props.ref = refOf(own, made.props.ref)
   // Children between the tags count, and not those of a spread. The spread may change without them.
   made.children = children.length > 0 || !hasChildren ? children : [ownChild(derived(() => childrenIn(sources)) as VNodeChild)]
 
@@ -151,14 +214,16 @@ export function _cond(content: (test: (at: number, fn: () => unknown) => unknown
 
 type Listener = (EventListener | (EventListenerObject & AddEventListenerOptions)) | null | undefined
 
+function listen(how: 'add' | 'remove', el: Element, type: string, listener: Listener, isCapture?: boolean): void {
+  // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- it goes with its element, as in Solid
+  if (listener) el[`${how}EventListener`](type, listener, isCapture ?? (typeof listener === 'object' && listener))
+}
+
 /** `on:click={fn}`: a listener of the element itself. `oncapture:` gets the event on its way down. */
 export const _on =
   (type: string, isCapture?: boolean) =>
-  (el: Element, given: () => Listener): void => {
-    const listener = given()
-    // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- it goes with its element, as in Solid
-    if (listener) el.addEventListener(type, listener, isCapture ?? (typeof listener === 'object' && listener))
-  }
+  (el: Element, given: () => Listener): void =>
+    listen('add', el, type, given(), isCapture)
 
 /** `onClick={[select, row]}`: the handler gets the data before the event. */
 export const _bound =
@@ -166,11 +231,15 @@ export const _bound =
   (event: Event): unknown =>
     handler(data, event)
 
+/** A field without a value is empty: a browser would write the word `undefined` into it. */
+function setProperty(el: Element, name: string, value: unknown): void {
+  const isField = (name === 'value' || name === 'defaultValue') && /^(?:INPUT|TEXTAREA)$/.test(el.nodeName)
+  Object.assign(el, { [name]: isField ? (value ?? '') : value })
+}
+
 /** `prop:value={text()}`: a property, also where the renderer would write an attribute. */
-export const _prop =
-  (name: string) =>
-  (el: Element, value: () => unknown): void =>
-    createRenderEffect(() => void Object.assign(el, { [name]: value() }))
+export const _prop = (name: string) =>
+  Object.assign((el: Element, value: () => unknown): void => createRenderEffect(() => setProperty(el, name, value())), { isLast: true } as const)
 
 /** The children of a component that are made when it asks for them, as one list. */
 export const _kids = (make: () => VNode): LiveChildren => Object.assign(_rp(() => make().children), { isList: true } as const)

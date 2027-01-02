@@ -17,7 +17,7 @@ The layer is compared with Solid 1.9 by pages that run in both. With that, more 
 - The page of a server shows the data of its resources, and `hydrate` keeps the elements.
 - `startTransition` and `useTransition` keep the page while a resource asks.
 - `setState` writes into the objects of a store, so a row of a `<For>` stays when one of its fields changes, and `state.users.indexOf(user)` finds it.
-- An element takes `onClick={[select, row]}`, `ref={box}`, `on:`, `oncapture:`, `prop:`, `attr:`, `bool:` and `use:`, also in TypeScript.
+- An element takes `onClick={[select, row]}`, `ref={box}`, `on:`, `oncapture:`, `prop:`, `attr:`, `bool:` and `use:`, also in TypeScript. They work in a spread too: `<Button on:click={save}>` reaches the element behind `<button {...props} />`. An element with a `ref` of its own and one in a spread gives itself to both.
 - A small app is about 0.7 KB (gzip) smaller than with 0.61, a larger one 1.9 KB.
 
 What stays different is listed in [Key Differences from SolidJS](https://pyreon.dev/docs/solid-compat#key-differences-from-solidjs).
