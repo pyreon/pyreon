@@ -145,3 +145,31 @@ it.each([
   await refresh
   expect([nth, router._loaderData.get(record), onError.mock.calls.length]).toEqual([3, data, errors])
 })
+
+it('a `staleWhileRevalidate` layout is refreshed after a `revalidate()` that started during the same navigation: the newer data stays', async () => {
+  let nth = 0
+  const layout: RouteRecord = {
+    path: '/list',
+    component: Page,
+    staleWhileRevalidate: true,
+    loaderKey: () => 'list',
+    loader: async () => {
+      const mine = nth++
+      await wait([1, 40, 5][mine]!)
+
+      return `data ${mine}`
+    },
+    children: [
+      { path: 'a', component: Page },
+      { path: 'b', component: Page, loader: () => wait(10) },
+    ],
+  }
+  router = createRouter({ mode: 'memory', url: '/', routes: [{ path: '/', component: Page }, layout] }) as RouterInstance
+  await Promise.all([router.push('/list/a'), later(5)])
+  const both = [router.push('/list/b'), later(2).then(() => router.revalidate())]
+  await later(20)
+  expect([nth, router._loaderData.get(layout)]).toEqual([3, 'data 2'])
+  await later(50)
+  await Promise.all(both)
+  expect([nth, router.currentRoute().path, router._loaderData.get(layout)]).toEqual([3, '/list/b', 'data 2'])
+})
