@@ -4668,7 +4668,7 @@ const onOneLine = (code: string): string =>
   code
     .split('\n')
     .map((line) => line.trim())
-    .reduce((out, line) => `${out}${/(?:[{([,]| in)$/.test(out) || /^[})\].]/.test(line) ? ' ' : '; '}${line}`)
+    .reduce((out, line) => `${out}${/(?:[{([,:]| in)$/.test(out) || /^[})\].]/.test(line) ? ' ' : '; '}${line}`)
 
 /**
  * `v === undefined ? await f() : v`, and `v ? v.name : await f()`. In an expression a test for a missing value is written

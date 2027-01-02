@@ -218,6 +218,7 @@ export function WaitsWhereAValueIsMissing() {
     const u = atonce(1)
     console.log(u === undefined ? await send(2) : u)
     console.log(\`<\${k === undefined ? await send(1) : k.name}>\`)
+    console.log(\`<\${[1, 2].map((n) => { switch (n) { case 1: return 'one'; default: return 'more' } }).join()}>\`)
     const id = 2
     console.log(atonce(id) === undefined ? await send(1) : atonce(id))
     console.log(k ? (await row(k.id)).name : 'none')
