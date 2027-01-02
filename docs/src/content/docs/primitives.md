@@ -78,8 +78,10 @@ Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts the
 Since 0.64 `aria-label`, `aria-hidden` and `role` work on all three targets, and
 `role` also replaces the one that `<Press>` and `<Toggle>` set on the web.
 Write whichever spelling you like: where an element has both, the one of the web
-wins on every target. All three can be a signal read. On a `<Modal>` they are
-about the dialog, so they are there while it is open.
+wins on every target as long as it has a value. All three can be a signal read,
+and one that is `undefined` or `null` is not there: the element keeps the name
+it has by itself. On a `<Modal>` they are about the dialog, so they are there
+while it is open.
 
 `data-*`, `id` and `class` are for the tests, the scripts and the styles of a
 page. They do nothing on iOS and Android, and the build does not mention them.

@@ -92,9 +92,10 @@ export interface ChildrenProp {
  * | `accessibilityRole`   | `role="…"`            | `.accessibilityAddTraits`  | `semantics { role / heading() }`     |
  *
  * Lowering ships on ALL THREE targets today: web via `collectPassthroughAttrs`,
- * iOS/Android via the PMTC emit. Prefer these over raw `aria-*` (web-only) so
- * the same component is accessible on every target. Raw `aria-label` /
- * `aria-hidden` / `role`, if also passed, win on web.
+ * iOS/Android via the PMTC emit. `aria-label`, `aria-hidden` and `role`
+ * (`button`, `heading`, `img`) do the same on every target. If an element has
+ * both, the one of the web wins as long as it has a value. Another `aria-*` is
+ * for the web only, and a native build names it.
  */
 export type AccessibilityRole = 'button' | 'image' | 'header'
 

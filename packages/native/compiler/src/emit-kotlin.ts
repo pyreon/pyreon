@@ -69,7 +69,7 @@ import {
   KOTLIN_UNHANDLED_ASYNC,
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
-import { attributeValue, hiddenWhen, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
+import { attributeValue, canBeMissing, hiddenWhen, isWrittenMissing, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -8640,8 +8640,9 @@ function readStringAttrExprKotlin(
   if (stat !== undefined) return kotlinStr(String(stat))
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
-      if (a.value.kind === 'template') return emitKotlinExpr(a.value, indent)
-      return `"\${${emitKotlinExpr(a.value, indent)}}"`
+      const value = unwrapAccessorArrow(a.value)
+      if (value.kind === 'template') return emitKotlinExpr(value, indent)
+      return `"\${${emitKotlinExpr(value, indent)}}"`
     }
   }
 
@@ -8720,10 +8721,18 @@ function readStaticAttrKotlin(
  * element with a label that is also hidden stays hidden, as on the web and on iOS.
  */
 function kotlinAccessibilityLabelModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
-  const label = readStringAttrExprKotlin(e, 'accessibilityLabel', 0)
-  // `this.`: a prop of the app can have the same name.
-  return label === undefined ? [] : [`.semantics { this.contentDescription = ${label} }`]
+  const value = attributeValue(e, 'accessibilityLabel')
+  if (value === undefined || isWrittenMissing(value)) return []
+  const read = unwrapAccessorArrow(value)
+  // Without a value the element keeps the name it has by itself, as on the web. `this.`: a prop of the app can have the same name.
+  if (readStaticAttrKotlin(e, 'accessibilityLabel') === undefined && canBeMissing(read, kotlinTypeOf)) {
+    return [`.then((${emitKotlinExpr(read, 0)})?.let { Modifier.semantics { this.contentDescription = pyreonOptionalText(it, "") } } ?: Modifier)`]
+  }
+
+  return [`.semantics { this.contentDescription = ${readStringAttrExprKotlin(e, 'accessibilityLabel', 0)} }`]
 }
+
+const kotlinTypeOf = (value: ExprIR): TypeIR => inferType(value, _kotlinExprInferCtx)
 
 function kotlinAccessibilityHiddenModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
   const written = readStaticAttrKotlin(e, 'accessibilityHidden')
@@ -8731,7 +8740,7 @@ function kotlinAccessibilityHiddenModifier(e: Extract<ExprIR, { kind: 'jsx-eleme
   const value = attributeValue(e, 'accessibilityHidden')
   if (value === undefined) return []
   const read = unwrapAccessorArrow(value)
-  const hidden = emitKotlinExpr(hiddenWhen(read, inferType(read, _kotlinExprInferCtx)), 0)
+  const hidden = emitKotlinExpr(hiddenWhen(read, kotlinTypeOf), 0)
 
   return [`.then(if (${hidden}) Modifier.clearAndSetSemantics { } else Modifier)`]
 }
@@ -8751,7 +8760,7 @@ function kotlinRoleModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string
   const written = readStaticAttrKotlin(e, 'accessibilityRole')
   const value = attributeValue(e, 'accessibilityRole')
   if (value === undefined) return []
-  const said = kotlinRole(written === undefined ? roleOf(unwrapAccessorArrow(value)) : { role: NATIVE_ROLES[String(written)] })
+  const said = kotlinRole(written === undefined ? roleOf(unwrapAccessorArrow(value), kotlinTypeOf) : { role: NATIVE_ROLES[String(written)] })
 
   return said === '' ? [] : [`.semantics { ${said} }`]
 }

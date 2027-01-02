@@ -1,11 +1,12 @@
 ---
 "@pyreon/primitives": minor
 "@pyreon/native-compiler": minor
+"@pyreon/native-runtime-swift": minor
 ---
 
 An attribute of a primitive either reaches iOS and Android, or the build says that it does not.
 
-`aria-label`, `aria-hidden` and `role` work on all three platforms. `role` takes `button`, `heading` and `img` on iOS and Android, and any role on the web. On the web it also replaces the role that `<Press>` and `<Toggle>` set by themselves. All three can follow a signal. Where an element has both spellings, `aria-label` and `accessibilityLabel`, the web's wins, as in a browser.
+`aria-label`, `aria-hidden` and `role` work on all three platforms. `role` takes `button`, `heading` and `img` on iOS and Android, and any role on the web. On the web it also replaces the role that `<Press>` and `<Toggle>` set by themselves. All three can follow a signal. One that is `undefined` or `null` is not there. Where an element has both spellings, `aria-label` and `accessibilityLabel`, the web's wins as long as it has a value, as in a browser.
 
 ```tsx
 <Text role="heading" aria-label={title()}>…</Text>

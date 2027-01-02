@@ -156,7 +156,7 @@ import { Button } from '@pyreon/primitives'
 </Button>
 ```
 
-Prefer these over raw `aria-*` (which is web-only) so the same component is accessible on every target.
+Since 0.64 `aria-label`, `aria-hidden` and `role` (`button`, `heading`, `img`) do the same on every target, so a component can keep the names of the web. Another `aria-*` is for the web only, and a native build names it.
 
 ## Reduced motion
 

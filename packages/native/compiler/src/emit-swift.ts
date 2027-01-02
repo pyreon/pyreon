@@ -171,7 +171,7 @@ import {
   SWIFT_UNHANDLED_ASYNC,
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
-import { attributeValue, hiddenWhen, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
+import { attributeValue, canBeMissing, hiddenWhen, isWrittenMissing, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
   computeThrowingFunctions,
@@ -10342,8 +10342,9 @@ function readStringAttrExpr(
   if (stat !== undefined) return swiftStr(String(stat))
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
-      if (a.value.kind === 'template') return emitSwiftExpr(a.value, indent)
-      return `"\\(${emitSwiftExpr(a.value, indent)})"`
+      const value = unwrapAccessorArrow(a.value)
+      if (value.kind === 'template') return emitSwiftExpr(value, indent)
+      return `"\\(${emitSwiftExpr(value, indent)})"`
     }
   }
 
@@ -10456,13 +10457,23 @@ function swiftTransformModifiers(e: Extract<ExprIR, { kind: 'jsx-element' }>): s
 
 /** The cross-platform a11y vocabulary (`AccessibilityProps`) as SwiftUI modifiers. */
 function swiftAccessibilityModifiers(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
-  const out: string[] = []
-  const label = readStringAttrExpr(e, 'accessibilityLabel', 0)
-  if (label !== undefined) out.push(`.accessibilityLabel(${label})`)
+  const out = swiftLabelModifier(e)
   const hidden = swiftHidden(e)
   if (hidden !== undefined) out.push(`.accessibilityHidden(${hidden})`)
 
   return out
+}
+
+const swiftTypeOf = (value: ExprIR): TypeIR => inferType(value, _activeInferCtx)
+
+/** The name that VoiceOver reads. Without a value the element keeps the name it has by itself, as on the web. */
+function swiftLabelModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
+  const value = attributeValue(e, 'accessibilityLabel')
+  if (value === undefined || isWrittenMissing(value)) return []
+  const read = unwrapAccessorArrow(value)
+  if (readStaticAttr(e, 'accessibilityLabel') === undefined && canBeMissing(read, swiftTypeOf)) return [`.pyreonAccessibilityLabel(${emitSwiftExpr(read, 0)})`]
+
+  return [`.accessibilityLabel(${readStringAttrExpr(e, 'accessibilityLabel', 0)})`]
 }
 
 /** The condition of `.accessibilityHidden(…)`. Undefined: the element is never hidden. */
@@ -10473,7 +10484,7 @@ function swiftHidden(e: Extract<ExprIR, { kind: 'jsx-element' }>): string | unde
   if (value === undefined) return undefined
   const read = unwrapAccessorArrow(value)
 
-  return emitSwiftExpr(hiddenWhen(read, inferType(read, _activeInferCtx)), 0)
+  return emitSwiftExpr(hiddenWhen(read, swiftTypeOf), 0)
 }
 
 const SWIFT_TRAITS: Readonly<Record<NativeRole, string>> = { button: '.isButton', header: '.isHeader', image: '.isImage' }
@@ -10493,7 +10504,7 @@ function swiftRoleModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[
   const written = readStaticAttr(e, 'accessibilityRole')
   const value = attributeValue(e, 'accessibilityRole')
   if (value === undefined) return []
-  const traits = swiftTraits(written === undefined ? roleOf(unwrapAccessorArrow(value)) : { role: NATIVE_ROLES[String(written)] })
+  const traits = swiftTraits(written === undefined ? roleOf(unwrapAccessorArrow(value), swiftTypeOf) : { role: NATIVE_ROLES[String(written)] })
 
   return traits === '[]' ? [] : [`.accessibilityAddTraits(${traits})`]
 }

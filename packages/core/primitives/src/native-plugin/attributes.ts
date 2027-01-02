@@ -5,7 +5,7 @@
 // new one does not type-check until it is here. `lowerAttributes` gives the web spellings (`aria-label`, `aria-hidden`,
 // `role`) their native names and names whatever has no native form.
 
-import { type AttrIR, bindingOf, type JsxElementIR, type JsxElementRewrite, type JsxRewriteContext } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, type AttrIR, bindingOf, type JsxElementIR, type JsxElementRewrite, type JsxRewriteContext } from '@pyreon/native-compiler/plugin-api'
 import type * as Web from '../index'
 import type { HtmlPassthroughProps } from '../types/shared'
 
@@ -192,6 +192,17 @@ function nativeSpelling(attr: Attribute): Attribute {
   return name === undefined ? attr : { ...attr, name }
 }
 
+type Written = Extract<AttrIR, { kind: 'attr' }>
+
+/** `web`, and `shared` where `web` has no value when the app runs. */
+function firstWithValue(web: Written, shared: Written | undefined, ctx: JsxRewriteContext): Written {
+  if (shared === undefined || ctx.writtenValue(web.value) !== undefined) return web
+  if (web.value.kind === 'literal') return shared
+  const read = (value: Written['value']): Written['value'] => accessorBody(value, (message) => ctx.report(message))
+
+  return { ...web, value: { kind: 'logical', op: '??', left: read(web.value), right: read(shared.value) } }
+}
+
 /** What the emitters get, and what the build says. An attribute with a message only is left out. */
 type Lowered = { readonly attr?: Attribute; readonly problem?: string | undefined }
 
@@ -218,7 +229,7 @@ function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx
   const reading = readings[WEB_NAMES[name] ?? name]
   if (reading === 'missing') return { problem: `iOS and Android do not have \`${name}\` here yet, so they leave it out.` }
   if (reading === 'literal' && (attr.kind !== 'attr' || ctx.writtenValue(attr.value) === undefined)) {
-    return { problem: `\`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
+    return { problem: `\`${name}\` has to be written out for iOS and Android, as in \`${name}="…"\`, so they leave this value out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
   }
   if (reading !== undefined || isForThePage(name) || arrivesUntyped(primitive, name, el)) return { attr: nativeSpelling(attr) }
   // A hook of a package can hand out a `ref`, and the plugin of that package lowers it.
@@ -232,17 +243,15 @@ function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx
 function primitiveOf(el: JsxElementIR): Drawn | undefined {
   const binding = bindingOf(el)
   if (binding?.kind !== 'package' || binding.module !== '@pyreon/primitives') return undefined
-  // `Canvas.Rect` is the component `CanvasRect`.
-  const name = binding.name.replace('.', '')
 
-  return Object.hasOwn(ATTRIBUTES, name) ? (name as Drawn) : undefined
+  return Object.hasOwn(ATTRIBUTES, binding.name) ? (binding.name as Drawn) : undefined
 }
 
 export const lowerAttributes: JsxElementRewrite = (el, ctx) => {
   const primitive = primitiveOf(el)
   if (primitive === undefined) return undefined
   const attrs: AttrIR[] = []
-  const respelled = new Set<string>()
+  const respelled = new Map<string, Written>()
   for (const attr of el.attrs) {
     if (attr.kind === 'spread') {
       attrs.push(attr)
@@ -251,11 +260,19 @@ export const lowerAttributes: JsxElementRewrite = (el, ctx) => {
     const lowered = lowerAttribute(attr, primitive, el, ctx)
     if (lowered.problem !== undefined) ctx.report(`<${bindingOf(el)?.written ?? el.tag}>: ${lowered.problem}`)
     if (lowered.attr === undefined) continue
-    if (lowered.attr !== attr) respelled.add(lowered.attr.name)
+    if (lowered.attr !== attr && lowered.attr.kind === 'attr') respelled.set(lowered.attr.name, lowered.attr)
     attrs.push(lowered.attr)
   }
   if (attrs.length === el.attrs.length && respelled.size === 0) return undefined
 
-  // Where an element has both spellings the web's one wins, as it does in a browser.
-  return { ...el, attrs: attrs.filter((attr) => attr.kind === 'spread' || !respelled.has(attr.name) || !el.attrs.includes(attr)) }
+  // Where an element has both spellings the web's one wins as long as it has a value, as it does in a browser.
+  const shared = new Map<string, Written>()
+  for (const attr of attrs) if (attr.kind === 'attr' && respelled.has(attr.name) && respelled.get(attr.name) !== attr) shared.set(attr.name, attr)
+  const merged = attrs.flatMap((attr) => {
+    if (attr.kind !== 'attr' || !respelled.has(attr.name)) return [attr]
+
+    return shared.get(attr.name) === attr ? [] : [firstWithValue(attr, shared.get(attr.name), ctx)]
+  })
+
+  return { ...el, attrs: merged }
 }

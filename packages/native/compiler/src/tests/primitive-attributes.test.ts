@@ -92,7 +92,7 @@ import { For } from '@pyreon/core'
 import { useRouter } from '@pyreon/router'
 import { ${PRIMITIVES.join(', ')}, Web } from '@pyreon/primitives'
 ${more}
-export function App(props: { off: boolean }) {
+export function App(props: { off: boolean; label?: string; hide?: 'true' | 'false'; role?: 'button' | 'heading'; maybe?: boolean; row: { label?: string } }) {
   const router = useRouter()
   const n = signal(0); const s = signal('a'); const t = signal('b'); const b = signal(false); const xs = signal<string[]>(['a'])
   return <Stack>${jsx}</Stack>
@@ -249,6 +249,31 @@ describe('the spellings of the web', () => {
     expect(ios).not.toContain('"B"')
   })
 
+  it.each([
+    ['a label', 'aria-label={props.label} accessibilityLabel="Close"', '.accessibilityLabel("\\((label ?? "Close"))")', 'this.contentDescription = "${(label ?: "Close")}"'],
+    ['accessors', 'accessibilityLabel={() => s()} aria-label={() => props.label}', '.accessibilityLabel("\\((label ?? s))")', 'this.contentDescription = "${(label ?: s)}"'],
+    ['two that can be missing', 'aria-label={props.label} accessibilityLabel={props.row.label}', '.pyreonAccessibilityLabel((label ?? row.label))', '.then(((label ?: row.label))?.let {'],
+    ['hidden', 'aria-hidden={props.maybe} accessibilityHidden', '.accessibilityHidden((maybe ?? true))', '.then(if ((maybe ?: true)) Modifier'],
+    ['hidden, as a text', 'aria-hidden={props.hide} accessibilityHidden={b()}', '.accessibilityHidden((hide.map { hide in hide == "true" } ?? b))', '.then(if (if (hide == null) b else hide == "true") Modifier'],
+    ['a role', 'role={props.role} accessibilityRole="header"', '.accessibilityAddTraits((role == nil ? .isHeader : (["button"', '.semantics { if (role == null) { heading() } else { when ('],
+    ['a choice of roles', "role={b() ? 'button' : undefined} accessibilityRole=\"header\"", '.accessibilityAddTraits(((b ? "button" : nil) == nil ? .isHeader : (b ? .isButton : [])))', '.semantics { if ((if (b) "button" else null) == null) { heading() } else'],
+  ])('the shared spelling stands in while the one of the web has no value: %s', (_, attributes, swift, kotlin) => {
+    const jsx = `<Text ${attributes}>a</Text>`
+    expect(messages(jsx)).toEqual([])
+    const [ios, android] = emitted(jsx)
+    expect(ios).toContain(swift)
+    expect(android).toContain(kotlin)
+  })
+
+  it('so it does where the one of the web is written as missing', () => {
+    for (const missing of ['undefined', 'null']) {
+      same(`accessibilityLabel="B" aria-label={${missing}}`, 'accessibilityLabel="B"')
+      same(`role={${missing}} accessibilityRole="button"`, 'accessibilityRole="button"')
+      same(`accessibilityHidden aria-hidden={${missing}}`, 'accessibilityHidden')
+    }
+    same('accessibilityHidden aria-hidden={false}', '')
+  })
+
   it('data-*, id, class and key are for the page, and nothing is said', () => {
     same('id="x" class="y" data-foo="1" key="k"', '')
   })
@@ -267,7 +292,7 @@ describe('a warning says where, what and what to write instead', () => {
     ['<Text title="x">a</Text>', '<Text>: there is no attribute `title`, so iOS and Android leave it out. For a name that a screen reader reads, write `aria-label`.'],
     ['<Text hidden>a</Text>', '<Text>: there is no attribute `hidden`, so iOS and Android leave it out. Put the element into `<Show when={…}>`.'],
     ['<Stack paddng={2}>{s()}</Stack>', '<Stack>: there is no attribute `paddng`, so iOS and Android leave it out. Did you mean `padding`?'],
-    ['<Canvas width={9} height={9}><Canvas.Rect x={1} y={1} width={2} height={2} strokeWith={2} /></Canvas>', '<Canvas.Rect>: there is no attribute `strokeWith`, so iOS and Android leave it out. Did you mean `strokeWidth`?'],
+    ['<Canvas width={9} height={9}><CanvasRect x={1} y={1} width={2} height={2} strokeWith={2} /></Canvas>', '<CanvasRect>: there is no attribute `strokeWith`, so iOS and Android leave it out. Did you mean `strokeWidth`?'],
     ["<Text role={b() ? 'button' : 'navigation'}>a</Text>", '<Text>: `role="navigation"` has no form on iOS and Android, so they leave it out. They have `button`, `heading` and `img`.'],
     ["<Text role={b() ? 'tab' : 'navigation'}>a</Text>", '<Text>: `role="tab"` and `role="navigation"` have no form on iOS and Android, so they leave it out. They have `button`, `heading` and `img`.'],
   ])('%s', (jsx, message) => {
@@ -301,8 +326,17 @@ describe('a warning says where, what and what to write instead', () => {
   })
 })
 
-describe('aria-hidden and role follow what can change', () => {
+describe('aria-label, aria-hidden and role follow what can change', () => {
   it.each([
+    ['a label from an accessor', 'aria-label={() => s()}', '', '.accessibilityLabel("\\(s)")', '.semantics { this.contentDescription = "${s}" }'],
+    ['a label that can be missing', 'aria-label={props.label}', '', '.pyreonAccessibilityLabel(label)', '.then((label)?.let { Modifier.semantics { this.contentDescription = pyreonOptionalText(it, "") } } ?: Modifier)'],
+    ['a label of a field that can be missing', 'accessibilityLabel={props.row.label}', '', '.pyreonAccessibilityLabel(row.label)', '.then((row.label)?.let {'],
+    ['a label or none', "aria-label={b() ? 'Open' : undefined}", '', '.pyreonAccessibilityLabel(b ? "Open" : nil)', '.then((if (b) "Open" else null)?.let {'],
+    ['a label with a default', "aria-label={props.label ?? 'Save'}", '', '.accessibilityLabel("\\((label ?? "Save"))")', '.semantics { this.contentDescription = "${(label ?: "Save")}" }'],
+    ['hidden or nothing', "aria-hidden={b() ? 'true' : undefined}", '', '.accessibilityHidden(b ? true : false)', '.then(if (if (b) true else false) Modifier'],
+    ['hidden as one of two texts', "aria-hidden={b() ? 'false' : 'true'}", '', '.accessibilityHidden(b ? false : true)', '.then(if (if (b) false else true) Modifier'],
+    ['hidden, a text beside a boolean', "aria-hidden={(b() ? s() : props.off) as 'true'}", '', '.accessibilityHidden(b ? s == "true" : off)', '.then(if (if (b) s == "true" else off) Modifier'],
+    ['hidden with a condition before it', "aria-hidden={b() && 'true'}", '', '.accessibilityHidden(b && true)', '.then(if (b && true) Modifier'],
     ['a signal', 'aria-hidden={b()}', '', '.accessibilityHidden(b)', '.then(if (b) Modifier.clearAndSetSemantics { } else Modifier)'],
     ['an accessor', 'aria-hidden={() => b()}', '', '.accessibilityHidden(b)', '.then(if (b) Modifier.clearAndSetSemantics { } else Modifier)'],
     ['a prop', 'accessibilityHidden={props.off}', '', '.accessibilityHidden(off)', '.then(if (off) Modifier'],
@@ -318,17 +352,37 @@ describe('aria-hidden and role follow what can change', () => {
     expect(android).toContain(kotlin)
   })
 
+  it('a label that is written as missing is not there', () => {
+    const plain = emitted('<Text>a</Text>')
+    for (const name of ['aria-label', 'accessibilityLabel', 'aria-hidden', 'role']) {
+      for (const missing of ['undefined', 'null']) expect(emitted(`<Text ${name}={${missing}}>a</Text>`), `${name}={${missing}}`).toEqual(plain)
+    }
+  })
+
   it('what they emit compiles, beside a prop with the name of the platform', () => {
     const source = `import { signal } from '@pyreon/reactivity'
-import { Link, Modal, Stack, Text, Transition, TransitionGroup } from '@pyreon/primitives'
+import { Button, Link, Modal, Stack, Text, Transition, TransitionGroup } from '@pyreon/primitives'
 type CardRole = 'button' | 'heading'
-export function Card(props: { role?: CardRole; contentDescription: string; off?: boolean; hide: 'true' | 'false' }) {
+export function Card(props: { role?: CardRole; contentDescription: string; off?: boolean; hide: 'true' | 'false'; label?: string; row: { label?: string; n?: number }; maybe?: 'true' | 'false' }) {
   const b = signal(false)
+  const name = signal<string | null>(null)
   return (
     <Stack aria-label={props.contentDescription} role={props.role} aria-hidden={props.off}>
       <Text role={b() ? 'heading' : 'img'} aria-hidden={props.hide}>a</Text>
       <Text role={b() ? 'heading' : undefined} aria-hidden={!b()}>a</Text>
       <Text role="button" aria-label="b">a</Text>
+      <Text aria-hidden={b() ? 'true' : undefined} aria-label={b() ? 'Open' : undefined}>a</Text>
+      <Text aria-hidden={b() ? 'true' : 'false'} aria-label={props.label}>a</Text>
+      <Text aria-hidden={b() ? undefined : true} aria-label={props.row.label}>a</Text>
+      <Text aria-hidden={b() && 'true'} aria-label={name()}>a</Text>
+      <Text aria-hidden={props.maybe} accessibilityHidden={b()} aria-label={props.label} accessibilityLabel="Close">a</Text>
+      <Text aria-hidden={props.off} accessibilityHidden aria-label={name()} accessibilityLabel={props.label}>a</Text>
+      <Text role={props.role} accessibilityRole="header">a</Text>
+      <Text role={b() ? 'button' : undefined} accessibilityRole="header" aria-label={() => name()}>a</Text>
+      <Text aria-label={props.row.n as unknown as string}>a</Text>
+      <Button onPress={() => b.set(true)} aria-label={props.label}>a</Button>
+      <Modal open={b()} onClose={() => b.set(false)} aria-label={props.label}><Text>a</Text></Modal>
+      <Link to="/b" aria-label={name()}>b</Link>
       <Modal open={b()} onClose={() => b.set(false)} aria-label="Settings" role="img" scale={2} style={{ padding: 8 }}><Text>a</Text><Text>b</Text></Modal>
       <Link to="/a" role={b() ? 'button' : 'img'} style={{ padding: 8 }} translateX={3}>a</Link>
       <Transition show={b()} duration={700} aria-label="c" aria-hidden={b()}><Text>a</Text></Transition>
@@ -349,7 +403,7 @@ export function Card(props: { role?: CardRole; contentDescription: string; off?:
 describe('a value that has to be written out', () => {
   it('is named where it is not', () => {
     expect(messages("<Scroll axis={b() ? 'horizontal' : 'vertical'}><Text>a</Text></Scroll>")).toEqual([
-      '<Scroll>: `axis` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with `<Show>`.',
+      '<Scroll>: `axis` has to be written out for iOS and Android, as in `axis="…"`, so they leave this value out. To change it while the app runs, choose between two elements with `<Show>`.',
     ])
   })
 
