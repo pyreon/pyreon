@@ -256,7 +256,18 @@ export function CaseModel() {
 
 // A function of the file, called and handed on, beside a prop of its name.
 function Twin(props: { plus: number }) { return <Text>{[1, 2].map(plus).join(',') + ' ' + String(plus(props.plus))}</Text> }
-export function CaseHanded() { return <Twin plus={8} /> }`
+export function CaseHanded() { return <Twin plus={8} /> }
+
+// A \`let\` of the file beside a prop of its name, where the name is also a word of an accessor on iOS or Android.
+let value = 1
+let newValue = 2
+let field = 3
+function Words(props: { value: number; newValue: number; field: number }) {
+  const out = signal('')
+
+  return <Stack><Text>{out()}</Text><Button onPress={() => { value += props.value; newValue += props.newValue; field += props.field; out.set([value, newValue, field].join(',')) }}>x</Button></Stack>
+}
+export function CaseWords() { return <Words value={10} newValue={20} field={30} /> }`
 
 const web = runWebComponents(CASES)
 
@@ -281,6 +292,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseConstants: ['0', '104', '105'].map((out) => `102,203,3,105,9,107,305,100|xless2ys1102|102-103|${out}|104|105`),
       CaseModel: ['114', '124', '232'],
       CaseHanded: ['2,3 9'],
+      CaseWords: ['', '11,22,33'],
     })
   })
   it.skipIf(!canRunSwift())('on iOS', () => {
@@ -342,7 +354,7 @@ describe('a name of the app beside a native member of its name', () => {
     expect(swift.code).toContain('private let __pyreonFn_total = total')
     expect(kotlin.code).toContain('val all get() = pyreonAdd(total, __pyreonFn_total)')
     // `first` gets its value before the alias does, so the alias is one that has none of its own.
-    expect(kotlin.code).toContain('private val __pyreonFn_total get() = total')
+    expect(kotlin.code).toContain('private val __pyreonFn_total by ::total')
   })
   it('builds', () => {
     expect([...swift.warnings, ...kotlin.warnings]).toEqual([])

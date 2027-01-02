@@ -1073,7 +1073,7 @@ function swiftValueAlias(name: string): string {
   const type = md === undefined || !isSwiftVar(md) ? undefined : md.type.kind === 'unknown' ? _moduleConstTypes.get(name) : md.type
   if (type === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
 
-  return `private var ${moduleAliasName(name)}: ${swiftType(type)} { get { ${swiftIdent(name)} } set { ${swiftIdent(name)} = newValue } }`
+  return `private var ${moduleAliasName(name)}: ${swiftType(type)} { get { ${swiftIdent(name)} } set(pyreonValue) { ${swiftIdent(name)} = pyreonValue } }`
 }
 
 /**
