@@ -1,4 +1,5 @@
 import { computed } from '@pyreon/reactivity'
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <Sidebar> — collection-driven navigation ──────────────────────────────
@@ -133,7 +134,7 @@ export function groupsFromConfig(config: SidebarConfig): Group[] {
   }))
 }
 
-export function Sidebar(props: SidebarProps): VNodeChild {
+export const Sidebar = /* @__PURE__ */ nativeCompat(function Sidebar(props: SidebarProps): VNodeChild {
   const groups = computed(() => {
     if (props.config) return groupsFromConfig(props.config)
     return groupEntries(props.entries ?? [])
@@ -177,4 +178,4 @@ export function Sidebar(props: SidebarProps): VNodeChild {
       }
     </nav>
   )
-}
+})

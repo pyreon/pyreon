@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { HandleProps } from '../types'
 
@@ -45,7 +45,7 @@ function positionStyle(position: string, offset: number): string {
  * }
  * ```
  */
-export function Handle(props: HandleProps): VNodeChild {
+export const Handle = /* @__PURE__ */ nativeCompat(function Handle(props: HandleProps): VNodeChild {
   const posStyle = positionStyle(props.position, props.offset ?? 50)
   const style = props.style ?? ''
   // Themeable via --pyreon-flow-handle-bg / --pyreon-flow-handle-border with
@@ -62,4 +62,4 @@ export function Handle(props: HandleProps): VNodeChild {
       data-handleposition={props.position}
     />
   )
-}
+})

@@ -1,6 +1,6 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { createUniqueId, cx, For, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNodeChild } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import {
@@ -1235,7 +1235,7 @@ export interface FlowComponentProps {
  * </Flow>
  * ```
  */
-export function Flow(props: FlowComponentProps): VNodeChild {
+export const Flow = /* @__PURE__ */ nativeCompat(function Flow(props: FlowComponentProps): VNodeChild {
   // The app's explicit colour mode, when it set one; see `colorMode`.
   const appMode = useProvidedColorMode()
   const { instance, children, edgeTypes, connectionLine } = props
@@ -2380,4 +2380,4 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       </div>
     </div>
   )
-}
+})

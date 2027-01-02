@@ -1,6 +1,6 @@
 import { computed, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
 import { _writeHistory } from '@pyreon/reactivity/internal'
-import { cx, onMount } from '@pyreon/core'
+import { cx, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { Heading } from '../types'
 
@@ -51,7 +51,7 @@ export function filterHeadings(
   return headings.filter((h) => h.level >= minLevel && h.level <= maxLevel)
 }
 
-export function Toc(props: TocProps): VNodeChild {
+export const Toc = /* @__PURE__ */ nativeCompat(function Toc(props: TocProps): VNodeChild {
   const filtered = computed(() =>
     filterHeadings(props.headings, props.minLevel ?? 2, props.maxLevel ?? 3),
   )
@@ -150,4 +150,4 @@ export function Toc(props: TocProps): VNodeChild {
       </nav>
     </aside>
   )
-}
+})

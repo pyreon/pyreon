@@ -1,4 +1,4 @@
-import { Show, useContext, type VNodeChild } from '@pyreon/core'
+import { nativeCompat, Show, useContext, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import type { ControlsProps } from '../types'
 import { FlowContext } from './flow-context'
@@ -93,7 +93,7 @@ const LockIcon = () => (
  * </Flow>
  * ```
  */
-export function Controls(props: ControlsProps): VNodeChild {
+export const Controls = /* @__PURE__ */ nativeCompat(function Controls(props: ControlsProps): VNodeChild {
   // Every prop is read where it is shown, so the controls mount once and only the changed part changes: a button that
   // stays is the same element under the pointer and keeps its focus.
 
@@ -179,4 +179,4 @@ export function Controls(props: ControlsProps): VNodeChild {
       </div>
     </div>
   )
-}
+})

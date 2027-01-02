@@ -1,5 +1,6 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the drop zone is a div with role=button, not a <button>: it holds your block content, which a button cannot, and it carries the full button contract (tabindex, Enter and Space, aria-*) */
 import type { VNodeChild } from '@pyreon/core'
+import { _childInLayer } from '@pyreon/core/internal'
 import { useIntake, type Intake, type IntakeOptions, type RejectedFile } from './intake'
 
 export type { RejectedFile } from './intake'
@@ -93,9 +94,15 @@ function LiveRegion(props: { intake: Intake; show: () => boolean; class: () => s
   )
 }
 
-/** The children as they are now: what they read (a signal, the state) shows them again. Call it in a child accessor. */
+/**
+ * The children as they are now: what they read (a signal, the state) shows them again. These two components are not marked with
+ * `nativeCompat`, because a layer mounts a marked one again for each new function among its children. So in an app of a layer
+ * the body runs with each render, and the layer shows the content: a typed text and the focus in it stay.
+ */
 function content(props: FileIntakeProps, state: FileIntakeState): VNodeChild {
-  return typeof props.children === 'function' ? (props.children as (s: FileIntakeState) => VNodeChild)(state) : props.children
+  const read = (): VNodeChild => (typeof props.children === 'function' ? (props.children as (s: FileIntakeState) => VNodeChild)(state) : props.children)
+
+  return _childInLayer(read, (value) => value as VNodeChild) ?? read
 }
 
 /**
@@ -120,6 +127,8 @@ export function FileDrop(props: FileIntakeProps): VNodeChild {
   const drop = intake.drop.dropProps as Record<string, (e: DragEvent) => void>
 
   intake.afterIntake.current = () => zone?.focus()
+  // oxlint-disable-next-line prefer-const
+  let inside = content(props, state)
 
   return (
     <div data-pyreon-upload="">
@@ -152,7 +161,7 @@ export function FileDrop(props: FileIntakeProps): VNodeChild {
           intake.picker.open()
         }}
       >
-        {(() => content(props, state)) as never}
+        {inside}
       </div>
       <Input intake={intake} accept={() => props.accept} multiple={() => props.multiple !== false} directories={() => props.directories} />
       <LiveRegion intake={intake} show={() => props.live !== false} class={() => props.liveClass} />
@@ -176,6 +185,8 @@ export function FilePicker(props: FileIntakeProps): VNodeChild {
   let button: HTMLElement | null = null
 
   intake.afterIntake.current = () => button?.focus()
+  // oxlint-disable-next-line prefer-const
+  let inside = content(props, state)
 
   return (
     <div data-pyreon-upload="">
@@ -191,7 +202,7 @@ export function FilePicker(props: FileIntakeProps): VNodeChild {
         data-has-rejections={() => (intake.rejections().length > 0 ? '' : undefined)}
         onClick={() => intake.picker.open()}
       >
-        {(() => content(props, state)) as never}
+        {inside}
       </button>
       <Input intake={intake} accept={() => props.accept} multiple={() => props.multiple !== false} directories={() => props.directories} />
       <LiveRegion intake={intake} show={() => props.live !== false} class={() => props.liveClass} />

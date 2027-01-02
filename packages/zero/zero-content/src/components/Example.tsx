@@ -1,4 +1,4 @@
-import { ErrorBoundary, h, onMount } from '@pyreon/core'
+import { ErrorBoundary, h, nativeCompat, onMount } from '@pyreon/core'
 import { effect, onCleanup, signal } from '@pyreon/reactivity'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
@@ -110,7 +110,7 @@ export interface ExampleProps {
  * wrapper shows a thin (a11y-hidden) loading placeholder. Eager fallback
  * when IntersectionObserver is unavailable.
  */
-export function Example(props: ExampleProps): VNodeChild {
+export const Example = /* @__PURE__ */ nativeCompat(function Example(props: ExampleProps): VNodeChild {
   // The loaded component, or the text that says why there is none. Null until the dynamic import resolves.
   const loaded = signal<ComponentFn | string | null>(null)
 
@@ -258,4 +258,4 @@ export function Example(props: ExampleProps): VNodeChild {
       },
     ),
   )
-}
+})

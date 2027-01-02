@@ -1,4 +1,4 @@
-import { cx, type VNodeChild } from '@pyreon/core'
+import { cx, nativeCompat, type VNodeChild } from '@pyreon/core'
 import type { RichTextProps } from '../types'
 
 /**
@@ -18,7 +18,7 @@ import type { RichTextProps } from '../types'
  * <RichText instance={editor} style="min-height: 12rem" />
  * ```
  */
-export function RichText(props: RichTextProps): VNodeChild {
+export const RichText = /* @__PURE__ */ nativeCompat(function RichText(props: RichTextProps): VNodeChild {
   // The element gets its editor when it is mounted, and keeps it: `instance` is read once.
   const containerRef = (el: Element | null): void => {
     if (!el) return
@@ -28,4 +28,4 @@ export function RichText(props: RichTextProps): VNodeChild {
   return (
     <div ref={containerRef} class={cx(['pyreon-rich-text', props.class])} style={props.style ?? ''} />
   )
-}
+})

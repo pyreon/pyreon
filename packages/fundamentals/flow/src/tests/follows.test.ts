@@ -46,9 +46,9 @@ it('<Flow>', async () => {
   const flow: Samples<FlowComponentProps> = {
     ...html,
     instance: 'the flow that it shows: the test below',
-    nodeTypes: 'read when a node is made',
-    edgeTypes: 'read when an edge is made',
-    connectionLine: 'called while a connection is drawn',
+    nodeTypes: { once: [{ default: () => h('b', null, 'one') }, { default: () => h('b', null, 'two') }] },
+    edgeTypes: 'read once, when the flow is made, like `nodeTypes`',
+    connectionLine: 'read once, when the flow is made, like `nodeTypes`',
     ariaLabel: ['one', 'two'],
     colorMode: ['light', 'dark'],
   }
