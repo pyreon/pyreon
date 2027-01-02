@@ -861,7 +861,7 @@ export function App() {
     expect(r.code).toContain('background = PyreonFlowBackgroundStyle(variant = PyreonFlowBackgroundVariant.Lines, gap = 8.0, size = (dyn).toDouble(), color = null)')
     expect(r.code).toContain('position = PyreonFlowControlsPosition.TopRight), controlsContent = {\n    Text(text = "extra")')
     // a CALLBACK nodeColor travels separately; a callback maskColor falls back to the default
-    expect(r.code).toContain('miniMap = PyreonFlowMiniMapStyle(nodeColor = null, maskColor = "#000000", width = 120.5, height = (dyn).toDouble(), pannable = false, zoomable = true), miniMapNodeColor = ::pick')
+    expect(r.code).toContain('miniMap = PyreonFlowMiniMapStyle(nodeColor = null, maskColor = "#000000", width = 120.5, height = (dyn).toDouble(), pannable = false, zoomable = true), miniMapNodeColor = { n -> "red" }')
     expect(r.code).toContain('ariaLabel = "graph", colorMode = "dark"')
     expect(r.code).toContain('variant = PyreonFlowBackgroundVariant.Cross, gap = 20.0, size = 1.0')
     expect(r.code).toContain('position = pyreonFlowControlsPosition(cp)')

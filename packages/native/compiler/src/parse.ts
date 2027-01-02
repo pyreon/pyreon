@@ -88,6 +88,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
+import { isOwnName, namedCallbacks } from './named-callbacks'
 import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
@@ -134,7 +135,7 @@ import { declaredExport } from './package-exports'
 import { elementTag, parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, placeIn, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -375,6 +376,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
+  /** The functions and constants that sibling files export and this one imports. */
+  readonly importedValues?: readonly (Extract<DeclIR, { kind: 'function' }> | ModuleDeclIR)[] | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -392,7 +395,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedValues' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -881,8 +884,19 @@ function parsePyreonClassic(
   // before refineHelperReturns, because a helper's return type is inferred over
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
+  const callbacks = namedCallbacks({
+    helperFns: ctx.helperFns,
+    moduleDecls,
+    components,
+    module: moduleItems,
+    imported: reader.importedValues ?? [],
+    warnings: ctx.warnings,
+    isForeign: (t) => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name),
+    placeOf: (node) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, node)].filter((part) => part !== undefined).join(':'),
+  })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, helperFns: ctx.helperFns })
+    refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, isOwnName })
+  callbacks.settle()
 
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
   // Before return inference: a parameter a caller feeds a Double must be Double, and the return re-infers over it.
@@ -3162,7 +3176,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
   // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
   if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
-  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
+  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx, statedFunction(d, ctx))
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
   // NOT a helper. If ANY top-level return in the body resolves to JSX, leave it.
   const topLevelReturns = decl.body.filter(
@@ -5265,7 +5279,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // OR a single expression (concise arrow); we normalize both to
   // StatementIR[] so the emitter has one shape to handle.
   if (init.type === 'ArrowFunctionExpression') {
-    return tryFunctionDecl(name, init, ctx)
+    return tryFunctionDecl(name, init, ctx, statedFunction(node, ctx))
   }
 
   // Phase 5b — a plain VALUE const: `const a = 5 + 3` / `const label = 'x'` /
@@ -7068,14 +7082,31 @@ function tryFunctionDecl(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated?: FunctionTypeIR,
 ): Extract<DeclIR, { kind: 'function' }> {
-  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx)))
+  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx, stated)))
 }
+
+type FunctionTypeIR = Extract<TypeIR, { kind: 'function' }>
+
+/** The type a const states for its function: `const label: (name: string) => string = (name) => …`. */
+function statedFunction(declarator: AnyNode, ctx: ParseCtx): FunctionTypeIR | undefined {
+  const annotation = declarator.id?.typeAnnotation?.typeAnnotation as AnyNode | undefined
+  const type = annotation === undefined || annotation === null ? undefined : unwrapOptionalType(parseTypeAnnotation(annotation, ctx))
+
+  return type?.kind === 'function' ? type : undefined
+}
+
+const UNSTATED: TypeIR = { kind: 'unknown' }
+
+/** The name of a parameter that the function does not read. */
+const unreadName = (index: number): string => `pyreonUnread${index + 1}`
 
 function tryFunctionDeclBody(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated: FunctionTypeIR | undefined,
 ): Extract<DeclIR, { kind: 'function' }> {
   // Parse parameters with optional type annotations. TS params shape:
   // `(id: T, id2: T2)` where each param is an Identifier with
@@ -7093,11 +7124,15 @@ function tryFunctionDeclBody(
   const params: { name: string; type: TypeIR; defaultValue?: ExprIR | undefined }[] = []
   const destructurePrelude: StatementIR[] = []
   let synthParamIdx = 0
-  for (const p of (arrow.params as AnyNode[] | undefined) ?? []) {
+  const written = (arrow.params as AnyNode[] | undefined) ?? []
+  for (const [i, p] of written.entries()) {
+    const statedType = stated?.params[i]?.type ?? UNSTATED
     if (p?.type === 'Identifier') {
-      const paramName = p.name as string
+      // Kotlin keeps `_` for itself, so a parameter that says it is not read has a name of ours.
+      const isUnread = /^_+$/.test(p.name as string) && !containsNode(arrow.body, (n) => n.type === 'Identifier' && n.name === p.name)
+      const paramName = isUnread ? unreadName(i) : (p.name as string)
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       if (p.optional === true && base.kind !== 'unknown' && !typeIsOptional(base)) {
         // A `format?: Formatter` param is OPTIONAL-typed and omittable at the
         // call site. Dropping the `?` emitted a required non-optional param —
@@ -7129,7 +7164,7 @@ function tryFunctionDeclBody(
     } else if (p?.type === 'ObjectPattern') {
       const synthName = `__p${synthParamIdx++}`
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       params.push({ name: synthName, type })
       const props = (p.properties as AnyNode[] | undefined) ?? []
       const allSimple =
@@ -7162,12 +7197,18 @@ function tryFunctionDeclBody(
     }
     // Array patterns + other shapes: skip (unchanged behavior).
   }
+  // What the type gives and the function leaves out: a call may pass it, and what calls it with nothing need not.
+  if (params.length === written.length) {
+    for (const [i, { type }] of (stated?.params ?? []).entries()) {
+      if (i >= written.length) params.push({ name: unreadName(i), type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
+    }
+  }
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
   const returnTypeNode = arrow.returnType?.typeAnnotation as AnyNode | undefined
   const returnType: TypeIR = returnTypeNode
     ? parseTypeAnnotation(returnTypeNode, ctx)
-    : { kind: 'unknown' }
+    : (stated?.returnType ?? { kind: 'unknown' })
 
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]

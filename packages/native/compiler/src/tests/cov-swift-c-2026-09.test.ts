@@ -474,7 +474,7 @@ export function Diagram() {
     expect(r.code).toContain('position: PyreonFlowControlsPosition.from(corner)')
     // A callback maskColor cannot be a colour → default; a callback nodeColor travels separately.
     expect(r.code).toContain('miniMap: PyreonFlowMiniMapStyle(nodeColor: nil, maskColor: "#000000", width: Double(w), height: 150')
-    expect(r.code).toContain('miniMapNodeColor: mm, ariaLabel: "diagram", colorMode: "dark"')
+    expect(r.code).toContain('miniMapNodeColor: { n in "#fff" }, ariaLabel: "diagram", colorMode: "dark"')
     expect(r.code).toContain('customEdgeTypes: Set(["e1"])')
     expect(r.code).toContain('.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)')
     expect(r.code).toContain('.pyreonFlowColorMode("dark")')
@@ -1053,7 +1053,7 @@ export function Diagram() {
   })
 
   it('a function-declaration colour callback is not a colour; literal chrome variants map to their cases', () => {
-    expect(r.code).toContain('miniMap: PyreonFlowMiniMapStyle(nodeColor: nil, maskColor: "#000000", width: 200, height: 120, pannable: false, zoomable: true), miniMapNodeColor: fnColor')
+    expect(r.code).toContain('miniMap: PyreonFlowMiniMapStyle(nodeColor: nil, maskColor: "#000000", width: 200, height: 120, pannable: false, zoomable: true), miniMapNodeColor: { n in "#f00" }')
     expect(r.code).toContain('variant: .cross')
     expect(r.code).toContain('position: .bottomRight)')
     expect(r.code).toContain('variant: .dots')

@@ -1,4 +1,4 @@
-import type { ComponentIR, DeclIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, TypeIR } from './types'
 
 /**
  * What a plugin's {@link ParseRefinement} may edit: the freshly parsed
@@ -10,6 +10,13 @@ import type { ComponentIR, DeclIR, TypeIR } from './types'
 export interface ParseRefinementTarget {
   readonly components: ComponentIR[]
   readonly helperFns: Extract<DeclIR, { kind: 'function' }>[]
+  /**
+   * For a place where the plugin's runtime calls a function with a value of its own type: `e` as an arrow, which takes
+   * that type, when it names a function that `component` sees. `e` itself when it names none.
+   */
+  readonly arrowOf: (e: ExprIR, component: ComponentIR) => ExprIR
+  /** Whether `e` names what `component` itself declares: no parameter around it, and nothing of the file. */
+  readonly isOwnName: (e: ExprIR, component: ComponentIR) => boolean
 }
 
 /**

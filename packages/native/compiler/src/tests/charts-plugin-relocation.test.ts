@@ -72,6 +72,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'madeIdentifier',
       'madeName',
       'namedTag',
+      'namingAll',
       'nilKind',
       'nilWarningTag',
       'parsedBinding',

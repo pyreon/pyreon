@@ -73,7 +73,8 @@ import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { givesUnknown, isCalledLocal, itemTypeOf, signalFunctionType, refuseMixedList } from './function-values'
+import { callbackProp, calledCallback, calledHandler, calledWithItems, closureOf, componentArities, functionArities, type HandlerScope, namingParameters, NO_ARGUMENTS, readsResult } from './handler-call'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
@@ -188,6 +189,7 @@ import {
   indexedArrayCallback,
   inferMapFromPairsType,
   inferReturnType,
+  heldType,
   inferType,
   mapFromPairsTypeProblem,
   logicalOrValueKind,
@@ -883,7 +885,9 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
   outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _kotlinExprInferCtx)
 
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
-function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
+function emitKotlinAgainst(expected: TypeIR | undefined, given: ExprIR, indent: number): string {
+  const value = namingParameters(given, expected)
+
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
 }
 
@@ -1200,6 +1204,7 @@ function memberFunctionKotlin(x: ExprIR): string | undefined {
 
 /** What a call calls: a function by its bare name, where the same name as a value is `::name`. */
 function emitKotlinCallee(callee: ExprIR, indent: number): string {
+  _calledMembersKotlin.add(callee)
   // `label!(1)` calls `label`: the `!` says nothing about a declared function.
   const fn = callee.kind === 'unary' && callee.op === 'non-null' ? unparenExpr(callee.argument) : callee
   const own = memberFunctionKotlin(fn)
@@ -1576,6 +1581,7 @@ export function emitKotlin(
       .map((md) => md.name),
   )
   _moduleFunctionTypes = moduleFunctionTypes(typedHelpers, [...moduleDecls, ...(crossFile?.moduleDecls ?? [])], _moduleClosureNames)
+  for (const [name, type] of _moduleFunctionTypes) if (!_moduleConstTypes.has(name)) _moduleConstTypes.set(name, type)
   _scrollFrames = []
   // A component imported from a sibling is judged by its real frames, exactly like a same-file one (#4970).
   const scrollComponents = [...importedComponents, ...components]
@@ -2537,9 +2543,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
         : undefined
-    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
+    const typed = namingParameters(d.expr, d.type)
+    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(typed, 0))
 
-    return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
+    return `val ${kotlinIdent(d.name)}${typed === d.expr ? '' : `: ${kotlinType(d.type!)}`} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
   if (d.kind === 'signal') {
     // When the signal's declared type is a known enum, set the active-
@@ -2590,6 +2597,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       const nullableType = typeStr.endsWith('?') ? typeStr : `${typeStr}?`
       return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${nullableType}>(null) }`
     }
+
+    // A list of `::save` is a list of references, which does not take a closure later.
+    const functions = signalFunctionType(d, _kotlinExprInferCtx)
+    if (functions !== undefined && !givesUnknown(functions)) return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${kotlinType(functions, ctx, d.name)}>(${initial}) }`
 
     return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf(${initial}) }`
   }
@@ -3423,7 +3434,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   _currentReturnTypeKotlin = d.returnType.kind === 'unknown' ? undefined : d.returnType
   _returnsFromTypedFunctionKotlin = true
   if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
-    const conciseExpr = (d.body[0]! as { expr: ExprIR }).expr
+    const conciseExpr = namingParameters((d.body[0]! as { expr: ExprIR }).expr, _currentReturnTypeKotlin)
     const concise = kotlinAtStringPosition(
       _currentReturnTypeKotlin,
       conciseExpr,
@@ -3449,7 +3460,6 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   }
   // `= expr` above takes its type from the value; a block body needs it written.
   const isFunction = (value: ExprIR, isOwn: (name: string) => boolean): boolean => exprIsFunctionValued(value, (ref) => !isOwn(ref.name) && isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
-  if (d.returnType.kind === 'unknown' && returnsFunction(d, isFunction)) _pushKotlinEmitWarning(functionResultWarning(d.name, 'Android'))
   // Multi-statement block body. Unlike the concise `= expr` form (which
   // Kotlin type-infers) and the unwrapped-assignment form (which returns
   // Unit), a value-returning block body MUST declare its return type —
@@ -3462,6 +3472,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   if (blockRet.kind === 'unknown' && ctx.inferCtx !== undefined) {
     blockRet = inferReturnType(d.params, d.body, ctx.inferCtx)
   }
+  if (blockRet.kind === 'unknown' && returnsFunction(d, isFunction)) _pushKotlinEmitWarning(functionResultWarning(d.name, 'Android'))
   const blockRetType = blockRet.kind === 'unknown' ? '' : `: ${kotlinType(blockRet, ctx)}`
   // Seed this function's LOCAL `const`/`let` types into the infer ctx so a later
   // type-dependent emit in the body resolves them (named-handler analog of the
@@ -3653,8 +3664,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             ? kotlinType(s.declaredType)
             : ''
       // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
+      const typed = namingParameters(s.expr, s.declaredType)
       const ann =
-        (emptyLiteral || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+        (emptyLiteral || keepsOptional || typed !== s.expr || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
           ? `: ${annType}`
           : ''
       const prevTyped = _typedLambdaLet
@@ -3666,7 +3678,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           ? s.declaredType
           : undefined
       try {
-        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))
+        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(typed, indent))
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${kotlinAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedLambdaLet = prevTyped
@@ -3674,7 +3686,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(namingParameters(s.value, inferType(s.target, _kotlinExprInferCtx)), indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -3704,7 +3716,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const keyword = ctx.lambdaLabel ? `return@${ctx.lambdaLabel}` : 'return'
       if (s.expr === undefined) return keyword
       // Kotlin does not widen `0` to a Double result.
-      const ex = _returnsFromTypedFunctionKotlin ? asFloatLiteral(s.expr, _currentReturnTypeKotlin) : s.expr
+      const ex = _returnsFromTypedFunctionKotlin ? namingParameters(asFloatLiteral(s.expr, _currentReturnTypeKotlin), _currentReturnTypeKotlin) : s.expr
       // A returned object literal takes the enclosing function's declared struct;
       // a returned string LITERAL takes its declared ENUM. Mirror of the Swift
       // branch — kotlinc rejects the raw string with "return type mismatch:
@@ -3844,7 +3856,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const iterT = inferType(s.iterable, _kotlinExprInferCtx)
       const hadItem = _kotlinExprInferCtx.locals.has(s.item)
       const prevItem = _kotlinExprInferCtx.locals.get(s.item)
-      if (iterT.kind === 'array') _kotlinExprInferCtx.locals.set(s.item, iterT.element)
+      const itemT = itemTypeOf(iterT)
+      if (itemT !== undefined) _kotlinExprInferCtx.locals.set(s.item, itemT)
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
       if (hadItem) _kotlinExprInferCtx.locals.set(s.item, prevItem!)
       else _kotlinExprInferCtx.locals.delete(s.item)
@@ -4728,6 +4741,12 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return `PyreonJson.parse<${kotlinType(e.type)}>(${emitKotlinExpr(e.arg, indent)})`
     case 'call': {
+      const withItems = calledWithItems(e, kotlinHandlerScope())
+      if (withItems !== e) {
+        if (_discardedKotlin.has(e)) _discardedKotlin.add(withItems)
+
+        return emitKotlinExpr(withItems, indent)
+      }
       if (isTypedArrow(e.callee)) return emitKotlinCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       if (_kotlinThrowCtx !== 'none' && !_kotlinRethrowingCalls.has(e)) {
         const throwingCallbacks = rethrowingCallbackArgs(e, _kotlinThrowingFns)
@@ -5308,7 +5327,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // identifiers continue to round-trip via Kotlin's auto-read
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name, e.callee)) {
+        if (isFunctionInScope(e.callee.name, e.callee) || (_discardedKotlin.has(e) && isCalledLocal(_componentScopes?.resolve(e.callee.name, e.callee)))) {
           // `cb?.()` on an optional callback invokes through `?.invoke()`, like the general call tail.
           return `${kotlinModuleCallableRef(e.callee)}${e.optional === true ? '?.invoke' : ''}()`
         }
@@ -6038,6 +6057,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return `${emitKotlinExpr(e.object, indent)}[${kotlinListIndex(e.object, e.index, indent)}]`
     }
     case 'member': {
+      // An action of a store as a value: Kotlin has no bare name for a method.
+      const action = _calledMembersKotlin.has(e) ? undefined : outerFunction(e)
+      if (action !== undefined) return emitKotlinExpr(closureOf(e, action.params.length, action.params.length, action.params.map((p) => p.type)), indent)
       // Reads rooted at a plugin declaration's binding (`flow.config.zoom`), then reads a plugin recognises by shape.
       const rooted = lowerPluginReceiver(
         e,
@@ -6543,6 +6565,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       if (e.elements.length === 0 && e.elementType !== undefined) {
         return `emptyList<${kotlinType(e.elementType)}>()`
       }
+      refuseMixedList(e, _kotlinExprInferCtx, inferType)
       // Array spread → Kotlin `+` concat (value-semantics). General form, ANY
       // position / count of spreads: emit each SPREAD's argument bare and group
       // consecutive NON-spread elements into a `listOf(...)`, then join with
@@ -6749,7 +6772,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           e.fields,
           _synthExprStructs,
           _synthExprStructKeys,
-          (ex) => inferType(ex, _kotlinExprInferCtx),
+          (ex) => heldType(ex, _kotlinExprInferCtx),
           (name) => _enumNames.has(name),
         )
         if (synthName !== null) {
@@ -6839,7 +6862,7 @@ function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]):
       f.value,
       _synthExprStructs,
       _synthExprStructKeys,
-      (ex) => inferType(ex, _kotlinExprInferCtx),
+      (ex) => heldType(ex, _kotlinExprInferCtx),
       (name) => _enumNames.has(name),
     )
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
@@ -7070,7 +7093,7 @@ const kotlinStructRegistry: StructRegistry = {
         [...fields],
         _synthExprStructs,
         _synthExprStructKeys,
-        (ex) => inferType(ex, _kotlinExprInferCtx),
+        (ex) => heldType(ex, _kotlinExprInferCtx),
         (name) => _enumNames.has(name),
       )
     )
@@ -11791,7 +11814,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const value = kotlinAtStringPosition(
         expected,
         a.value,
-        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(a.value, indent)),
+        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(namingParameters(a.value, expected), indent)),
       )
       if (blockOnValue !== undefined) {
         _emitWarnings.length = before
@@ -12423,6 +12446,8 @@ function kotlinListKeyword(s: Extract<StatementIR, { kind: 'let' }>): 'var' | 'v
 
 /** Calls whose result is discarded (a statement's own expression, a `forEach` callback's expression body). */
 const _discardedKotlin = new WeakSet<ExprIR>()
+/** Members that stand where they are called, not as a value. */
+const _calledMembersKotlin = new WeakSet<ExprIR>()
 
 /**
  * `xs.reverse()`, `xs.push(v)`, `o.items.sort(cmp)` … on a place: the place changes in place, and the call gives the

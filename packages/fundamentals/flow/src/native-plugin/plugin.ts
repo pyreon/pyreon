@@ -6,6 +6,7 @@ import {
   type IdentifierLowering,
   type IntrinsicLowering,
 } from '@pyreon/native-compiler/plugin-api'
+import { inlineNamedCallbacks } from './callbacks'
 import { flowFileOf, prepareFlowFile } from './collect'
 import {
   emitKotlinFlowElement,
@@ -142,6 +143,7 @@ export const flowPlugin: CompilerPlugin = {
   elements: flowElements,
   intrinsics: flowIntrinsics,
   prepareEmit: prepareFlowFile,
+  refineParse: inlineNamedCallbacks,
   intrinsicAdvice:
     'for a `<Flow>` node or edge renderer built from DOM, CSS or SVG, host the diagram with `<FlowWebView>` from `@pyreon/flow/webview`, which runs the web renderer unchanged on both platforms',
   propsTypes: {

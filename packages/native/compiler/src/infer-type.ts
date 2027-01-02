@@ -25,6 +25,7 @@ import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
+import { eitherOf, functionsInScope, functionTypeOf, withResults } from './function-values'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
@@ -78,8 +79,8 @@ export interface InferenceCtx {
    * other ctx literals don't need to construct it.
    */
   helperReturns?: Map<string, TypeIR> | undefined
-  /** The functions that the component and the file declare, by name. */
-  functions?: ReadonlySet<string> | undefined
+  /** The functions that the component and the file declare, by name (`functionsInScope`). */
+  functions?: ReadonlyMap<string, Extract<TypeIR, { kind: 'function' }>> | undefined
   /**
    * Plugin declaration name → the declaration, so a zero-arg call read on its container
    * (`s.events()`) is typed by the owner's `DeclEmitter.typing`. Optional so the many ctx literals
@@ -241,7 +242,11 @@ export function buildModuleConstTypes(
 ): Map<string, TypeIR> {
   const out = new Map<string, TypeIR>()
   const ctx = buildInferenceCtx([], structDefs, [], undefined, helperReturns, out)
+  const functions = new Map(ctx.functions)
+  ctx.functions = functions
   for (const md of moduleDecls) {
+    const fn = md.reactive === undefined ? functionTypeOf(md.initial, ctx, inferType) : undefined
+    if (fn?.kind === 'function') functions.set(md.name, fn)
     const t = moduleConstType(md, ctx)
     if (t !== undefined) out.set(md.name, t)
   }
@@ -515,6 +520,15 @@ function componentFnReturns(
   return merged
 }
 
+/** `signal([save, close])`: a list of functions names no type, and its elements are called all the same. */
+function seedHeldFunctions(decls: readonly DeclIR[], ctx: InferenceCtx): void {
+  for (const d of decls) {
+    if (d.kind !== 'signal' || d.type.kind !== 'unknown') continue
+    const held = heldType(d.initial, ctx)
+    if (functionPathIn(held, []) !== undefined) ctx.signals.set(d.name, held)
+  }
+}
+
 /**
  * Register the return type of every component-local `function` whose
  * annotation was absent, inferring it from the (already float-widened) body.
@@ -537,6 +551,9 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
     if (inferred.kind !== 'unknown') map.set(d.name, inferred)
   }
   ctx.helperReturns = map
+  // What holds one of them (`signal(label)`, `{ run: label }`) gives the same.
+  ctx.functions = withResults(ctx.functions, local, map, ctx, inferType)
+  seedHeldFunctions(decls, ctx)
 }
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
@@ -547,18 +564,6 @@ function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtM
   }
 
   return table
-}
-
-/** The functions a component can name: its own and the file's, without those that another declaration or a prop hides. */
-function functionNames(decls: readonly DeclIR[], props: readonly { name: string }[], fileFunctions: Map<string, TypeIR> | undefined): ReadonlySet<string> {
-  const names = new Set(fileFunctions?.keys())
-  for (const p of props) names.delete(p.name)
-  for (const d of decls) {
-    if (d.kind === 'function' || (d.kind === 'value' && d.expr.kind === 'arrow')) names.add(d.name)
-    else if ('name' in d && typeof d.name === 'string') names.delete(d.name)
-  }
-
-  return names
 }
 
 export function buildInferenceCtx(
@@ -599,7 +604,7 @@ export function buildInferenceCtx(
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
     helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionNames(decls, props, helperReturns),
+    functions: functionsInScope(decls, props, helperReturns, moduleConsts),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -651,6 +656,7 @@ export function buildInferenceCtx(
       ctx.signals.set(d.name, inferType(d.initial, ctx))
     }
   }
+  seedHeldFunctions(decls, ctx)
   // Pass 2: infer computeds. A computed can reference signals AND
   // other computeds declared above it in source order; we infer
   // top-to-bottom so by the time we hit `total = computed(() => a() + doubled())`,
@@ -1873,8 +1879,8 @@ export function classifyNegativeSlice(
  *
  * Requirements (anything else falls through to the caller's named warning):
  *   • first arg is exactly `{ length: <expr> }` (one field, no spreads);
- *   • second arg is a ≥2-param arrow with an EXPRESSION body (block bodies
- *     deferred);
+ *   • second arg is an arrow with an EXPRESSION body (block bodies deferred);
+ *     one without an index (`() => 0`) has the index `_`;
  *   • the ELEMENT param (the 1st) is NOT referenced in the body — a `{ length }`
  *     source yields `undefined` elements, so there's no faithful native value
  *     for it; referencing it defers to the warning rather than mis-emit.
@@ -1902,10 +1908,10 @@ export function objectLengthRangeForm(
   ) {
     return null
   }
-  if (fn.kind !== 'arrow' || fn.params.length < 2 || fn.stmts !== undefined) return null
-  if (exprReferencesIdent(fn.body, fn.params[0]!)) return null
+  if (fn.kind !== 'arrow' || fn.stmts !== undefined) return null
+  if (fn.params[0] !== undefined && exprReferencesIdent(fn.body, fn.params[0])) return null
 
-  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1]!, body: fn.body }
+  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1] ?? '_', body: fn.body }
 }
 
 export function arrayFromMapRewrite(expr: ExprIR): ExprIR | null {
@@ -2132,21 +2138,11 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'union', branches: [resolved, { kind: 'undefined' }] }
 }
 
-/** A function whose parameters and result are not known. */
-const ANY_FUNCTION: TypeIR = { kind: 'function', params: [], returnType: { kind: 'unknown' } }
+/** `locals` and one name more, where there is one: a callback may leave its parameter out. */
+const withLocal = (locals: ReadonlyMap<string, TypeIR>, name: string | undefined, type: TypeIR): Map<string, TypeIR> => new Map(name === undefined ? locals : [...locals, [name, type]])
 
-/**
- * The type of one element of a list. A function named there (`[save, close]`), or an arrow whose result is not known, is
- * still something to call: without that a loop over the list would read each one (`f`) instead of calling it (`f()`).
- */
-function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
-  const own = inferType(e, ctx)
-  if (own.kind !== 'unknown') return own
-  if (e.kind === 'arrow') return ANY_FUNCTION
-  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || ctx.locals.has(e.name)) return own
-
-  return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
-}
+/** The type of what a list, a field or a signal holds: a function named there is still something to call. */
+export const heldType = (e: ExprIR, ctx: InferenceCtx): TypeIR => functionTypeOf(e, ctx, inferType) ?? inferType(e, ctx)
 
 /** The declared property type before optional-chain short-circuiting. */
 export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
@@ -2540,9 +2536,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // → Array<fieldType> when the element is object-typed. Falls
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
-              if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+              if (cb !== undefined && cb.kind === 'arrow') {
+                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2565,9 +2560,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // `.length` / typed use failed). The `cond ? [x] : []` filter-map
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
-              if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+              if (cb !== undefined && cb.kind === 'arrow') {
+                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -3191,7 +3185,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           else if (src.kind !== 'array') return { kind: 'unknown' }
           else t = src.element
         } else {
-          t = elementTypeOf(el, ctx)
+          t = heldType(el, ctx)
         }
         // An element that may be a nil (`[on ? maybe(1) : 'x', 'b']`) makes the elements optional, as an only-nil one does.
         const own = nilKindsOf(t)
@@ -3202,11 +3196,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         if (elemType === undefined) elemType = t
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
-        else if (JSON.stringify(elemType) !== JSON.stringify(t)) {
-          // Two functions that differ in their parameters or result are both something to call.
-          if (elemType.kind !== 'function' || t.kind !== 'function') return { kind: 'unknown' }
-          elemType = ANY_FUNCTION
-        }
+        // Two functions that differ in their parameters or result are both something to call.
+        else if (elemType.kind === 'function' && t.kind === 'function') elemType = eitherOf(elemType, t)
+        else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
       }
       if (nils.size > 0) {
         const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches : [elemType]
