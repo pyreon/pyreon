@@ -24,6 +24,7 @@ const HELPERS = {
   cond: '_$cond',
   kids: '_$kids',
   on: '_$on',
+  attr: '_$attr',
   prop: '_$prop',
   bound: '_$bound',
 }
@@ -309,7 +310,10 @@ function use(item: Attribute, directive: string, at: number, text: Wraps): void 
   if (value) {
     text.replace(item.start, value.start, open)
     text.after(value.end, ')]')
-  } else text.replace(item.start, item.end, `${open}${item.value ? text.textOf(item.value) : true})]}`)
+  } else {
+    const isText = nameOf(item).startsWith('attr:')
+    text.replace(item.start, item.end, `${open}${item.value ? text.textOf(item.value) : isText ? '""' : true})]}`)
+  }
 }
 
 function expressionOf(item: Attribute): Node | undefined {
@@ -329,19 +333,14 @@ function partAttribute(item: Attribute, rule: Rule, text: Wraps, scope: Scope): 
 function elementAttribute(item: Attribute, rule: Rule, text: Wraps, scope: Scope): void {
   const name = nameOf(item)
   const value = expressionOf(item)
-  const kind = item.name.type === 'JSXNamespacedName' ? item.name.namespace.name : ''
-  if (item.name.type === 'JSXNamespacedName' && (kind === 'attr' || kind === 'bool')) {
-    text.replace(item.name.start, item.name.end, item.name.name.name)
-  }
   if (!value) return
-  if (kind === 'bool') text.around(value, `${rule.isLive(value) ? '() => ' : ''}!!(`, ')')
-  else if (isHandler(name)) {
+  if (isHandler(name)) {
     if (bareValue(value).type === 'ArrayExpression') text.around(value, `${text.helper('bound')}(`, ')')
   } else if (name === 'ref') reference(value, text, scope)
   else if (rule.isLive(value)) text.around(value, '() => (', ')')
 }
 
-/** What is done with the element itself: `use:`, a listener that no other element gets first, and a property. */
+/** What is done with the element itself: `use:`, a listener that no other element gets first, an attribute and a property. */
 function directiveOf({ name }: Attribute, text: Wraps): string | undefined {
   if (name.type !== 'JSXNamespacedName') return undefined
   const of = name.name.name
@@ -352,6 +351,10 @@ function directiveOf({ name }: Attribute, text: Wraps): string | undefined {
       return `${text.helper('on')}(${JSON.stringify(of)})`
     case 'oncapture':
       return `${text.helper('on')}(${JSON.stringify(of)}, true)`
+    case 'attr':
+      return `${text.helper('attr')}(${JSON.stringify(of)})`
+    case 'bool':
+      return `${text.helper('attr')}(${JSON.stringify(of)}, true)`
     case 'prop':
       return `${text.helper('prop')}(${JSON.stringify(of)})`
   }

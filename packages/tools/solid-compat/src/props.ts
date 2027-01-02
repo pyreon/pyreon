@@ -4,7 +4,7 @@ import { createMemo } from './primitives'
 /** `$PROXY in props`: they may have other names later, so what is made of them asks them each time. Solid has it under this name. */
 export const $PROXY = Symbol('solid-proxy')
 
-const mayHaveOthers = (props: unknown): boolean => typeof props === 'object' && props !== null && $PROXY in props
+export const mayHaveOthers = (props: unknown): boolean => typeof props === 'object' && props !== null && $PROXY in props
 
 /** Props that ask for each value, and for their names. */
 function askingProps(get: (key: PropertyKey) => unknown, names: () => readonly PropertyKey[]): object {
@@ -21,6 +21,9 @@ function askingProps(get: (key: PropertyKey) => unknown, names: () => readonly P
     },
   )
 }
+
+/** The props in the value of a source: `{...(isOpen() && { title })}` gives none with `false`, and so do `0` and a text. */
+export const propsIn = (value: unknown): object => (typeof value === 'object' && value !== null ? value : {})
 
 // ─── mergeProps ──────────────────────────────────────────────────────────────
 
@@ -84,10 +87,10 @@ export function merge(sources: readonly unknown[]): object {
 export function mergeProps<T extends readonly unknown[]>(...sources: [...T]): MergeProps<T> {
   if (!sources.some((source) => typeof source === 'function' || mayHaveOthers(source))) return merge(sources) as MergeProps<T>
   const reads = sources.map((source) => (typeof source === 'function' ? createMemo(source as () => unknown) : () => source))
-  const all = (): object[] => reads.map((read) => (read() ?? {}) as object)
+  const all = (): object[] => reads.map((read) => propsIn(read()))
   const get = (key: PropertyKey): unknown => {
     for (const read of reads.toReversed()) {
-      const value = ((read() ?? {}) as Record<PropertyKey, unknown>)[key]
+      const value = (propsIn(read()) as Record<PropertyKey, unknown>)[key]
       if (value !== undefined) return value
     }
 

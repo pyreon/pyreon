@@ -95,6 +95,32 @@ describe('a marked component in the JSX of a Solid app', () => {
     expect(log.filter((line) => line.startsWith('gone'))).toHaveLength(5)
   })
 
+  it('reads a prop of a spread when it needs it, also one that comes later', () => {
+    const [user, setUser] = createSignal<{ name: string }>()
+    const Name = nativeCompat((props: { isReady: boolean; name?: string | undefined; title?: string }) => h('p', { title: () => props.title }, () => (props.isReady ? props.name : 'wait')))
+    const Handed = (props: { isReady: boolean; name: string }) => <Name {...props} />
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- nobody may read it before there is a user
+    stop = render(() => <><Handed isReady={!!user()} name={user()!.name} /><Name isReady={!!user()} {...(user() && { name: user()?.name, title: 'late' })} /></>, page)
+    expect(text()).toBe('<p>wait</p><p>wait</p>')
+    setUser({ name: 'Ann' })
+    expect(text()).toBe('<p>Ann</p><p title="late">Ann</p>')
+  })
+
+  it('may add props to a child of the app that has a spread', () => {
+    const [n, setN] = createSignal(1)
+    const Adds = nativeCompat((props: { children?: VNodeChild }) => {
+      const { children } = props
+      const child = (typeof children === 'function' ? (children as () => VNodeChild)() : children) as VNode
+
+      return h(child.type, { ...child.props, title: 'added' })
+    })
+    const Card = (props: { title?: string; lang?: string; n?: number }) => <p title={props.title} lang={props.lang}>{props.n}</p>
+    const given = { title: 'own', lang: 'de' }
+    stop = render(() => <><Adds><Card {...given} n={n()} /></Adds><Adds><Card {...(n() > 0 && given)} n={n()} /></Adds></>, page)
+    setN(2)
+    expect(text()).toBe('<p title="added" lang="de">2</p>'.repeat(2))
+  })
+
   it('gets several children as a list', () => {
     const [n, setN] = createSignal({ click: () => {} })
     const Counts = nativeCompat((props: { children?: VNodeChild }) => h('div', null, () => (props.children as VNodeChild[]).length))

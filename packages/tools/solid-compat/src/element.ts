@@ -8,9 +8,11 @@ import { _child, type ComponentFn, h, type Props, Suspense, type VNode, type VNo
 import { _compatProps, _isAppChild, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
 import { REACTIVE_PROP } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
+import { _requestOwner } from '@pyreon/reactivity/internal'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import type { Spread } from './compiled'
-import { ownExpression, runBody } from './owner'
+import { ownExpression, runBody, Runs } from './owner'
+import { mergeProps, splitProps } from './props'
 import { Awaits, isHeld, runHeld } from './resource'
 import { inBody } from './unseen'
 
@@ -28,13 +30,25 @@ const wrapped = new WeakMap<Function, ComponentFn>()
 /** `lazy()` tells `<Suspense>` and a server through these how far it is. */
 const LAZY = ['__loading', '__load', '__view'] as const
 
+/** A component gets props that may have other names later as one object, under this name. The renderer would read each that it sees. */
+export const WHOLE = '_whole'
+
+/** All props of a component. Somebody may have added some to its description, as kinetic does with a child: they count more. */
+export function wholeProps(given: Props): Props {
+  const whole = given?.[WHOLE] as Props | undefined
+  if (!whole) return given
+  const [, added] = splitProps(given, [WHOLE])
+
+  return Object.keys(added).length > 0 ? mergeProps(whole, added) : whole
+}
+
 /** What to mount for a component of the app: one that ends what its body makes, and that waits for its data on a server. */
 export function toCompatComponent<P extends object>(component: ComponentFn<P>): ComponentFn<P> {
   if (isNativeCompat(component)) return component
   const known = wrapped.get(component)
   if (known) return known as unknown as ComponentFn<P>
   const run = (given: P): VNodeChild => {
-    const props = _compatProps(given)
+    const props = _compatProps(wholeProps(given as Props) as P)
     const make = (): VNodeChild => component(props)
     const body = (): VNodeChild => {
       // A function among the children of the app, which `component` calls: an expression of the page, asked again for each signal.
@@ -72,55 +86,99 @@ function joinClasses(props: Props): void {
   delete props.classList
 }
 
-/** `use:model={value()}`: the directive gets the element, and a function for its value. `isLast`: after each `ref`. */
-type Directive = readonly [call: ((el: Element, value: () => unknown) => void) & { isLast?: true }, value: () => unknown]
+/** What `use:` names, and what the build makes of `prop:`, `attr:` and the like. */
+interface Use {
+  (el: Element, value: () => unknown): void
+  /** `prop:`: after each `ref`. */
+  isLast?: true
+  /** `attr:` and `bool:`: the name of the attribute, which is there before each `ref`, and what it gets for a value. */
+  attribute?: readonly [name: string, textOf: (value: unknown) => unknown]
+}
+
+/** `use:model={value()}`: the directive gets the element, and a function for its value. */
+type Directive = readonly [call: Use, value: () => unknown]
+
+const USE_RE = /^_use\d/
+
+/** What `attr:` and `bool:` give the page of a server, by name: nobody calls a directive there. */
+export function servedBy(props: Props): Props {
+  const served: Props = {}
+  for (const name of Object.keys(props)) {
+    if (!USE_RE.test(name)) continue
+    const [{ attribute }, value] = props[name] as Directive
+    if (attribute) served[attribute[0]] = () => attribute[1](value())
+  }
+
+  return served
+}
 
 /** Takes the `ref` and the directives out of the props, in the order in which Solid calls them: the last one first. */
 export function takeRefs(props: Props): unknown[] {
+  const attributes: unknown[] = []
   const refs: unknown[] = []
   const last: unknown[] = []
   for (const name of Object.keys(props)) {
-    if (name !== 'ref' && !/^_use\d/.test(name)) continue
+    if (name !== 'ref' && !USE_RE.test(name)) continue
     const given = props[name]
     delete props[name]
     if (name === 'ref') refs.unshift(given)
     else {
       const [call, value] = given as Directive
-      const use = (el: Element): void => runUntracked(() => call(el, value))
-      if (call.isLast) last.push(use)
+      const use = (el: Element): void => call(el, value)
+      if (call.attribute) attributes.push(use)
+      else if (call.isLast) last.push(use)
       else refs.unshift(use)
     }
   }
 
-  return [...refs, ...last]
+  return [...attributes, ...refs, ...last]
 }
 
-/** One `ref` for all of them. Solid calls a ref with an element, never with `null` when that goes: only `end` hears of it. */
+/**
+ * One `ref` for all of them. Solid calls a ref with an element, never with `null` when that goes: only `end` hears of it. What a ref
+ * or a directive makes, an effect for example, ends with the element.
+ */
 export function refOf(refs: readonly unknown[], end?: unknown): unknown {
-  const all = end ? [...refs, end] : refs
-  if (all.length === 1 && (end || typeof all[0] !== 'function')) return all[0]
+  if (refs.length === 0 || (!end && refs.length === 1 && typeof refs[0] !== 'function')) return end ?? refs[0]
+  // The same JSX may stand at more than one place.
+  const owners: Runs[] = []
 
-  return elementRef<Element>(all[0], (el) => {
-    for (const ref of all) {
-      if (typeof ref !== 'function') {
-        if (ref) (ref as { current: Element | null }).current = el
-      } else if (el || ref === end) ref(el)
+  return elementRef<Element>(refs[0], (el) => {
+    const owner = el ? new Runs() : owners.pop()
+    if (el) owners.push(owner as Runs)
+    else owner?.end()
+    for (const ref of refs) {
+      if (typeof ref === 'function') {
+        if (el) runUntracked(() => owner?.run(() => ref(el)))
+      } else if (ref) (ref as { current: Element | null }).current = el
     }
+    if (typeof end === 'function') end(el)
   })
 }
 
 const asText = (value: unknown): unknown => (typeof value === 'boolean' ? String(value) : value)
 const blankIsOff = (value: unknown): unknown => (isBlank(value) ? false : value)
 
+type Bound = [handler: (data: unknown, event: Event) => unknown, data: unknown]
+
+/** `onClick={[select, row]}`: the handler gets the data before the event. */
+export const bound =
+  ([handler, data]: Bound) =>
+  (event: Event): unknown =>
+    handler(data, event)
+
+const listenerOf = (value: unknown): unknown => (Array.isArray(value) ? bound(value as Bound) : value)
+
 /** In Solid each name that begins with `on` is a listener, `onclick` too. A text is none: the renderer refuses it. */
 function listenersIn(props: Props): void {
   for (const name of Object.keys(props)) {
-    if (!/^on[a-z]/.test(name)) continue
+    if (!/^on[a-z]/i.test(name)) continue
     // One of a live spread is a getter, and the event asks it.
-    const own = Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor
-    if (typeof own.value === 'string') continue
-    Object.defineProperty(props, `on${name.charAt(2).toUpperCase()}${name.slice(3)}`, own)
+    const { get, value } = Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor
+    if (typeof value === 'string') continue
+    const listener = get ? { get: () => listenerOf(get()) } : { value: listenerOf(value), writable: true }
     delete props[name]
+    Object.defineProperty(props, `on${name.charAt(2).toUpperCase()}${name.slice(3)}`, { ...listener, enumerable: true, configurable: true })
   }
 }
 
@@ -152,7 +210,10 @@ export function elementProps(tag: string | symbol, props: Props): Props {
   }
   if ('classList' in props) joinClasses(props)
   if (tag === 'input' && 'value' in props) valueLast(props)
-  if (typeof tag === 'string' && ('ref' in props || '_use0' in props)) props.ref = refOf(takeRefs(props))
+  if (typeof tag === 'string' && ('ref' in props || '_use0' in props)) {
+    if (_requestOwner()) Object.assign(props, servedBy(props))
+    props.ref = refOf(takeRefs(props))
+  }
 
   return props
 }
@@ -175,18 +236,27 @@ function toPlace(children: Given['children']): Given['children'] {
   return isLive && !isList ? (_child(children as LiveChildren) as VNodeChild) : children
 }
 
+/** `<Suspense>` waits for its content on a server, and while its page is taken over. */
+const isWaiting = (type: unknown): boolean => type === Suspense && isHeld()
+
+export function componentOf(type: ComponentFn, props: Props): VNode {
+  if (!isWaiting(type)) return h(toCompatComponent(type), props)
+  const { children, ...others } = props
+
+  return h(Suspense, { ...others, children: h(Awaits, { children }) } as never)
+}
+
 /** `jsx()` without the note for development. */
 export function element(type: string | ComponentFn | symbol, { children, ...rest }: Given, key?: string | number | null): VNode {
   const props = rest as Props
-  if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
   const spread = props._spread0 as Spread | undefined
   if (key != null) props.key = key
   let made: VNode
   if (typeof type === 'function') {
-    const isPlacer = (isNativeCompat(type) && !('isOfLayer' in type)) || !!spread?.isPlacer
+    const isPlacer = !isWaiting(type) && ((isNativeCompat(type) && !('isOfLayer' in type)) || !!spread?.isPlacer)
     if (children !== undefined) props.children = isPlacer ? toPlace(children) : children
     // `h()` looks at the names. The expression around it does not follow them: the component does, by what it reads.
-    made = runUntracked(() => h(toCompatComponent(type), spread ? spread.props(props, isPlacer && children === undefined) : props))
+    made = runUntracked(() => (spread ? spread.component(type, props, isPlacer) : componentOf(type, props)))
   } else {
     const content = children === undefined ? [] : Array.isArray(children) ? children.map(ownChild) : [ownChild(children)]
     made = spread && typeof type === 'string' ? spread.element(type, props, content) : h(type, elementProps(type, props), ...content)
