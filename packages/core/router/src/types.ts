@@ -619,6 +619,9 @@ interface RouteFields<TPath extends string> {
    * `hasServerLoader`. On the server it runs exactly like `loader` (full
    * `LoaderContext`, incl. `request` during SSR). A record must not have
    * BOTH — zero's scanner fails the build with the fix spelled out.
+   *
+   * On a record you write yourself, use `loader`: the browser does not run a
+   * `serverLoader`, and says so in development (since 0.64).
    */
   serverLoader?: RouteLoaderFn
   /**
