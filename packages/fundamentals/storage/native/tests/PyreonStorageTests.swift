@@ -165,6 +165,18 @@ struct PyreonStorageTests {
         check(make(store).wrappedValue == nil, "\(name): a stored nil is nil, not the default")
         make(store).projectedValue.wrappedValue = next
         eq(make(store).projectedValue.wrappedValue, next, "\(name): a value after nil, through the binding")
+        // One press that sets and reads in turn, before the view is drawn again: the same wrapper reads what it wrote last.
+        let one = make(store)
+        one.wrappedValue = nil
+        check(one.wrappedValue == nil, "\(name): nil, read by the wrapper that set it")
+        one.wrappedValue = next
+        eq(one.wrappedValue, next, "\(name): a value after nil, read by the wrapper that set it")
+        one.wrappedValue = first
+        eq(one.wrappedValue, first, "\(name): a second value, read by the wrapper that set it")
+        one.wrappedValue = nil
+        check(one.wrappedValue == nil, "\(name): nil after a value, read by the wrapper that set it")
+        one.wrappedValue = next
+        eq(make(store).wrappedValue, next, "\(name): and the last one is what is stored")
         store.removeObject(forKey: "k")
         eq(make(store).wrappedValue, first, "\(name): a removed key is the default again")
         store.set(Data("not json".utf8), forKey: "k")

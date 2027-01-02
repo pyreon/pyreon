@@ -200,7 +200,14 @@ public struct PyreonNullableStorage<Wrapped: Codable>: DynamicProperty {
             return stored ?? defaultValue
         }
         nonmutating set {
-            if let newValue { stored = newValue } else { bytes = Data("null".utf8) }
+            guard let newValue else {
+                bytes = Data("null".utf8)
+                return
+            }
+            // Each `@AppStorage` keeps what it read last until the view is drawn again. Without this line the getter
+            // would still see the old `null` in the press that replaced it.
+            if bytes != nil { bytes = nil }
+            stored = newValue
         }
     }
 
