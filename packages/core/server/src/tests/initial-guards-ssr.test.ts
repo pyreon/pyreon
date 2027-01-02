@@ -226,9 +226,8 @@ describe('review round 1 of #5102 through createHandler', () => {
 // whose not-found chain runs only through layouts above it, else for `/`.
 // Status 404, `private, no-store`. Nothing of the denying record or below
 // renders: no layout, no not-found page, no meta, no loader. The bare 404
-// answers when no such page exists: the root layout denies, a pathless group
-// that denies has its own not-found page (it shadows the root one at `/`), a
-// global beforeEach denies while the not-found pages sit on layouts.
+// answers when no such page exists: the root layout denies, or a global
+// beforeEach denies while the not-found pages sit on layouts.
 describe("a guard's notFound() on the server renders the not-found page above the denier (#5114)", () => {
   const Marked = (name: string): ComponentFn => () => h('div', null, `${name}-MARKER `, h(RouterView, null))
   const deny = (): never => notFound()
@@ -291,8 +290,8 @@ describe("a guard's notFound() on the server renders the not-found page above th
   const expected: Record<Where, { shows: string[]; loaders: string[]; title: string | null } | null> = {
     // Nothing above the root layout: the bare 404.
     'root layout guard': null,
-    // The group's own not-found page shadows the root one at `/` (a limit).
-    'group layout guard': null,
+    // The group has a not-found page of its own at the same path.
+    'group layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'], title: 'ROOT TITLE' },
     'admin layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], title: 'GROUP SECRET TITLE' },
     'admin middleware': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], title: 'GROUP SECRET TITLE' },
     'child guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], title: 'ADMIN SECRET TITLE' },
@@ -415,10 +414,9 @@ describe("a guard's notFound() on the server renders the not-found page above th
     expect(loaders).toEqual([])
   })
 
-  // The probe of #5114: a route group's guard denies; the group has its own
-  // not-found page, which shadows the root one at `/` (a documented limit:
-  // the bare 404). Moving the page to the root layout (the workaround) renders it.
-  test('the issue probe: a denying pathless group with its own not-found page answers the bare 404; the workaround renders the root page', async () => {
+  // The probe of #5114: a route group's guard denies, with a not-found page of
+  // its own at the path of the root one, and without.
+  test('the issue probe: a denying pathless group renders the root page, also when it has a not-found page of its own', async () => {
     const loaders: string[] = []
     const M = (n: string): ComponentFn => () => h('div', null, `${n} `, h(RouterView, null))
     // A fresh tree each time: the route index is cached per routes array.
@@ -442,19 +440,17 @@ describe("a guard's notFound() on the server renders the not-found page above th
         ],
       },
     ]
-    const res = await createHandler({ App, routes: tree(true) })(new Request('http://x/dash'))
-    expect(res.status).toBe(404)
-    expect(await res.text()).toBe('Not Found')
-    expect(loaders).toEqual([])
-    // The workaround: the not-found page on the root layout only.
-    const fixed = await createHandler({ App, routes: tree(false) })(new Request('http://x/dash'))
-    const body = await fixed.text()
-    expect(fixed.status).toBe(404)
-    expect(body).toContain('ROOT LAYOUT')
-    expect(body).toContain('ROOT NF')
-    expect(body).toContain('alice')
-    for (const hidden of ['APP GROUP LAYOUT', 'APP NF', 'appSecret', 'APP SECRET TITLE', 'DASH', 'CATCH-ALL 404']) expect(body).not.toContain(hidden)
-    expect(loaders).toEqual(['root'])
+    for (const groupPage of [true, false]) {
+      loaders.length = 0
+      const res = await createHandler({ App, routes: tree(groupPage) })(new Request('http://x/dash'))
+      const body = await res.text()
+      expect(res.status).toBe(404)
+      expect(body).toContain('ROOT LAYOUT')
+      expect(body).toContain('ROOT NF')
+      expect(body).toContain('alice')
+      for (const hidden of ['APP GROUP LAYOUT', 'APP NF', 'appSecret', 'APP SECRET TITLE', 'DASH', 'CATCH-ALL 404']) expect(body).not.toContain(hidden)
+      expect(loaders).toEqual(['root'])
+    }
   })
 })
 

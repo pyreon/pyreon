@@ -3,7 +3,8 @@
 import { barThickness, isFiniteNumber, makeTicks, xPx, yPx, zeroLine } from './scale'
 import { logViewTicks, timeTicks } from './scale-extra'
 import type { Formatter } from './format'
-import type { Domain, MeasureText, Pt, Rect, Tick, Double } from './types'
+import type { ChartTheme } from './render'
+import type { Domain, DrawCmd, MeasureText, Pt, Rect, Tick, Double } from './types'
 
 /** How much room the axes need around the plot. */
 export interface Gutters {
@@ -94,8 +95,9 @@ export interface LayoutConfig {
    * Flip the frame: categories on the Y axis, values on X.
    *
    * The left gutter is then sized by the widest CATEGORY label rather than
-   * the widest value label — long category names are the reason horizontal
-   * bars exist, so the gutter math is the feature, not a detail.
+   * the widest value label, up to a share of the width (`NAMES_SHARE`): long
+   * category names are the reason horizontal bars exist, so the gutter math is
+   * the feature, not a detail.
    */
   horizontal?: boolean | undefined
   /** Axis titles; each one widens its gutter by a line. */
@@ -177,9 +179,12 @@ export interface NameRow {
   names: string[]
   /** The place of each name as a share of `room`; empty when each name has a band of its own. */
   at: Double[]
-  /** The room before the plot and the width of the plot, before names slant. */
+  /** The room before the plot, the width of the plot, before names slant, and the room behind it. */
   left: Double
   room: Double
+  right: Double
+  /** The height of the whole chart. */
+  height: Double
   fontSize: Double
   /** `auto` slants names that have too little room, `thin` leaves some out, `rotate` slants them always, `all` lets them overlap. */
   mode: string
@@ -195,54 +200,298 @@ export interface NameFit {
   slantH: Double
   /** The room before the plot. More than `row.left` when a slanted name would begin outside the chart. */
   left: Double
+  /** The names as they are drawn, the long ones shortened. */
+  names: string[]
 }
+
+/**
+ * From this many names in a row on, only every `floor(count / 40)`-th is measured,
+ * by ECharts' `calculateCategoryInterval` rule: 100,000 names are a `measureText`
+ * call each, and that was most of a large chart's frame.
+ */
+const SAMPLED_FROM = 80
 
 /** What names do that have too little room in one row, for every chart that writes names under its plot. */
 export function fitNames(row: NameRow, measure: MeasureText): NameFit {
   const n = row.names.length
-  const sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
-  const overflow = sample.need > row.room && n > 1
-  if ((row.mode === 'rotate' && n > 0) || (row.mode === 'auto' && overflow)) return slantNames(row, sample.widest, measure)
+  // Closer than the gap between two names: no width can fit, so none is measured.
+  const crowded = n > 1 && row.room <= LABEL_GAP * Number(n)
+  if ((row.mode === 'rotate' && n > 0) || (row.mode === 'auto' && crowded)) return slantNames(row, measure)
+  const sample = fitLine(row.names, n < SAMPLED_FROM ? 1 : floorRatio(Number(n), 40.0), WHOLE, row.fontSize, measure)
+  if (row.mode === 'auto' && !standUpright(row, sample, measure)) return slantNames(row, measure)
+  let every = 1
+  while (row.mode === 'thin' && every < n && !standApart(row, sample, every)) every = every + 1
 
-  return { rotate: 0.0, every: row.mode === 'thin' && overflow ? ceilRatio(sample.need, row.room) : 1, slantH: 0.0, left: row.left }
+  return { rotate: 0.0, every, slantH: 0.0, left: row.left, names: row.names }
+}
+
+/**
+ * Whether every k-th name, upright in the middle of its place, leaves a gap to
+ * the next one. Each pair counts: a short name gives no room to the others,
+ * because the places do not move. Of a sampled row the widest name stands for all.
+ */
+function standApart(row: NameRow, sample: NameLine, every: number): boolean {
+  const n = row.names.length
+  const step = (row.room / Number(n)) * Number(every)
+  if (n >= SAMPLED_FROM) return sample.room + LABEL_GAP <= step
+  let i = 0
+  while (i + every < n) {
+    const next = i + every
+    const apart = next < row.at.length ? Math.abs(row.at[next]! - row.at[i]!) * row.room : step
+    if ((sample.widths[i]! + sample.widths[next]!) / 2.0 + LABEL_GAP > apart) return false
+    i = next
+  }
+
+  return true
+}
+
+/** Whether all names of bands have room upright: beside each other, and the outer two inside the chart. */
+function standUpright(row: NameRow, sample: NameLine, measure: MeasureText): boolean {
+  const n = row.names.length
+  if (n < 2) return true
+  const band = row.room / Number(n)
+
+  return standApart(row, sample, 1) && sample.widths[0]! <= band + row.left * 2.0 && measure(row.names[n - 1]!, row.fontSize) <= band + row.right * 2.0
 }
 
 /**
  * Slanted names hang down to the left of their places. The plot moves to the
  * right until each of them begins in the chart, by half of its width at most.
- * Names that are still too close to each other are left out.
+ * Names that are still too close to each other are left out, and names that
+ * would take more than their part of the height are shortened.
  */
-function slantNames(row: NameRow, widest: Double, measure: MeasureText): NameFit {
+function slantNames(row: NameRow, measure: MeasureText): NameFit {
   const n = row.names.length
-  // A label slanted 45° spans (w + fontSize) * sin 45° below the axis.
-  const slantH = Math.max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
-  if (row.room <= 0.0) return { rotate: -45.0, every: 1, slantH, left: row.left }
+  // Numbers are not shortened: a part of a number is another number.
+  const limit = row.at.length > 0 ? WHOLE : (row.height * NAMES_SHARE) / 0.7071 - row.fontSize
   const end = row.left + row.room
   // Even slanted, a label needs about a line of horizontal room.
-  const everyIn = (room: Double): number => ceilRatio(row.fontSize * 1.3 * Number(n), room)
+  const everyIn = (room: Double): number => ceilRatio(row.fontSize * 1.3 * Number(n), Math.max(1.0, room))
   let every = 0
   let next = everyIn(row.room)
   let left = row.left
+  let line: NameLine = { names: row.names, widths: [], room: 0.0 }
   // A narrower plot has room for fewer names, so the names that are drawn are looked at again.
   while (next > every) {
     every = next
     left = row.left
-    let i = 0
-    while (i < n) {
+    line = fitLine(row.names, every, limit, row.fontSize, measure)
+    for (let k = 0; k < line.widths.length; k++) {
+      const i = k * every
       const share = i < row.at.length ? row.at[i]! : (Number(i) + 0.5) / Number(n)
-      const reach = (measure(row.names[i]!, row.fontSize) + row.fontSize / 2.0) * 0.7071
+      const reach = (Math.min(line.widths[k]!, line.room) + row.fontSize / 2.0) * 0.7071
       // The place of a name moves with the plot, by less the further right it is.
       if (share < 1.0) left = Math.max(left, (reach - end * share) / (1.0 - share))
-      i = i + every
     }
     left = Math.min(left, row.left + row.room / 2.0)
     next = everyIn(end - left)
   }
 
-  return { rotate: -45.0, every, slantH, left }
+  // A label slanted 45° spans (w + fontSize) * sin 45° below the axis.
+  return { rotate: -45.0, every, slantH: Math.max(0.0, (line.room + row.fontSize) * 0.7071 - row.fontSize), left, names: line.names }
 }
 
-/** The same for `count` names below each other: which one of how many has a line of its own in `height`. */
+/** The part of a chart, of its width or its height, that names on one side of the plot take at most. */
+export const NAMES_SHARE = 0.4
+
+/** The room of names that are never shortened. */
+const WHOLE = 1.0e9
+
+/** Names on one side of a plot, one line for each that is drawn. */
+export interface NameLine {
+  /** The names as they are drawn, the long ones shortened. */
+  names: string[]
+  /** The width of each name that is drawn, before it is shortened. */
+  widths: Double[]
+  /** The length of the lines: that of the widest name, or what the names were shortened to. */
+  room: Double
+}
+
+/**
+ * Every k-th name, in lines of `room` pixels. A longer name is cut at its end.
+ * Where two different names would look the same then, they are cut before the
+ * place where they differ too, and where that is not enough, the lines are up
+ * to half as long again.
+ */
+export function fitLine(names: string[], every: number, room: Double, fontSize: Double, measure: MeasureText): NameLine {
+  const drawn: string[] = []
+  const widths: Double[] = []
+  let widest = 0.0
+  let next = 0
+  while (next < names.length) {
+    const width = measure(names[next]!, fontSize)
+    drawn.push(names[next]!)
+    widths.push(width)
+    if (width > widest) widest = width
+    next = next + every
+  }
+  if (widest <= room) return { names, widths, room: widest }
+  // How much of each name others share that look the same: nothing yet.
+  let shared = drawn.map((_) => 0)
+  let alike = shared
+  let line = drawn
+  let length = room
+  let last = drawn
+  // Names in groups, and groups in these, take a round each.
+  for (let round = 0; round < 8; round++) {
+    const before = shared
+    const limit = round < 4 ? room : room * 1.5
+    const short: string[] = []
+    for (let i = 0; i < drawn.length; i++) {
+      // A name that looked like no other one keeps its text while the lines have the same length.
+      if (round % 4 > 0 && alike[i]! === 0) short.push(last[i]!)
+      else short.push(widths[i]! > limit ? shortName(drawn[i]!, limit, before[i]!, fontSize, measure) : drawn[i]!)
+    }
+    last = short
+    alike = sharedStarts(drawn, short)
+    if (round < 4 || alike.length === 0) {
+      line = short
+      length = limit
+    }
+    if (alike.length === 0) break
+    const found = alike
+    shared = before.map((count, i) => (found[i]! > 0 ? found[i]! : count))
+  }
+  if (every === 1) return { names: line, widths, room: length }
+  const fitted: string[] = []
+  for (let i = 0; i < names.length; i++) fitted.push(i % every === 0 ? line[floorRatio(Number(i), Number(every))]! : names[i]!)
+
+  return { names: fitted, widths, room: length }
+}
+
+/** For each name that looks like a different one: how many code units these names share at their start. Empty when there is none. */
+function sharedStarts(names: string[], short: string[]): number[] {
+  // The first name with each text, and at its place how much the others share with it.
+  const first = new Map<string, number>()
+  const shared: number[] = []
+  let some = false
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!
+    const k = first.get(short[i]!) ?? i
+    const other = names[k]!
+    shared.push(0)
+    if (k === i) first.set(short[i]!, i)
+    if (name === other) continue
+    let count = 0
+    let over = name.length + 1
+    while (count + 1 < over) {
+      const half = floorRatio(Number(count + over), 2.0)
+      if (name.slice(0, half) === other.slice(0, half)) count = half
+      else over = half
+    }
+    shared[k] = shared[k]! > 0 ? Math.min(shared[k]!, count) : count
+    some = true
+  }
+
+  return some ? short.map((text) => shared[first.get(text) ?? 0]!) : []
+}
+
+/**
+ * Characters that stand on the one before them: accents, vowel signs and tone marks, the parts of a Korean syllable,
+ * joiners. In pairs, where a range begins and where it has ended. A letter that is taken for one costs its place, no more.
+ */
+const MARKS: Double[] = [768.0, 880.0, 1155.0, 1162.0, 1425.0, 1480.0, 1552.0, 1563.0, 1611.0, 1632.0, 1648.0, 1649.0, 1750.0, 1774.0, 1840.0, 1867.0, 1958.0, 1969.0, 3457.0, 3460.0, 3530.0, 3552.0, 3633.0, 3643.0, 3655.0, 3663.0, 3761.0, 3773.0, 3784.0, 3791.0, 3953.0, 3976.0, 3981.0, 4029.0, 4141.0, 4159.0, 4448.0, 4608.0, 6068.0, 6100.0, 6155.0, 6160.0, 7616.0, 7680.0, 8204.0, 8206.0, 8400.0, 8433.0, 12330.0, 12336.0, 12441.0, 12443.0, 65024.0, 65040.0, 65056.0, 65072.0, 65438.0, 65440.0]
+
+/** The place of a sign in its script: the scripts of India have the same ones, in blocks of 128. Anywhere else it is -1. */
+function indicPlace(code: Double): Double {
+  return code >= 2304.0 && code < 3456.0 ? code - Number(floorRatio(code, 128.0)) * 128.0 : -1.0
+}
+
+function isMark(code: Double): boolean {
+  if (code < 768.0) return false
+  const place = indicPlace(code)
+  if (place >= 0.0) return place < 4.0 || (place >= 58.0 && place < 96.0) || place === 98.0 || place === 99.0 || (place >= 112.0 && place < 118.0)
+  let borders = 0
+  while (borders < MARKS.length && MARKS[borders]! <= code) borders = borders + 1
+
+  return borders % 2 === 1
+}
+
+/** Whether the emoji at `at` belongs to what is before it: the color of a skin, or the second letter of a flag. */
+function joinsEmoji(text: string, at: number): boolean {
+  const half = text.charCodeAt(at + 1)
+  if (half < 56806.0 || half > 56831.0) return half >= 57339.0
+  let letters = 0
+  let before = at - 2
+  while (before >= 0 && text.charCodeAt(before) === 55356.0 && text.charCodeAt(before + 1) >= 56806.0 && text.charCodeAt(before + 1) <= 56831.0) {
+    letters = letters + 1
+    before = before - 2
+  }
+
+  return letters % 2 === 1
+}
+
+/** Whether a cut at `at` goes through what a reader sees as one character. */
+function insideCharacter(text: string, at: number): boolean {
+  const next = text.charCodeAt(at)
+  const before = text.charCodeAt(at - 1)
+  if (next < 768.0 && before < 768.0) return false
+  // The second half of an emoji or of another rare character.
+  if (next >= 56320.0 && next < 57344.0) return true
+  // After a joiner, and after a sign that ties two consonants of India, Burma or Cambodia.
+  if (before === 8205.0 || before === 4153.0 || before === 6098.0 || indicPlace(before) === 77.0) return true
+  if (next === 55356.0 && at + 1 < text.length) return joinsEmoji(text, at)
+
+  // 56128 begins the letters in the flags of England, Scotland and Wales.
+  return next === 56128.0 || isMark(next)
+}
+
+/** The start of a text, at most `count` code units: an accent stays with its letter, and an emoji of several parts stays whole. */
+export function startOf(text: string, count: number): string {
+  let end = Math.min(count, text.length)
+  while (end > 0 && end < text.length && insideCharacter(text, end)) end = end - 1
+
+  return text.slice(0, end)
+}
+
+/**
+ * `count` code units of a name with an ellipsis: its start, or two parts of it
+ * when other names share the first `shared` units. The second part begins with
+ * the word in which they differ.
+ */
+function cutName(name: string, count: number, shared: number): string {
+  const third = floorRatio(Number(count), 3.0)
+  let from = shared
+  // The characters between the words of a name, a link or a date come before the digits and letters.
+  while (from > 0 && shared - from < third && name.charCodeAt(from - 1) >= 48.0) from = from - 1
+  const rest = name.slice(startOf(name, from).length)
+  const part = startOf(rest, Math.min(rest.length, count - third))
+  if (shared === 0 || part === '') return `${startOf(name, count)}...`
+
+  return `${startOf(name, Math.min(from, count - part.length))}...${part}${part.length < rest.length ? '...' : ''}`
+}
+
+/** As much of a name as fits into `room` with an ellipsis; `shared` as in `cutName`. */
+export function shortName(name: string, room: Double, shared: number, fontSize: Double, measure: MeasureText): string {
+  let fits = 0
+  let over = name.length
+  while (fits + 1 < over) {
+    const half = floorRatio(Number(fits + over), 2.0)
+    if (measure(cutName(name, half, shared), fontSize) <= room) fits = half
+    else over = half
+  }
+
+  return cutName(name, fits, shared)
+}
+
+/**
+ * The labels under a plot, for every chart that has some: upright in the middle
+ * of their places, or slanted, with their end there and the text down to the left.
+ */
+export function labelsBelow(ticks: Tick[], every: number, rotate: Double, y: Double, theme: ChartTheme): DrawCmd[] {
+  const out: DrawCmd[] = []
+  for (let i = 0; i < ticks.length; i++) {
+    if (i % every !== 0) continue
+    const tick = ticks[i]!
+    const at: Pt = { x: tick.pos, y }
+    if (rotate !== 0.0) out.push({ kind: 'text', text: tick.label, at, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle', rotate })
+    else out.push({ kind: 'text', text: tick.label, at, fill: theme.label, size: theme.fontSize, align: 'middle', baseline: 'top' })
+  }
+
+  return out
+}
+
+/** For `count` names below each other: every how many of them has a line of its own in `height`. */
 export function fitRows(count: number, height: Double, fontSize: Double): number {
   if (count < 1 || height <= 0.0) return 1
   const bandH = height / count
@@ -287,6 +536,10 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
         ? timeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat)
         : makeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat)
 
+  const xTitleH = cfg.xTitle !== undefined && cfg.xTitle !== '' && cfg.showXAxis ? titleH : 0.0
+  // The room under the plot, without the slant of names.
+  const below = (cfg.showXAxis ? cfg.fontSize + LABEL_GAP + tickLen : 0.0) + xTitleH
+
   // Provisional y-side labels, purely to size the left gutter. Vertical
   // charts measure VALUE labels there; a horizontal chart puts CATEGORIES on
   // the y axis, so it measures those instead — long category names are the
@@ -294,24 +547,19 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
   // every one of them.
   // A horizontal chart with a numeric x axis (and no categories) puts the numeric ticks down the y side.
   const numericY = cfg.categories.length === 0 && cfg.xNumeric === true
-  const sideLabels = numericY ? numericXTicks(0.0, cfg.height, autoTickCount(cfg.height, Y_TICK_SPACING)).map((t) => t.label) : cfg.categories
-  const provisionalLabels = cfg.horizontal === true
-    ? cfg.showYAxis
-      ? sideLabels
-      : []
-    : cfg.showYAxis
-      ? valueTicksY(cfg.height, 0.0).map((t) => t.label)
-      : []
-  // Sampled past 40 labels, as ECharts samples a category axis
-  // (`calculateCategoryInterval`: every `floor(count / 40)`-th label). Measuring
-  // every one of 100,000 category names is a `measureText` call each, and it
-  // was most of a large chart's frame.
-  const yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
-  const widest = yProvisional.widest
+  const flat = cfg.horizontal === true
+  const sideNames = flat && !numericY
+  const sideLabels = !cfg.showYAxis
+    ? []
+    : sideNames
+      ? cfg.categories
+      : (flat ? numericXTicks(0.0, cfg.height, autoTickCount(cfg.height, Y_TICK_SPACING)) : valueTicksY(cfg.height, 0.0)).map((t) => t.label)
+  // Category bands too narrow for a line of text draw every k-th label, and only those are measured.
+  const yEvery = sideNames ? fitRows(cfg.categories.length, Math.max(1.0, cfg.height - padTop - below), cfg.fontSize) : 1
+  const side = fitLine(sideLabels, yEvery, sideNames ? cfg.width * NAMES_SHARE : WHOLE, cfg.fontSize, measure)
 
   const yTitleH = cfg.yTitle !== undefined && cfg.yTitle !== '' && cfg.showYAxis ? titleH : 0.0
-  const yBand = (cfg.showYAxis ? widest + LABEL_GAP + tickLen : 0.0) + yTitleH
-  const xTitleH = cfg.xTitle !== undefined && cfg.xTitle !== '' && cfg.showXAxis ? titleH : 0.0
+  const yBand = (cfg.showYAxis ? side.room + LABEL_GAP + tickLen : 0.0) + yTitleH
 
   // Coalesced before the guard (the Swift-narrowing idiom used throughout):
   // the sentinel domain is never read unless `hasY2` is true.
@@ -344,6 +592,8 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
       at: xNumbers.map((t) => t.pos / provisionalW),
       left,
       room: provisionalW,
+      right,
+      height: cfg.height,
       fontSize: cfg.fontSize,
       mode: mode === 'auto' && cfg.categories.length === 0 ? 'thin' : mode,
     },
@@ -375,7 +625,7 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
   const leftG = Math.max(fit.left, edgeLeft)
   const rightG = Math.max(right, edgeRight)
 
-  const bottom = (cfg.showXAxis ? cfg.fontSize + LABEL_GAP + fit.slantH + tickLen : 0.0) + xTitleH
+  const bottom = below + fit.slantH
   const gutters: Gutters = { left: leftG, right: rightG, top: padTop, bottom }
 
   const plot: Rect = {
@@ -385,19 +635,17 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
     h: Math.max(0.0, cfg.height - padTop - bottom),
   }
 
-  if (cfg.horizontal === true) {
+  if (flat) {
     // Flipped frame: category bands run down the y axis, the VALUE domain
     // runs along x. The value ticks reuse the y domain — that is where the
     // data lives — and the same formatter, so a chart flipped horizontal
     // keeps its "$3.2K" labels without re-wiring anything.
     // A numeric x axis (`xValues`, no categories) puts its own ticks down the y axis.
-    const bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(cfg.categories, plot)
+    const bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(side.names, plot)
     const yTicks = cfg.showYAxis ? bandY : []
     const xTicks = cfg.showXAxis
       ? makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat)
       : []
-    // Category bands too narrow for a line of text draw every k-th label.
-    const yEvery = fitRows(cfg.categories.length, plot.h, cfg.fontSize)
 
     return { plot, xTicks, yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters }
   }
@@ -408,7 +656,7 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
 
   const xTicks = cfg.showXAxis
     ? cfg.categories.length > 0
-      ? bandTicks(cfg.categories, plot)
+      ? bandTicks(fit.names, plot)
       : numericXTicks(plot.x, plot.x + plot.w, xCount)
     : []
 
@@ -417,37 +665,6 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
     : []
 
   return { plot, xTicks, yTicks, y2Ticks, xDomainUsed: cfg.xDomain, xLabelRotate: fit.rotate, xLabelEvery: fit.every, yLabelEvery: 1, gutters }
-}
-
-/**
- * The widest label and the room the whole run needs (each label plus `gap`),
- * from a sample of every `floor(count / 40)`-th label past 40 — ECharts'
- * `calculateCategoryInterval` rule, and what keeps a 100,000-category axis
- * from measuring 100,000 strings. The run's room is the sample's scaled to the
- * whole run; a run of 40 or fewer is measured exactly.
- */
-interface LabelSample {
-  widest: Double
-  need: Double
-}
-
-function labelSample(labels: string[], fontSize: Double, gap: Double, measure: (text: string, size: Double) => Double): LabelSample {
-  const n = labels.length
-  const step = n > 40 ? floorRatio(n * 1.0, 40.0) : 1
-  let widest = 0.0
-  let need = 0.0
-  let sampled = 0.0
-  let i = 0
-  while (i < n) {
-    const w = measure(labels[i]!, fontSize)
-    need = need + w + gap
-    if (w > widest) widest = w
-    sampled = sampled + 1.0
-    i = i + step
-  }
-  if (step > 1 && sampled > 0.0) need = (need * (n * 1.0)) / sampled
-
-  return { widest, need }
 }
 
 /** An INT quotient and the same quotient as a Double, built together. */

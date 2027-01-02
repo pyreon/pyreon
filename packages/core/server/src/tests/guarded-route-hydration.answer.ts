@@ -16,6 +16,7 @@ export const PATHS = [
   '/sync',
   '/async',
   '/deny',
+  '/deny-both',
   '/deny-async',
   '/redirect',
   '/throws',
@@ -24,6 +25,7 @@ export const PATHS = [
   '/validate-fails',
   '/nested/inner',
   '/loaded',
+  '/account/orders',
   '/lazy',
   '/open',
 ]

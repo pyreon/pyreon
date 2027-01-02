@@ -19,6 +19,7 @@ import {
   byTag,
   emitClient,
   emitNativeModules,
+  nativeContent,
   nativeDataBlocker,
   hasNativeMutationComponent,
   hasNativeStreamComponent,
@@ -42,10 +43,12 @@ import { emitWebhooks } from '../emit/webhooks'
 import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
 import type { IrDocument, IrNote, IrOperation, IrType, OperationReach } from "./ir";
-import { collectRefNames, usesBigInt, visitTypes } from "./walk";
-import { cyclicModels, modelDependencies, reachableModels, smallestValues } from "./graph";
+import { usesBigInt, visitTypes } from "./walk";
+import { cyclicModels, modelDependencies, smallestValues } from "./graph";
 import { byCodeUnit } from "./order";
+import { fitsNativeModule, MAX_NESTED_SCHEMA_TYPES, nestsReferences, type NativeContent } from "../emit/native-size";
 import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
+import { dialectOf } from "../emit/validator";
 import {
   loadOpenApi,
   parsePagination,
@@ -148,9 +151,11 @@ function* pipeline(
   applyStreams(doc, config);
   assertInt64Validation(doc);
   noteNoFiniteValue(doc);
-  if (config.target === "multiplatform") {
-    noteInt64Native(doc);
-    noteNativeFreeForm(doc, reachOf(doc, config));
+  if (config.target === "multiplatform") noteInt64Native(doc);
+  if (writesNativeModules(config)) {
+    const content = nativeContent(doc, config.nativeAuth !== undefined);
+    noteNativeFreeForm(doc, content, reachOf(doc, config));
+    if (dialectOf(config.validator).inlineRefsOnNative) noteLargeNativeSchemas(doc, content);
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
@@ -224,11 +229,7 @@ function* pipeline(
     push(emitAtlasScenarios(doc, { faker: has("faker") }));
     push(emitAtlasWrapper(doc));
   }
-  // The native modules are the `client` + `queries` emitters' native LAYOUT,
-  // not a separate output — so they follow the same plugin selection. Emitting
-  // them unconditionally meant `--plugins schemas` still produced a client and
-  // a data component, which is the opposite of what was asked for.
-  if (native && (has("client") || has("queries"))) {
+  if (writesNativeModules(config)) {
     for (const f of emitNativeModules(doc, {
       native,
       baseUrl: config.baseUrl,
@@ -453,6 +454,38 @@ function noteInt64Native(doc: IrDocument): void {
 }
 
 /**
+ * The native modules are the `client` + `queries` emitters' native LAYOUT, not a separate output, so they follow the
+ * same plugin selection. Emitting them unconditionally meant `--plugins schemas` still produced a client and a data
+ * component, which is the opposite of what was asked for.
+ */
+function writesNativeModules(config: ResolvedConfig): boolean {
+  return config.target === "multiplatform" && (config.plugins.includes("client") || config.plugins.includes("queries"));
+}
+
+/**
+ * With zod, a native schema holds the schemas it refers to, because PMTC does not check a field that names another
+ * schema. One that would grow too large that way names them. One note for all of them: they are usually one group
+ * of models that refer to each other.
+ */
+function noteLargeNativeSchemas(doc: IrDocument, content: NativeContent): void {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  // Only an object with fields has a schema of its own. Any other model is written inside the schemas that use it.
+  const large = [
+    ...content.models.filter((m) => isStructType(m.type) && !nestsReferences(m.type, models, m.name)).map((m) => `\`${m.name}\``),
+    ...content.operations.filter((o) => o.schema && !nestsReferences(o.schema, models)).map((o) => `the response of \`${o.op.id}\``),
+  ];
+  if (large.length === 0) return;
+  const named = large.slice(0, 5).join(", ");
+  (doc.notes as IrNote[]).push({
+    code: "native-large-schema",
+    at: "#/components/schemas",
+    message:
+      `${named}${large.length > 5 ? ` and ${large.length - 5} more` : ""} would hold more than ${MAX_NESTED_SCHEMA_TYPES.toLocaleString("en-US")} types with the models they refer to nested in their zod schema, ` +
+      "so the native schema names those models instead. The native check then skips the fields that refer to another model; their types, and the check on the web, stay complete.",
+  });
+}
+
+/**
  * A free-form JSON value has no native type. The web holds it as `unknown`;
  * PMTC lowers `unknown` to Swift `Any` (not `Codable`) and Kotlin `Any?` (no
  * kotlinx.serialization serializer), so a model a native module declares with
@@ -462,21 +495,17 @@ function noteInt64Native(doc: IrDocument): void {
  */
 function noteNativeFreeForm(
   doc: IrDocument,
+  content: NativeContent,
   reach: ReadonlyMap<string, OperationReach>,
 ): void {
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
   const source = new Map(doc.models.map((m) => [m.name, m.source?.at]));
-  const roots = new Set<string>();
-  for (const op of doc.operations) {
-    collectRefNames(op.response, roots);
-    collectRefNames(op.body?.type, roots);
-    collectRefNames(op.stream?.event, roots);
-  }
-  for (const name of [...reachableModels(doc, roots)].sort(byCodeUnit)) {
-    const type = models.get(name);
+  for (const { name, type } of [...content.models].sort((a, b) => byCodeUnit(a.name, b.name))) {
     if (!isStructType(type) && !isNullableStruct(type)) continue;
+    // Too large to walk: `emitNativeModules` refuses it by name.
+    if (!fitsNativeModule(type, models, name)) continue;
     const paths: string[] = [];
-    freeFormPaths(nativeModelType(name, type as IrType, models), name, paths);
+    freeFormPaths(nativeModelType(name, type, models), name, paths);
     if (paths.length === 0) continue;
     (doc.notes as IrNote[]).push({
       code: "native-free-form-json",
@@ -520,10 +549,13 @@ function noteOperationFreeForm(
 /** The free-form paths of what an operation's native component decodes and sends. */
 function operationFreeFormPaths(op: IrOperation, where: string, models: ReadonlyMap<string, IrType>): string[] {
   const paths: string[] = [];
+  const add = (type: IrType | undefined, at: string): void => {
+    if (type && fitsNativeModule(type, models)) freeFormPaths(nativeView(type, models), at, paths);
+  };
   // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
-  if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
-  if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
-  if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
+  if (!isStreamOnly(op)) add(op.response, `${where} response`);
+  add(op.body?.type, `${where} body`);
+  add(op.stream?.event, `${where} event`);
 
   return paths;
 }

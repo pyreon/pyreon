@@ -83,24 +83,16 @@ describe('raw static short-circuit — equivalence seams', () => {
     expect(r2.search).toEqual({ q: 'react', page: 3 })
   })
 
-  it("literal '?' static pattern is only reachable byte-exactly — both raw and %-encoded URLs fall to the wildcard", () => {
+  it("a static path with a '?' in its name answers the escaped address, and the raw one is a query", () => {
     const routes = table()
     // '/faq?' — the '?' is a query separator; cleanPath '/faq' matches no
     // static route → falls to the catch-all.
     const viaRaw = resolveRoute('/faq?', routes)
     expect(viaRaw.path).toBe('/faq')
     expect(viaRaw.matched[viaRaw.matched.length - 1]?.path).toBe('(.*)')
-    // '/faq%3F' ALSO falls to the wildcard. A static route authored with a
-    // char that must be %-encoded in a URL ('/faq?') is reachable ONLY
-    // byte-exactly via the O(1) staticMap (key '/faq?') — and a byte-exact
-    // '/faq?' URL is impossible (the '?' splits the query). The general lane
-    // keys its segment bucket on the route's RAW first segment ('faq?') and
-    // dispatches on the URL's UNDECODED first segment ('faq%3F') BEFORE any
-    // per-segment decode, so the two never meet. This is the canonical
-    // matcher's long-standing behavior — a literal special char in a static
-    // PATTERN is pathological; author '/faq' or a `:param` instead.
+    // Names are compared as they are read, and `%3F` is read as `?`.
     const viaEncoded = resolveRoute('/faq%3F', routes)
-    expect(viaEncoded.matched[viaEncoded.matched.length - 1]?.path).toBe('(.*)')
+    expect(viaEncoded.matched[viaEncoded.matched.length - 1]?.path).toBe('/faq?')
   })
 
   it('%-encoded static pattern matches its identical raw URL byte-for-byte', () => {

@@ -38,7 +38,7 @@ import { pathToFileURL } from 'node:url'
 import type { ComponentIntelligence, ComponentRef } from '../core'
 import { defineAtlasPlugin } from '../plugins'
 import type { AtlasPlugin, DecorateContext } from '../plugins'
-import { hostCollectGarbage, type MountRuntime, sizeOfGraph, wireAnswerBoundary } from '../verify/harness'
+import { hostCollectGarbage, type MountRuntime, sizeOfGraph, wireInternal } from '../verify/harness'
 import { closedRequestOf } from '../verify/request-guard'
 import {
   type PackageMap,
@@ -82,6 +82,8 @@ export async function createModuleLoader(
    * this is threaded through rather than being a dev-server-only fix.
    */
   alias: readonly { find: string | RegExp; replacement: string }[] = [],
+  /** The `compat` option of the project's own `pyreon()`. Without it the components would run on the original framework. */
+  compat?: string,
 ): Promise<ModuleLoader> {
   // Structural types, not `typeof import('vite')`: naming Vite's types here
   // would put it in the type graph unconditionally, defeating the dynamic
@@ -112,7 +114,7 @@ export async function createModuleLoader(
     // `devErrorPrinter` injects a virtual module for a browser console this
     // loader does not have; `ssrTemplate` would lower JSX to string templates,
     // and a string cannot be mounted.
-    plugin = factory({ devErrorPrinter: false, ssrTemplate: false })
+    plugin = factory({ devErrorPrinter: false, ssrTemplate: false, ...(compat ? { compat } : {}) })
   } catch {
     return runtimeLoader()
   }
@@ -170,6 +172,7 @@ export async function createModuleLoader(
             if (importer && configFiles.has(importer)) {
               return resolveFromWorkspace(id, workspaceDirs)
             }
+
             return undefined
           },
         }
@@ -184,6 +187,8 @@ export async function createModuleLoader(
     enforce: 'pre' as const,
     resolveId(this: { environment: Environment }, id: string, importer?: string): Promise<string | undefined> | undefined {
       if (!id.startsWith('@pyreon/')) return undefined
+      // The JSX of a compat project belongs to its layer: the Pyreon plugin knows which files that means.
+      if (compat && /^@pyreon\/core\/jsx-(?:dev-)?runtime$/.test(id)) return undefined
       asNode ??= createIdResolver(this.environment.config)
 
       return asNode(this.environment, id, importer)
@@ -276,6 +281,7 @@ function quietLogger(): Record<string, unknown> {
     if (!verbose) return
     console[level === 'info' ? 'log' : level](msg)
   }
+
   return {
     info: emit('info'),
     warn: emit('warn'),
@@ -346,6 +352,9 @@ export async function loadRuntime(
       loader.load('@pyreon/runtime-server').catch(() => undefined),
       // Optional: a core without this entry reports a `notFound()` as an error itself.
       loader.load('@pyreon/core/internal').catch(() => undefined),
+      // In a compat project this is the runtime of its layer, which tells core how to wrap a component
+      // (`MountRuntime.appComponent`). Loaded before any component, so that the first one is wrapped too.
+      loader.load('@pyreon/core/jsx-runtime').catch(() => undefined),
     ])
     const h = core.h
     const mount = dom.mount
@@ -353,6 +362,7 @@ export async function loadRuntime(
     if (typeof h !== 'function' || typeof mount !== 'function') return undefined
     const gc = hostCollectGarbage()
     const hasRegistry = typeof reactivity.getReactiveGraph === 'function'
+
     return {
       h: h as MountRuntime['h'],
       mount: mount as MountRuntime['mount'],
@@ -372,7 +382,7 @@ export async function loadRuntime(
           }
         : {}),
       ...(gc ? { collectGarbage: gc } : {}),
-      ...wireAnswerBoundary(internal),
+      ...wireInternal(internal),
       ...ssrHalf(dom, server),
     }
   } catch (err) {
@@ -411,6 +421,7 @@ function ssrHalf(
   ) {
     return {}
   }
+
   return {
     renderToString: renderToString as NonNullable<MountRuntime['renderToString']>,
     hydrateRoot: hydrateRoot as NonNullable<MountRuntime['hydrateRoot']>,
@@ -493,6 +504,7 @@ export async function loadComponent(
   if (typeof candidate !== 'function') {
     return { reason: `${source} has no callable export named "${name}"` }
   }
+
   return { component: candidate as ComponentRef }
 }
 

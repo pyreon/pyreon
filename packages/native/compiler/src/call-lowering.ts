@@ -77,6 +77,12 @@ export interface ParseContext {
    * initializers (`const nodes = [...]` → the array literal), else `node`.
    */
   resolveStatic(node: AstNode | undefined): AstNode | undefined
+  /**
+   * Like {@link ParseContext.resolveStatic}, with the names in a value from the top of the file as they are meant there: a
+   * plain constant is put in its place, and the build stops at a name that the component has as well. For an object whose
+   * values become code of the component (the options of a hook).
+   */
+  constantValue(node: AstNode | undefined): AstNode | undefined
   /** `node` with parentheses and TypeScript-only layers (`as`, `satisfies`, `!`) removed. */
   unwrap(node: AstNode | undefined): AstNode | undefined
   /** An object property's static key (`a`, `'a'`, `` `a` ``), or `undefined` for a computed one. */
@@ -282,6 +288,17 @@ export interface DeclTyping {
    * lowering (`if (token) { … }`) instead of emitting a bare optional as a condition.
    */
   methodReturn?(decl: ExtDecl, method: string): TypeIR | undefined
+  /**
+   * The runtime types that this container hands out (`typeRef`s named `name`, a marker of a map) and how a member of a value
+   * of one is typed, wherever the value is by then: a local, the parameter of a callback.
+   */
+  resultTypes?: readonly RuntimeValueType[]
+}
+
+/** How the members of a value of the runtime type `name` are typed, from its type arguments. */
+export interface RuntimeValueType {
+  readonly name: string
+  member(args: readonly TypeIR[], property: string): TypeIR | undefined
 }
 
 /** The conditions `<Suspense>` / `<ErrorBoundary>` OR over, as target text. */
@@ -348,8 +365,6 @@ export interface DeclEmitter {
   readonly usesSizeClass?: boolean | undefined
   /** Omit the synthetic binding from a previously nameless declaration's legacy hash. */
   readonly legacyName?: boolean | undefined
-  /** Rename module-value links in this declaration's payload when the file's value/type namespace is separated. */
-  rename?(decl: ExtDecl, renames: ReadonlyMap<string, string>): void
   /** A field value rooted at this declaration. Return undefined to keep the normal controlled-field path. */
   readonly valueBinding?: DeclValueBinding | undefined
   /** Describe a For row over this container's source expression. The core supplies the plugin and row name. */

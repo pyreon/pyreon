@@ -225,7 +225,7 @@ Two more deliberate behaviours:
 
 Atlas reads `resolve.alias` out of your project's **own vite config** — so a component importing through `~/components/…` resolves without any Atlas configuration.
 
-Only `resolve.alias` is taken, never your plugins: Atlas already runs the real `@pyreon/vite-plugin`, and a second copy would compile every component's JSX twice. `resolve.conditions` is deliberately not inherited either — Atlas resolves workspace packages through the `bun` condition on purpose.
+Atlas takes `resolve.alias` and the `compat` option of `pyreon()` ([below](#a-project-with-a-compat-layer)), never your plugins: it already runs the real `@pyreon/vite-plugin`, and a second copy would compile every component's JSX twice. `resolve.conditions` is deliberately not inherited either — Atlas resolves workspace packages through the `bun` condition on purpose.
 
 If your vite config can't be loaded (it imports a plugin this command doesn't install, or reads env the workbench doesn't set), Atlas says so and you can declare aliases explicitly:
 
@@ -235,6 +235,21 @@ export const alias = { '~': './src' }
 ```
 
 Explicit entries win — Vite matches in order, and these are placed first.
+
+### A project with a compat layer
+
+Since 0.63, Atlas reads the `compat` option out of your vite config and shows React, Preact, Vue, Solid and Svelte style components on that layer, as your app does:
+
+```ts
+// vite.config.ts
+export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
+```
+
+`scan`, `verify`, `dev`, `build` and `verify-browser` all follow it, so `useState` and its relatives have their component, and a click in a play script updates the page. There is nothing to set in `atlas.config.ts`.
+
+- **Run Atlas in the folder of the app.** One run has one layer, the one in the vite config of the folder where it starts. At the root of a workspace, an app with `compat` in `apps/shop` is found too, but it runs without its layer. In the same way, a Pyreon package below a folder with `compat` runs on that layer. Atlas prints a warning that names such packages: run `atlas verify` in each of them. A package without a vite config runs on the layer of the run.
+- **A library that imports `react` itself**, such as zustand in a Preact app, fails in `scan` and `verify` if only an alias in your own vite config sends its import to the layer. They run in Node, which doesn't know the alias, so the library gets the real React. `verify-browser` and the workbench follow the alias. With `compat: 'react'` no alias is needed: such a library is on the layer everywhere.
+- **A vite config that can't be loaded** has no `compat` option to read. Atlas prints a warning, and the components run without the layer.
 
 **A component that fails to load no longer takes down the workbench.** Each component is imported individually and non-fatally, so a broken import degrades that component's canvas to an error card naming the real cause (`Cannot find module '~/shared/tokens'`) while every other component still renders.
 

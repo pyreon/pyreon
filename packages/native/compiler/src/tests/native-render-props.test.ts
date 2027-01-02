@@ -177,8 +177,8 @@ export function App() { return <Shell render={(it) => <Text>{it.title}</Text>} /
   })
 
   it('a component from ANOTHER file is lowered from the callback shape alone', () => {
-    // `GetBookData` is not declared here — the generated-client case.
-    const src = `export function Screen() { return <GetBookData bookId="1">{(b: Member | undefined) => <Text>{b?.name ?? '…'}</Text>}</GetBookData> }`
+    // The generated-client case.
+    const src = `import { GetBookData } from './client'\nexport function Screen() { return <GetBookData bookId="1">{(b: Member | undefined) => <Text>{b?.name ?? '…'}</Text>}</GetBookData> }`
     expect(swift(src).code).toContain('GetBookData(bookId: "1", children: { b in')
     expect(kotlin(src).code).toContain('GetBookData(bookId = "1", children = { b ->')
   })

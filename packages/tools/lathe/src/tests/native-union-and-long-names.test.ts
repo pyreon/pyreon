@@ -406,7 +406,7 @@ describe('an inline-object read response beside same-shape mutation types', () =
 
   it('is named once and both positions use the name', () => {
     expect(module).toContain('export type GetThingResponse = {')
-    expect(module).toContain('children: (data: GetThingResponse | undefined) => VNodeChild')
+    expect(module).toContain('children: (data: GetThingResponse | undefined, error: Error | undefined, refetch: () => void) => VNodeChild')
     expect(module).toContain('useQuery<GetThingResponse>(')
   })
 
