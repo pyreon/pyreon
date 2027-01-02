@@ -157,7 +157,7 @@
       "warnings": 0
     },
     "fixture:every-primitive.tsx|kotlin": {
-      "sha": "00a91fba24e07fa860ebeb0dddc56670ae9bebc01247a62821f9544fa861333f",
+      "sha": "5c8972f39a9c3fc2241ffd82d11a207e1ee0a2cb8d32e4a41174c49e6f13119b",
       "bytes": 7559,
       "warnings": 0
     },
@@ -3097,9 +3097,9 @@
       "warnings": 0
     },
     "golden-fixture:form-plugin-field-array.tsx|kotlin": {
-      "sha": "b9594907d24c11d658534055d3552e8ce866faf4c7a44e7846018a9d9565cc05",
-      "bytes": 858,
-      "warnings": 1
+      "sha": "77fe5f5cea49d6486a7501876d2e6c96fc790047c6d7779e7740a59d759a09a1",
+      "bytes": 843,
+      "warnings": 0
     },
     "golden-fixture:form-plugin-partial-config.tsx|swift": {
       "sha": "b30d78f9120dbe11770b0279832dd0479b341978a1c9734fc0d3c8896d6d07d7",

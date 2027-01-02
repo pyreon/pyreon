@@ -220,6 +220,10 @@ fun Button(
 }
 
 class LazyListScope {
+  fun item(key: Any? = null, content: @Composable () -> Unit) {
+    content()
+  }
+
   fun <T> items(items: List<T>, key: (T) -> Any, itemContent: @Composable (T) -> Unit) {
     items.forEach { itemContent(it) }
   }

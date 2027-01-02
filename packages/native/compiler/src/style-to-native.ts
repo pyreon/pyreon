@@ -291,8 +291,11 @@ export function styleDrawsSurface(e: ExprIR): boolean {
  * nested inside needs on its scroll axis (Compose throws at measure time when a `LazyColumn` or a `verticalScroll`
  * is measured with an infinite maximum height). Exactly what the emit writes: a fixed `height` (`.height(n.dp)`) or a
  * `maxHeight` (`.heightIn(max = n.dp)`) bounds the vertical axis, `width` / `maxWidth` the horizontal one. A percentage
- * or any other unit lowers to nothing and bounds nothing (`fillMaxHeight()` keeps an infinite constraint infinite), and
- * a conditional style bounds an axis only when every branch does. `minHeight` and `aspectRatio` are not counted.
+ * or any other unit lowers to nothing and bounds nothing (`fillMaxHeight()` keeps an infinite constraint infinite).
+ * `minHeight` and `aspectRatio` are not counted.
+ *
+ * Of a conditional style the emit always writes a size: a `height` or `width` that only one branch has stands there in
+ * both states (`emitDynamic`), and a maximum is the one of the first branch (`foldFrame`).
  */
 export function styleBoundedAxes(styleValue: ExprIR): ('vertical' | 'horizontal')[] {
   const leaves: { name: string; value: ExprIR }[][] = []
@@ -304,7 +307,7 @@ export function styleBoundedAxes(styleValue: ExprIR): ('vertical' | 'horizontal'
   if (!collect(styleValue)) return []
   const lowered = leaves.map((fields) => lowerObject(fields, 'kotlin'))
   const bounds = (size: 'height' | 'width', max: 'maxH' | 'maxW'): boolean =>
-    lowered.every((lo) => lo.slots[size] !== undefined || lo.frame[max] !== undefined)
+    lowered.some((lo) => lo.slots[size] !== undefined) || lowered[0]!.frame[max] !== undefined
 
   return [...(bounds('height', 'maxH') ? (['vertical'] as const) : []), ...(bounds('width', 'maxW') ? (['horizontal'] as const) : [])]
 }

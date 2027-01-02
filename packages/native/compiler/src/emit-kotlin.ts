@@ -256,7 +256,7 @@ import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
-import { sourceLocationOf, thrownIn } from './source-location'
+import { locatedAs, sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -7177,7 +7177,9 @@ function emitKotlinUnclaimedElement(e: Extract<ExprIR, { kind: 'jsx-element' }>,
 
   // The element as Compose's scrollable rule sees it (a scroller, a size bound, a component that renders scrollers),
   // checked and tracked where it is emitted, whatever position it sits in (#4970).
-  return withScrollRole(e, () => emitKotlinJsxTag(e, indent))
+  const placed = withForInPlace(e)
+
+  return withScrollRole(placed, () => emitKotlinJsxTag(placed, indent))
 }
 
 function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -7971,10 +7973,13 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
       _emitWarnings.push(forMissingByWarning(verdict.what, 'kotlin'))
   }
   const idPath = kotlinKey
+  // In the one LazyColumn of a <Scroll> the keys of all its parts are together (`emitKotlinLazyScroll`).
+  const place = _placeInLazyScroll.get(e)
+  const rowKey = place === undefined ? idPath : `"${place}:\${${idPath}}"`
+  const inLazyColumn = (rows: string): string => (place === undefined ? `LazyColumn {\n${' '.repeat(indent + 2)}${rows}\n${' '.repeat(indent)}}` : rows)
 
-  if (!renderArrow || renderArrow.expr.kind !== 'arrow') {
-    return `LazyColumn {\n${' '.repeat(indent + 2)}items(${items}, key = { ${idPath} }) {}\n${' '.repeat(indent)}}`
-  }
+  const isEager = isEagerFor(e)
+  if (!renderArrow || renderArrow.expr.kind !== 'arrow') return isEager ? `for (item in ${items}) {}` : inLazyColumn(`items(${items}, key = { ${rowKey} }) {}`)
   const arrow = renderArrow.expr as Extract<ExprIR, { kind: 'arrow' }>
   const param = arrow.params[0] ?? 'item'
   const body = arrow.body
@@ -8009,12 +8014,12 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     }
   }
   // An EAGER <For> (`pyreonEager`, set by a lowering whose list is a plain
-  // flex container — elements `<List>`) lays its rows out in the ENCLOSING
+  // flex container — elements `<List>` — and by `withForInPlace`) lays its rows out in the ENCLOSING
   // Row / Column instead of its own LazyColumn: a LazyColumn inside a Row stacks
   // the rows vertically, and inside another scrolling or unbounded parent it
   // measures with infinite height. `key(…)` keeps each row's identity across
   // updates, as `items(key = …)` does for the lazy form.
-  if (e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)) {
+  if (isEager) {
     const rowName = kotlinIdent(param)
     const keyExpr = idPath === 'it' ? rowName : idPath.startsWith('it.') ? `${rowName}.${idPath.slice(3)}` : rowName
     return (
@@ -8026,17 +8031,15 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     )
   }
 
-  return (
-    `LazyColumn {\n` +
-    `${' '.repeat(indent + 2)}items(${items}, key = { ${idPath} }) { ${kotlinIdent(param)} ->\n` +
-    `${pad}${bodyText}\n` +
-    `${close}}\n` +
-    `${outerClose}}`
-  )
+  return inLazyColumn(`items(${items}, key = { ${rowKey} }) { ${kotlinIdent(param)} ->\n${pad}${bodyText}\n${close}}`)
 }
 
 /** The marker attribute a lowering sets on a `<For>` it wants laid out eagerly in its parent. */
 export const FOR_EAGER_ATTR = 'pyreonEager'
+
+function isEagerFor(e: JsxElementIR): boolean {
+  return e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)
+}
 
 /** Push an emit warning once (the same site can be reached twice by re-entrant dispatch). */
 /**
@@ -8796,6 +8799,7 @@ function emitKotlinLayoutModifier(
   // the PAGE's background, not a view styling token). Skipped here so the
   // generic tail never double-lowers a prop the host already lowered.
   omit: ReadonlySet<string> = EMPTY_OMIT,
+  scroll = '',
 ): string {
   const parts: string[] = []
   // One guard for every styling prop the HOST lowers itself (only
@@ -8829,6 +8833,7 @@ function emitKotlinLayoutModifier(
   if (marginY !== undefined) {
     parts.push(`.padding(vertical = ${marginY}.dp)`)
   }
+  const outside = parts.length
   // Inline `style={{ … }}` → Compose Modifier calls (the CSS-in-JS connector).
   // Read the raw object literal off the attr (an object value isn't reachable
   // via `readStaticAttrKotlin`, which returns only string/number/boolean).
@@ -8867,6 +8872,13 @@ function emitKotlinLayoutModifier(
   const background = stylingValue('background', (v) => resolveColor(String(v), 'kotlin'))
   if (background !== undefined) {
     parts.push(`.background(${background})`)
+  }
+  // A modifier wraps the ones after it. What stands before `scroll` is of the window (its size, its background), and the
+  // padding after it scrolls with the content, as on the web.
+  if (scroll !== '') {
+    const own = parts.splice(outside)
+    const isPadding = (part: string) => part.startsWith('.padding(')
+    parts.push(...own.filter((part) => !isPadding(part)), scroll, ...own.filter(isPadding))
   }
   const padding = stylingValue('padding', resolveSpace)
   if (padding !== undefined) {
@@ -9709,21 +9721,44 @@ function emitKotlinLayer(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
  * Emit `<Scroll>` as a Compose `Column`/`Row` with a scroll modifier.
  * `axis="horizontal"` → `Row(Modifier.horizontalScroll(rememberScrollState()))`;
  * vertical (default) → `Column(Modifier.verticalScroll(rememberScrollState()))`.
- * The scroll modifier leads the chain; padding/background/radius from
- * `emitKotlinLayoutModifier` append after it (its `Modifier` prefix is
- * stripped so the chain stays single-rooted).
+ * Its size, background and corners stand before the scroll modifier, its
+ * padding after it (`emitKotlinLayoutModifier`).
  */
 /**
- * Does this child lower to a Compose LAZY list (i.e. its own vertical
- * scroller)? Today that is `<For>` → `LazyColumn`.
- *
- * Used by `emitKotlinScroll` to avoid nesting a lazy list inside a
- * `Column(Modifier.verticalScroll())`, which Compose rejects at MEASURE time
- * rather than at compile time — see the note at the call site.
+ * The `<For>` that `c` is, when its rows are a Compose LAZY list, which scrolls by itself. An eager one (`FOR_EAGER_ATTR`)
+ * lays its rows out in its parent.
  */
-function isKotlinLazyListChild(e: ExprIR): boolean {
-  return e.kind === 'jsx-element' && e.tag === 'For'
+function lazyListOf(c: ChildIR): JsxElementIR | undefined {
+  const e = c.kind === 'expr' ? unparenExpr(c.expr) : undefined
+
+  return e?.kind === 'jsx-element' && e.tag === 'For' && !isEagerFor(e) ? e : undefined
 }
+
+/** `children` with the ones of a fragment in its place, as the web lays them out. */
+function withoutFragments(children: readonly ChildIR[]): ChildIR[] {
+  return children.flatMap((c) => {
+    const e = c.kind === 'expr' ? unparenExpr(c.expr) : undefined
+
+    return e?.kind === 'jsx-fragment' ? withoutFragments(e.children) : [c]
+  })
+}
+
+/**
+ * What the one `LazyColumn` holds that a vertical `<Scroll>` with a `<For>` among its children becomes: each `<For>` as
+ * `items(…)`, every other child as `item { … }`, in their order. Compose lets no lazy list into a scrolling `Column`, so
+ * the list does the scrolling for all of them. Undefined for a `<Scroll>` that keeps its `Column` or `Row`, as one does
+ * where nothing limits its height: `around` is the nearest vertical frame, and a `LazyColumn` cannot stand there either.
+ */
+function partsOfLazyScroll(e: JsxElementIR, around: FrameKind | undefined): readonly ChildIR[] | undefined {
+  if (e.tag !== 'Scroll' || readStaticAttrKotlin(e, 'axis') === 'horizontal') return undefined
+  if (isScrollerFrame(around) && !ownBoundedAxes(e).includes('vertical')) return undefined
+  const parts = withoutFragments(e.children)
+
+  return parts.some((c) => lazyListOf(c) !== undefined) ? parts : undefined
+}
+
+/** The place of a `<For>` among the parts of its `<Scroll>` (`partsOfLazyScroll`), when it is an entry of their one `LazyColumn`. */
+const _placeInLazyScroll = new WeakMap<JsxElementIR, number>()
 
 /**
  * Compose's scrollable-container rule, the one rule both the emit and the per-component summary apply: a scrollable
@@ -9731,10 +9766,11 @@ function isKotlinLazyListChild(e: ExprIR): boolean {
  * a BOUNDED maximum along its own axis, or `checkScrollableContainerConstraints` throws an IllegalStateException at
  * MEASURE time ("measured with an infinity maximum height"). Compile-only validation cannot see it (#3294, #4970).
  *
- * Two things make a maximum infinite: the content of a kept `<Scroll>` along its axis, and each row of a lazy `<For>`
- * (a `LazyColumn` item) vertically. One thing makes it finite again on the way down: an element whose emitted size
- * modifier caps that axis (`styleBoundedAxes`: `height` / `maxHeight`, `width` / `maxWidth`). An element across the
- * other axis passes the constraint through unchanged, so only the NEAREST frame of the same axis decides.
+ * Two things make a maximum infinite: the content of a kept `<Scroll>` along its axis, and each item of a `LazyColumn`
+ * vertically (a row of a lazy `<For>`, or what stands beside the `<For>` in its `<Scroll>`, `partsOfLazyScroll`). One
+ * thing makes it finite again on the way down: an element whose emitted size modifier caps that axis
+ * (`styleBoundedAxes`: `height` / `maxHeight`, `width` / `maxWidth`). An element across the other axis passes the
+ * constraint through unchanged, so only the NEAREST frame of the same axis decides.
  */
 type ScrollAxis = 'vertical' | 'horizontal'
 /** What a nested scrollable is, for the advice: a lazy list (`<For>`) or a scroll container (`<Scroll>`). */
@@ -9745,10 +9781,15 @@ type ExposedScrollers = ReadonlyMap<ScrollAxis, InnerScroller>
 /** What an element is to the rule. */
 type ScrollRole =
   /**
-   * A scrollable of `axis`: it needs a bounded maximum along it, and lays its own content out unbounded along it —
-   * unless its own size caps its content again (`contentBounds`, a kept `<Scroll>`'s `style` size: see `scrollRole`).
+   * A scrollable of `axis`: it needs a bounded maximum along it, which its own size can be (`bounded`), and lays its
+   * content out unbounded along it. `contentBounds`: the other axis, when its size caps that.
    */
-  | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; contentBounds: readonly ScrollAxis[] }
+  | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; bounded: boolean; contentBounds: readonly ScrollAxis[] }
+  /**
+   * A `<Scroll>` in a scroller of its axis, without a size along it: a plain `Column` or `Row`. It is as long as its
+   * content, as on the web and iOS, so the outer one scrolls it. Compose lets no scroll modifier stand there.
+   */
+  | { kind: 'flows'; axis: ScrollAxis; contentBounds: readonly ScrollAxis[] }
   /** An app component (same-file, or a compiled sibling's) whose view holds scrollers that nothing inside it bounds. */
   | { kind: 'renders'; exposed: ExposedScrollers }
   /** A layout primitive with a definite maximum size along `axes`. */
@@ -9757,27 +9798,41 @@ type ScrollRole =
 
 const NO_SCROLL_ROLE: ScrollRole = { kind: 'none' }
 
+interface ScrollFrame {
+  readonly axis: ScrollAxis
+  readonly kind: FrameKind
+  /** The component that puts it around a slot. */
+  readonly via?: string | undefined
+  /** That component has another place for the slot, which no scroller is around. */
+  readonly partly?: boolean | undefined
+  /** It is the one around a `<Scroll>` that does not scroll by itself there, and goes on in it. */
+  readonly flows?: true
+  warned: boolean
+}
+
 /**
  * The scrollers being emitted around the current position, innermost last. Per file; each frame is removed when the
  * element that opened it has been emitted.
  */
-let _scrollFrames: { axis: ScrollAxis; kind: FrameKind; warned: boolean; via?: string }[] = []
+let _scrollFrames: ScrollFrame[] = []
 /** App components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
 let _scrollRenderers: ReadonlyMap<string, ExposedScrollers> = new Map()
 /** Per app component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
 let _slotScrollFrames: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>> = new Map()
 
 /**
- * What a frame does to the maximum along its axis: unbounded by a scroller (`scroll`, `for`), capped (`bounded`), or
- * decided by a component this file cannot see (`unknown`: a package or plugin component, whose own frames around
- * the content it is given are not known here). `unknown` never warns: it is not evidence of an unbounded maximum,
- * and such content was never judged before #4970 either.
+ * What a frame does to the maximum along its axis: unbounded by a scroller (`scroll`; `for`, a row of a `<For>`; `item`,
+ * what stands beside a `<For>` in its `<Scroll>`), capped (`bounded`), or decided by a component this file cannot see
+ * (`unknown`: a package or plugin component, whose own frames around the content it is given are not known here).
+ * `unknown` never warns: it is not evidence of an unbounded maximum, and such content was never judged before #4970
+ * either.
  */
-type FrameKind = 'scroll' | 'for' | 'bounded' | 'unknown'
+type FrameKind = ScrollerFrame | 'bounded' | 'unknown'
+type ScrollerFrame = 'scroll' | 'for' | 'item'
 
 /** Whether a frame of `kind` lays its content out unbounded along its axis. */
-function isScrollerFrame(kind: FrameKind | undefined): kind is 'scroll' | 'for' {
-  return kind === 'scroll' || kind === 'for'
+function isScrollerFrame(kind: SlotFrameKind | undefined): kind is ScrollerFrame {
+  return kind === 'scroll' || kind === 'for' || kind === 'item'
 }
 
 /**
@@ -9785,59 +9840,98 @@ function isScrollerFrame(kind: FrameKind | undefined): kind is 'scroll' | 'for' 
  * site (`Clamp(children = { … })`), outside the component's own frames, so the call site opens these around it. An
  * axis left out has no frame there: the call site's own frames decide it.
  */
-type SlotFrames = ReadonlyMap<ScrollAxis, FrameKind>
+type SlotFrames = ReadonlyMap<ScrollAxis, SlotFrameKind>
+/** `partly …`: the slot has more than one place, and no scroller is around one of them. */
+type SlotFrameKind = FrameKind | `partly ${ScrollerFrame}`
 
-/** A `<Scroll>` whose only child is a lazy `<For>` emits no scroll modifier: the `LazyColumn` IS the scroller. */
-function scrollUnwrapsToLazyList(e: Extract<ExprIR, { kind: 'jsx-element' }>): boolean {
-  return (
-    readStaticAttrKotlin(e, 'axis') !== 'horizontal' &&
-    e.children.length === 1 &&
-    e.children[0]!.kind === 'expr' &&
-    isKotlinLazyListChild(e.children[0]!.expr)
-  )
+/** What the content of a slot is emitted in: it is written once for all its places, so a scroller around one of them counts. */
+function frameOfSlot(kind: SlotFrameKind): FrameKind
+function frameOfSlot(kind: SlotFrameKind | undefined): FrameKind | undefined
+function frameOfSlot(kind: SlotFrameKind | undefined): FrameKind | undefined {
+  return kind?.startsWith('partly ') ? (kind.slice('partly '.length) as ScrollerFrame) : (kind as FrameKind | undefined)
 }
 
-function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: ReadonlyMap<string, ExposedScrollers>): ScrollRole {
+/** The axes along which the `style` of `e` gives it a definite maximum size. */
+function ownBoundedAxes(e: JsxElementIR): readonly ScrollAxis[] {
+  const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
+
+  return style === undefined ? [] : styleBoundedAxes(style.value)
+}
+
+/** What `e` is where `around` are the nearest frames. */
+function scrollRole(e: JsxElementIR, renderers: ReadonlyMap<string, ExposedScrollers>, around: (axis: ScrollAxis) => FrameKind | undefined): ScrollRole {
   if (isAppComponentKotlin(e)) {
     const exposed = renderers.get(e.tag)
     return exposed === undefined ? NO_SCROLL_ROLE : { kind: 'renders', exposed }
   }
   if (e.tag === 'For') {
-    // An EAGER <For> (`pyreonEager`, elements' `<List>`) lays its rows out in the enclosing container: no LazyColumn.
-    if (e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)) return NO_SCROLL_ROLE
-    return { kind: 'scroller', axis: 'vertical', frame: 'for', inner: 'list', contentBounds: [] }
+    // An EAGER <For> (elements' `<List>`, or one where a LazyColumn cannot stand: `withForInPlace`) lays its rows out in
+    // the enclosing container: no LazyColumn, so the frames around it are the ones of its rows.
+    if (isEagerFor(e) || isScrollerFrame(around('vertical'))) return NO_SCROLL_ROLE
+    return { kind: 'scroller', axis: 'vertical', frame: 'for', inner: 'list', bounded: false, contentBounds: [] }
   }
-  if (e.tag === 'Scroll' && !scrollUnwrapsToLazyList(e)) {
-    // The scroll modifier LEADS the chain (`Modifier.verticalScroll(…).height(300.dp)`), and a modifier earlier in a
-    // Compose chain wraps the ones after it. So the <Scroll>'s own size does NOT bound the <Scroll>: the scroll node
-    // runs `checkScrollableContainerConstraints` on the constraints arriving from OUTSIDE, before the size node sees
-    // them (an outer scroller still makes it throw). It DOES bound the content: the scroll node measures what it
-    // wraps with an infinite max height (`constraints.copy(maxHeight = Constraints.Infinity)`), the `height` node
-    // inside it then fixes the height (`SizeNode` with `enforceIncoming` constrains 300..300 into 0..∞, giving
-    // 300..300), and the Column lays its children out within that. A `<For>` among them gets a finite maximum.
+  if (e.tag === 'Scroll' && partsOfLazyScroll(e, around('vertical')) === undefined) {
+    // Its size stands before the scroll modifier (`Modifier.height(300.dp).verticalScroll(…)`), and a modifier of Compose
+    // wraps the ones after it. So a size along its axis bounds the <Scroll>, wherever it stands, and not its content:
+    // the scroll node measures what it wraps with an infinite maximum along that axis.
     const axis = readStaticAttrKotlin(e, 'axis') === 'horizontal' ? 'horizontal' : 'vertical'
-    const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
-    return { kind: 'scroller', axis, frame: 'scroll', inner: 'scroll', contentBounds: style === undefined ? [] : styleBoundedAxes(style.value) }
+    const own = ownBoundedAxes(e)
+    const bounded = own.includes(axis)
+    const contentBounds = own.filter((a) => a !== axis)
+    if (!bounded && isScrollerFrame(around(axis))) return { kind: 'flows', axis, contentBounds }
+
+    return { kind: 'scroller', axis, frame: 'scroll', inner: 'scroll', bounded, contentBounds }
   }
   // A `<Modal open>` is a Compose `Dialog`: its content is measured in a window of its own, bounded by the screen.
   if (e.tag === 'Modal' && e.attrs.some((a) => a.kind === 'attr' && a.name === 'open')) {
     return { kind: 'bound', axes: ['vertical', 'horizontal'] }
   }
-  // Every other canonical primitive (an unwrapped `<Scroll>` included) writes its `style` size onto its own container.
+  // Every other canonical primitive (a `<Scroll>` that is a `LazyColumn` included: its <For> is the scroller) writes its
+  // `style` size onto its own container.
   if (!CANONICAL_PRIMITIVES.has(e.tag)) return NO_SCROLL_ROLE
-  const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
-  const axes = style === undefined ? [] : styleBoundedAxes(style.value)
+  const axes = ownBoundedAxes(e)
 
   return axes.length === 0 ? NO_SCROLL_ROLE : { kind: 'bound', axes }
 }
 
+/** The nearest frame of `axis` around the position that is being emitted. */
+function nearestFrame(axis: ScrollAxis): (typeof _scrollFrames)[number] | undefined {
+  return _scrollFrames.findLast((f) => f.axis === axis)
+}
+
+const FOR_IN_PLACE_WARNING =
+  'A <For> that is not directly in its <Scroll> builds all its rows at once on Android. Written directly in the <Scroll>, beside its other children, it builds only the visible ones. A condition around it goes into the list (each={show() ? rows() : []}).'
+
+const FLOWING_SCROLL = 'A <Scroll> without a height inside another one does not scroll by itself, so the outer one is the one that counts here.'
+
+/** One list is written for every place a component has for its children, so it is no lazy one in the place that does not scroll either. */
+const inSlotOf = (via: string): string =>
+  `The <Scroll> is the one ${via}. Where that component puts them into something else, such as a <Stack>, the rows do not scroll by themselves: put a <Scroll> around them there too.`
+
+/**
+ * A `<For>` where nothing limits its height (`isScrollerFrame`), marked to lay its rows out in its parent: Compose lets no
+ * `LazyColumn` stand there. In a `<Scroll>` that is worth a warning. Rows in a row of a list are ordinary.
+ */
+function withForInPlace(e: JsxElementIR): JsxElementIR {
+  if (e.tag !== 'For' || isEagerFor(e)) return e
+  const frame = nearestFrame('vertical')
+  if (frame === undefined || !isScrollerFrame(frame.kind)) return e
+  const warning = [FOR_IN_PLACE_WARNING, frame.flows && FLOWING_SCROLL, frame.via !== undefined && frame.partly && inSlotOf(frame.via)].filter(Boolean).join(' ')
+  if (frame.kind !== 'for' && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+
+  return locatedAs(e, { ...e, attrs: [...e.attrs, { kind: 'attr', name: FOR_EAGER_ATTR, value: { kind: 'literal', value: true } }] })
+}
+
 /** Apply the rule to `e` where it is emitted: check it against the frames around it, and open its own around `run`. */
 function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () => T): T {
-  const role = scrollRole(e, _scrollRenderers)
-  if (role.kind === 'scroller') {
-    nestedScrollHazard(role.axis, role.inner, role.inner === 'list' ? 'A <For> (a LazyColumn)' : `A ${role.axis} <Scroll>`)
+  const role = scrollRole(e, _scrollRenderers, (axis) => nearestFrame(axis)?.kind)
+  if (role.kind === 'scroller' || role.kind === 'flows') {
     const content = role.contentBounds.reduce<() => T>((next, axis) => () => withScrollFrame(axis, 'bounded', next), run)
-    return withScrollFrame(role.axis, role.frame, content)
+    if (role.kind === 'scroller') return withScrollFrame(role.axis, role.frame, content)
+    const { kind, via, partly } = nearestFrame(role.axis)!
+    if (via !== undefined && partly) notePlainScroll(role.axis, via)
+
+    return withScrollFrame(role.axis, kind, content, { via, partly, flows: true })
   }
   if (role.kind === 'renders') {
     renderedScrollHazards(role.exposed, `<${e.tag}>, a component that renders`)
@@ -9849,6 +9943,13 @@ function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () 
   }
 
   return run()
+}
+
+/** A `<Scroll>` that is given to a component is written once too. This is for one that has a place that scrolls and one that does not. */
+function notePlainScroll(axis: ScrollAxis, via: string): void {
+  const size = axis === 'vertical' ? 'height' : 'width'
+  const warning = `A ${axis} <Scroll> inside another one does not scroll by itself on Android: the outer one scrolls its content too. Here that is the one ${via}. Where that component puts them into something else, such as a <Stack>, this content does not scroll: give this <Scroll> a ${size} (style={{ ${size}: 240 }}), and it scrolls in both.`
+  if (!_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 }
 
 /** A call to (or reference rendered as) the view helper `name`: its exposed scrollers, checked where it is emitted. */
@@ -9877,7 +9978,7 @@ function withSlotScrollFrames<T>(e: JsxElementIR, slot: string, run: () => T): T
   if (frames === undefined || frames.size === 0) return run()
   const via = `<${tag}> puts around its ${slot === 'children' ? 'children' : `\`${slot}\``}`
 
-  return [...frames].reduce<() => T>((next, [axis, kind]) => () => withScrollFrame(axis, kind, next, via), run)()
+  return [...frames].reduce<() => T>((next, [axis, kind]) => () => withScrollFrame(axis, frameOfSlot(kind), next, { via, partly: kind !== frameOfSlot(kind) }), run)()
 }
 
 /**
@@ -9905,8 +10006,8 @@ function withUnseenComponentFrames<T>(run: () => T): T {
   return withScrollFrame('vertical', 'unknown', () => withScrollFrame('horizontal', 'unknown', run))
 }
 
-function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, via?: string): T {
-  const frame = via === undefined ? { axis, kind, warned: false } : { axis, kind, warned: false, via }
+function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, from: Pick<ScrollFrame, 'via' | 'partly' | 'flows'> = {}): T {
+  const frame: ScrollFrame = { axis, kind, warned: false, ...from }
   _scrollFrames.push(frame)
   try {
     return run()
@@ -9916,33 +10017,48 @@ function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, via
   }
 }
 
-/** Name `what`, a scrollable of `axis`, when the nearest frame of that axis leaves it unbounded — once per frame. */
+/**
+ * Name `what`, a scrollable of `axis`, when the nearest frame of that axis leaves it unbounded — once per frame. A list
+ * stops the build: it is one that a component, a view helper or a package renders (`withForInPlace` lays out the others),
+ * so it cannot know there that nothing limits its height.
+ */
 function nestedScrollHazard(axis: ScrollAxis, inner: InnerScroller, what: string): void {
-  const frame = _scrollFrames.findLast((f) => f.axis === axis)
-  if (frame === undefined || frame.warned || !isScrollerFrame(frame.kind)) return
-  frame.warned = true
+  const frame = nearestFrame(axis)
+  if (frame === undefined || !isScrollerFrame(frame.kind)) return
+  if (inner === 'list') throw new Error(`[Pyreon] ${nestedScrollWarning(axis, inner, frame.kind, what, frame.via)}`)
+  // A `<Scroll>` that goes on in the outer one is no other scroller.
+  const scroller = _scrollFrames.findLast((f) => f.axis === axis && f.flows !== true)!
+  if (scroller.warned) return
+  scroller.warned = true
   _emitWarnings.push(nestedScrollWarning(axis, inner, frame.kind, what, frame.via))
 }
 
-/** The warning, with the fix that fits the shape. `via`: the component whose frame around a slot it is. */
-function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: 'scroll' | 'for', what: string, via?: string): string {
+/** What to write for a list that a component, a view helper or a package renders in a frame of that kind. */
+const LIST_FIX: Readonly<Record<ScrollerFrame, string>> = {
+  for: 'Write the <For> in the row itself.',
+  item: 'Write the <For> directly in the <Scroll>, beside its other children: they scroll as one list.',
+  scroll:
+    'Put the <Scroll> into that component or helper, with the <For> directly in it, instead of around it. Or write the <For> directly in this <Scroll>, beside its other children: they scroll as one list.',
+}
+
+/** The fix that fits each of those frames, and the only one for a component that renders itself. */
+const EAGER_LIST_FIX =
+  'Or render the rows with <List> from @pyreon/elements: it is no lazy list, and a component that renders itself (a tree, a thread of comments) can use it.'
+
+/** The warning or error, with the fix that fits the shape. `via`: the component whose frame around a slot it is. */
+function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: ScrollerFrame, what: string, via?: string): string {
   const size = axis === 'vertical' ? 'height' : 'width'
-  const bound = `style={{ ${size}: 240 }} or ${axis === 'vertical' ? 'maxHeight' : 'maxWidth'} on a <Stack> around it`
+  const bound = `style={{ ${size}: 240 }} or ${axis === 'vertical' ? 'maxHeight' : 'maxWidth'}`
   const shape =
     outer === 'for'
       ? 'a <For> row (a LazyColumn item)'
-      : axis === 'vertical'
-        ? 'a <Scroll> that keeps its Column(Modifier.verticalScroll())'
-        : 'a horizontal <Scroll> (Row(Modifier.horizontalScroll()))'
+      : outer === 'item'
+        ? 'what stands beside the <For> of a <Scroll> (a LazyColumn item)'
+        : axis === 'vertical'
+          ? 'a <Scroll> that keeps its Column(Modifier.verticalScroll())'
+          : 'a horizontal <Scroll> (Row(Modifier.horizontalScroll()))'
   const where = via === undefined ? shape : `${shape}, the one ${via}`
-  const fix =
-    outer === 'for'
-      ? inner === 'list'
-        ? `Give the inner list a fixed height (${bound}), or lay its rows out in the row without a lazy list (<List> from @pyreon/elements).`
-        : `Give the inner <Scroll> a fixed height (${bound}), or drop it: the outer list already scrolls.`
-      : inner === 'list'
-        ? `Give the list its own <Scroll>: one whose ONLY child is the <For> is the LazyColumn alone, so render the other children as siblings above it; or give the list a fixed height (${bound}).`
-        : `Give the inner <Scroll> a fixed ${size} (${bound}), or drop one of the two scrollers.`
+  const fix = inner === 'list' ? `${LIST_FIX[outer]} Or give the list a fixed height (${bound} on a <Stack> around it). ${EAGER_LIST_FIX}` : `Give the inner <Scroll> a fixed ${size} (${bound}), or ${outer === 'for' ? 'drop it: the outer list already scrolls' : 'drop one of the two scrollers'}.`
 
   return `${what} is rendered inside ${where}, so on Android it is measured with an infinity maximum ${size} and throws an IllegalStateException at MEASURE time, the moment it renders. ${fix}`
 }
@@ -10056,15 +10172,16 @@ function calleeFirst(components: readonly ComponentIR[]): ComponentIR[] {
 
 /**
  * Two places a slot is rendered, as one: a scroller frame (`scroll`, `for`) in either is a hazard whatever the call
- * site has; an axis with no frame in either passes the call site's through; it is `bounded` only when both bound it.
+ * site has, and `partly` one when the other is none; an axis with no frame in either passes the call site's through; it
+ * is `bounded` only when both bound it.
  */
 function mergeSlotFrames(a: SlotFrames, b: SlotFrames): SlotFrames {
-  const out = new Map<ScrollAxis, FrameKind>()
+  const out = new Map<ScrollAxis, SlotFrameKind>()
   for (const axis of ['vertical', 'horizontal'] as const) {
     const x = a.get(axis)
     const y = b.get(axis)
-    if (isScrollerFrame(x)) out.set(axis, x)
-    else if (isScrollerFrame(y)) out.set(axis, y)
+    const scroller = [frameOfSlot(x), frameOfSlot(y)].find(isScrollerFrame)
+    if (scroller !== undefined) out.set(axis, isScrollerFrame(x) && isScrollerFrame(y) ? scroller : `partly ${scroller}`)
     else if (x !== undefined && y !== undefined) out.set(axis, x === 'bounded' && y === 'bounded' ? 'bounded' : 'unknown')
   }
 
@@ -10117,6 +10234,12 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
     }
     // The content of a component this file cannot see sits in frames it cannot see either (`isUnseenComponent`).
     if (isUnseenComponent(n)) inside = framesWith(inside, ['vertical', 'horizontal'], 'unknown')
+    const parts = partsOfLazyScroll(n, frameOfSlot(inside.get('vertical')))
+    if (parts !== undefined) {
+      walkScrollFrames(n.attrs, inside, w)
+      for (const part of parts) walkScrollFrames(part, lazyListOf(part) === undefined ? framesWith(inside, ['vertical'], 'item') : inside, w)
+      return
+    }
   } else if (n.kind === 'call' && n.callee.kind === 'identifier') walkScrollCall(n.callee.name, inside, w)
   for (const v of Object.values(node)) walkScrollFrames(v, inside, w)
 }
@@ -10141,12 +10264,14 @@ function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
 
 /** The frames inside element `n`, exposing it (or what it renders) when it is a scroller nothing above it frames. */
 function elementScrollFrames(n: Extract<ExprIR, { kind: 'jsx-element' }>, frames: SlotFrames, w: ScrollWalk): SlotFrames {
-  const role = scrollRole(n, w.renderers)
+  const role = scrollRole(n, w.renderers, (axis) => frameOfSlot(frames.get(axis)))
   if (role.kind === 'scroller') {
-    exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+    if (!role.bounded) exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+
     return framesWith(framesWith(frames, [role.axis], role.frame), role.contentBounds, 'bounded')
   }
   if (role.kind === 'renders') exposeScrollers(role.exposed, frames, w)
+  if (role.kind === 'flows') return framesWith(frames, role.contentBounds, 'bounded')
 
   return role.kind === 'bound' ? framesWith(frames, role.axes, 'bounded') : frames
 }
@@ -10187,20 +10312,15 @@ function emitKotlinScroll(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
 
 function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number, horizontal: boolean): string {
   const composable = horizontal ? 'Row' : 'Column'
-  const scrollMod = horizontal
-    ? '.horizontalScroll(rememberScrollState())'
-    : '.verticalScroll(rememberScrollState())'
-  const layoutMod = emitKotlinLayoutModifier(e)
-  const modifier = `Modifier${scrollMod}${layoutMod === '' ? '' : layoutMod.replace(/^Modifier/, '')}`
+  const axis = horizontal ? 'horizontal' : 'vertical'
+  // In a scroller of its axis and without a size along it, it is a plain Column or Row (`scrollRole`).
+  const flows = nearestFrame(axis)?.flows === true
+  const scrollMod = flows ? '' : `.${axis}Scroll(rememberScrollState())`
   const pad = ' '.repeat(indent + 2)
-  if (e.children.length === 0) {
-    return `${composable}(modifier = ${modifier}) {}`
-  }
-  // `<Scroll><For/></Scroll>` — the canonical list idiom — must NOT emit a
-  // scroll modifier: `<For>` lowers to a LazyColumn, which is ITSELF the
-  // scrolling container, and Compose forbids nesting one inside a
-  // `Column(Modifier.verticalScroll())`. It does not merely look wrong; it
-  // throws at MEASURE time:
+  // A `<Scroll>` with a `<For>` in it must NOT emit a scroll modifier: `<For>`
+  // lowers to a LazyColumn, which is ITSELF the scrolling container, and
+  // Compose forbids nesting one inside a `Column(Modifier.verticalScroll())`.
+  // It does not merely look wrong; it throws at MEASURE time:
   //
   //   IllegalStateException: Vertically scrollable component was measured with
   //   an infinity maximum height constraints … nesting layouts like LazyColumn
@@ -10211,16 +10331,14 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // crashed the Android app. Found by running the finance example on an
   // emulator; compile-only validation cannot see a measure-time constraint.
   //
-  // The lazy child already scrolls on its own axis, so dropping the redundant
-  // wrapper preserves the behaviour the author asked for. A MIXED child list
-  // (a header plus a `<For>`) keeps the scroll modifier: there the outer
-  // scroller is doing real work, and the nested-lazy hazard is the author's to
-  // resolve — the compiler warns rather than silently restructuring their tree.
-  const lazyOnly = scrollUnwrapsToLazyList(e)
-  if (lazyOnly) {
+  // So the LazyColumn takes the wrapper's place, and what stands beside the
+  // <For> becomes an item of it: everything scrolls together (#5919).
+  const parts = partsOfLazyScroll(e, nearestFrame('vertical')?.kind)
+  if (parts !== undefined) {
+    const layoutMod = emitKotlinLayoutModifier(e)
     // No wrapper at all — the LazyColumn IS the scroll container. Emitted at
     // the PARENT's indent, since it takes the wrapper's place.
-    if (layoutMod === '') return emitKotlinChild(e.children[0]!, indent)
+    if (layoutMod === '') return emitKotlinLazyScroll(parts, indent)
     // The <Scroll> carries layout (padding/testTag): keep the wrapper for
     // that layout but WITHOUT the scroll modifier. The prior "keep the
     // wrapper and accept the author's own nesting" emitted the exact
@@ -10229,39 +10347,70 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
     // single-For <Scroll> onto the crashing path with zero diagnostics.
     // A plain (non-scrolling) Column around a LazyColumn is legal; the
     // lazy child scrolls itself.
-    return `${composable}(modifier = ${layoutMod}) {\n${pad}${emitKotlinChild(e.children[0]!, indent + 2)}\n${' '.repeat(indent)}}`
+    return `${composable}(modifier = ${layoutMod}) {\n${pad}${emitKotlinLazyScroll(parts, indent + 2)}\n${' '.repeat(indent)}}`
   }
-  // MIXED children including a lazy list (a header + a <For>): the outer scroller is doing real work for the non-lazy
-  // siblings, so the tree is kept — but a <For> anywhere in its content (at any depth, through a render-prop callback,
-  // a conditional, a component) is a LazyColumn measured with an infinite height, the MEASURE-time crash. It is named
-  // where that <For> is emitted, against the frame `withScrollRole` opened for this <Scroll> (`nestedScrollHazard`):
-  // a direct walk of these children once missed every position but `<Stack>`s and fragments (#3294, #4970).
+  // A <For> deeper in the content (in a `<Stack>`, a conditional, a render-prop callback) lays its rows out where it is
+  // (`withForInPlace`). One that a component renders stops the build. Both are decided where they are emitted, against
+  // the frame that `withScrollRole` opened for this <Scroll>: a direct walk of these children once missed every position
+  // but `<Stack>`s and fragments (#3294, #4970).
+  const modifier = emitKotlinLayoutModifier(e, EMPTY_OMIT, scrollMod)
+  const opened = modifier === '' ? `${composable} {` : `${composable}(modifier = ${modifier}) {`
+  if (e.children.length === 0) return `${opened}}`
   const contentLines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
   if (!horizontal) unseenContentScrollHazard(e.children)
 
-  return `${composable}(modifier = ${modifier}) {\n${contentLines}\n${' '.repeat(indent)}}`
+  return `${opened}\n${contentLines}\n${' '.repeat(indent)}}`
+}
+
+/**
+ * The `LazyColumn` of a `<Scroll>` with a `<For>` in it (`partsOfLazyScroll`). A lone `<For>` is the `LazyColumn` itself.
+ *
+ * Each part has its place in its keys, a number for an item and `"<place>:<key>"` for a row. Compose throws at a key that
+ * one `LazyColumn` has twice, and an item without a key has its index as key: what stands below a list would lose its
+ * state each time the list gets a row.
+ */
+function emitKotlinLazyScroll(parts: readonly ChildIR[], indent: number): string {
+  if (parts.length === 1) return emitKotlinChild(parts[0]!, indent)
+  const entries = parts.map((c, i) => {
+    const list = lazyListOf(c)
+    if (list === undefined) return emitKotlinLazyItem(c, i + 1, indent + 2)
+    _placeInLazyScroll.set(list, i + 1)
+
+    return emitKotlinChild(c, indent)
+  })
+  const pad = ' '.repeat(indent + 2)
+
+  return `LazyColumn {\n${pad}${entries.join(`\n${pad}`)}\n${' '.repeat(indent)}}`
+}
+
+/** What stands beside a `<For>` in its `<Scroll>`, as an item of the one `LazyColumn`. */
+function emitKotlinLazyItem(c: ChildIR, place: number, indent: number): string {
+  return withScrollFrame('vertical', 'item', () => {
+    unseenContentScrollHazard([c])
+    const view = emitKotlinChild(c, indent + 2)
+    // `Modifier.weight` (a `<Spacer>`) is there in a Column or Row only, and an item is neither.
+    const [open, close] = view.includes('.weight(') ? ['{ Column {', '} }'] : ['{', '}']
+
+    return `item(key = ${place}) ${open}\n${' '.repeat(indent + 2)}${view}\n${' '.repeat(indent)}${close}`
+  })
 }
 
 /**
  * Content passed into a component this file cannot see is emitted in `unknown` frames (`withUnseenComponentFrames`),
- * so the emit-time rule never names a list in it. Inside a kept vertical `<Scroll>` it is judged as before #4970
- * instead: main's direct walk of the `<Scroll>`'s JSX children (`lazyListInUnseenContent`) — no warning main gave
- * there is lost. One per `<Scroll>`. Only a package or plugin component is unseen: a compiled sibling's component is
- * judged by its real frames like a same-file one, so an imported bounding wrapper (`Clamp`) is silent.
+ * so the emit-time rule never names a list in it. In the content of a vertical `<Scroll>` it is judged by a direct walk
+ * of the JSX children instead (`lazyListInUnseenContent`): nothing says that the component bounds it. Only a package or
+ * plugin component is unseen: a compiled sibling's component is judged by its real frames like a same-file one, so an
+ * imported bounding wrapper (`Clamp`) is silent.
  */
 function unseenContentScrollHazard(children: readonly ChildIR[]): void {
   const unseen = lazyListInUnseenContent(children, undefined)
-  if (unseen === undefined) return
-  const frame = _scrollFrames.findLast((f) => f.axis === 'vertical' && f.kind === 'scroll')
-  if (frame === undefined || frame.warned) return
-  frame.warned = true
-  _emitWarnings.push(nestedScrollWarning('vertical', 'list', 'scroll', `A <For> (a LazyColumn) passed into <${unseen}>`))
+  if (unseen !== undefined) nestedScrollHazard('vertical', 'list', `A <For> (a LazyColumn) passed into <${unseen}>`)
 }
 
 /**
- * Main's `containsLazyListDeep`, unchanged in what it walks (JSX elements and fragments, any depth; a nested `<Scroll>`
- * transparent only when it unwraps to its lone `<For>`), answering only for a list inside the content of a component
- * this file cannot see: that component's tag. A list outside such content is the emit-time rule's.
+ * The component this file cannot see that has a list in the content it is given, by a walk of JSX elements and fragments
+ * at any depth. A `<Scroll>` with a `<For>` in it is a list too, another one is a scroller of its own. What an element or
+ * an app component caps has a finite height. A list outside such content is the emit-time rule's.
  */
 function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | undefined): string | undefined {
   for (const c of children) {
@@ -10271,16 +10420,9 @@ function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | 
       const found = lazyListInUnseenContent(e.children, unseen)
       if (found !== undefined) return found
     }
-    if (e.kind !== 'jsx-element') continue
+    if (e.kind !== 'jsx-element' || capsHeight(e)) continue
     if (e.tag === 'For' || e.tag === 'Scroll') {
-      const lone = e.children.filter((k) => k.kind === 'expr')
-      const unwraps =
-        e.tag === 'Scroll' &&
-        lone.length === 1 &&
-        lone[0]!.kind === 'expr' &&
-        isKotlinLazyListChild(lone[0]!.expr) &&
-        readStaticAttrKotlin(e, 'axis') !== 'horizontal'
-      if ((e.tag === 'For' || unwraps) && unseen !== undefined) return unseen
+      if ((e.tag === 'For' || partsOfLazyScroll(e, 'unknown') !== undefined) && unseen !== undefined) return unseen
       continue
     }
     const found = lazyListInUnseenContent(e.children, unseen ?? (isUnseenComponent(e) ? e.tag : undefined))
@@ -10288,6 +10430,14 @@ function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | 
   }
 
   return undefined
+}
+
+/** Whether `e` gives its children a finite maximum height: by its own `style`, or an app component around them. */
+function capsHeight(e: JsxElementIR): boolean {
+  const role = scrollRole(e, _scrollRenderers, () => undefined)
+  if (role.kind === 'bound') return role.axes.includes('vertical')
+
+  return _slotScrollFrames.get(e.tag)?.get('children')?.get('vertical') === 'bounded'
 }
 
 /**

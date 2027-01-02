@@ -93,6 +93,22 @@ describe('check exits with the code CI reads', () => {
     expect(warns.join('\n'), 'but the warning must still be reported').toContain('Warns.tsx')
   })
 
+  it('returns 2 for a list that would crash on Android, and 0 for the same list directly in its <Scroll>', () => {
+    // It was a warning, so the build ended well and the app did not (#5919).
+    const screen = (view: string): string => `import { For } from '@pyreon/core'
+import { Scroll, Stack, Text } from '@pyreon/primitives'
+const rows = [{ id: 'a' }]
+function Rows() { return <For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For> }
+export function C() { return ${view} }`
+    const list = '<Text>Header</Text><For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>'
+    write('App.tsx', screen(`<Scroll>${list}</Scroll>`))
+    expect(main(['check', `--source=${dir}`])).toBe(0)
+    expect(warns).toEqual([])
+    write('App.tsx', screen('<Scroll><Stack><Rows /></Stack></Scroll>'))
+    expect(main(['check', `--source=${dir}`])).toBe(2)
+    expect(errs.join('\n')).toContain('Put the <Scroll> into that component or helper')
+  })
+
   it('returns 1 — not 2 — when --source is missing', () => {
     // A usage error and a failed check are different outcomes, and a
     // caller branching on the code needs to tell them apart.

@@ -8,8 +8,8 @@
 //    missing skips, except under PYREON_REQUIRE_NATIVE_VALIDATE=1 (the CI job), where it fails.
 // 2. The nested-scroller frames of a slot a component renders in TWO places (#4985, `mergeSlotFrames`): a scroller
 //    frame in either place wins, whichever comes first; it is bounded only when both places bound it. A local view
-//    function rendering the slot is followed (`walkScrollCall`), and a list passed into a component this file cannot
-//    see (a package's) inside a kept <Scroll> is named once per <Scroll>.
+//    function rendering the slot is followed (`walkScrollCall`). A list in such a slot lays its rows out where it is.
+//    A list passed into a component this file cannot see (a package's) inside a <Scroll> stops the build (#5919).
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
@@ -68,36 +68,50 @@ const rows: Row[] = [{ id: 'a' }]
 
 const FOR = `<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`
 
-const nested = (src: string): string[] =>
-  transform(HEADER + src, { target: 'kotlin', filename: 'S.tsx' }).warnings.filter((w) => /infinity maximum height/.test(w))
+const kotlin = (src: string): { code: string; warnings: string[] } => transform(HEADER + src, { target: 'kotlin', filename: 'S.tsx' })
+
+/** Why the build stops, or nothing. */
+const refusal = (src: string): string => {
+  try {
+    expect(kotlin(src).warnings).toEqual([])
+    return ''
+  } catch (cause) {
+    expect((cause as Error).message).toContain('infinity maximum height')
+    return (cause as Error).message
+  }
+}
+
+/** `FOR` in `src` lays its rows out where it is and says so, or is a list of its own. */
+const expectRows = (src: string, inPlace: boolean): void => {
+  const { code, warnings } = kotlin(src)
+  expect(warnings).toEqual(inPlace ? [expect.stringContaining('builds all its rows at once on Android')] : [])
+  expect(code.includes('LazyColumn {')).toBe(!inPlace)
+  expect(code.includes('for (r in rows) {')).toBe(inPlace)
+}
 
 describe('a slot rendered in two places: the frames merge', () => {
   it.each([
-    ['in a <Scroll>, then plain', '<Stack><Scroll><Text>h</Text>{props.children}</Scroll><Stack>{props.children}</Stack></Stack>', 1],
-    ['plain, then in a <Scroll>', '<Stack><Stack>{props.children}</Stack><Scroll><Text>h</Text>{props.children}</Scroll></Stack>', 1],
-    ['bounded in both places', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack style={{ maxHeight: 50 }}>{props.children}</Stack></Scroll>', 0],
-    ['bounded in only one place', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack>{props.children}</Stack></Scroll>', 1],
-  ])('%s', (_label, view, count) => {
-    const w = nested(`function Twice(props: { children: VNodeChild }) { return ${view} }
-export function S() { return <Twice>${FOR}</Twice> }`)
-    expect(w).toHaveLength(count)
-    if (count === 1) expect(w[0]).toContain('the one <Twice> puts around its child')
+    ['in a <Scroll>, then plain', '<Stack><Scroll><Text>h</Text>{props.children}</Scroll><Stack>{props.children}</Stack></Stack>', true],
+    ['plain, then in a <Scroll>', '<Stack><Stack>{props.children}</Stack><Scroll><Text>h</Text>{props.children}</Scroll></Stack>', true],
+    ['bounded in both places', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack style={{ maxHeight: 50 }}>{props.children}</Stack></Scroll>', false],
+    ['bounded in only one place', '<Scroll><Text>h</Text><Stack style={{ height: 100 }}>{props.children}</Stack><Stack>{props.children}</Stack></Scroll>', true],
+  ])('%s', (_label, view, unbounded) => {
+    expectRows(`function Twice(props: { children: VNodeChild }) { return ${view} }
+export function S() { return <Twice>${FOR}</Twice> }`, unbounded)
   })
 
   it('a local view function that renders the slot in a <Scroll> is followed, called twice or not', () => {
-    const w = nested(`function Wrap(props: { children: VNodeChild }) {
+    expectRows(`function Wrap(props: { children: VNodeChild }) {
   function body() { return <Scroll><Text>h</Text>{props.children}</Scroll> }
   return <Stack>{body()}{body()}</Stack>
 }
-export function S() { return <Wrap>${FOR}</Wrap> }`)
-    expect(w).toHaveLength(1)
-    expect(w[0]).toContain('the one <Wrap> puts around its child')
+export function S() { return <Wrap>${FOR}</Wrap> }`, true)
   })
 })
 
 describe('a list passed into a component this file cannot see, inside a kept <Scroll>', () => {
-  it('is named once per <Scroll>, through a fragment and an inner <Scroll> that unwraps to its list', () => {
-    const w = nested(`import { Card, Panel } from '@acme/ui'
+  it('is named through a fragment', () => {
+    const w = refusal(`import { Card, Panel } from '@acme/ui'
 export function S() {
   return (
     <Scroll>
@@ -109,12 +123,11 @@ export function S() {
     </Scroll>
   )
 }`)
-    expect(w).toHaveLength(1)
-    expect(w[0]).toMatch(/^A <For> \(a LazyColumn\) passed into <Card> is rendered inside a <Scroll>/)
+    expect(w).toContain('A <For> (a LazyColumn) passed into <Card> is rendered inside a <Scroll>')
   })
 
-  it('an inner <Scroll> that unwraps, inside an unseen component, is named against it', () => {
-    const w = nested(`import { Panel } from '@acme/ui'
+  it('an inner <Scroll> that is its list, inside an unseen component, is named against it', () => {
+    const w = refusal(`import { Panel } from '@acme/ui'
 export function S() {
   return (
     <Scroll>
@@ -123,7 +136,21 @@ export function S() {
     </Scroll>
   )
 }`)
-    expect(w).toHaveLength(1)
-    expect(w[0]).toContain('passed into <Panel>')
+    expect(w).toContain('passed into <Panel>')
+  })
+
+  it.each([
+    ['beside the list of the <Scroll>, as an item of it', `<Scroll><Panel>${FOR}</Panel>${FOR}</Scroll>`, 'passed into <Panel> is rendered inside what stands beside the <For> of a <Scroll>'],
+    ['with a height around the list', `<Scroll><Text>h</Text><Panel><Stack style={{ height: 200 }}>${FOR}</Stack></Panel></Scroll>`, ''],
+    ['with a height around the component', `<Scroll><Text>h</Text><Stack style={{ maxHeight: 200 }}><Panel>${FOR}</Panel></Stack></Scroll>`, ''],
+    ['with an app component around it that caps its children', `<Scroll><Text>h</Text><Clamp><Panel>${FOR}</Panel></Clamp></Scroll>`, ''],
+    ['in a <Scroll> with a height', `<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Panel>${FOR}</Panel></Scroll></Stack>`, 'passed into <Panel> is rendered inside a <Scroll>'],
+    ['outside a <Scroll>', `<Stack><Panel>${FOR}</Panel></Stack>`, ''],
+  ])('%s', (_label, view, expected) => {
+    const w = refusal(`import { Panel } from '@acme/ui'
+function Clamp(props: { children?: VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> }
+export function S() { return ${view} }`)
+    if (expected === '') expect(w).toBe('')
+    else expect(w).toContain(expected)
   })
 })

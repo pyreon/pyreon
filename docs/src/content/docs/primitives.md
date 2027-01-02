@@ -241,8 +241,15 @@ export function LongList() {
 - **iOS**: `ScrollView` / `ScrollView(.horizontal)`.
 - **Android**: `Column(Modifier.verticalScroll(rememberScrollState()))` or
   `Row(Modifier.horizontalScroll(…))`.
+- With `style={{ height: 300 }}` or `maxHeight` (with `axis="horizontal"` a
+  `width` or `maxWidth`) it is a window of that size, on every target, and the
+  content scrolls in it. On Android since 0.64.
 - For long, data-driven lists use `<For each by>`, which lowers to a lazy list
-  on native.
+  on native. Since 0.64 it may stand beside other children of the `<Scroll>`,
+  such as a header: on Android they become one `LazyColumn`. Write the `<For>`
+  directly in the `<Scroll>`: deeper in it, all its rows are built at once. A
+  component that renders a `<For>` stops the build for Android inside a
+  `<Scroll>`; put the `<Scroll>` into that component.
 
 ### Spacer
 

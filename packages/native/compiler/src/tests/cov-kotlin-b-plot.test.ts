@@ -349,8 +349,9 @@ export function C() { return (<Stack>${jsx}</Stack>) }`
     expect(r.code).not.toContain('val pyreonW = maxWidth.value.toDouble()')
   })
 
-  it('the lazy-list scan descends through a fragment that holds NO <For> and keeps looking', () => {
+  it('a fragment that holds NO <For> gives its children to the one list of the <Scroll>', () => {
     const r = kotlin(src(`<Scroll><Text>a</Text><><Text>b</Text></><For each={ROWS} by={(r: Row) => r.m}>{(r: Row) => <Text>{r.m}</Text>}</For></Scroll>`))
-    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
+    expect(r.code).toMatch(/item\(key = 1\) \{\n\s+Text\(text = "a"\)\n\s+\}\n\s+item\(key = 2\) \{\n\s+Text\(text = "b"\)\n\s+\}\n\s+items\(ROWS, /)
+    expect(r.code).not.toContain('verticalScroll')
   })
 })

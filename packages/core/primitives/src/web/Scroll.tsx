@@ -12,7 +12,7 @@ import { contentOf, draw } from './passthrough'
  * Compiles to:
  * - Web (this impl): `<div style="overflow-y:auto">` (or `overflow-x`)
  * - iOS (via PMTC): `ScrollView` (`.horizontal` axis variant)
- * - Android (via PMTC): `Column(verticalScroll)` / `Row(horizontalScroll)`
+ * - Android (via PMTC): `Column(verticalScroll)` / `Row(horizontalScroll)`, or one `LazyColumn` with a `<For>` in it
  *
  * Only the scrolled axis gets `auto`; the cross axis stays `hidden` so
  * a vertical scroller doesn't grow a spurious horizontal scrollbar from
