@@ -165,7 +165,7 @@ describe('REGRESSION — an unresolvable <Text> typography value must NOT vanish
       textApp(`{ fontSize: 14, fontWeight: 'bold', color: '#00aa00', textAlign: 'center' }`),
       { target: 'swift' },
     )
-    expect(r.code).toContain('.font(.system(size: 14, weight: .bold))')
+    expect(r.code).toContain('.font(.system(size: 14)).fontWeight(.bold)')
     expect(r.code).toContain('.foregroundColor(Color(')
     expect(r.code).toContain('.multilineTextAlignment(.center)')
     expect(r.warnings.join('\n')).toBe('')

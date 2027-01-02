@@ -654,6 +654,8 @@ extension View {
   public func contentShape<S: Shape>(_ shape: S) -> some View { self }
   public func onSubmit(_ action: @escaping () -> Void) -> some View { self }
   public func font(_ font: Font?) -> some View { self }
+  // On any view since iOS 16, so it may follow .lineLimit(1) of a <Text truncate>.
+  public func fontWeight(_ weight: Font.Weight?) -> some View { self }
   public func opacity(_ opacity: Double) -> some View { self }
   // A <Text truncate> emits .lineLimit(1).truncationMode(.tail). Both are
   // View extensions in real SwiftUI; the stub simply lacked them, which
@@ -2071,6 +2073,7 @@ public struct Font {
   // signature says CGFloat, which is the same type on 64-bit and is not
   // reliably resolvable on the Linux toolchain this gate runs on.
   public static func custom(_ name: String, size: Double) -> Font { Font() }
+  public func weight(_ weight: Weight) -> Font { self }
   // .system(size:weight:design:) — the emit uses it for a numeric font size.
   // Real SwiftUI defaults weight and design, so both are optional here too; a
   // stub that REQUIRED them would reject the emit's one-argument call, which is

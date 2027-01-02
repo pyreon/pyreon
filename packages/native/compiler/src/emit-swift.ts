@@ -287,8 +287,10 @@ import {
   extractTextTypography,
   PRESSED_STATE_IDENT,
   styleDrawsSurface,
+  styleSetsColor,
   styleToNativeModifiers,
   styleUsesPressedState,
+  swiftStyleWeight,
   swiftTextTypographyModifiers,
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
@@ -9025,21 +9027,16 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   //
   // Point sizes mirror the WEB impl's own scale rather than inventing one — a
   // scale that drifts from the web's is a divergence that looks like a design
-  // choice. Emitted as ONE `.font(.system(size:weight:))` because two separate
-  // `.font` modifiers do not compose in SwiftUI: the later one replaces the
-  // earlier, so a size set after a weight would silently drop the weight.
-  //
-  // Skipped entirely when a custom `font` is present — that path emits its own
-  // `.font(.custom(...))`, and adding a system font would overwrite it.
+  // choice. Emitted as ONE `.font(…)` with the family and the size, and ONE
+  // `.fontWeight(…)`, from the props and the `style`: of two `.font` modifiers
+  // SwiftUI draws the first, and nothing of the second. A style wins over a
+  // prop, as on the web.
   // `color` — documented on Text, implemented on its SIBLING Heading in this
   // same file and not here. A coloured label rendered in the default colour on
   // native while the web showed it coloured, with no warning. Reuses Heading's
   // exact call so the two agree on the static token, the two-literal ternary
   // (a state-driven colour), and the named warning for anything else.
-  const textColor = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
-  if (textColor !== undefined) {
-    result += `.foregroundColor(${textColor})`
-  }
+  result += swiftColorProp(e)
   // Read through the styling machinery, not `readStaticAttr`.
   //
   // That reader is static-ONLY, so `size={dense() ? "sm" : "lg"}` — the
@@ -9057,15 +9054,15 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     'weight',
     (v) => TEXT_WEIGHT_SWIFT[String(v)] ?? '.regular',
   )
-  if (typeof font !== 'string' && (sizePt !== undefined || weightVal !== undefined)) {
-    // `md` is the default size, so a weight-only Text still needs a size to
-    // hang the weight on.
-    const pt = sizePt ?? String(TEXT_SIZE_PT.md)
-    const w = weightVal === undefined ? '' : `, weight: ${weightVal}`
-    result += `.font(.system(size: ${pt}${w}))`
-  }
+  const styleAttr = e.attrs.find(
+    (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style',
+  )
+  const styled = styleAttr === undefined ? undefined : extractTextTypography(styleAttr.value)
+  const size = styled?.typo.fontSize ?? sizePt
+  const weight = (styleAttr === undefined ? undefined : swiftStyleWeight(styleAttr.value)) ?? weightVal
   if (typeof font === 'string') {
-    // Custom font → .font(.custom("<PostScriptName>", size: 17)). The
+    // Custom font → .font(.custom("<PostScriptName>", size: …)), 17 pt when
+    // neither a prop nor the style says a size. The
     // PostScript name (not the canonical/filename) is what Font.custom
     // registers against — supplied by the CLI from the sfnt name table.
     // A font not in the map (materialization didn't run) falls back to
@@ -9077,20 +9074,20 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
         `<Text font=${swiftStr(font)}>: no bundled font by that name — run the assets/fonts step (Font.custom will fall back to the system font on-device).`,
       )
     }
-    result += `.font(.custom(${swiftStr(ps ?? font)}, size: 17))`
-  }
-  // Typography (fontSize/fontWeight/color/textAlign/fontStyle) in a Text's
-  // style object → `.font(.system(size:weight:))` etc. modifiers; the REST of
-  // the style (background/padding/border) still flows through the connector.
-  const styleAttr = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style',
-  )
-  if (styleAttr !== undefined) {
-    const { typo, rest } = extractTextTypography(styleAttr.value)
-    result += swiftTextTypographyModifiers(typo)
+    result += `.font(.custom(${swiftStr(ps ?? font)}, size: ${size ?? 17}))`
+  } else if (size !== undefined) result += `.font(.system(size: ${size}))`
+  // Apart from the font: the weight of a link or a container around the text
+  // wins over one in a `.font(…)`, and not over this one. Without a size the
+  // text keeps the one it has, as on the web and in Compose.
+  if (weight !== undefined) result += `.fontWeight(${weight})`
+  // The rest of the typography in a Text's style object (color/textAlign/
+  // fontStyle/letterSpacing) → its modifiers; the REST of the style
+  // (background/padding/border) still flows through the connector.
+  if (styled !== undefined) {
+    result += swiftTextTypographyModifiers(styled.typo)
     const eForLayout = {
       ...e,
-      attrs: e.attrs.map((a) => (a === styleAttr ? { ...a, value: rest } : a)),
+      attrs: e.attrs.map((a) => (a === styleAttr ? { ...a, value: styled.rest } : a)),
     }
 
     return `${result}${emitSwiftLayoutModifiers(eForLayout)}`
@@ -10859,12 +10856,17 @@ function emitSwiftHeading(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   // static-only (readStaticAttr), so a dynamic value SILENTLY dropped the
   // color (same class as Icon color, #2032). swiftStylingValue → static
   // byte-identical, ternary → a native conditional, other dynamic → NAMED warn.
-  const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
-  if (color !== undefined) {
-    result += `.foregroundColor(${color})`
-  }
+  result += swiftColorProp(e)
 
   return result + emitSwiftLayoutModifiers(e)
+}
+
+/** The `color` prop of a text. A `style` wins over it, and SwiftUI draws the first of two `.foregroundColor(…)`. */
+function swiftColorProp(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
+  const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
+  const style = e.attrs.find((a) => a.kind === 'attr' && a.name === 'style')
+
+  return color === undefined || (style?.kind === 'attr' && styleSetsColor(style.value)) ? '' : `.foregroundColor(${color})`
 }
 
 /**

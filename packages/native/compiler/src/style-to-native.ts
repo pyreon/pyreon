@@ -259,7 +259,7 @@ const TYPOGRAPHY_KEYS = new Set([
   'fontSize', 'fontWeight', 'color', 'textAlign', 'fontStyle', 'letterSpacing',
 ])
 
-/** A nested branch arrives parenthesized (`a ? (b ? {…} : {…}) : {…}`); the parens carry no meaning here. */
+/** A nested branch arrives parenthesized (`a ? (b ? {…} : {…}) : {…}`), and so may a whole style; the parens carry no meaning here. */
 function unparen(e: ExprIR): ExprIR {
   while (e.kind === 'paren') e = e.inner
   return e
@@ -333,6 +333,9 @@ function kotlinColorTree(node: ExprIR): string | ConditionalColor | undefined {
   return c === undefined ? undefined : (parseCssColor(c, 'kotlin') ?? undefined)
 }
 
+/** Whether every branch of a style has a colour that native code can write. */
+export const styleSetsColor = (style: ExprIR): boolean => kotlinColorTree(style) !== undefined
+
 /** The same decision tree with `color` removed from every leaf, so the container
  *  path still lowers whatever else each leaf carries. */
 function stripColorFromTernary(node: ExprIR): ExprIR {
@@ -347,9 +350,10 @@ function stripColorFromTernary(node: ExprIR): ExprIR {
  *  (background/padding/border/etc.) the connector still lowers. Non-object /
  *  non-literal typography values are left in `rest` (unchanged connector path). */
 export function extractTextTypography(
-  styleValue: ExprIR,
+  style: ExprIR,
   target: 'swift' | 'kotlin' = 'swift',
 ): { typo: TextTypography; rest: ExprIR } {
+  const styleValue = unparen(style)
   // `style={cond ? { … } : { … }}` — the shape a rocketstyle dimension flip on
   // a <Text> resolves to. Only the KOTLIN path needs this: Compose has no
   // text-color modifier, so a colour left in the container style is dropped.
@@ -422,16 +426,12 @@ const SWIFT_ALIGN: Record<string, string> = {
   left: '.leading', start: '.leading', center: '.center', right: '.trailing', end: '.trailing',
 }
 
-/** SwiftUI typography → trailing `.font(.system(...)).foregroundColor(...)…` modifiers. */
+/** The font weight that the style of a text has in SwiftUI. */
+export const swiftStyleWeight = (style: ExprIR): string | undefined => SWIFT_WEIGHT[String(extractTextTypography(style).typo.fontWeight)]
+
+/** SwiftUI typography → trailing `.foregroundColor(...)…` modifiers. Its size and weight stand in the one `.font(…)` of the text. */
 export function swiftTextTypographyModifiers(typo: TextTypography): string {
   let out = ''
-  if (typo.fontSize !== undefined || typo.fontWeight !== undefined) {
-    const parts: string[] = []
-    if (typo.fontSize !== undefined) parts.push(`size: ${typo.fontSize}`)
-    const w = typo.fontWeight !== undefined ? SWIFT_WEIGHT[String(typo.fontWeight)] : undefined
-    if (w) parts.push(`weight: ${w}`)
-    if (parts.length > 0) out += `.font(.system(${parts.join(', ')}))`
-  }
   if (typo.color !== undefined) {
     const c = parseCssColor(typo.color, 'swift')
     if (c) out += `.foregroundColor(${c})`
@@ -1044,11 +1044,12 @@ export function styleUsesPressedState(e: ExprIR): boolean {
 }
 
 export function styleToNativeModifiers(
-  styleValue: ExprIR,
+  style: ExprIR,
   target: Target,
   tag: string,
   emitCond?: CondEmitter,
 ): StyleLowerResult {
+  const styleValue = unparen(style)
   // STATIC — `style={{ … }}`
   if (styleValue.kind === 'object') {
     const lo = lowerObject(styleValue.fields, target)

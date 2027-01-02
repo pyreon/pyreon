@@ -152,8 +152,8 @@
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {
-      "sha": "612ee5f793c8db33b204e5fb26620201dbd79416776cd2677dfe86b30c086b9f",
-      "bytes": 7637,
+      "sha": "8b0ca7a6b757bc0ae7f86b48538b588b6790a5de03d34134c272ad5d52f8d16c",
+      "bytes": 7640,
       "warnings": 0
     },
     "fixture:every-primitive.tsx|kotlin": {
@@ -7672,8 +7672,8 @@
       "warnings": 0
     },
     "example:native-showcase/TodayApp.tsx|swift": {
-      "sha": "8fd88beb427e5287c7a96e58bb1fad647bb96063e6b8bcf656880aff38995fe2",
-      "bytes": 5579,
+      "sha": "b2578a5487daa2cb341af5dec4e9680b89388d27241b081a2aa406cd5e90fd28",
+      "bytes": 5567,
       "warnings": 0
     },
     "example:native-showcase/TodayApp.tsx|kotlin": {
