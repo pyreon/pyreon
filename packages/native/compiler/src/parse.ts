@@ -88,6 +88,7 @@ import {
   unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
+import { isBuiltInTag } from './canonical-primitives'
 import { importedBindings, importedItems } from './module-index'
 import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
@@ -7218,6 +7219,20 @@ function parseInitialOf(type: TypeIR, node: AnyNode, ctx: ParseCtx): ExprIR {
   return init
 }
 
+/** How many sides of a choice between inline styles are an empty `{}`; 0 when one of the sides is no object literal. */
+function emptyStyleSides(style: ExprIR): number {
+  let empty = 0
+  const isStyle = (written: ExprIR): boolean => {
+    const e = unparenExpr(written)
+    if (e.kind === 'ternary') return isStyle(e.then) && isStyle(e.otherwise)
+    if (e.kind === 'object' && e.fields.length === 0 && e.spreads === undefined) empty++
+
+    return e.kind === 'object'
+  }
+
+  return style.kind === 'ternary' && isStyle(style) ? empty : 0
+}
+
 /**
  * An un-annotated `let u = undefined` (or `= null`) has no type of its own: Swift's bare `nil` needs a contextual
  * type and Kotlin types `null` as `Nothing?`, so `var u = nil` / `var u = null` did not compile, with no warning
@@ -10017,8 +10032,16 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
 
   const attrs: AttrIR[] = []
   for (const attr of opening.attributes as AnyNode[]) {
+    const mark = ctx.warnings.length
     const ir = parseJsxAttr(attr, ctx)
     if (ir) attrs.push(ir)
+    // `style={on() ? { color: '#f00' } : {}}` of a built-in element: each side becomes modifiers, so an empty one is a side
+    // without a style and never the Void value the EMPTY-object warning is about. For a component of the app it is a value.
+    if (ir?.kind !== 'attr' || ir.name !== 'style' || !isBuiltInTag(tag) || binding?.kind === 'app' || binding?.kind === 'local') continue
+    for (let sides = emptyStyleSides(ir.value); sides > 0; sides--) {
+      const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
+      if (at !== -1) ctx.warnings.splice(at, 1)
+    }
   }
 
   const children: ChildIR[] = []

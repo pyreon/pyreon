@@ -16,4 +16,6 @@ Before, Android left all of them out and iOS all but the color, each with a warn
 
 A color that native code can't write, such as `color: 'red'`, is named as one on Android too. The warning there said that it works on iOS, and it does not.
 
+An empty side of a choice, as in `style={isOpen() ? { opacity: 1 } : {}}`, no longer brings the warning about an empty object. That side has no style, and the code is right. This is so for every built-in element, not only for links.
+
 Upgrade: none
