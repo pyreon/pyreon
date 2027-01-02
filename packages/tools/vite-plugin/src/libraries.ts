@@ -18,9 +18,7 @@ export const nameOf = ({ way }: FoundPackage): string => way.at(-1)!
 const hasModule = (entry: unknown): boolean =>
   typeof entry === 'string'
     ? entry.endsWith('.mjs')
-    : typeof entry === 'object' &&
-      entry !== null &&
-      Object.entries(entry).some(([key, value]) => key === 'import' || key === 'module' || hasModule(value))
+    : Object.entries(entry ?? {}).some(([key, value]) => key === 'import' || key === 'module' || hasModule(value))
 
 /** Whether a package has an ES module to import. */
 export const isModule = ({ type, module, main, exports }: PackageJsonShape): boolean =>

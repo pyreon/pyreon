@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { Environment } from 'vite'
 import { appFolder } from './installed-packages'
-import { isPyreon } from './libraries'
+import { isPyreon, nameOf } from './libraries'
 import { bareSpecifierPackage } from './optional-peers'
 import { dependencyNames, findInDependencies, type FoundPackage, packageDir, readPackageJson } from './project-files'
 
@@ -47,7 +47,7 @@ export function appPackages(root: string): FoundPackage[] {
  */
 export function installedPyreonPackages(root: string, packages: readonly FoundPackage[] = []): string[] {
   const listed = dependencyNames(readPackageJson(appFolder(resolve(root))) ?? {})
-  const names = [...visiblePyreonPackages(root), ...listed, ...packages.map(({ way }) => way.at(-1)!)]
+  const names = [...visiblePyreonPackages(root), ...listed, ...packages.map(nameOf)]
 
   return [...new Set(names.filter(isPyreon))]
 }
@@ -55,9 +55,9 @@ export function installedPyreonPackages(root: string, packages: readonly FoundPa
 /** Where each `@pyreon/*` package is, the nearest copy when there are several. */
 export function pyreonFolders(packages: readonly FoundPackage[]): Map<string, string> {
   const folders = new Map<string, string>()
-  for (const { way, dir } of packages) {
-    const name = way.at(-1)!
-    if (isPyreon(name) && !folders.has(name)) folders.set(name, dir)
+  for (const found of packages) {
+    const name = nameOf(found)
+    if (isPyreon(name) && !folders.has(name)) folders.set(name, found.dir)
   }
 
   return folders

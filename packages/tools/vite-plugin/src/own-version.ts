@@ -16,15 +16,25 @@
 import { isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createIdResolver, type Environment, type Rollup } from 'vite'
-import { packageDir } from './installed-packages'
-import { isPyreon } from './libraries'
-import { bareSpecifierPackage, noExternalMatches, readPackageJson } from './optional-peers'
+import type { packageDir } from './installed-packages'
+import type { isPyreon } from './libraries'
+import type { noExternalMatches, readPackageJson } from './optional-peers'
 
 type CanStop = Pick<Rollup.PluginContext, 'error'>
 
+/** What the plugin gives to this file, which loads late and alone: an import of them here would cut the plugin itself in two. */
+export interface Lookups {
+  /** Whether a package is in the bundle because it is built on Pyreon. */
+  isLibrary: (name: string) => boolean
+  isPyreon: typeof isPyreon
+  packageDir: typeof packageDir
+  readPackageJson: typeof readPackageJson
+  noExternalMatches: typeof noExternalMatches
+}
+
 export interface OwnVersions {
-  /** The file for an import of a library, when the app has another version of the package. None: Vite's answer is right. */
-  fileOf(environment: Environment, id: string, importer: string): Promise<string | undefined>
+  /** The file for `id`, which a library imports from the package `name`, when the app has another version of it. None: Vite's answer is right. */
+  fileOf(environment: Environment, name: string, id: string, importer: string): Promise<string | undefined>
   /** Stops the build for a native addon that Vite is about to read. */
   checkFile(context: CanStop, file: string): void
   /** Stops the build when a package that loads a native addon is in the finished files. */
@@ -41,23 +51,23 @@ function installedPackage(file: string): { dir: string; name: string } | undefin
 /** With the app's own settings the answer for a package that stays outside would be its name, and not the file. */
 const HOLDS_ALL = { external: [], noExternal: true as const }
 
-const manifestIn = (dir: string) => readPackageJson(join(dir, 'package.json')) ?? {}
-
 /** The packages that find and load the addon of another one. */
 const ADDON_LOADERS = ['bindings', 'node-gyp-build', 'node-gyp-build-optional-packages', '@mapbox/node-pre-gyp', 'prebuild-install']
 
-function hasAddon(dir: string): boolean {
-  const { binary, dependencies, gypfile, napi } = manifestIn(dir)
-
-  return Boolean(binary || gypfile || napi) || ADDON_LOADERS.some((name) => name in ((dependencies as object | undefined) ?? {}))
-}
-
-/** One for each build: it remembers what it has looked up. `isLibrary`: the packages that are in the bundle because they are built on Pyreon. */
-export function ownVersions(isLibrary: (name: string) => boolean): OwnVersions {
+/** One for each build: it remembers what it has looked up. */
+export function ownVersions({ isLibrary, isPyreon, packageDir, readPackageJson, noExternalMatches }: Lookups): OwnVersions {
   const known = new Map<string, { dir: string | undefined; isInApp: boolean; isOther: boolean }>()
   /** The folder of each package that is bundled for a library, and the name of the library. */
   const bundledFor = new Map<string, string>()
   let resolver: ReturnType<typeof createIdResolver> | undefined
+
+  const manifestIn = (dir: string) => readPackageJson(join(dir, 'package.json')) ?? {}
+
+  function hasAddon(dir: string): boolean {
+    const { binary, dependencies, gypfile, napi } = manifestIn(dir)
+
+    return Boolean(binary || gypfile || napi) || ADDON_LOADERS.some((name) => name in ((dependencies as object | undefined) ?? {}))
+  }
 
   /** Which `name` files in `folder` find, compared with the one that the app has. */
   const compare = (name: string, folder: string, root: string) => {
@@ -84,14 +94,13 @@ export function ownVersions(isLibrary: (name: string) => boolean): OwnVersions {
   }
 
   return {
-    async fileOf(environment, id, importer) {
+    async fileOf(environment, name, id, importer) {
       const { config } = environment
       const { external, noExternal } = config.resolve
-      const name = bareSpecifierPackage(id)
       const file = importer.split('?')[0]!
       const library = installedPackage(file)
       // One of Pyreon names build tools that a server never runs, and those stay outside.
-      if (!name || !library || isPyreon(library.name) || isPyreon(name) || isBuiltin(id) || !isAbsolute(file)) return undefined
+      if (!library || isPyreon(library.name) || isPyreon(name) || isBuiltin(id) || !isAbsolute(file)) return undefined
       if (external === true || external.includes(id) || external.includes(name) || noExternal === true) return undefined
       const { dir, isInApp, isOther } = compare(name, dirname(file), config.root)
       if (!dir || (isInApp && !isOther)) return undefined

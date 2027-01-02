@@ -198,6 +198,16 @@ describe('a library that needs a native addon', () => {
     await expect(whenBuilt('.')).rejects.toThrow(says)
   })
 
+  it('stops the build when the library imports more after it', async () => {
+    put({
+      ...library(`${USES}export { version } from './more.js'\n`),
+      'node_modules/demo-ui/more.js': "export { version } from 'words'\n",
+      ...words('node_modules/demo-ui/node_modules/words', '1.0.0'),
+      ...addon('node_modules/demo-ui/node_modules/addon', '1.0.0', { napi: {} }, LOADS),
+    })
+    await expect(whenBuilt('.')).rejects.toThrow(says)
+  })
+
   it('leaves it to Node when the app has that version', async () => {
     put({ ...library(USES), ...addon('node_modules/addon', '1.0.0', { napi: {} }, LOADS) })
     expect(await whenBuilt('.')).toEqual({ seen: { 'demo-ui': { one: true, kind: 'addon' } }, outside: ['addon'] })

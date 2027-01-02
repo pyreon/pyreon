@@ -62,7 +62,7 @@ import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { appPackages, broughtAlong, installedPyreonPackages, pyreonFolders } from './app-packages'
 import { clientCommonjs } from './client-commonjs'
-import { isInstalled } from './installed-packages'
+import { isInstalled, packageDir } from './installed-packages'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
@@ -108,7 +108,7 @@ import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { isPyreon, librariesOn, nameOf } from './libraries'
 import type { OwnVersions } from './own-version'
-import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
+import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf, readPackageJson } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type SourceMapLike } from './source-map-chain'
 import { checkUsers, checkWritten, defineUsers } from './users-flag'
@@ -847,8 +847,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // while the other packages of the app load theirs from their own files.
       // Excluded, all of them are resolved on demand via the plugin's resolveId
       // hook + Vite's normal source pipeline.
-      // A build bundles nothing ahead, so no file of it needs the folders.
-      installedIn = isBuild ? new Map() : pyreonFolders(packages)
+      installedIn = pyreonFolders(packages)
       const pyreonExclude = installedPyreonPackages(projectRoot, packages)
       const optimizeDepsExclude = Array.from(new Set([...compatExclude, ...pyreonExclude]))
 
@@ -931,7 +930,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           noExternal: [
             /@pyreon\//,
             /^@atlaskit\/pragmatic-drag-and-drop/,
-            ...new Set([...libraries, ...(compatServer?.noExternal ?? [])]),
+            ...libraries,
+            ...(compatServer?.noExternal ?? []),
           ],
         },
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
@@ -1101,8 +1101,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         if (pkg && isInstalled(importer)) {
           const { ownVersions } = await import('./own-version')
           // Asked after the wait: several imports can come here at once, and all of them need the same one.
-          versions ??= ownVersions((name) => libraries.has(name))
-          const file = await versions.fileOf(env, id, importer)
+          versions ??= ownVersions({ isLibrary: (name) => libraries.has(name), isPyreon, packageDir, readPackageJson, noExternalMatches })
+          const file = await versions.fileOf(env, pkg, id, importer)
           if (file) return this.resolve(file, importer, { skipSelf: true })
         }
       }
