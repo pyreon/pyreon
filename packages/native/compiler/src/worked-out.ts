@@ -21,6 +21,7 @@ const ARITHMETIC: Partial<Record<Of<'binary'>['op'], (a: number, b: number) => n
   '/': (a, b) => a / b,
   '%': (a, b) => a % b,
 }
+
 const ORDER: Partial<Record<Of<'comparison'>['op'], (a: number, b: number) => boolean>> = {
   '<': (a, b) => a < b,
   '>': (a, b) => a > b,
@@ -72,6 +73,7 @@ const COMPUTING_METHODS = new Set([
   ...['split', 'startsWith', 'substring', 'toFixed', 'toLocaleLowerCase', 'toLocaleString', 'toLocaleUpperCase', 'toLowerCase', 'toPrecision', 'toString', 'toUpperCase', 'trim', 'trimEnd', 'trimStart'],
   ...['flat', 'toReversed'],
 ])
+
 /** The methods of lists that only do what the function does that they get. */
 const CALLING_METHODS = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'map', 'reduce', 'some', 'toSorted'])
 const COMPUTING_FUNCTIONS = new Set(['String', 'Number', 'Boolean', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'])
