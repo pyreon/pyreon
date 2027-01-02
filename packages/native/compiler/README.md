@@ -313,7 +313,8 @@ A plugin shipped by a library imports from `@pyreon/native-compiler/plugin-api` 
 else in this package: the IR types, the `EmitContext` / `ParseContext` facades and the plugin
 protocol types (type-only), `NATIVE_COMPILER_PLUGIN_API_V2`, `forEachExpr`,
 `substituteIdentifier`, and the pure spelling helpers `swiftStr` / `kotlinStr` / `swiftIdent` /
-`kotlinIdent`. Declare the compiler as an optional peer + a dev dependency, point
+`kotlinIdent`, and `kotlinMapPair(key, value)` for one entry of a `mapOf(…)`: it adds the
+parentheses that `"a" to n > 1L` needs. Declare the compiler as an optional peer + a dev dependency, point
 `package.json` → `pyreon.native.plugin` at the built entry (default export = the plugin) and
 list the import specifiers that activate it in `pyreon.native.modules`. `@pyreon/charts` is
 the reference (`packages/fundamentals/charts/src/native-plugin/`).

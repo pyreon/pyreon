@@ -20,6 +20,7 @@
 import {
   interpolandAbsentSpelling,
   isObjectValue,
+  kotlinMapPair,
   staticPropKey,
   unwrapTypeLayers,
   writtenNil,
@@ -453,7 +454,7 @@ const SWIFT_VALUES: ValueSpelling = {
 }
 
 const KOTLIN_VALUES: ValueSpelling = {
-  entry: (name, value) => `${name} to ${value}`,
+  entry: kotlinMapPair,
   dictionary: (entries) => `mapOf(${entries})`,
   undefined: (names) => `undefined = setOf(${names})`,
   whenPresent: (emitted, use) => `${receiver(emitted)}?.let { ${use('it')} }`,

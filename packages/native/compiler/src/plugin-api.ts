@@ -177,6 +177,7 @@ export {
 export { kotlinIdent, kotlinMember, localBase, swiftIdent } from './identifier-safety'
 export { KOTLIN_INT, swiftCodingKeysLines } from './spelling'
 export { kotlinStr, swiftStr } from './string-literals'
+export { kotlinMapPair } from './coalesce-operand'
 export {
   keyBindingDecl,
   kotlinKeyConstant,
