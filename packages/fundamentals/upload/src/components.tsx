@@ -1,6 +1,7 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the drop zone is a div with role=button, not a <button>: it holds your block content, which a button cannot, and it carries the full button contract (tabindex, Enter and Space, aria-*) */
 import type { VNodeChild } from '@pyreon/core'
 import { _childInLayer } from '@pyreon/core/internal'
+import { computed } from '@pyreon/reactivity'
 import { useIntake, type Intake, type IntakeOptions, type RejectedFile } from './intake'
 
 export type { RejectedFile } from './intake'
@@ -81,10 +82,13 @@ function Input(props: { intake: Intake; accept: () => readonly string[] | undefi
 }
 
 function LiveRegion(props: { intake: Intake; show: () => boolean; class: () => string | undefined }): VNodeChild {
+  // A computed, so the region stays while the answer does: a screen reader says a new text only in a region that was there before.
+  const isShown = computed(() => props.show())
+
   return (
     <>
       {() =>
-        props.show() ? (
+        isShown() ? (
           <output aria-live="polite" aria-atomic="true" data-pyreon-live="" class={props.class()} style={props.class() === undefined ? VISUALLY_HIDDEN : undefined}>
             {() => props.intake.announcement()}
           </output>
