@@ -4,9 +4,10 @@
  * host runs the loaders with `preloadRoute()`; nothing else starts one.
  */
 import { h } from '@pyreon/core'
-import { createRouter, preloadRoute, type Router, type RouteRecord, RouterProvider, RouterView, serializeLoaderData, useLoaderData } from '@pyreon/router'
+import { createRouter, preloadRoute, type Router, type RouteRecord, RouterProvider, RouterView, serializeLoaderData, useLoaderData, useRouter } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it, vi } from 'vitest'
+import { createHandler } from '../handler'
 
 const settle = (ms = 10) => new Promise<void>((r) => setTimeout(r, ms))
 
@@ -38,6 +39,21 @@ describe('on a server', () => {
     expect(await render(router)).toContain('PAGE 1')
     await settle()
     expect(loader).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['string', 'stream'] as const)('no `afterEach` runs: it belongs to the page that a browser shows (%s)', async (mode) => {
+    const hook = vi.fn()
+    const App = () => {
+      useRouter().afterEach(hook)
+
+      return h(RouterView, null)
+    }
+    const routes = [{ path: '/a', component: Page, loader: async () => 1 }, { path: '*', component: () => h('p', null, 'nothing here') }]
+    const answer = createHandler({ App, mode, routes })
+    expect(await (await answer(new Request('http://localhost/a'))).text()).toContain('PAGE 1')
+    expect(await (await answer(new Request('http://localhost/b'))).text()).toContain('nothing here')
+    await settle()
+    expect(hook).not.toHaveBeenCalled()
   })
 
   it('a loader that fails rejects the whole page; what a host still sends says nothing of the error', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@pyreon/runtime-dom'
-import { createRouter, type RouteRecord, RouterProvider } from '@pyreon/router'
+import { createRouter, type RouteRecord, RouterProvider, RouterView } from '@pyreon/router'
 import { clearAnnouncements } from '../announce'
 import { RouteAnnouncer, type RouteAnnouncerOptions } from '../router'
 
@@ -107,6 +107,36 @@ describe('RouteAnnouncer / useRouteAnnouncer', () => {
     await new Promise((r) => setTimeout(r, 50))
     await nextFrame()
     expect(region()).toBeNull() // the echo must NOT be treated as a traversal
+  })
+
+  it.each([
+    ['is not announced', {}, null],
+    ['is announced once with announceInitial', { announceInitial: true }, 'Slow'],
+  ])('the first page that shows after the announcer is there %s', async (_, props, said) => {
+    const spoken: string[] = []
+    const router = createRouter({
+      url: '/slow',
+      routes: [
+        { path: '/slow', component: noop, loader: () => new Promise((done) => setTimeout(done, 20)), meta: { title: 'Slow' } },
+        { path: '/about', component: noop, meta: { title: 'About' } },
+      ],
+    })
+    active = mount(
+      (
+        <RouterProvider router={router}>
+          <RouteAnnouncer {...props} format={(to) => (spoken.push(String(to.meta.title)), String(to.meta.title))} />
+          <RouterView />
+        </RouterProvider>
+      ),
+      document.createElement('div'),
+    )
+    await new Promise((r) => setTimeout(r, 40))
+    await nextFrame()
+    expect(region()?.textContent ?? null).toBe(said)
+    expect(spoken).toEqual(said ? [said] : [])
+    await router.push('/about')
+    await router.push('/slow')
+    expect(spoken.slice(said ? 1 : 0)).toEqual(['About', 'Slow'])
   })
 
   it('announces the initial route when announceInitial is set', async () => {

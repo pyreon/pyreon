@@ -363,10 +363,9 @@ describe('lazySearch', () => {
     }
   })
 
-  // Round 9: only the cold-start replay of an already failed initial
-  // navigation is deduped. A second, DIFFERENT failure before anything is on
-  // screen (the visitor clicks another broken route) is reported, and the
-  // error state shows the latest failure.
+  // A second, DIFFERENT failure before anything is on screen (the visitor
+  // clicks another broken route) is reported, and the error state shows the
+  // latest failure.
   it('a second failure before anything is on screen is reported, and the error state shows it', async () => {
     const a = lazyValidator(1, FAILS_FOR_GOOD)
     const b = lazyValidator(1, FAILS_FOR_GOOD)

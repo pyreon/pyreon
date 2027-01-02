@@ -204,7 +204,7 @@ describe('what a reset has ended', () => {
     await settle()
     expect(text()).toBe('other')
     expect(orders).not.toHaveBeenCalled()
-    // Once, for the load after the reset.
+    // Once, for the first page: after the reset it is the same one.
     expect(after.mock.calls.map(([to]) => (to as ResolvedRoute).path)).toEqual(['/other'])
   })
 
@@ -658,7 +658,7 @@ describe('the load of the page after a reset is a first load', () => {
       expect(me).toHaveBeenCalledTimes(11)
     })
 
-    it.each(['the page asks who is signed in', 'afterEach() resets'])('the page shows in between, because %s: it ends all the same', async (what) => {
+    it('the page shows in between, because it asks who is signed in: it ends all the same', async () => {
       const onError = vi.fn()
       let session = true
       const me = vi.fn(async () => {
@@ -666,15 +666,13 @@ describe('the load of the page after a reset is a first load', () => {
         if (!session) void resetScope('user')
       })
       const Asks = () => {
-        if (what !== 'afterEach() resets') onMount(() => void me())
+        onMount(() => void me())
 
         return 'orders'
       }
       const router = make({ onError, routes: [{ path: '/other', component: () => 'other' }, { path: '/orders', component: Asks }] })
-      router.afterEach(() => void (what === 'afterEach() resets' && me()))
       const { text } = show(router)
       await settle()
-      me.mockClear()
       session = false
       void router.push('/orders')
       await vi.waitFor(() => expect(onError).toHaveBeenCalled())
@@ -682,6 +680,18 @@ describe('the load of the page after a reset is a first load', () => {
       expect(me).toHaveBeenCalledTimes(11)
       expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('loaded 10 times in a row') }), expect.anything())
       expect(text()).toContain('could not be loaded')
+    })
+
+    it('afterEach() resets: the page loads once more, and nobody is told of it again', async () => {
+      const onError = vi.fn()
+      const router = make({ onError })
+      const { text } = show(router)
+      await settle()
+      const reset = vi.fn(() => void resetScope('user'))
+      router.afterEach(reset)
+      await router.push('/orders')
+      await settle()
+      expect([reset.mock.calls.length, onError.mock.calls.length, text()]).toEqual([1, 0, 'orders'])
     })
 
     it('ten sign-outs with time between them are no loop', async () => {

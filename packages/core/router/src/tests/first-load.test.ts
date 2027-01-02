@@ -612,7 +612,7 @@ const stale = async () => {
 }
 
 /**
- * As zero starts an app without the page of a server: it mounts, and replaces the address by itself, with its fragment.
+ * An app that has no page of a server mounts, and replaces the address by itself, with its fragment.
  * `html`: what the container has in it, a text that says that the app loads or the page of another address. Then the client waits
  * as for a page that it hydrates, and mounts all the same.
  */
@@ -663,11 +663,16 @@ describe.each(['', 'Loading…', '<div data-pyreon-router-view><p>another page</
     expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([html && !isHeld ? 2 : 1, 0, 0])
   })
 
-  it('its guard has thrown before the address is replaced: one report, and the guard does not run again', async () => {
-    const beforeEnter = vi.fn(boom)
-    const { result, shows, onError } = await load({ beforeEnter }, { isReady: true })
+  it('its guard has thrown before the address is replaced: it is asked again, and the page shows once it approves', async () => {
+    let isDown = true
+    const beforeEnter = vi.fn(async () => (isDown ? boom() : true))
+    const { result, router, shows, onError } = await load({ beforeEnter }, { isReady: true })
     expect([result, shows()]).toEqual(['cancelled', 'ERROR'])
-    expect([beforeEnter.mock.calls.length, onError.mock.calls.length]).toEqual([1, 1])
+    expect([beforeEnter.mock.calls.length, onError.mock.calls.length]).toEqual([2, 2])
+    isDown = false
+    expect(await router.push(address)).toBe('committed')
+    await settle()
+    expect(shows()).toBe('PAGE undefined')
   })
 
   it('its code is gone after a deploy: one reload, and the document that comes then shows the error', async () => {
@@ -675,7 +680,8 @@ describe.each(['', 'Loading…', '<div data-pyreon-router-view><p>another page</
     const first = await load({ beforeEnter: stale })
     expect([reload.mock.calls.length, first.onError.mock.calls.length]).toEqual([1, 0])
     const second = await load({ beforeEnter: stale })
-    expect([reload.mock.calls.length, second.onError.mock.calls.length, second.shows()]).toEqual([1, 1, 'ERROR'])
+    // Whoever waited and mounts with the failure on the screen makes another attempt with the navigation, and hears of that one, too.
+    expect([reload.mock.calls.length, second.onError.mock.calls.length, second.shows()]).toEqual([1, html ? 2 : 1, 'ERROR'])
   })
 })
 

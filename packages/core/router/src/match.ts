@@ -1,3 +1,4 @@
+import { isClient } from '@pyreon/reactivity'
 import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteComponent, type RouteMeta, type RouteRecord } from './types'
 
 // ─── Default chrome layout registration ──────────────────────────────────────
@@ -424,9 +425,10 @@ function flattenRoutes(compiled: CompiledRoute[]): FlattenedRoute[] {
 }
 
 /**
- * Development: a route that shows nothing, and a `search` the router cannot
- * ask, or one under its old name. Resolving the route of a plain schema throws:
- * a check that is there and does not run must never pass as none.
+ * Development: a route that shows nothing, a `search` the router cannot ask, or
+ * one under its old name, and in the browser a `serverLoader`, which only a
+ * server runs. Resolving the route of a plain schema throws: a check that is
+ * there and does not run must never pass as none.
  */
 function reportMistakes(record: RouteRecord): void {
   if (process.env.NODE_ENV !== 'production' && !record.component && !record.redirect && !record.children?.length) {
@@ -443,6 +445,12 @@ function reportMistakes(record: RouteRecord): void {
       `[Pyreon Router] The \`search\` of "${record.path}" is a plain schema or function. ` +
         'Write `search: defineSearch(schema)`, with `defineSearch` from "@pyreon/router"; ' +
         'for a schema in a module of its own, `search: lazySearch(() => import(…))`.',
+    )
+  }
+  if (process.env.NODE_ENV !== 'production' && isClient && record.serverLoader && !record.loader && !record.hasServerLoader) {
+    console.error(
+      `[Pyreon Router] The \`serverLoader\` of "${record.path}" does not run in the browser, so a click opens the page without it. ` +
+        'Write `loader`. With zero, export `serverLoader` from a `.server.ts` file next to the page.',
     )
   }
 }
@@ -1597,7 +1605,7 @@ const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute
   [record.path, record.alias].flat().join('/').split('/').map(compileSegment).some(({ paramName }) => a.params[paramName] !== b.params[paramName])
 
 /** The key of a record's loader for a route (`_loaderMountKeyOf`), `undefined` without a loader. */
-type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
+export type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
 
 /**
  * Does the view at `depth` keep what it shows of a record that is in both
@@ -1608,21 +1616,18 @@ type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefi
 export const staysMounted = (a: ResolvedRoute, b: ResolvedRoute, depth: number): boolean =>
   depth < b.matched.length - 1 || sameParams(a.params, b.params)
 
+/** Does the view of `record`, at `depth` in `from`, go when `to` comes? */
+export const viewGoes = (record: RouteRecord, depth: number, from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): boolean =>
+  record !== to.matched[depth] || !staysMounted(from, to, depth) || keyOf(record, from) !== keyOf(record, to)
+
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
- * first one whose view goes (`staysMounted`) or with another value of a param
- * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
- * view), and every record inside it. `there`: the records of `from` that are
- * on the screen.
+ * first one whose view goes or with another value of a param of its own
+ * (`/users/1/edit` to `/users/2/edit`, where a layout can keep its view), and
+ * every record inside it. `there`: the records of `from` that are on the screen.
  */
 export function leftRecords(there: RouteRecord[], from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
-  const first = there.findIndex(
-    (record, depth) =>
-      record !== to.matched[depth] ||
-      !staysMounted(from, to, depth) ||
-      ownParamDiffers(record, from, to) ||
-      keyOf(record, from) !== keyOf(record, to),
-  )
+  const first = there.findIndex((record, depth) => viewGoes(record, depth, from, to, keyOf) || ownParamDiffers(record, from, to))
 
   return first < 0 ? [] : there.slice(first)
 }

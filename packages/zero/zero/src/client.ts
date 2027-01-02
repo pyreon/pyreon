@@ -4,7 +4,7 @@ import { _appComponent } from '@pyreon/core/internal'
 import type { Router, RouteRecord } from '@pyreon/router'
 import { _resetState } from '@pyreon/reactivity/internal'
 import { hydrateLoaderData, lazyGuardNotFoundPages, RouterProvider } from '@pyreon/router'
-import { _askAgain, _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
+import { _askAgain, _askFirst, _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
@@ -119,10 +119,10 @@ function guardDocumentLoads(router: Pick<Router, 'beforeEach'>, base: string): v
  *   (avoids hydration mismatches and the flash of "not found" fallback).
  *
  * - **SPA cold start (no SSR content)**: no `__PYREON_LOADER_DATA__` was
- *   embedded, so we call `router.replace(currentPath)` after mount to
- *   trigger the loader pipeline for the initial route. Until its loaders
- *   have answered, the route shows its `pendingComponent`, or nothing when it
- *   has none; its layouts show at once.
+ *   embedded, so the router runs the loaders of the initial route when the app
+ *   is mounted, once its guards have approved. Until the loaders have answered,
+ *   the route shows its `pendingComponent`, or nothing when it has none; its
+ *   layouts show at once.
  *
  * - **SSR content without its data** (the inline script was blocked or dropped
  *   on the way): the markup stays on screen while the router loads the data,
@@ -245,59 +245,6 @@ function start(options: StartClientOptions): () => void {
     (n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent!.trim().length > 0),
   )
 
-  // The base-stripped pathname + search the router considers current,
-  // for the SPA cold-start loader run.
-  //
-  // PATH + query string + hash — `router.currentRoute().path` is JUST the
-  // pathname (search/hash stripped by `resolveRoute`). Passing only the
-  // pathname makes `router.replace` write the bare URL via
-  // `history.replaceState`, silently dropping query params present on the
-  // initial-load URL. Any `useUrlState` / `useSearch` consumer
-  // reading `window.location.search` later sees an empty string and falls back
-  // to defaults — direct-link sharing of `/search?q=react` was structurally
-  // broken on cold-start (W13 from #942 follow-up audit).
-  //
-  // We use the router's internal `_currentPath` signal because it already holds
-  // the BASE-STRIPPED pathname + search assembled by `getInitialLocation()`.
-  // Reading `window.location.pathname` directly would include the base prefix
-  // (e.g. `/blog/` for a subpath deploy), which `router.replace` then
-  // re-prepends inside `syncBrowserUrl` — producing a double-prefix URL like
-  // `/blog//blog/about`. Using `_currentPath` keeps base handling centralised
-  // in the router.
-  const currentPath = (router as unknown as { _currentPath: () => string })._currentPath()
-
-  // ── Loader run (SPA cold-start path) ───────────────────────────────────────
-  // Without the server's markup this is a true SPA cold start. Trigger the
-  // router's pipeline for the current route via `replace()` with the same path
-  // — doesn't change the URL, just kicks off the loader batch. Guards,
-  // middleware, and redirects run too, which matches what any other route
-  // navigation would do, and the server is asked for its middleware.
-  //
-  // A page that hydrates needs none of it: the server's middleware ran for its
-  // HTML, and the router has loaded what the HTML came without.
-  //
-  // The router treats this replay as the FIRST navigation of the document: it
-  // supersedes the router's own initial pipeline, and a failure before
-  // anything is on screen gets the initial navigation's handling (error state,
-  // one report, a stale chunk reloads once). After the initial navigation
-  // already failed (`_beforeHydration` ran it), the router cancels the replay
-  // without a second attempt.
-  const runInitialLoaders = (): void => {
-    // The path has no fragment, and `replace` writes what it is given. It is
-    // the page that is open already: with a fragment it would scroll to the top.
-    router.replace(currentPath + window.location.hash, { scroll: false }).catch((err: unknown) => {
-      // Loader failures are already reported via the route's error handling
-      // pipeline. We swallow the promise rejection here to prevent unhandled
-      // rejection warnings — the route's `errorComponent` (if any) already
-      // handled the display.
-      // @ts-ignore — `import.meta.env.DEV` is provided by Vite/Rolldown at build time
-      if (import.meta.env?.DEV === true) {
-        // oxlint-disable-next-line no-console
-        console.warn('[Pyreon] Initial loader run failed for route:', currentPath, err)
-      }
-    })
-  }
-
   let disposed = false
   let innerCleanup: (() => void) | null = null
 
@@ -329,8 +276,9 @@ function start(options: StartClientOptions): () => void {
     // 404 page of a static host, the stale shell of an app built
     // SPA-everywhere, a proxy's error page, the page before a reset).
     if (innerCleanup === null) {
+      // Before the mount, so that the steps of the page run once.
+      if (isSamePage && !isLoaded) _askFirst(router)
       innerCleanup = mount(vnode, container)
-      if (isSamePage && !isLoaded) runInitialLoaders()
     }
 
     // ── Hydration barrier ────────────────────────────────────────────────────

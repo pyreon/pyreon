@@ -277,6 +277,7 @@ describe('tab stacks — rendering', () => {
     const r = make('/feed')
     const el = mountTabs(r)
     expect(shown(el, 'feed')).toBe('feed')
+    await r.selectTab('me')
     expect(shown(el, 'me')).toBe('me')
     await r.push('/feed/post/1')
     await flush()
@@ -380,6 +381,7 @@ describe('tab stacks — tab bar inside a layout route', () => {
 
     expect(el.querySelectorAll('#layout')).toHaveLength(1)
     expect(el.querySelector('#feed [data-page]')?.getAttribute('data-page')).toBe('feed')
+    await r.selectTab('me')
     expect(el.querySelector('#me [data-page]')?.getAttribute('data-page')).toBe('me')
 
     await r.push('/feed/post/1')

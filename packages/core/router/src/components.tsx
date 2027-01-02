@@ -11,7 +11,7 @@ import { _appComponent, _readServerFallback, _showsChildren, createErrorBoundary
 import { computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
-import { hasLoader } from './loader-data-store'
+import { hasLoader, type LoaderView, viewOf } from './loader-data-store'
 import { _setDefaultChromeLayout, sameParams, staysMounted } from './match'
 import { isLazy, RouterContext, setActiveRouter } from './router'
 import { ViewScopeContext, viewScopeOf } from './tab-context'
@@ -142,20 +142,6 @@ interface DepthEntry {
   loaderKey: string | undefined
 }
 
-type LoaderView = 'page' | 'error' | undefined
-
-/**
- * What a route shows for what its loader came to (#5408): its page, or its
- * `errorComponent` when the loader failed. `undefined`: it has not answered
- * for `route`, so what is on screen stays.
- */
-function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
-  const key = router._loaderDataKeys.get(rec)
-  if (key === undefined || key !== router._loaderKeyOf(rec, route)) return undefined
-
-  return router._loaderData.has(rec) || !rec.errorComponent ? 'page' : 'error'
-}
-
 /**
  * What is on screen at one depth. `equals` consults it: a route error boundary
  * showing its fallback must be remounted to recover, and so must a view that
@@ -249,6 +235,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
   const { tab, depth } = viewScopeOf(router)
   // For the views and hooks inside: this one shows the record at `depth`.
   provide(ViewScopeContext, { router, tab, depth: depth + 1 })
+  router._shows ??= ''
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 
@@ -476,7 +463,7 @@ function liveRouteProps(
 
 /** A page is there with its last part, or a layout in the place of its error. */
 function showsPage(router: RouterInstance, record: RouteRecord, state: ViewState): void {
-  if (state.isLeaf || router._shows === record) router._shows = 'page'
+  if (state.isLeaf || router._shows === record) router._show('page')
 }
 
 function renderWithLoader(
@@ -547,7 +534,7 @@ function renderLoaderContent(
 ): VNodeChild {
   const show = (view: LoaderView): VNodeChild => {
     state.view = view
-    if (view === 'error') router._shows = record
+    if (view === 'error') router._show(record)
     else showsPage(router, record, state)
 
     return view === 'error'

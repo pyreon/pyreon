@@ -13,6 +13,8 @@ export interface ViewScope {
   router: Router
   tab: string | null
   depth: number
+  /** In a tab, beside its view: the scope around the tab. A component there belongs to the layout that holds the tab, whatever the tab shows. */
+  around?: ViewScope
 }
 
 export const ViewScopeContext = createContext<ViewScope | null>(null)

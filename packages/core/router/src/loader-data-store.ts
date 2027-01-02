@@ -44,6 +44,24 @@ export function storeAnswer(router: RouterInstance, record: RouteRecord, { key, 
   else router._loaderData.set(record, value)
 }
 
+export type LoaderView = 'page' | 'error' | undefined
+
+/**
+ * What a route shows for what its loader came to (#5408): its page, or its
+ * `errorComponent` when the loader failed. `undefined`: it has not answered
+ * for `route`, so what is on screen stays.
+ */
+export function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
+  const key = router._loaderDataKeys.get(rec)
+  if (key === undefined || key !== router._loaderKeyOf(rec, route)) return undefined
+
+  return router._loaderData.has(rec) || !rec.errorComponent ? 'page' : 'error'
+}
+
+/** Whether `record` shows an error in the place of its page, because its code or its data did not come. */
+export const showsError = (router: RouterInstance, record: RouteRecord, route: ResolvedRoute): boolean =>
+  router._erroredChunks.has(record) || viewOf(router, record, route) === 'error'
+
 /**
  * Whether a prefetch or preload of `route` may store `record`'s data (#5261).
  * The store holds what the router shows: a record on screen keeps the data it
