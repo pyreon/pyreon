@@ -83,7 +83,7 @@ const app = (dir: string, dependencies: string[]): Record<string, string> => ({
   ].join('\n'),
 })
 
-const config = (dir: string): InlineConfig => ({ root: join(folder, dir), configFile: false, logLevel: 'silent', plugins: [pyreon()] })
+const config = (dir: string, plugin = pyreon()): InlineConfig => ({ root: join(folder, dir), configFile: false, logLevel: 'silent', plugins: [plugin] })
 
 async function inDev(dir: string): Promise<unknown> {
   server = await createServer({ ...config(dir), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
@@ -91,8 +91,8 @@ async function inDev(dir: string): Promise<unknown> {
   return (await server.ssrLoadModule('/src/page.js')).seen
 }
 
-async function whenBuilt(dir: string): Promise<{ seen: unknown; outside: string[] }> {
-  await build({ ...config(dir), build: { ssr: 'src/page.js', outDir: 'out', minify: false } })
+async function whenBuilt(dir: string, plugin?: ReturnType<typeof pyreon>): Promise<{ seen: unknown; outside: string[] }> {
+  await build({ ...config(dir, plugin), build: { ssr: 'src/page.js', outDir: 'out', minify: false } })
   const show = "const { seen } = await import('./out/page.js'); console.log(JSON.stringify(seen))"
   const seen: unknown = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', show], { cwd: join(folder, dir), encoding: 'utf8' }))
   const out = join(folder, dir, 'out')
@@ -164,6 +164,23 @@ describe('a library that is built on Pyreon', () => {
 
     expect(await inDev('apps/site')).toEqual(seen)
     expect(await whenBuilt('apps/site')).toEqual({ seen, outside: ['cjs-part', 'words'] })
+  })
+
+  it('has its own version in each of two apps that are built with one plugin object', async () => {
+    put({
+      ...app('apps/a', ['demo-ui']),
+      ...words('apps/a/node_modules/words', '1.0.0'),
+      ...app('apps/b', ['demo-ui']),
+      ...words('apps/b/node_modules/words', '2.0.0'),
+      ...core('node_modules/@pyreon/core'),
+      ...ui('node_modules/demo-ui'),
+      ...words('node_modules/demo-ui/node_modules/words', '1.0.0'),
+      ...cjsPart('node_modules/cjs-part'),
+    })
+    const plugin = pyreon()
+    const seen = { 'demo-ui': { one: true, words: '1.0.0', cjs: 'a/b' } }
+    expect((await whenBuilt('apps/a', plugin)).seen).toEqual(seen)
+    expect((await whenBuilt('apps/b', plugin)).seen).toEqual(seen)
   })
 })
 
