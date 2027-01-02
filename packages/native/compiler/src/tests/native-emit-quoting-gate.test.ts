@@ -89,7 +89,6 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'native/compiler/src/emit-kotlin.ts': [
     ['.test(JSON.stringify(stmts))', STRUCTURAL],
-    ['const hasReturn = JSON.stringify(e.stmts)', STRUCTURAL],
     ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property", DIAGNOSTIC],
     ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
     ["kotlinJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
@@ -129,6 +128,11 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/request-headers.ts': [
     ['method ${JSON.stringify(method)} is not one', DIAGNOSTIC],
     ['(`JSON.stringify(value)`)', DIAGNOSTIC],
+  ],
+  'native/compiler/src/async-body.ts': [['JSON.stringify(settledType(t)) === JSON.stringify(', STRUCTURAL]],
+  'native/compiler/src/async-start.ts': [
+    ['JSON.stringify(t) === JSON.stringify(value)', STRUCTURAL],
+    ['JSON.stringify(type) === JSON.stringify(value)', STRUCTURAL],
   ],
   'native/compiler/src/verbatim-call-warning.ts': [['`JSON.stringify(x)` and a typed', DIAGNOSTIC]],
   'fundamentals/dnd/src/native-plugin/drag-drop.ts': [['JSON.stringify(source) !== JSON.stringify(type)', STRUCTURAL]],
