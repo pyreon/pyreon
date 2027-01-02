@@ -308,7 +308,7 @@ describe('the first load', () => {
     expect(loader).toHaveBeenCalledTimes(1)
   })
 
-  it('with the server’s data the guards run and nothing else', async () => {
+  it('with the server’s data the guards run and no loader', async () => {
     const loader = vi.fn(async () => 1)
     const guard = vi.fn(() => true)
     const after = vi.fn()
@@ -318,7 +318,7 @@ describe('the first load', () => {
     expect(o.shows()).toBe('PAGE server')
     expect(guard).toHaveBeenCalledTimes(1)
     expect(loader).not.toHaveBeenCalled()
-    expect(after).not.toHaveBeenCalled()
+    expect(after).toHaveBeenCalledTimes(1)
   })
 
   it('a failed data request: the error state, not the page; a later navigation there shows the page', async () => {

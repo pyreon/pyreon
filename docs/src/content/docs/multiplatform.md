@@ -1242,8 +1242,9 @@ refused route shows (the wildcard page, or the "access denied" text) until a
 navigation the guards allow: every allowed navigation asks about it again, and
 a navigation to it opens it in its own place. While it is refused there is
 nothing to go back to, so a page opened over it has no back button and the
-Android system Back leaves the app. The page an app opens on is not a
-navigation, so no `afterEach` hook runs for it.
+Android system Back leaves the app. On iOS and Android no `afterEach` hook runs
+for the page an app opens on, while on the web one runs for the first page too
+(since 0.64).
 
 An app that starts signed out therefore leads the user to its login page
 itself, when it mounts:

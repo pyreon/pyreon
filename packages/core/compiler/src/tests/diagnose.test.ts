@@ -839,7 +839,7 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
     )
     expect(a?.cause).toContain('/dash')
     expect(a?.cause).toContain('HTTP 403')
-    const b = diagnoseError('[Pyreon Router] The server refused the data of "/dash" on revalidate(), and the page could not be reloaded.')
+    const b = diagnoseError('[Pyreon Router] The server refused the data of "/dash" on revalidate(), and the page was not reloaded.')
     expect(b?.cause).toContain('/dash')
     expect(b?.cause).toContain('with a refusal')
   })

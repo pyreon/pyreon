@@ -577,7 +577,7 @@ Attach metadata to routes via the `meta` property. Metadata is merged from root 
 
 ```ts
 interface RouteMeta {
-  title?: string // Sets document.title on navigation
+  title?: string // Sets document.title, since 0.64 on the first page too
   description?: string // Page description (for meta tags)
   requiresAuth?: boolean // Guards can check this
   scrollBehavior?: 'top' | 'restore' | 'none'
@@ -602,7 +602,7 @@ const routes = [
 // (title from child overrides parent, requiresAuth is inherited)
 ```
 
-The router automatically sets `document.title` when `meta.title` is present.
+The router sets `document.title` to the `meta.title` of every page that it shows, since 0.64 of the first one too.
 
 **Extending `RouteMeta` via module augmentation:**
 
@@ -771,11 +771,20 @@ await api.deletePost(id)
 await router.revalidate()
 ```
 
-`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, and a loader that throws `redirect()` navigates (replace semantics). It waits for all of them, also for a `staleWhileRevalidate` one. When a navigation, a sign-out or `destroy()` overtakes it, the call resolves and nothing of it is used. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
+`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, and a loader that throws `redirect()` navigates (replace semantics). It waits for all of them, also for a `staleWhileRevalidate` one. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
 
-When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute and never over a navigation in flight; when it cannot happen (a hash or memory router, a navigation is in flight, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
+Since 0.64 a refresh belongs to the page on the screen, not to the navigation beside it. The same holds for the refresh of a `staleWhileRevalidate` page:
 
-A FAILURE keeps the data on screen. The route's `loader` failed, or for a server loader: it failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. The loaders that worked bring their new data, `onError` hears of each failure once, and `revalidate()` rejects with the first one. Returning `false` from `onError` changes nothing here: there is no navigation to cancel. So handle the rejection, above all where you do not await the call:
+- A navigation that is refused does not touch it.
+- When a navigation brings another page first, or after a sign-out or `destroy()`, the call resolves and nothing of it is used. Only a layout that stays gets its data. The `signal` of every loader whose data is not needed any more is aborted.
+- When a click that started before `revalidate()` changes the query, or the key of a layout's data, the loaders of what stays run again for the new address.
+- When the page has left, a part of it stays, and the server brought no data, the server is asked once more, for the page that shows now.
+- `await router.revalidate()` ends when its loaders have ended, and never waits for a navigation. So a guard or a `beforeLeave` can await it. When one of them throws `redirect()`, the router goes there next: at once, or when the navigation that runs has ended and the page, or the layout whose loader it is, is still there.
+- Of two answers for one address the one of the later load counts, whichever ends first. That is so for refreshes, navigations and prefetches.
+
+When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute. While a navigation is in flight, the route shows its error state at once, and the page reloads when that navigation has ended without leaving it. When it cannot reload (a hash or memory router, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
+
+A FAILURE keeps the data on screen. The route's `loader` failed, or for a server loader: it failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. The loaders that worked bring their new data, `onError` hears of each failure once (and once more for a click that waits for the same run of a loader), and `revalidate()` rejects with the first one. Returning `false` from `onError` changes nothing here: there is no navigation to cancel. So handle the rejection, above all where you do not await the call:
 
 ```ts
 router.revalidate().catch(() => toast('The list could not be refreshed'))
@@ -1615,7 +1624,7 @@ const router = createRouter({
 
 A check of what a route's own step loads belongs behind that step, in the same record: `middleware: [loadProject, checkProject]`. So does one of a parent: its `beforeEnter` runs before the `middleware` of its child, so it does not see what the child loads.
 
-A global guard also runs for a navigation that a step of the route refuses. What counts visits or marks a page as seen belongs in `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
+A global guard also runs for a navigation that a step of the route refuses. What counts visits or marks a page as seen belongs in `afterEach`, which runs after every page that is shown, since 0.64 after the first one too.
 
 `export const middleware` in a route file of Zero runs on the server, in front of the router and so before all of these steps.
 
@@ -1710,7 +1719,7 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 
   On a CLIENT navigation, route middleware that throws is handled like a throwing guard: the navigation is cancelled (`push()` resolves `'cancelled'`) and the error is reported (`onError`, the dev console; on the first navigation the route's error state); a middleware's `notFound()` renders the not-found page as above, and its `redirect()` is followed, as a path it returns.
 - The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) runs the target route's guards and middleware before any `serverLoader`, after loading the route's lazy `search` (so guards and loaders see the checked search): a cancel answers 403, a redirect answers the redirect, a throw answers a JSON 500, and a chunk of the `search` that fails answers a JSON 500 (`{ kind: 'prepareError' }`) with no guard and no loader run. On the client, a 403 or 404 data answer without `document` cancels the navigation (except a guard's not-found page the browser chose too, see above), a `{ document: true }` answer (a middleware's own page) loads the page as a document, and any other failure rejects `push()` without committing. The endpoint is reachable directly, so a route's server data is gated by the same guards as its page. `runServerLoaders` throws when its router was created at a different URL than the path it serves. In development, a guard that cancels a data request logs a warning once per route.
-- Register guards before you mount. Options (`beforeEach: [...]`) and `router.beforeEach()` calls made right after `createRouter` are included; a guard added after the first `<RouterView>` mounts misses the initial navigation.
+- Register guards before you mount. Options (`beforeEach: [...]`) and `router.beforeEach()` calls made right after `createRouter` are included; a guard added after the first `<RouterView>` mounts misses the initial navigation. A guard counts for navigations that start after it was registered.
 - An app with no guards renders on the first pass exactly as before — nothing is deferred. With guards, hydrate after `await router.preloadComponents(location.pathname + location.search)`: it loads the route's components and waits for the initial navigation's guards, so the first client render matches the server's and hydration adopts its nodes (hydrating earlier renders an empty `RouterView`, and the page is built again). Until then the server's markup stays on screen and no component of the route runs; a guard that refuses or redirects in the browser never runs the refused page. `@pyreon/zero` and `@pyreon/server`'s `startClient` already do this.
 
 #### A first page that is refused
@@ -1756,7 +1765,7 @@ removeGuard()
 ```
 
 ```ts
-// After each navigation (cannot cancel or redirect)
+// After every page that is shown, since 0.64 after the first one too (cannot cancel or redirect)
 const removeHook = router.afterEach((to, from) => {
   analytics.trackPageView(to.path)
 })
@@ -1774,7 +1783,7 @@ const router = createRouter({
 })
 ```
 
-`afterEach` hooks run after the navigation has committed. They receive `to` and `from` resolved routes but cannot affect the navigation. Errors thrown in `afterEach` hooks are caught and logged.
+`afterEach` hooks run after every page that is shown in the browser. Since 0.64 that includes the first page: they run once for it, when it is mounted or taken over from the server's HTML, and never on the server. They receive the `to` and `from` resolved routes and cannot affect the navigation. The first page comes from no page, so `from.matched` is empty then, also when a guard has sent the visitor to another page. The first page counts as shown when a `<RouterView>` shows it: in an app without one, or when a layout has none for its page, the hooks run for navigations only. Errors thrown in `afterEach` hooks are caught and logged.
 
 #### Per-Route Guards
 
@@ -1919,7 +1928,7 @@ interface LoaderContext {
   path: string // Path of the page being loaded, without base, query and hash
   params: Record<string, string> // Route params
   query: Record<string, string> // Query string params. A route with a `search` gets `search` instead
-  signal: AbortSignal // Aborted when a newer navigation starts
+  signal: AbortSignal // Aborted when the load is not needed any more
   request?: Request // The incoming HTTP Request — server-side runs only, undefined for CSR loaders
 }
 ```
@@ -1933,7 +1942,7 @@ loaderKey: ({ path }) => extractLocaleFromPath(path).locale
 
 **What makes a loader run again.** A loader runs again when its cache key changes, also when it never reads the part that changed. On a route with a `search` the key holds the checked `search`. On a route without one it holds the whole query, so any change of the query counts; with `createRouter({ loaderKeys: queryReadKeys() })` only the parameters the loader reads count. A `loaderKey` decides alone: `loaderKey: ({ params }) => params.id` leaves both out.
 
-The `signal` is crucial for cancellation: if the user navigates away before the loader finishes, the signal is aborted. Always pass it to `fetch()` and other async operations.
+The `signal` is crucial for cancellation: if the user navigates away before the loader finishes, the signal is aborted. For the loaders of `revalidate()` and of `staleWhileRevalidate`, that is when the other page shows; the loader of a layout that stays goes on. Always pass it to `fetch()` and other async operations.
 
 `request` is populated when the loader runs **during SSR** (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for **serverLoaders run by the data endpoint** on client-side navigations — it is `undefined` for an isomorphic `loader` running in the browser. This lets a server loader read cookies and headers, and decide on a `redirect('/login')` *before* the layout renders:
 
@@ -1957,7 +1966,7 @@ Such a file belongs to [zero](/docs/zero), which runs it on the server for a cli
 
 - **Parallel execution:** All loaders in the matched route stack run in parallel via `Promise.allSettled`.
 - **Cancellation:** When a new navigation starts, the previous navigation's AbortController is aborted. Loaders that check `signal.aborted` or pass `signal` to `fetch()` will be cancelled.
-- **A failed preparation step never commits:** a route's lazy `search` is retried like a lazy component (3 retries, 500 ms / 1 s / 2 s); when it still fails, the navigation is cancelled, the route on screen stays and `onError` is called. When the FIRST navigation of a document fails this way before anything is on screen — the router's initial navigation, or a navigation that replaces it (zero's cold-start replay of the URL) — the initial gate stays shut and SSR answers with an error. On the client the app hears of it exactly once, `isReady()` resolves, and `RouterView` renders the route's `errorComponent` (route props, `error`, and a `reset` that reloads), else a default alert asking to reload, until a route commits: never a blank page and never the guarded content. A stale chunk after a deploy leaves the SPA instead: on a navigation the target loads as a document (a reload when the URL is already on screen, fragment kept); on the first navigation the page reloads once per path per minute, and a reloaded page that still fails reports as above. Blockers run before the preparation step, when a lazy `search` has not read the address yet.
+- **A failed preparation step never commits:** a route's lazy `search` is retried like a lazy component (3 retries, 500 ms / 1 s / 2 s); when it still fails, the navigation is cancelled, the route on screen stays and `onError` is called. When the FIRST navigation of a document fails this way before anything is on screen — the router's initial navigation, or a navigation to the same address that replaces it — the initial gate stays shut and SSR answers with an error. On the client the app hears of it exactly once, `isReady()` resolves, and `RouterView` renders the route's `errorComponent` (route props, `error`, and a `reset` that reloads), else a default alert asking to reload, until a route commits: never a blank page and never the guarded content. A stale chunk after a deploy leaves the SPA instead: on a navigation the target loads as a document (a reload when the URL is already on screen, fragment kept); on the first navigation the page reloads once per path per minute, and a reloaded page that still fails reports as above. Blockers run before the preparation step, when a lazy `search` has not read the address yet.
 - **What the route shows:** Its page when the loader has loaded, also when it returned nothing (`data()` is `undefined` then). Its `errorComponent` when the loader failed; without one, the page with `undefined` data. Its `pendingComponent` only while the loader of the first page runs.
 - **A page from the server without its data:** When the inline script with the data was blocked or dropped on the way, the router loads the data in the browser. With `startClient` the server's markup stays on screen meanwhile and hydrates then. It does not react before that, so give a loader that can hang a time limit: `signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])`.
 - **Data cleanup:** Loader data for routes no longer in the matched stack is pruned after each navigation.
@@ -2858,12 +2867,12 @@ function SettingsLayout() {
 ```tsx
 const router = createRouter({ routes })
 
+// Runs after every page that is shown, since 0.64 after the first one too
 router.afterEach((to, from) => {
-  // Track page views
   analytics.page({
     path: to.path,
     title: to.meta.title,
-    referrer: from.path,
+    referrer: from.matched.length > 0 ? from.path : document.referrer,
   })
 })
 ```

@@ -136,6 +136,26 @@ describe('switchLocale preserves query and hash', () => {
     await switchLocale('de')
     expect(pushed).toEqual(['/de/about?tab=2#top'])
   })
+
+  it('remembers the locale of the page it arrives at, also when the first page shows in the meantime', async () => {
+    _registerI18nConfig(config)
+    document.cookie = 'locale=; max-age=0; path=/'
+    const slow = (ms: number) => () => new Promise((resolve) => setTimeout(resolve, ms))
+    const router = createRouter({
+      mode: 'memory',
+      url: '/about',
+      routes: [{ path: '/about', component: Page }, { path: '/de/about', component: Page, loader: slow(10) }],
+    })
+    setActiveRouter(router as never)
+    const host = document.createElement('div')
+    const switched = switchLocale('de')
+    const leave = mount(h(RouterProvider, { router }, h(RouterView, null)), host)
+    await slow(3)()
+    expect([router.currentRoute().path, document.cookie]).toEqual(['/about', ''])
+    await switched
+    expect(document.cookie).toContain('locale=de')
+    leave()
+  })
 })
 
 describe('switchLocale keeps the trailing slash of the current page, whichever locale it is in', () => {

@@ -475,7 +475,9 @@ export async function switchLocale(tag: string): Promise<void> {
     if (waiting && extractLocaleFromPath(at).locale === resolved) storeLocale(resolved, config)
     stop()
   }
-  const leave = router.afterEach((to) => arrive(to.path))
+  // Not the page where the visitor is, which may be the first one and show only now.
+  const here = router.currentRoute().path
+  const leave = router.afterEach((to) => to.path !== here && arrive(to.path))
   const stop = (): void => {
     waiting = false
     leave()

@@ -262,8 +262,8 @@ describe('the page on screen asks again', () => {
     expect(router.currentRoute().path).toBe('/account')
     signedIn = false
     await router.revalidate()
+    await vi.waitFor(() => expect(router.currentRoute().path).toBe('/login'))
     expect(requests).toEqual(['/account', '/account'])
-    expect(router.currentRoute().path).toBe('/login')
     expect(documents).toEqual([])
   })
 

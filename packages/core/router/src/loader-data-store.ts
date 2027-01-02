@@ -24,41 +24,33 @@ export const lacksData = (router: RouterInstance): boolean =>
  * A navigation has the answers of its loaders to itself (`_loaded`) until it
  * commits: the page on screen keeps its own data as long as it is on screen,
  * and for good when the navigation ends without a commit.
+ *
+ * Everything else (a prefetch, a preload, a refresh whose page has left
+ * meanwhile) never takes the data of the page on screen away (#5261): a sibling
+ * `/items/2` shares the record of `/items/1`. Its data is in the loader cache,
+ * where its navigation finds it. For a record that is not on screen it is
+ * stored, so a host that preloads a path renders it.
  */
 export function setLoaderData(
   router: RouterInstance,
   record: RouteRecord,
-  route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | '_loaded'>,
+  route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search' | '_loaded' | '_since'>,
   value: unknown,
   hasFailed = false,
 ): void {
-  const answer = { key: router._loaderKeyOf(record, route), value, hasFailed }
-  if (route._loaded) route._loaded.set(record, answer)
-  else storeAnswer(router, record, answer)
+  const answer = { key: router._loaderKeyOf(record, route), value, hasFailed, since: route._since }
+  if (route._loaded) return void route._loaded.set(record, answer)
+  const shown = router.currentRoute()
+  if (!shown.matched.includes(record) || answer.key === router._loaderKeyOf(record, shown)) storeAnswer(router, record, answer)
 }
 
-/** Put an answer where the views read it. */
-export function storeAnswer(router: RouterInstance, record: RouteRecord, { key, value, hasFailed }: LoaderAnswer): void {
+/** Put an answer where the views read it. Not one for the same address whose load started before the one of what is there. */
+export function storeAnswer(router: RouterInstance, record: RouteRecord, { key, value, hasFailed, since }: LoaderAnswer): void {
+  if (router._loaderDataKeys.get(record) === key && since! < router._loaderDataSince.get(record)!) return
+  router._loaderDataSince.set(record, since)
   router._loaderDataKeys.set(record, key)
   if (hasFailed) router._loaderData.delete(record)
   else router._loaderData.set(record, value)
-}
-
-/**
- * Whether a prefetch or preload of `route` may store `record`'s data (#5261).
- * The store holds what the router shows: a record on screen keeps the data it
- * shows (a sibling `/items/2` shares the record of `/items/1`), and the other
- * page's data stays in the loader cache, where its navigation finds it. A
- * record not on screen is stored, so a host that preloads a path renders it.
- */
-export function mayStorePrefetched(
-  router: RouterInstance,
-  record: RouteRecord,
-  route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>,
-): boolean {
-  const shown = router.currentRoute()
-
-  return !shown.matched.includes(record) || router._loaderKeyOf(record, route) === router._loaderKeyOf(record, shown)
 }
 
 /**

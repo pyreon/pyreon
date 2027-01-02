@@ -1,3 +1,4 @@
+import { untrack } from '@pyreon/reactivity'
 import { lacksData } from './loader-data-store'
 import type { NavigationGuard, Router, RouterInstance } from './types'
 
@@ -29,6 +30,17 @@ export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationG
 }
 
 /**
+ * @internal Before a client mounts a page that no server has drawn: when the
+ * middleware of the page runs on the server, it is asked before anything of the
+ * page shows, as on a click. Every other first page is loaded when it is
+ * mounted. Not again after a failure, which is on the screen then.
+ */
+export function _askFirst(router: Router): void {
+  const { _initialError: failure, _routeAtPath: route, _visit: visit } = router as RouterInstance
+  if (!failure.peek() && untrack(route).matched.some((record) => record.hasServerMiddleware)) void visit(true)
+}
+
+/**
  * @internal What a client waits for before it hydrates the page the server
  * sent: the guards have decided, the code of the route is there, and a loader
  * whose data did not come along has answered (`hasData`: the data is another
@@ -51,6 +63,7 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   const { _currentPath: path, _initialGate: gate, _initialError: failure, _guardNotFound: served } = router
   const isAlive = _lifeOf(router)
   const at = path.peek()
+  router._isHeld = true
   // Refused (`null`: or a navigation is still on its way, or out of this document), or the data comes after a navigation.
   const isHeld = (): boolean | undefined =>
     isAlive() && (gate.peek() ? failure.peek() === null || failure.peek()?.isRefused : !hasData && router._busy() > 0 && lacksData(router))
@@ -76,6 +89,7 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   }
   // The views take it over, and say what they show: this page, another one, or nothing.
   if (router._shows === 'drawn') router._shows = undefined
+  router._isHeld = false
 
   // Another not-found page than the server's: the guards of the browser chose it.
   return isSame && isAlive() && path.peek() === at && router._guardNotFound === served

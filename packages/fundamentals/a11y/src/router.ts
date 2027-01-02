@@ -107,8 +107,12 @@ function announceRoutes(options: RouteAnnouncerOptions): void {
       warnIfRouterAlsoAnnounces()
     }
     if (options.announceInitial) fire(router.currentRoute(), null)
+    // The page that the app starts with, when it shows after this: a screen reader reads that by itself.
+    let start: string | null = router.currentRoute().path
     return router.afterEach((to: ResolvedRoute, from: ResolvedRoute) => {
-      fire(to, from)
+      const isStart = from.matched.length === 0 && to.path === start
+      start = null
+      if (!isStart) fire(to, from)
     })
   })
 }

@@ -171,7 +171,7 @@ describe('revalidate() after a logout never keeps the old data (#5130)', () => {
     try {
       session.guard = 'redirect'
       await router.revalidate()
-      expect(router.currentRoute().path).toBe('/login')
+      await vi.waitFor(() => expect(router.currentRoute().path).toBe('/login'))
       expect(router._initialGate()).toBe(false)
     } finally {
       router.destroy()
