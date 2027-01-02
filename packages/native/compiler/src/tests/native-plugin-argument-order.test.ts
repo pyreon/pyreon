@@ -120,7 +120,9 @@ function protocol(): string { console.log('protocol'); return 'b' }
 function volné(): string { console.log('volné'); return 'a' }
 function celé(): string { console.log('celé'); return 'b' }
 `
+
 type Form = readonly [name: string, first: string, second: string, names: RegExp]
+
 const FORMS: readonly Form[] = [
   ['a function that may be missing', "props.pick?.() ?? 'a'", "props.other?.() ?? 'b'", /\b(?:pick|other)\b/g],
   ['a function known to be there', 'props.pick!()', 'props.other!()', /\b(?:pick|other)\b/g],
@@ -129,6 +131,7 @@ const FORMS: readonly Form[] = [
   ['a name with a letter outside ASCII', 'volné()', 'celé()', /voln|cel/g],
   ['a function chosen in the call', '(props.pick ?? guard)()', '(props.other ?? protocol)()', /\b(?:pick|other)\b/g],
 ]
+
 const ACME: CompilerPlugin = {
   name: '@acme/thing',
   apiVersion: 2,
@@ -142,6 +145,7 @@ const ACME: CompilerPlugin = {
     },
   },
 }
+
 const withAcme = createCompiler({ discovered: FIRST_PARTY_PLUGINS, plugins: [ACME] })
 
 const formsPanel = (call: string, at = 0): string =>
@@ -151,6 +155,7 @@ const formsPanel = (call: string, at = 0): string =>
   return <Button onPress={() => { ${call} }}>x</Button>
 }
 `
+
 const FORM_CALLS = [
   ['an edge without an id', (a: string, b: string) => `flow.addEdge({ target: ${a}, source: ${b} })`, 'addEdge('],
   ['a record of the database', (a: string, b: string) => `db.insert('notes', { fields: { title: ${a} }, id: ${b} })`, 'insert('],

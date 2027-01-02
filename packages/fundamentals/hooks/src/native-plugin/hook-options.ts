@@ -187,7 +187,6 @@ export function mapValue(shape: 'camera' | 'marker', lit: ExprIR, ctx: EmitConte
   return values.call(`${type}(${args.join(', ')})`)
 }
 
-
 /**
  * A copy of a camera or marker of the runtime with other values, `{ ...map.camera(), zoom: 3 }`; `undefined` when it is
  * anything else. The fields of the Swift types are constants, so the copy is built like a new one.
@@ -210,10 +209,10 @@ export function mapCopy(shape: 'camera' | 'marker', copy: ExprIR, ctx: EmitConte
   if (ctx.target === 'kotlin') {
     const args = written.flatMap(([name, value]) => (value === undefined ? [] : [argument(name, value, ctx)])).join(', ')
     const inPlace = `${source}.copy(`
-    const call = values.call(`${inPlace}${args})`)
+    const copied = values.call(`${inPlace}${args})`)
 
     // Values that are bound run before the call, and the copied one is read before them.
-    return call.startsWith(inPlace) ? call : `run { val pyreonCopied = ${source}; ${values.call(`pyreonCopied.copy(${args})`)} }`
+    return copied.startsWith(inPlace) ? copied : `run { val pyreonCopied = ${source}; ${values.call(`pyreonCopied.copy(${args})`)} }`
   }
 
   return `{ let pyreonCopied = ${source}; return ${values.call(`${type}(${written.map(([name, value]) => argument(name, value ?? `pyreonCopied.${name}`, ctx)).join(', ')})`, type)} }()`
