@@ -143,10 +143,12 @@ public final class InMemoryDatabaseBackend: PyreonDatabaseBackend {
 /// next write that works saves it too, because it writes the whole collection.
 /// A file that cannot be READ is not written over: it may be locked (the device
 /// was not unlocked since it started) and still hold everything, so it is tried
-/// again at the next call. What is inserted meanwhile waits for it; a `delete`
-/// does not, because nobody knows the record. A corrupt file is an empty
-/// collection, and so is one that the app has deleted. A database that CRASHES
-/// the app when the disk is full is worse than one that says so.
+/// again at the next call. What is inserted meanwhile waits for it, and is dropped
+/// when the file turns out to have a record with that id: nobody knew that one, so
+/// the app did not mean to replace it. A `delete` does not wait, for the same
+/// reason. A corrupt file is an empty collection, and so is one that the app has
+/// deleted. A database that CRASHES the app when the disk is full is worse than one
+/// that says so.
 ///
 /// One per directory: two of them do not see each other's changes, and the last
 /// one to write would drop those of the other. Every backend over the default
@@ -245,7 +247,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
 
     /// Read the collection from the disk unless it is known. Returns false when
     /// there is a file that cannot be read; then only what was inserted since the
-    /// launch is known, and it goes on top of the file once that can be read.
+    /// launch is known. Once the file can be read it counts, and what it does not
+    /// have is added to it.
     private func load(_ collection: String) -> Bool {
         let isSaved = fileManager.fileExists(atPath: fileURL(collection).path)
         if isSaved != known.saved.contains(collection) {
@@ -257,13 +260,16 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         var ids: [String]
         var records: [String: PyreonRecord]
         do {
-            (ids, records) = try read(collection)
+            // Corrupt => an empty collection, not a crash.
+            (ids, records) = try read(collection) ?? ([], [:])
         } catch {
             onError?("load:\(collection)", error)
             return false
         }
-        for id in known.order[collection] ?? [] {
-            if records[id] == nil { ids.append(id) }
+        // What the file has counts, so that does not wait any more.
+        stopWaiting(collection, ids)
+        for id in known.order[collection] ?? [] where records[id] == nil {
+            ids.append(id)
             records[id] = known.store[collection]?[id]
         }
         known.order[collection] = ids
@@ -273,8 +279,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return true
     }
 
-    /// What the file holds, in its order. Nothing when there is none. Throws when it cannot be read.
-    private func read(_ collection: String) throws -> (ids: [String], records: [String: PyreonRecord]) {
+    /// What the file holds, in its order. Nothing when there is none. `nil` when it is corrupt. Throws when it cannot be read.
+    private func read(_ collection: String) throws -> (ids: [String], records: [String: PyreonRecord])? {
         var ids: [String] = []
         var records: [String: PyreonRecord] = [:]
         let url = fileURL(collection)
@@ -287,8 +293,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
                 records[id] = PyreonRecord(id: id, fields: (row["fields"] as? [String: String]) ?? [:])
             }
         } catch {
-            // Corrupt => an empty collection, not a crash.
             onError?("load:\(collection)", error)
+            return nil
         }
         return (ids, records)
     }
@@ -331,7 +337,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// Those that are saved wait no more.
     private func saveAlone(_ collection: String, _ id: String) throws {
         let now = known.store[collection] ?? [:]
-        var (ids, file) = try read(collection)
+        // Corrupt: one change on top of it would be all that is left, and the rest is known here.
+        guard var (ids, file) = try read(collection) else { return }
         // The file has the same record already, or never had the one that is deleted.
         if now[id] == file[id] { stopWaiting(collection, [id]) }
         // Nothing else waits: that was the write that did not work.
