@@ -186,7 +186,7 @@ ${routerSource.replaceAll(/^import .*$/gm, '')}`
       ['a text with its own color', `<Text style={{ color: '#0000ff' }}>${WORDS}</Text>`, `{ color: '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0, blue: 1, opacity: 1))'],
       ['a text with its own slant', `<Text style={{ fontStyle: 'italic' }}>${WORDS}</Text>`, `{ fontStyle: 'normal' }`, '.italic()'],
       ['a text with its own size', `<Text size="lg">${WORDS}</Text>`, '{ fontSize: 30 }', '.font(.system(size: 20))'],
-      // Alone, where the button gives its text the tint, as one on an iPhone does.
+      // In a button that gives its text a tint itself. That of an iPhone takes the color from around it first, and no Mac draws that one.
       ['alone with a tint, no color in the branch that is on', WORDS, `{ color: on() ? undefined : '#00aa00' }`, '', undefined, 'Tinted()'],
       ['alone with a tint, a color in the branch that is on', WORDS, `{ color: on() ? '#00aa00' : undefined }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0.667, blue: 0, opacity: 1))', undefined, 'Tinted()'],
       ['a text with a size in a bold link', `<Text size="lg">${WORDS}</Text>`, `{ fontWeight: 'bold' }`, '.font(.system(size: 20, weight: .bold))'],
