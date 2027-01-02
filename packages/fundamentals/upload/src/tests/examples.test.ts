@@ -128,9 +128,9 @@ describe('the published shape', () => {
       const found = imports(readFileSync(join(SRC, f), 'utf8'))
 
       expect(found.filter((s) => s.startsWith('node:')), f).toEqual([])
-      expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
+      expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core', '@pyreon/core/internal'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
       // The user's files and their saved state, for `resetScope()`; and what lasts over the runs of a React body.
-      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(['uploader.ts', 'resume.ts', 'picker.ts', 'drop.ts'].includes(f))
+      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(['uploader.ts', 'resume.ts', 'picker.ts', 'drop.ts', 'intake.ts'].includes(f))
     }
   })
 
