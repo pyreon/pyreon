@@ -47,9 +47,9 @@ Node resolves no extensionless relative import, no index file and no alias, so `
 
 ---
 
-### A plugin NAME claim is not a diagnostic: it renames foreign imports of the same name
+### A plugin NAME claim is not a diagnostic: it covers foreign imports of the same name too
 
-(the `@pyreon/feature` move). Registering `calls: { defineFeature }` to keep the Tier-2 warning made `hook-binding.ts` treat a `defineFeature` imported from `./mine` as foreign and rename it `defineFeature_`, changing a fixture's output. A Tier-2 diagnostic only needs the callee as written, so `tier2Calls` matches it WITHOUT claiming the name. Claim a name only when the plugin lowers it.
+(the `@pyreon/feature` move). Registering `calls: { defineFeature }` to keep the Tier-2 warning made the compiler warn about a `defineFeature` imported from `./mine`, which is a function of the app. A Tier-2 diagnostic only needs the callee as written, so `tier2Calls` matches it WITHOUT claiming the name. Claim a name only when the plugin lowers it.
 
 ---
 

@@ -13,7 +13,6 @@ function emitNative(emit: typeof emitSwift, module: CompilerModule, context: Com
     module.moduleItems,
     context.options.fonts ?? {},
     module.helperFns,
-    module.aliasImports,
     module.crossFile,
   )
 }

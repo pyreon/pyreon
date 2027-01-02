@@ -1,5 +1,118 @@
 # @pyreon/rocketstyle
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5886](https://github.com/pyreon/pyreon/pull/5886) [`389a6ed`](https://github.com/pyreon/pyreon/commit/389a6ed807396cd027ab2050a353ad4b868ddafb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The sides of a border and the corners of a radius have one name each, the one of CSS. 0.62 takes both names for most of them:
+
+  | Before                                                                     | Now                                                  |
+  | -------------------------------------------------------------------------- | ---------------------------------------------------- |
+  | `borderWidthTop`, `borderStyleTop`, `borderColorTop` (and the other sides) | `borderTopWidth`, `borderTopStyle`, `borderTopColor` |
+  | `borderWidthX`, `borderWidthY` (and style, colour)                         | `borderXWidth`, `borderYWidth`                       |
+  | `borderRadiusTopLeft` (and the other corners)                              | `borderTopLeftRadius`                                |
+  | `borderRadiusTop` (and the other sides)                                    | `borderTopRadius`                                    |
+
+  The old names draw nothing. They are a type error that names the right key, also in the base look of a component, where a key of your own is still fine, and in development the console says the same.
+
+  **A side wins over the whole in any order,** as `paddingTop` does with `padding`:
+
+  ```ts
+  .theme({ borderTopWidth: 0, borderWidth: 1 })
+  // 0.62: a line on all four sides, because `borderWidth` comes later
+  // now:  no line on top, in both orders
+  ```
+
+  **Every key writes its own declaration** where it stands. Of a whole and its sides one value was made, for `padding`, `margin`, `inset`, `borderWidth`, `borderRadius` and the others. So these work now, and the browser no longer drops the whole declaration:
+
+  ```ts
+  .theme({ padding: '4px 8px', paddingTop: 2 })
+  .theme({ borderColor: 'red', borderBottomColor: 'inherit' })
+  .theme({ borderRadius: 32, borderTopLeftRadius: '30% 35%' })
+  ```
+
+  **Changed:** between a physical side and a logical one the later key wins, as for all other keys. `{ paddingTop: 1, paddingInlineStart: 5, paddingLeft: 8 }` has 8 on the left. It had 5, because `paddingLeft` was written with `paddingTop`.
+
+  `cpseStyled` gives a component another class when its rules change, for a side that comes and goes or another CSS variable: `styles={() => ({ padding: 8, paddingTop: open() ? 16 : undefined })}`.
+
+  In `cpseStyled` a side stays on top of a whole that changes at the next breakpoint: `{ padding: [8, 16], paddingTop: 2 }` has 2 on top at every width.
+
+  About 55 more CSS properties have a key, among them `pageBreakBefore`, `strokeColor`, `hangingPunctuation`, `maskBorder`, `columnWrap` and `caretShape`.
+
+  **Changed:** a value that a component keeps in its theme for its own styles is written as CSS too if its name is one of the new keys. These are: `animationTrigger`, `borderShape`, `borderBlockStartRadius`, `borderBlockEndRadius`, `borderInlineStartRadius`, `borderInlineEndRadius`, `caretAnimation`, `caretShape`, `colorRendering`, `columnHeight`, `columnWrap`, `flexLineCount`, `fontSynthesisPosition`, `frameSizing`, `hangingPunctuation`, `interactivity`, `interestDelay` with `Start` and `End`, `linkParameters`, `maskBorder` with `Outset`, `Repeat`, `Slice`, `Source` and `Width`, `pageBreakBefore`, `pageBreakAfter`, `pageBreakInside`, `readingFlow`, `readingOrder`, `scrollAxisLock`, `scrollInitialTarget`, `scrollMarkerGroup`, `scrollTargetGroup`, `speakAs`, `strokeColor`, `textFit`, `textSpacingTrim`, `timelineTrigger` with `Name`, `Source` and the ranges, `triggerScope`, `viewTransitionScope`, `windowDrag`, and the names for more than one side: `borderXWidth` and `borderYWidth`, the same for style and colour, `borderTopRadius`, `borderBottomRadius`, `borderLeftRadius` and `borderRightRadius`. Use a name of your own, such as `markerStrokeColor`.
+
+  `WebkitLineClamp`, `MozAppearance`, `lineClamp`, `boxOrient` and `fontSmooth` never drew anything. They are a type error now. In development the console names a key that draws nothing and says what to write, here `'-webkit-line-clamp'`.
+
+  Upgrade: codemod unistyle-css-names — it renames the keys in the styles of your components and lists what may be something else, a style with both names, and a side written before the whole. Rename a value of your own that has one of the new names by hand.
+
+### Patch Changes
+
+- Updated dependencies [[`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a), [`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e), [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`e0985d2`](https://github.com/pyreon/pyreon/commit/e0985d21673f3492154735b07f17b1e2567771b8), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/core@0.63.0
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/ui-core@0.63.0
+  - @pyreon/reactivity@0.63.0
+  - @pyreon/styler@0.63.0
+  - @pyreon/sized-map@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5778](https://github.com/pyreon/pyreon/pull/5778) [`cfdf16c`](https://github.com/pyreon/pyreon/commit/cfdf16c1005a11f5b39a3bc93d02be2afdf1582d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component with `provider: true` follows its own mouse and focus in its `.styles()`. Until now `$rocketstate.pseudo.hover`, `focus` and `pressed` were read once: the look did not change with them, and when the class changed for another reason while the mouse was on the component, the hovered or pressed look stayed after the mouse had gone.
+
+  The flags that a prop gives (`<Row hover>`), or a parent, count on such a component too. Until now its own events replaced them.
+
+  Upgrade: manual — only for a component with `provider: true` whose `.styles()` reads `$rocketstate.pseudo.hover`, `focus` or `pressed`: this CSS now appears. `focus` is also on after a click, so write a focus ring with `&:focus-visible` or the `focus` group of the theme.
+
+- [#5777](https://github.com/pyreon/pyreon/pull/5777) [`c9c422e`](https://github.com/pyreon/pyreon/commit/c9c422ef130df24e83beefea6d19a322785ff621) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component that has a `hover`, `focus`, `active`, `disabled` or `readOnly` group in its theme and no `.styles()` now shows these styles; until now the groups gave no CSS there. Remove a group that you do not want to see.
+
+  `hover` becomes `:hover`, `focus` becomes `:focus-visible` (a ring for the keyboard, and none after a click on a button), `active` becomes `:active`, `disabled` becomes `:disabled` and `[aria-disabled="true"]`, and `readOnly` becomes `[readonly]`. `pressed` has no selector in CSS and applies with the `pressed` prop, or from a parent with `provider: true`. A state that comes as a prop (`<Button hover>`) or from such a parent applies in the same way.
+
+  A component with a `.styles()` of its own, or on a base with one, has the same CSS as before.
+
+  Upgrade: manual — look for `hover`, `focus`, `active`, `disabled` and `readOnly` groups in components without a `.styles()`. Remove a group whose look you do not want. If you wrote a `.styles()` only to write these groups, you can keep it: the result looks the same. When you remove it, everything else in it goes too.
+
+### Patch Changes
+
+- [#5810](https://github.com/pyreon/pyreon/pull/5810) [`86a5aa5`](https://github.com/pyreon/pyreon/commit/86a5aa5721d0a80eff821aaa7273214e43c7a1e1) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every CSS property has a theme key. About 200 are new, such as `scrollMarginTop`, `borderTopWidth`, `mask`, `strokeWidth`, `animationTimeline`, `anchorName`, `viewTransitionName` and `cornerShape`.
+
+  A key with a hyphen is a CSS name and is written as it is, so a theme can set a CSS variable or a vendor property:
+
+  ```ts
+  .theme({ '--gap': '8px', padding: 'var(--gap)', '-webkit-line-clamp': 3 })
+  ```
+
+  - A plain number becomes a length for `letterSpacing`, `wordSpacing`, `textIndent`, `flexBasis`, `columnWidth`, `perspective`, `outlineOffset`, `outlineWidth`, `scrollMargin`, `scrollPadding` and the other lengths. It was written without a unit, which no browser accepts. `gridColumnStart`, `fontSizeAdjust` and `fontStretch` keep a plain number.
+  - `userSelect` works in Safari versions that know only `-webkit-user-select`.
+  - `backgroundImage` puts quotes around an address with a space, a quote or a bracket: `/my photo (1).png`.
+  - A look in `.states()`, `.multiple()` or `.params()` in which no key is a CSS property is a type error that names the look, in an app that has connected `StylesDefault` with unistyle.
+  - The types accept `var(--x)`, `clamp()`, `min()`, `max()`, `env()`, all units and all colour functions. `order`, `flexGrow` and `flexShrink` accept a variable too.
+
+  **Changed:** a value that a component keeps in its theme for its own styles is written as CSS too if its name is one of the new keys, for example `offset`, `page`, `mask`, `fill`, `stroke`, `marker` or `zoom`. Use a name of your own, such as `markerColor`.
+
+  Upgrade: manual — rename a value of your own that has the name of a CSS property, if a component keeps it in its theme.
+
+- [#5829](https://github.com/pyreon/pyreon/pull/5829) [`6180f9a`](https://github.com/pyreon/pyreon/commit/6180f9a9752844f22a89b9eaab91ce173487cb89) Thanks [@vitbokisch](https://github.com/vitbokisch)! - TypeScript accepts what `keyframes` returns in `css`, in `styled` and in the `css` of Rocketstyle's `.styles()`: ``css`animation: ${pulse} 1s` ``. It worked at run time already. The `css` of `.styles()` also accepts a `css` result of `@pyreon/styler`.
+
+  The development build warns when a `@keyframes`, `@font-face` or another at-rule that counts only at the top level of a stylesheet stands inside the CSS of a component. Browsers ignore it there without a message.
+
+- [#5795](https://github.com/pyreon/pyreon/pull/5795) [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The native compiler knows for every name of an app what it stands for: the export of a package (also behind an alias, a namespace import, or another package that passes it on), a declaration of the app with its file, a local variable, or nothing. The Swift and Kotlin output is the same.
+
+  A plugin of the native compiler reads it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`.
+
+  `@pyreon/compiler/jsx-auto-imports` has the list of the elements that a `.tsx` file uses without an import. The Vite plugin and the native compiler read the same one.
+
+  Upgrade: manual — for authors of plugins of the native compiler. A plugin that returns IR of its own makes identifiers and elements with `madeIdentifier` and `madeElement`, and copies IR with `cloneIr` instead of `structuredClone`; the types of the two nodes ask for it.
+
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a), [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a), [`6180f9a`](https://github.com/pyreon/pyreon/commit/6180f9a9752844f22a89b9eaab91ce173487cb89), [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69), [`71f749c`](https://github.com/pyreon/pyreon/commit/71f749c03772432731d9061405ba2b2bba4ee166), [`1961028`](https://github.com/pyreon/pyreon/commit/1961028e21dee7c127e9760faa76d6e6caf23029), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`579d835`](https://github.com/pyreon/pyreon/commit/579d835853764fc9ad140b1036d0a610301bf78a), [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/core@0.62.0
+  - @pyreon/native-compiler@0.62.0
+  - @pyreon/styler@0.62.0
+  - @pyreon/ui-core@0.62.0
+  - @pyreon/sized-map@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

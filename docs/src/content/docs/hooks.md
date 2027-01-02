@@ -202,6 +202,17 @@ A phone that opens your development server at `http://192.168.x.x` does not have
 
 A Zero app lets its own pages use the camera, the microphone and the location, so `useGeolocation` and `useAudioRecorder` need no setting. A page of another origin that you embed does: see [Security Headers](/docs/zero#security-headers).
 
+## Options in an app for iOS or Android
+
+Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
+
+- Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
+- The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook of this package that takes options in a native app. A spread of anything else stops the build.
+- A name in such a constant means what it means at the top of the file. If the component has the same name for something else, the build stops and names it.
+- A signal cannot be an option. Pass a prop, or change the value later: `map.setCamera({ ...map.camera(), zoom: 3 })`.
+- The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
+- If the build cannot keep an option, it stops and names the option. That is also the rule for `useFetch`: a `method` or `headers` from a prop stops the build. A header value and the `body` can be any string.
+
 ## Pass an element to a hook
 
 Some hooks work on an element of your component. Create it with [`elementRef`](/docs/core#elementref) and give it to `ref` and to the hook:
@@ -1536,10 +1547,22 @@ function Contact() {
 ```
 
 ```ts
-function useLinking(): { openUrl: (url: string) => void }
+function useLinking(): {
+  openUrl: (url: string, options?: { schemes?: readonly string[] }) => void
+}
 ```
 
 It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. In a browser the link opens in a new tab. On a web page, prefer a normal `<a href>`.
+
+Since 0.64, one call can open another app through its own scheme. Name the scheme without the colon; upper and lower case do not matter:
+
+```ts
+openUrl('myapp://orders/42', { schemes: ['myapp'] })
+```
+
+`schemes` adds to the list above for this call only, and works the same on the web, iOS and Android. `javascript:`, `data:`, `file:`, `content:` and `intent:` URLs are never opened, even when a call names them. Write the names in your code; do not take them from the same place as the URL.
+
+On iOS, `openUrl` needs no entry in `Info.plist`. Only if your own Swift code asks `canOpenURL` first, add the scheme to `LSApplicationQueriesSchemes`.
 
 ### useNotifications
 
@@ -1611,6 +1634,9 @@ function useGeolocation(options?: {
 ```
 
 - The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error()`.
+- After `timeout` without a position, `geo.error()` is set. The hook keeps looking.
+- On iOS, `start()` asks for the permission too. On Android the app asks for it before; without it `geo.error()` is set.
+- The defaults are for browsers. In an app for iOS or Android, an option that you leave out keeps the behaviour of the platform: there is no timeout, and the hook does not check how old a position is. See [Options in an app for iOS or Android](#options-in-an-app-for-ios-or-android).
 - In a browser the hook [needs https](#hooks-that-need-https).
 
 ### useDeviceMotion
@@ -2202,7 +2228,9 @@ function Notes() {
 ```ts
 type PyreonRecord = { readonly id: string; readonly fields: Readonly<Record<string, string>> }
 
-function useDatabase(): {
+function useDatabase(options?: {
+  perUser?: boolean // false: resetScope('user') keeps the records, default: true
+}): {
   insert(collection: string, record: PyreonRecord): boolean // true: saved. Replaces a record with the same id
   get(collection: string, id: string): PyreonRecord | null
   all(collection: string): PyreonRecord[]
@@ -2214,13 +2242,16 @@ function useDatabase(): {
 
 - The records are not signals. After a change, read them again into a signal, as in the example.
 - All fields are strings. A value that JSON cannot hold, such as a `BigInt`, makes `insert` throw. On the server the store is empty, and `insert` answers `false`.
-- `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id.
-- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload. A full storage takes a delete, also while a larger record waits for room. On iOS and Android there must be room to write the file of the collection once more.
+- `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id. If the storage could not be read when you inserted the record, and it has a record with that id, the saved one counts.
+- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload, unless a later change of the same collection is saved: that removes it too. A full storage takes a delete, also while a larger record waits for room. On iOS and Android there must be room to write the file of the collection once more.
 - `all` and `find` give the records in the order in which they were inserted. On the web a record that had to wait for room comes after the others.
 - On iOS and Android each collection is a file in the `PyreonDatabase` folder of the app. It has the name of the collection. The letters a to z and A to Z, the digits, `-` and `_` stay, and every other character is a code: `my list` is in `my=0020list.json`. A name has room for 50 codes, and an emoji is two. If your app deletes the file, the collection is empty.
 - A private window saves the records and deletes them when it is closed. The browser does not say so, and `insert` answers `true` there.
-- Since 0.63 `insert` answers, and `delete` answers `false` for a change that is not saved. Before, `insert` returned nothing.
+- A browser may write `localStorage` to the disk a few seconds later. If it crashes before that, a change can be missing after `true`.
+- If two browser tabs change the same collection at the same moment, one can write over the other. Records can be lost that way, also after `true`.
+- Since 0.64 `insert` answers, and `delete` answers `false` for a change that is not saved. Before, `insert` returned nothing.
 - For values that are signals, use [`@pyreon/storage`](/docs/storage).
+- In an app for iOS or Android, `resetScope('user')` does not delete the records, so `perUser` can only be `false` there. Delete them in your own sign-out.
 
 ### useSecureStorage
 

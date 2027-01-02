@@ -227,7 +227,7 @@ export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => bo
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-/** `at`: where a computed was read that has no reader (see `_b.x`). */
+/** `at`: when it failed, and where a computed was read that has no reader (see `_b.x`). */
 export const _errorHandler: (...error: [...Parameters<ErrorListener>, at?: Answer]) => void = (err, part, pass, at) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
@@ -419,7 +419,9 @@ export function effect(
       // Kept content that was not finished is never shown: end it below.
       end = (mode & 2) !== 0
       const pass = (run as QueuedEffect)._vg
-      const tell = () => _errorHandler(err, run, disposed ? undefined : pass)
+      // When it failed: by the time it is told, this can be the run of a boundary that shows its fallback.
+      const at: Answer = [null, null, _b.k]
+      const tell = () => _errorHandler(err, run, disposed ? undefined : pass, at)
       // A boundary shows it only when the effect is still there after the update.
       if (_b.x) _reportLater(tell)
       else tell()

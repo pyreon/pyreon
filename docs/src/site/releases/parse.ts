@@ -59,14 +59,23 @@ const VERSION_RE = /^## (\d+\.\d+\.\d+(?:-[\w.]+)?)\s*$/
 const KIND_RE = /^### (Major|Minor|Patch) Changes\s*$/
 const PR_RE = /^- \[#(\d+)\]\([^)]*\)/
 
+/** An inline code span: it ends with as many backticks as it begins with. */
+const CODE_RE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/gs
+
 /**
  * The first sentence of a changeset summary: markdown links reduced to their
- * text, bold/italic markers dropped, inline code kept. Capped at 220 chars.
+ * text, bold/italic markers dropped, inline code kept as it is written.
+ * Capped at 220 chars.
  */
 export function firstSentence(text: string): string {
+  // Code spans stand aside as `0`, `1`, … while the marks of the prose go: `**` in code is code.
+  // The page knows code between single backticks only, so one inside a span becomes a quote.
+  const code: string[] = []
   const flat = text
+    .replace(CODE_RE, (_span, _ticks: string, inner: string) => `\`${code.push(inner.replace(/^ (.+) $/s, '$1').replaceAll('`', "'")) - 1}\``)
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\*\*|__/g, '')
+    .replace(/`(\d+)`/g, (_mark, i: string) => `\`${code[Number(i)] ?? i}\``)
     .replace(/\s+/g, ' ')
     .trim()
   // A sentence ends at ". " outside inline code.

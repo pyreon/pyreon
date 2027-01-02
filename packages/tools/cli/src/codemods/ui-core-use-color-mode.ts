@@ -393,7 +393,7 @@ export const uiCoreUseColorMode: Codemod = {
   introducedIn: '0.60.0',
   description:
     "Rewrite `useMode()` to `useColorMode()()` from `@pyreon/core` where it is directly in a component's body, its JSX or its `effect` and `onMount`; every other use is reported.",
-  note: "Without a provider, useMode() was always 'light'; useColorMode() follows the page and the system, so on a dark system the first render in the browser can differ from the server's HTML (https://github.com/pyreon/pyreon/issues/5474).",
+  note: "Without a provider, useMode() was always 'light'; useColorMode() follows the page and the system, so on a dark system a component that reads it once in its body can differ from the server's HTML. Read it in the JSX instead.",
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p),
   transform(source, relPath) {
     if (!source.includes(OLD)) return null

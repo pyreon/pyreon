@@ -11,7 +11,8 @@
  * nodes. When they refuse, redirect, throw, never settle, or the route's
  * preparation fails, nothing of the refused route ever runs (#5108). Nothing
  * in the page can switch that off: a loader-data blob carrying any flag is
- * still only loader data.
+ * still only loader data. A page they refuse stays as the server sent it until
+ * a navigation has another one to show (#5495).
  */
 import { onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,6 +96,12 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
     expect(ran.filter((e) => e.includes(':'))).toEqual([])
   }
 
+  /** The browser goes to `url` by Back or Forward (the router is internal to the entry). */
+  function goTo(url: string): void {
+    window.history.pushState(null, '', url)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
   for (const mode of ['string', 'stream'] as const) {
     describe(`${entry}: hydrating a guarded route (${mode} mode, real Chromium)`, () => {
       it('a sync guard that returns true: adopted, the page runs once', async () => {
@@ -140,6 +147,23 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         expect(ran).not.toContain('loaded-loader')
       })
 
+      it('middleware runs again in the browser, before the page, and its data is what that run wrote (#5350)', async () => {
+        const r = land('/account/orders', mode)
+        await wait(30)
+        r.off()
+        expect(r.mismatches).toEqual([])
+        expectServerNodes(r.input)
+        // The loader does not run again: its name came with the page.
+        expect(host.querySelector('#account b')!.textContent).toBe('Ada')
+        expect(ran.filter((e) => !/:(effect|mount)$/.test(e))).toEqual([
+          'account-middleware',
+          'account-guard',
+          'account:setup',
+          'orders:setup',
+          'orders-data {"ranOn":"browser"}',
+        ])
+      })
+
       for (const [what, blob] of [
         ['no data at all', null],
         ['no entry for the loader', {}],
@@ -177,25 +201,74 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         expectServerNodes(r.input)
       })
 
-      it('a sync guard that refuses in the browser: nothing of the page ever runs', async () => {
-        const r = land('/deny', mode)
+      for (const [url, page] of [
+        ['/deny', 'deny'],
+        ['/deny-async', 'denyAsync'],
+      ] as const) {
+        it(`a guard that refuses in the browser (${url}): the page of the server stays, and nothing of it ever runs`, async () => {
+          const r = land(url, mode)
+          await wait(80)
+          r.off()
+          expect(window.location.pathname).toBe(url)
+          expect(r.pages).toEqual([page])
+          expectPending(r, page)
+        })
+      }
+
+      it('a page that the server refused as well has nothing to keep: the app starts, with the error state in its shell', async () => {
+        window.history.replaceState(null, '', '/deny-both')
+        const { status, html } = SERVER[mode]['/deny-both']!
+        expect(status).toBe(403)
+        host.innerHTML = html
+        const mismatches: unknown[] = []
+        const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
+        dispose = start(host)
         await wait(40)
-        r.off()
-        expect(window.location.pathname).toBe('/deny')
-        expect(shown()).toBe('')
-        expect(r.pages).toEqual(['deny', ''])
-        expect(lifecycleOf('deny')).toEqual([])
+        off()
+        expect(host.querySelectorAll('main')).toHaveLength(1)
+        expect(host.querySelector('main [role=alert]')?.textContent).toContain('could not be loaded')
+        expect(mismatches).toEqual([])
+        expect(ran).toEqual(['denyBoth-guard'])
       })
 
-      it('an async guard that refuses in the browser: untouched while pending, then nothing of the page ever runs', async () => {
-        const r = land('/deny-async', mode)
-        await wait(10)
-        expectPending(r, 'denyAsync')
-        await wait(60)
+      it('a navigation from a page that was refused: the page it goes to is built, not hydrated', async () => {
+        const r = land('/deny', mode)
+        await wait(20)
+        goTo('/async')
+        await wait(20)
+        // Its guard is asked: until it answers, there is nothing to show.
+        expect(ran).toEqual(['deny-guard', 'async-guard'])
+        expectPending(r, 'deny')
+        await wait(80)
+        r.off()
+        expect(r.mismatches).toEqual([])
+        expect(r.pages).toEqual(['deny', 'async'])
+        expect(host.querySelectorAll('main')).toHaveLength(1)
+        expect(lifecycleOf('deny')).toEqual([])
+        expect(lifecycleOf('async')).toEqual(['async:setup', 'async:effect', 'async:mount'])
+      })
+
+      it('a navigation from a page that was refused, whose guard throws: the failure is reported, no page runs', async () => {
+        const r = land('/deny', mode)
+        await wait(20)
+        goTo('/throws')
+        await wait(40)
         r.off()
         expect(shown()).toBe('')
-        expect(r.pages).toEqual(['denyAsync', ''])
-        expect(lifecycleOf('denyAsync')).toEqual([])
+        expect(host.querySelector('[role=alert]')).not.toBeNull()
+        expect(ran.filter((e) => e.includes(':'))).toEqual([])
+        expect(errorSpy).toHaveBeenCalled()
+      })
+
+      it('a page that was refused and is taken away: nothing runs later', async () => {
+        const r = land('/deny', mode)
+        await wait(20)
+        dispose!()
+        dispose = undefined
+        goTo('/open')
+        await wait(20)
+        r.off()
+        expect(ran).toEqual(['deny-guard'])
       })
 
       it('a guard that redirects in the browser: the target only, the refused page never runs', async () => {
@@ -232,17 +305,27 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         const r = land('/slow-deny', mode)
         await wait(10)
         expectPending(r, 'slowDeny')
-        // A back/forward step to a route whose guard refuses (the router is
-        // internal to the entry; a popstate is how a page navigates it here).
-        window.history.pushState(null, '', '/deny')
-        window.dispatchEvent(new PopStateEvent('popstate'))
+        // A back/forward step to a route whose guard refuses.
+        goTo('/deny')
         await wait(100)
         r.off()
         // The second navigation ran its guard and was refused.
         expect(ran).toContain('deny-guard')
-        expect(lifecycleOf('slowDeny')).toEqual([])
-        expect(lifecycleOf('deny')).toEqual([])
-        expect(shown()).toBe('')
+        expect(r.pages).toEqual(['slowDeny'])
+        expectPending(r, 'slowDeny')
+      })
+
+      it('superseded by a navigation that takes its time: the page of the server until that one has something to show', async () => {
+        const r = land('/slow-deny', mode)
+        await wait(10)
+        goTo('/async')
+        await wait(20)
+        expectPending(r, 'slowDeny')
+        await wait(80)
+        r.off()
+        expect(r.mismatches).toEqual([])
+        expect(r.pages).toEqual(['slowDeny', 'async'])
+        expect(lifecycleOf('async')).toEqual(['async:setup', 'async:effect', 'async:mount'])
       })
 
       it("a blob with an approval flag is only data: an async refusal still runs nothing of the page", async () => {
@@ -251,11 +334,29 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         expectPending(r, 'denyAsync')
         await wait(60)
         r.off()
-        expect(shown()).toBe('')
-        expect(lifecycleOf('denyAsync')).toEqual([])
+        expectPending(r, 'denyAsync')
       })
     })
   }
+
+  describe(`${entry}: no HTML of the server on the page (real Chromium)`, () => {
+    it.each([
+      ['an empty container', ''],
+      ['something to look at while the app starts', '<p>Loading</p>'],
+    ])('a guard that refuses the first page (%s): the error state in the shell of the app, and nothing of the page', async (_what, html) => {
+      window.history.replaceState(null, '', '/deny')
+      host.innerHTML = html
+      dispose = start(host)
+      await wait(40)
+      expect(host.querySelector('main [role=alert]')?.textContent).toContain('could not be loaded')
+      expect(host.textContent).not.toContain('Loading')
+      expect(ran).toEqual(['deny-guard'])
+      goTo('/open')
+      await wait(20)
+      expect(shown()).toBe('open')
+      expect(host.querySelector('[role=alert]')).toBeNull()
+    })
+  })
 
   describe(`${entry}: a lazy search that fails to load in the browser (real Chromium)`, () => {
     it('nothing of the page runs; the markup stays until the retries give up, then the failure is reported', async () => {
