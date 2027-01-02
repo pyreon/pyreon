@@ -46,11 +46,18 @@ const isUndefined = (e: ExprIR): boolean => e.kind === 'literal' && e.undefined 
 const inner = (e: ExprIR): ExprIR => (e.kind === 'paren' ? inner(e.inner) : e)
 const isNegative = (e: ExprIR): boolean => e.kind === 'literal' && typeof e.value === 'number' && e.value < 0
 
-/** Whether `e` is the name of a function that a file of the app declares. */
-export function isFunctionOfFile(e: ExprIR): boolean {
+/** Names of functions that a component declares: what such a name is bound to says only that it is a local one. */
+const functionNames = irSideTable(new WeakSet<object>())
+
+export function recordFunctionName(name: object): void {
+  functionNames.add(name)
+}
+
+/** Whether `e` is the name of a function that the app declares: in a file, or in the component that reads the value. */
+export function isFunctionName(e: ExprIR): boolean {
   const binding = bindingOf(e)
 
-  return e.kind === 'identifier' && binding?.kind === 'app' && binding.is === 'function'
+  return e.kind === 'identifier' && ((binding?.kind === 'app' && binding.is === 'function') || functionNames.has(e))
 }
 
 /** What no operator and no method beside it takes a part of. */
@@ -79,7 +86,7 @@ function isComputing({ callee, args }: Of<'call'>): boolean {
   const [given] = args
   if (CALLING_METHODS.has(called.property)) return given?.kind === 'arrow' ? given.stmts === undefined && isSteady(given.body) : given !== undefined && isComputingFunction(given)
 
-  return COMPUTING_METHODS.has(called.property) && !args.some((a) => a.kind === 'arrow' || isFunctionOfFile(a))
+  return COMPUTING_METHODS.has(called.property) && !args.some((a) => a.kind === 'arrow' || isFunctionName(a))
 }
 
 const DOES_MORE = new Set<ExprIR['kind']>(['update', 'await', 'ext-expr', 'new-collection'])
@@ -98,7 +105,7 @@ export function isSteady(e: ExprIR): boolean {
 }
 
 /** Whether `e` is an object of its own: never absent, and true. */
-const isObject = (e: ExprIR): boolean => e.kind === 'arrow' || e.kind === 'object' || e.kind === 'array' || isFunctionOfFile(e)
+const isObject = (e: ExprIR): boolean => e.kind === 'arrow' || e.kind === 'object' || e.kind === 'array' || isFunctionName(e)
 
 /** Whether `e` counts as true, where the source says it. */
 function truthOf(e: ExprIR): boolean | undefined {

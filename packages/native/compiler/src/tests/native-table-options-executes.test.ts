@@ -921,12 +921,29 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
       return [
         `a function that a column gets, when ${why},`,
         `{ data: () => rows(), columns: [column('a', ${given})] }`,
-        /a function in it cannot be written where it is called\. Declare that function at the top of the file and use its name/,
+        /a function in it cannot be written where it is called\. Give that function a name of its own, in the component or at the top of the file, and use the name\./,
         { pre: `let asked = 0\nfunction next(text: string): string { asked = asked + 1; return text + asked }\nconst column = (id: string, show: (text: string) => string) => ({ id, accessor: (r: { name: string }) => ${body} })` },
       ]
     }),
     ['a constant that a function changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]`, body: `const more = () => { COLUMNS.push({ id: 'id' }) }` }],
   ]
+
+  it.each([
+    ['given to a function of the file', `[column('a', twice)]`, `const column = (id: string, show: Show) => ({ id, accessor: (r: { name: string }) => show(r.name) })`],
+    ['in an object that is given to one', `[column({ id: 'a', show: twice })]`, `const column = (o: { id: string; show: Show }) => ({ id: o.id, accessor: (r: { name: string }) => o.show(r.name) })`],
+    ['in a list', `[{ id: 'a', show: twice }].map((d) => ({ id: d.id, accessor: (r) => d.show(r.name) }))`, ''],
+  ])('a function of the component, %s, is called by its name, and what it reads is live', (_label, columns, pre) => {
+    const { code, warnings } = holding(`{ data: () => rows(), columns: ${columns} }`, target, {
+      pre: `type Show = (text: string) => string\n${pre}`,
+      body: `const isWide = signal(false)\n  const twice = (text: string): string => { const all = text + props.category; return isWide() ? all + all : all }`,
+    })
+    expect(warnings).toEqual([])
+    expect(code).toMatch(/PyreonTableColumn\((?:id: )?"a".*\btwice\(r\.name\)/)
+    // A prop is another value in the next run of the component.
+    expect(code).toMatch(target === 'swift' ? /let _ = t\.follow\(/ : /\}\.follow\(listOf<Any\?>\(category\)/)
+    const verdict = target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)
+    expect(verdict.ok, verdict.error).toBe(true)
+  })
 
   it.each(refused)('%s stops the build, with its line', (_label, options, message, holder) => {
     expect(() => holding(options, target, holder)).toThrow(message)

@@ -6,7 +6,7 @@ import { nextFreeName } from './expr-utils'
 import { walkScoped } from './scope-resolve'
 import { cloneIr } from './source-location'
 import type { ExprIR, StatementIR } from './types'
-import { type CallResult, grouped, isFunctionOfFile, isSteady, nothing, workedOut } from './worked-out'
+import { type CallResult, grouped, isFunctionName, isSteady, nothing, workedOut } from './worked-out'
 
 type ArrowExpr = Extract<ExprIR, { kind: 'arrow' }>
 
@@ -18,7 +18,7 @@ export function isFixed(e: ExprIR): boolean {
   if (e.kind === 'literal' || e.kind === 'arrow') return true
   if (e.kind === 'paren') return isFixed(e.inner)
   if (e.kind === 'array') return e.elements.every(isFixed)
-  if (e.kind === 'identifier') return isNothing(e) || isFunctionOfFile(e)
+  if (e.kind === 'identifier') return isNothing(e) || isFunctionName(e)
 
   return e.kind === 'object' && e.spreads === undefined && e.fields.every((f) => isFixed(f.value))
 }

@@ -11,7 +11,7 @@ import { authorsNames } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { cloneIr, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR } from './types'
-import { isPartial, nothing } from './worked-out'
+import { isPartial, nothing, recordFunctionName } from './worked-out'
 import { MUTATING_METHODS } from './write-sites'
 import { type Callable, called, type Hindrance, isFixed, isNothing, returnedValue } from './written-calls'
 
@@ -214,15 +214,27 @@ const stopAt =
     const what =
       why === 'name'
         ? 'a function that is given to it reads a name that the called function has another one of. Rename one of the two.'
-        : 'a function in it cannot be written where it is called. Declare that function at the top of the file and use its name.'
+        : 'a function in it cannot be written where it is called. Give that function a name of its own, in the component or at the top of the file, and use the name.'
     throw new Error(`[Pyreon] ${file.placeOf(e)}: This call is read when the app is built for iOS and Android, and ${what}`)
   }
+
+/** `e`, where a function of the component is known by its name: it is the same each time, and what it reads is live. */
+function withFunctions(e: ExprIR, { component, bound }: Site): ExprIR {
+  walkScoped(e, bound, (x, isBound) => {
+    const isOwn = x.kind === 'identifier' && !isBound(x.name) && bindingOf(x)?.kind === 'local'
+    if (isOwn && component.decls.some((d) => d.kind === 'function' && d.name === x.name)) recordFunctionName(x)
+
+    return false
+  })
+
+  return e
+}
 
 /** `[{ id: 'a' }, { id: 'b' }].map(…)` over a list that is written in place: what the callback gives for each. */
 function mapped(reading: Reading, call: Extract<ExprIR, { kind: 'call' }>, site: Site): ExprIR | undefined {
   const { callee, args } = call
   if (callee.kind !== 'member' || callee.property !== 'map' || callee.object.kind !== 'array' || args.length !== 1) return undefined
-  const list = reading.valueOf(callee.object, site)
+  const list = withFunctions(reading.valueOf(callee.object, site), site)
   if (list.kind !== 'array' || !list.elements.every(isFixed)) return undefined
   const elements = list.elements.map((element, at) => {
     const fn = functionOf(reading, args[0]!, site)
@@ -260,7 +272,7 @@ function valueAt(reading: Reading, e: ExprIR, site: Site): ExprIR {
   if (list !== undefined) return list
   const fn = functionOf(reading, e.callee, site)
   if (fn === undefined || e.args.some((a) => a.kind === 'spread')) return e
-  const value = called(fn, e.args.map(valueOf), stopAt(reading, e))
+  const value = called(fn, e.args.map((a) => withFunctions(valueOf(a), site)), stopAt(reading, e))
 
   return value.kind === 'call' && value.callee.kind === 'arrow' ? value : valueOf(value)
 }
