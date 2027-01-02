@@ -484,7 +484,8 @@ const MENTIONS_ANY = /\bAny\b/
  * The emitted source is read WITHOUT backtracking regular expressions: it can
  * be megabytes and carries spec-controlled identifiers and comments, so every
  * step below is a linear scan (`indexOf`, `split` on one character class,
- * anchored single-token tests).
+ * anchored single-token tests). A declaration that never closes does not end the
+ * scan: a later one may close, and its fields count.
  */
 
 /** Words of `text`, split on whitespace runs. */
@@ -583,7 +584,8 @@ function kotlinAnyFields(code: string): AnyField[] {
 function annotationEnd(text: string): number {
   let depth = 0
   for (let i = 1; i < text.length; i++) {
-    const c = text[i] as string
+    // Not `text[i]`: `verify-linear-scan.test.ts` counts the characters read, and cannot see that on a part of the source.
+    const c = text.charAt(i)
     if (c === '(') depth++
     else if (c === ')') depth--
     else if (depth === 0 && /\s/.test(c)) return i
