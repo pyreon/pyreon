@@ -1942,6 +1942,10 @@ const buy = async () => {
   browser. Where the order counts, `await` the first before you start the second.
 - A route guard answers at once, so a guard that calls an `async` function is a
   compile error. Load the state first, and read it in the guard.
+- After `await router.push('/cart')` the address is the new one. On the web the
+  data of the page's `loader` is there, too. On iOS and Android the loader runs
+  when the page appears, so its data comes later: read it on that page, with
+  `useLoaderData()`.
 - An error that nothing catches is printed to the device log, and the app goes
   on.
 - Give an exported or shared `async` function its type, as in `verify`: where
