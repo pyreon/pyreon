@@ -136,10 +136,12 @@ class FileNames {
     return { ...(object.file === undefined || this.siblings === undefined ? ofApp(undefined, name, 'unknown', this.siblings) : exportOf(object.file, name, this.siblings)), from } as Meaning
   }
 
-  private own({ by, id, as: name }: TopDeclaration): AppMeaning {
+  private own({ by, id, as: name, isDeclared }: TopDeclaration): AppMeaning {
     const file = this.home ?? this.path
     if (TYPES.has(by.type)) return ofApp(file, name, 'type', this.siblings)
     if (by.type === 'ClassDeclaration') return ofApp(file, name, 'class', this.siblings)
+    // The first signature of an overloaded function of the file has no `declare`.
+    if (isDeclared && (by.type === 'TSDeclareFunction' || by.type === 'VariableDeclarator')) return { ...ofApp(file, name, by.type === 'TSDeclareFunction' ? functionKind(name) : 'value', this.siblings), native: true }
     const value = by.type === 'VariableDeclarator' && by.id === id ? (unwrapTypeLayers(by.init) as Node) : by
     if (FUNCTIONS.has(value?.type)) return ofApp(file, name, functionKind(name), this.siblings)
 

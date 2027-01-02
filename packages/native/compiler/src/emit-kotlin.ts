@@ -57,23 +57,28 @@ import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { ElementNames } from './written-names'
 import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import {
-  asyncValueReturnWarning,
+  type AsyncBlock,
   functionResultWarning,
   returnsFunction,
   bodyAwaitsFallible,
   bodyReturns,
-  bodyReturnsValue,
   branchesIntoVoidHelperCall,
+  isAsyncBlock,
   isVoidHelperCall,
   indentLines,
   KOTLIN_UNHANDLED_ASYNC,
+  mountHandler,
 } from './async-function'
-import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
+import { withoutLastReturn, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { againstVoid, callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult, takesPromise } from './handler-call'
+import { answersLater, emitAwait, emitPromiseCall, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, returnsAwaited, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
+import { asyncBlock, isNoValue, isPromiseType, isUntyped, NO_VALUE, promiseArrow, settledType, startedCallback } from './promise-lowering'
+import { promiseOfBody } from './async-body'
+import { asBranches, bodyInBranches, withoutNothing } from './async-start'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
@@ -113,6 +118,7 @@ import {
   pluginDeclIsSnapshot,
   kotlinLifecycleLines,
   tailLifecycleDecls,
+  asyncMethodsOf,
   serviceFor,
   isPluginElement,
   retaggedElement,
@@ -883,7 +889,9 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
   outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _kotlinExprInferCtx)
 
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
-function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
+function emitKotlinAgainst(expected: TypeIR | undefined, given: ExprIR, indent: number): string {
+  const value = againstVoid(expected, given, kotlinHandlerScope())
+
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
 }
 
@@ -1297,17 +1305,14 @@ let _layoutComponentNames: Set<string> = new Set()
  * emits `content()` (the child slot) instead of the scaffold `RouterView()`. */
 let _emittingLayoutComponentKotlin = false
 
-/**
- * M4.5: set by `emitKotlinAction` when it emits an `async () => { … }` handler
- * (which wraps its body in `pyreonAsyncScope.launch { … }`). Read back by
- * `emitKotlinComponent` AFTER the JSX is emitted to hoist a single
- * `val pyreonAsyncScope = rememberCoroutineScope()` at the composable top.
- */
-let _hasAsyncHandler = false
+/** A plugin asked for the composable's coroutine scope (`KotlinEmitContext.coroutineScope`), which is hoisted to its top. */
+let _needsPageScope = false
 /** A plugin asked for the composable's Android `Context` (`KotlinEmitContext.androidContext`); hoisted beside the async scope. */
 let _needsAndroidContext = false
 const PYREON_ANDROID_CONTEXT = 'pyreonContext'
+/** Where async handlers run: an object of the runtime, so that a handler ends its work also when its screen is gone. */
 const PYREON_ASYNC_SCOPE = 'pyreonAsyncScope'
+const PYREON_PAGE_SCOPE = 'pyreonPageScope'
 
 /** Index declared structs by shape: the first of a shape names it (emit-swift's twin). */
 function indexStructShapes(structs: readonly StructIR[]): void {
@@ -2076,8 +2081,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _fnArities = componentArities(c, _helperArities)
   _serviceBindingsKotlin = bindServices(c.decls)
   _asyncDeclsKotlin = []
-  // M4.5: fresh per component — set by emitKotlinAction if an async handler emits.
-  _hasAsyncHandler = false
+  _needsPageScope = false
   _needsAndroidContext = false
   // C5.3: reset router-routes map (mirrors Swift emit's same state).
   _routerRoutes = new Map()
@@ -2241,9 +2245,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   const propsList = propsParts.join(', ')
   lines.push(`@Composable`)
   lines.push(`fun ${kotlinIdent(c.name)}(${propsList}) {`)
-  // A component-local `async` function launches on the scope, and a local declaration can only see what precedes it —
-  // so the scope goes ABOVE the decls when one of them needs it (an inline handler's goes below, before the JSX).
-  const declsNeedAsyncScope = _hasAsyncHandler
+  // A local declaration can only see what precedes it, so the scope goes ABOVE the decls when one of them asked for it
+  // (an element's goes below, before the JSX).
   const declsNeedAndroidContext = _needsAndroidContext
   const declStartIndex = lines.length
   for (const declText of declTexts) {
@@ -2296,6 +2299,10 @@ function emitKotlinComponent(c: ComponentIR): string {
   }
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
+    if (d.async === true) {
+      lines.push(`  LaunchedEffect(Unit) ${emitKotlinAction(mountHandler(d.body), 2)}`)
+      continue
+    }
     const saved = seedHandlerLocals(d.body, _kotlinExprInferCtx)
     // Kotlin leaves a lambda early by its label: the function it is given to.
     const bodyLines = emitKotlinStmtLines(d.body, 4, { ...ctx, lambdaLabel: 'LaunchedEffect' }).join('\n')
@@ -2328,13 +2335,9 @@ function emitKotlinComponent(c: ComponentIR): string {
   }
   // While emitting a layout's body, its `<RouterView />` emits `content()`.
   _emittingLayoutComponentKotlin = isLayout
-  // M4.5: capture the composable-top insertion point (after decls + the
-  // LaunchedEffect harness, before the JSX). If the JSX below emits an async
-  // handler, one `rememberCoroutineScope()` val is spliced in here.
+  // The composable-top insertion point (after decls + the LaunchedEffect harness, before the JSX) of what the JSX
+  // below asks for.
   const asyncScopeInsertIndex = lines.length
-  // A harness above that asked for the scope (`useQuery` registers a launcher for `refetch()`) reads it, so it goes
-  // above the harnesses too — a local declaration can only see what precedes it.
-  const harnessesNeedAsyncScope = _hasAsyncHandler && !declsNeedAsyncScope
   // A component that returns `null` / `undefined` renders NOTHING — a @Composable
   // returns Unit, so emit an empty body rather than a stray `null` expression
   // statement (valid-but-pointless in Kotlin; the Swift sibling `nil` was a hard
@@ -2351,16 +2354,13 @@ function emitKotlinComponent(c: ComponentIR): string {
     )
   }
   _emittingLayoutComponentKotlin = false
-  // M4.5: an `async () => { await … }` handler emitted
-  // `pyreonAsyncScope.launch { … }`; hoist its coroutine scope to the composable
-  // top (rememberCoroutineScope() must run at composable scope, not in a lambda).
-  if (_hasAsyncHandler) {
-    lines.splice(declsNeedAsyncScope || harnessesNeedAsyncScope ? declStartIndex : asyncScopeInsertIndex, 0, `  val ${PYREON_ASYNC_SCOPE} = rememberCoroutineScope()`)
-  }
+  // A `remember…()` must run at composable scope, not in a lambda, and before what reads it.
+  const hoisted: [at: number, line: string][] = []
+  if (_needsPageScope) hoisted.push([declStartIndex, `  val ${PYREON_PAGE_SCOPE} = rememberCoroutineScope()`])
   // A composition local must be read at composable scope, never inside the `onClick` lambda that uses it.
-  if (_needsAndroidContext) {
-    lines.splice(declsNeedAndroidContext ? declStartIndex : asyncScopeInsertIndex, 0, `  val ${PYREON_ANDROID_CONTEXT} = LocalContext.current`)
-  }
+  if (_needsAndroidContext) hoisted.push([declsNeedAndroidContext ? declStartIndex : asyncScopeInsertIndex, `  val ${PYREON_ANDROID_CONTEXT} = LocalContext.current`])
+  // From the bottom up: a line moves every place below it.
+  for (const [at, line] of hoisted.sort((a, b) => b[0] - a[0])) lines.splice(at, 0, line)
   lines.push(`}`)
   if (ctx.synthesizedDataClasses.length > synthClassesEmitted) {
     const late: string[] = []
@@ -3329,43 +3329,10 @@ function emitKotlinFunction(d: Extract<DeclIR, { kind: 'function' }>, ctx: Kotli
   }
 }
 
-function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
-  // `async` → fire-and-forget on the composition's coroutine scope (the Swift twin wraps in `Task`). Emit the body as a
-  // plain synchronous block, then move it inside `pyreonAsyncScope.launch { … }`.
-  if (d.async === true) {
-    if (bodyReturnsValue(withoutReturnedValues(d.body, (e) => isSignalWrite(e, (name) => _kotlinExprInferCtx.signals.has(name))))) _pushKotlinEmitWarning(asyncValueReturnWarning(d.name))
-    if (ctx.componentName === 'PyreonHelpers') {
-      _pushKotlinEmitWarning(
-        `async function \`${d.name}\` is a top-level helper: there is no composition scope to launch its coroutine on. Move it inside the component, or call it from an inline async handler.`,
-      )
-    } else {
-      const only = d.body.length === 1 ? d.body[0]! : undefined
-      const body: typeof d.body =
-        only !== undefined && only.kind === 'return' && only.expr !== undefined
-          ? [{ kind: 'expr', expr: only.expr }]
-          : d.body
-      // The body moves inside `launch { … }`, where a bare `return` is prohibited (it would target the enclosing
-      // composable), so an early return is emitted as `return@launch`.
-      const sync = emitKotlinFunction(
-        { ...d, async: false, returnType: { kind: 'unknown' }, body },
-        { ...ctx, lambdaLabel: 'launch' },
-      )
-      const m = /^(fun [^\n]*\{)\n([\s\S]*)\n {2}\}$/.exec(sync)
-      if (m !== null) {
-        _hasAsyncHandler = true
-        const inner = m[2]!.split('\n').map((l) => `  ${l}`).join('\n')
-        // A fallible await (a request) must not escape `launch`: uncaught there it crashes the app.
-        const launched =
-          bodyAwaitsFallible(d.body, isThrowingPluginExpr) || statementsThrowUncaught(d.body, _kotlinThrowingFns)
-          ? `      try {\n${indentLines(inner, 4)}\n      } ${KOTLIN_UNHANDLED_ASYNC}`
-          : inner
-
-        return `${m[1]}\n    ${PYREON_ASYNC_SCOPE}.launch {\n${launched}\n    }\n  }`
-      }
-
-      return sync
-    }
-  }
+function emitKotlinFunctionBody(given: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
+  const d = withoutNothing(typedPromiseFunction(given), kotlinPromises.infer)
+  // An `async` function that nobody waits for starts its work and gives nothing (the Swift twin wraps it in `Task`).
+  if (d.async === true) return emitKotlinFunctionBody({ ...d, async: undefined, returnType: NO_VALUE, body: [{ kind: 'expr', expr: asyncBlock(d.body, NO_VALUE) }] }, ctx)
   // A function whose whole body returns a view is a composable — see
   // render-slots.ts. As a plain `fun` it could not call `Text` at all.
   const vh = viewHelperFromDecl(d)
@@ -3473,6 +3440,84 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   kParamRestore()
 
   return `fun ${kotlinIdent(d.name)}(${params})${blockRetType} {\n${bodyLines}\n  }`
+}
+
+const kotlinWaitCanFail = (e: ExprIR): boolean => waitCanFail(e, kotlinPromises)
+
+/** What a promise is written with on Android (emit-promise.ts). */
+const kotlinPromises: PromiseBackend = {
+  target: 'kotlin',
+  infer: (e) => inferType(e, _kotlinExprInferCtx),
+  result: (params, stmts) => inferReturnType(params, stmts, _kotlinExprInferCtx),
+  type: (t) => kotlinType(t, _activeKotlinCtx),
+  ident: kotlinIdent,
+  expr: emitKotlinExpr,
+  lines: (stmts, indent, { value, label, params }) => {
+    const outer = [_currentReturnTypeKotlin, _returnsFromTypedFunctionKotlin] as const
+    _currentReturnTypeKotlin = isUntyped(value) || isNoValue(value) ? undefined : value
+    _returnsFromTypedFunctionKotlin = true
+    try {
+      return withKotlinThrowCtx('throws', () =>
+        kotlinPromises.typed(stmts, params, () => {
+          // `return p`, a promise, waits for it.
+          const body = isPromiseType(value) ? stmts : returnsAwaited(stmts, kotlinPromises)
+
+          return emitKotlinStmtLines(body, indent, { ...(_activeKotlinCtx ?? { synthesizedDataClasses: [], componentName: '' }), lambdaLabel: label }).join('\n')
+        }),
+      )
+    } finally {
+      ;[_currentReturnTypeKotlin, _returnsFromTypedFunctionKotlin] = outer
+    }
+  },
+  within: (params, f) => withKotlinLocals(params.map((p) => [p.name, p.type]), f),
+  typed: (stmts, params, f) =>
+    withKotlinLocals(
+      params.map((p) => [p.name, p.type]),
+      () => {
+        const saved = seedHandlerLocals([...stmts], _kotlinExprInferCtx)
+        try {
+          return f()
+        } finally {
+          _kotlinExprInferCtx.locals = saved
+        }
+      },
+    ),
+  isNativeCall: (e) => isNativeCall(e, kotlinPromises.infer, (name) => _pluginScope.declByName(name) !== undefined || _serviceBindingsKotlin.has(name)),
+  answersLater: (e) =>
+    answersLater(e, {
+      methods: (name) => _serviceBindingsKotlin.get(name)?.asyncMethods ?? asyncMethodsOf(_pluginScope.declByName(name)),
+      isKnown: (callee) => _helperDecls.has(callee.name) || kotlinPromises.infer(callee).kind !== 'unknown',
+    }),
+  isSignal: (name) => _kotlinExprInferCtx.signals.has(name) && !_kotlinExprInferCtx.locals.has(name),
+  canFail: (e) => isThrowingPluginExpr(unparenExpr(e)),
+  called: (fn, given) => calledHandler(fn, given, kotlinHandlerScope()),
+  nativeError: (message, isText) => {
+    _needsKotlinThrown = true
+
+    return `PyreonThrown(${message}${isText ? ', raw = true' : ''})`
+  },
+  warn: (message) => void (_emitWarnings.includes(message) || _pushKotlinEmitWarning(message)),
+}
+
+/** A function that gives a promise, with the type of its value read off its body where nobody stated it. */
+function typedPromiseFunction(d: Extract<DeclIR, { kind: 'function' }>): Extract<DeclIR, { kind: 'function' }> {
+  if (promiseOfBody(d.body) === undefined || !isUntyped(d.returnType)) return d
+  const returnType = inferReturnType(d.params, d.body, _kotlinExprInferCtx)
+  if (!isUntyped(returnType)) return { ...d, returnType }
+  _pushKotlinEmitWarning(untypedPromiseWarning(d.name))
+
+  return { ...d, returnType: { kind: 'unknown' } }
+}
+
+/** `(async () => { … })()` as a statement: work that nobody waits for. */
+function emitKotlinStartedTask(block: AsyncBlock, indent: number): string {
+  const pad = ' '.repeat(indent)
+  const { stmts } = block.callee
+  const canFail = bodyAwaitsFallible(stmts, kotlinWaitCanFail) || statementsThrowUncaught(stmts, _kotlinThrowingFns)
+  const body = kotlinPromises.lines(withoutLastReturn(withoutReturnedValues(stmts)), indent + (canFail ? 4 : 2), { value: NO_VALUE, label: 'launch', params: [] })
+  if (!canFail) return `${PYREON_ASYNC_SCOPE}.launch {\n${body}\n${pad}}`
+
+  return `${PYREON_ASYNC_SCOPE}.launch {\n${pad}  try {\n${body}\n${pad}  } ${KOTLIN_UNHANDLED_ASYNC}\n${pad}}`
 }
 
 /**
@@ -3719,7 +3764,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
 
       return `${keyword} ${value}`
     }
-    case 'expr':
+    case 'expr': {
+      if (isAsyncBlock(s.expr)) return emitKotlinStartedTask(s.expr, indent)
+      const branches = asBranches(s, isPromise(kotlinPromises))
+      if (branches !== s) return emitKotlinStatement(branches, indent, ctx)
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
       // `i -= 1` (uniform with Swift). The general `update` expr emit returns
       // the OLD value (value-position form) and mis-compiles as a statement.
@@ -3751,6 +3799,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
 
       return emitKotlinExpr(s.expr, indent)
+    }
     case 'if': {
       const pad = ' '.repeat(indent)
       let { then, elseBody } = s
@@ -3984,7 +4033,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         out += ` catch (${binder}: Exception) {\n${cancel}${catchLines}\n${pad}}`
       }
       if (s.finallyBody !== undefined) {
-        const finallyLines = withKotlinThrowCtx('none', () =>
+        const finallyLines = withKotlinThrowCtx(_kotlinThrowCtx, () =>
           emitKotlinStmtLines(s.finallyBody!, indent + 2, ctx).join('\n'),
         )
         out += ` finally {\n${finallyLines}\n${pad}}`
@@ -4105,11 +4154,7 @@ export function kotlinType(t: TypeIR, ctx?: KotlinCtx, signalName?: string): str
         return `List<${kotlinType(t.args[0]!, ctx, signalName)}>`
       }
       if (t.name === 'Promise' && t.args.length === 1) {
-        // Kotlin's coroutines model — Promise<T> ≈ suspend function
-        // returning T, OR Deferred<T> from kotlinx.coroutines. PR 5e
-        // (async) decides; for now emit `Deferred<T>` as the closest
-        // shape.
-        return `Deferred<${kotlinType(t.args[0]!, ctx, signalName)}>`
+        return promiseTypeText(settledType(t), (value) => kotlinType(value, ctx, signalName), 'kotlin')
       }
       // A service `error` (see infer-type.ts `ERROR_OBJECT`) is `Throwable?`
       // on Android — `kotlin.Error` is a narrower subclass the runtime never
@@ -4520,7 +4565,8 @@ function kotlinCallbackParamBindings(e: ExprIR): [string, TypeIR][] {
 }
 
 /** The callback of a timer: a function by its name is called, a body that leaves early gets a label. */
-function kotlinTimerClosure(cb: ExprIR, indent: number, name: string): string {
+function kotlinTimerClosure(given: ExprIR, indent: number, name: string): string {
+  const cb = bodyInBranches(given, isPromise(kotlinPromises))
   if (cb.kind === 'identifier') return `{ ${kotlinIdent(cb.name)}() }`
   if (cb.kind !== 'arrow') return `{ ${emitKotlinCallee(cb, indent)}() }`
   const leavesEarly = cb.async !== true && cb.stmts !== undefined && bodyReturns(cb.stmts)
@@ -4701,10 +4747,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return isFunDeclRefKotlin(e) && name === kotlinIdent(e.name) ? `::${name}` : name
     }
     case 'await':
-      // M4.5: a Kotlin suspend call carries NO `await` keyword — the enclosing
-      // `scope.launch { … }` coroutine provides the suspension context. Emit
-      // just the inner call.
-      return emitKotlinExpr(e.expr, indent)
+      // A suspend call of the platform carries NO `await` keyword: the enclosing coroutine is its context.
+      return emitAwait(e.expr, indent, kotlinPromises)
     case 'ext-expr': {
       // A synchronous throwing plugin call (`Pet.parse(x)`): unchecked in Kotlin, so only the uncaught position warns.
       const throwsSync = syncThrowingPluginExpr(e)
@@ -4728,6 +4772,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return `PyreonJson.parse<${kotlinType(e.type)}>(${emitKotlinExpr(e.arg, indent)})`
     case 'call': {
+      const promise = emitPromiseCall(e, indent, kotlinPromises)
+      if (promise !== undefined) return promise
       if (isTypedArrow(e.callee)) return emitKotlinCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       if (_kotlinThrowCtx !== 'none' && !_kotlinRethrowingCalls.has(e)) {
         const throwingCallbacks = rethrowingCallbackArgs(e, _kotlinThrowingFns)
@@ -6341,6 +6387,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return `${e.op}${emitKotlinExpr(e.argument, indent)}`
     }
     case 'logical':
+      warnOfMixedChoice(e, kotlinPromises)
       // Parser-C: short-circuit logical. Kotlin `&&` / `||` semantics
       // match JS. `??` lowers to the Elvis operator, which binds TIGHTER than
       // comparison, equality, `&&` and `||` (`a ?: b > 0` is `(a ?: b) > 0`),
@@ -6399,6 +6446,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return `${emitKotlinExpr(e.left, indent)} ${e.op} ${emitKotlinExpr(e.right, indent)}`
     case 'ternary': {
+      warnOfMixedChoice(e, kotlinPromises)
       {
         // `a !== undefined && b !== undefined ? a > b : false` on subjects kotlinc does not smart-cast: one nested
         // ternary per test, each narrowing what follows (#5078).
@@ -6918,7 +6966,7 @@ const KOTLIN_CALLBACK_LABEL = 'pyreonCallback'
 const emitKotlinPluginStatements: KotlinPluginHooks['statements'] = (given, at, locals, options) => {
   const saved = _kotlinExprInferCtx.locals
   const isCallback = options?.callback === true
-  const stmts = isCallback || options?.kotlin?.discardReturnValue === true ? withoutReturnedValues(given) : given
+  const stmts = isCallback || options?.kotlin?.discardReturnValue === true ? startedCallback(withoutReturnedValues(given)) : given
   if (locals !== undefined) {
     _kotlinExprInferCtx.locals = new Map([...saved, ...locals])
     seedHandlerLocals([...stmts], _kotlinExprInferCtx)
@@ -7010,9 +7058,10 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       statements: emitKotlinPluginStatements,
       intArg: kotlinIntArg,
       coroutineScope: () => {
-        _hasAsyncHandler = true
-        return PYREON_ASYNC_SCOPE
+        _needsPageScope = true
+        return PYREON_PAGE_SCOPE
       },
+      lastingScope: () => PYREON_ASYNC_SCOPE,
       androidContext: () => {
         _needsAndroidContext = true
         return PYREON_ANDROID_CONTEXT
@@ -7693,7 +7742,8 @@ function emitKotlinAction(handler: ExprIR, indent: number, isRead = false): stri
 
 function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): string {
   // An arrow, or the name of a function that takes no argument here (handler-call.ts).
-  const handler = withoutResult(calledHandler(given, NO_ARGUMENTS, kotlinHandlerScope()), isRead)
+  const called = withoutResult(calledHandler(given, NO_ARGUMENTS, kotlinHandlerScope()), isRead)
+  const handler = isRead ? called : bodyInBranches(called, isPromise(kotlinPromises))
   if (handler.kind === 'arrow') {
     // Multi-statement block body (`() => { a.set(1); b.set(2) }`) — emit
     // EVERY statement. Pre-fix the parse kept only the first statement and
@@ -7721,9 +7771,9 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
       // todos.find(…); if (t) { … }` now lowers to `if (t != null)`. Restored
       // after (scoped to this body, re-entrant-safe). Mirror of the Swift side.
       const savedLocals = seedHandlerLocals(handler.stmts, _kotlinExprInferCtx)
-      // M4.5: an `async () => { await … }` handler wraps its body in
-      // `pyreonAsyncScope.launch { … }` (the hoisted rememberCoroutineScope())
-      // so a synchronous `onClick: () -> Unit` slot can run suspend calls.
+      // An `async () => { await … }` handler wraps its body in `pyreonAsyncScope.launch { … }`, the runtime's scope of
+      // the app: a synchronous `onClick: () -> Unit` slot can run suspend calls, and what it started ends also when its
+      // screen is gone.
       const bodyIndent = isAsync ? indent + 4 : indent + 2
       const asyncMayThrow = isAsync && statementsThrowUncaught(handler.stmts, _kotlinThrowingFns)
       const lines = withKotlinThrowCtx(asyncMayThrow ? 'do' : 'none', () =>
@@ -7736,8 +7786,7 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
           ? `${labelPrefix}{`
           : `${labelPrefix}{ ${handler.params.map(kotlinIdent).join(', ')} ->`
       if (isAsync) {
-        _hasAsyncHandler = true
-        if (bodyAwaitsFallible(handler.stmts, isThrowingPluginExpr) || asyncMayThrow) {
+        if (bodyAwaitsFallible(handler.stmts, kotlinWaitCanFail) || asyncMayThrow) {
           return `${head}\n${pad}${PYREON_ASYNC_SCOPE}.launch {\n${pad}  try {\n${indentLines(lines, 4)}\n${pad}  } ${KOTLIN_UNHANDLED_ASYNC}\n${pad}}\n${' '.repeat(indent)}}`
         }
 
@@ -7767,21 +7816,14 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
     ) {
       return '{ }'
     }
-    // M4.5: single-expression async handler (`async () => await x.method()`)
-    // still needs the `pyreonAsyncScope.launch { … }` coroutine scope.
+    // A single-expression async handler (`async () => await x.method()`) needs the coroutine scope too.
     if (handler.params.length === 0) {
-      if (handler.async === true) {
-        _hasAsyncHandler = true
-        return `{ ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
-      }
+      if (handler.async === true) return `{ ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
 
       return `{ ${emitKotlinExpr(handler.body, indent)} }`
     }
     const paramList = handler.params.map(kotlinIdent).join(', ')
-    if (handler.async === true) {
-      _hasAsyncHandler = true
-      return `{ ${paramList} -> ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
-    }
+    if (handler.async === true) return `{ ${paramList} -> ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
 
     return `{ ${paramList} -> ${emitKotlinExpr(handler.body, indent)} }`
   }
@@ -7814,7 +7856,7 @@ const KOTLIN_HANDLER_LABEL = 'pyreonHandler'
 function kotlinLaunchBody(body: ExprIR, indent: number): string {
   const mayThrow = exprCallsThrowing(body, _kotlinThrowingFns)
   const inner = withKotlinThrowCtx(mayThrow ? 'do' : 'none', () => emitKotlinExpr(body, indent))
-  return bodyAwaitsFallible(body, isThrowingPluginExpr) || mayThrow
+  return bodyAwaitsFallible(body, kotlinWaitCanFail) || mayThrow
     ? `try { ${inner} } ${KOTLIN_UNHANDLED_ASYNC}`
     : inner
 }
@@ -11791,7 +11833,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const value = kotlinAtStringPosition(
         expected,
         a.value,
-        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(a.value, indent)),
+        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(againstVoid(expected, a.value, kotlinHandlerScope()), indent)),
       )
       if (blockOnValue !== undefined) {
         _emitWarnings.length = before
@@ -11802,7 +11844,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       )
     } else if (a.kind === 'event' && isUserComponent) {
       const { name, type } = callbackProp(a.name, _componentPropsMapKotlin.get(e.tag) ?? [])
-      argParts.push(`${kotlinIdent(name)} = ${emitKotlinAction(calledCallback(a.handler, type, kotlinHandlerScope()), indent, readsResult(type))}`)
+      argParts.push(`${kotlinIdent(name)} = ${takesPromise(type, a.handler) ? emitKotlinExpr(a.handler, indent) : emitKotlinAction(calledCallback(a.handler, type, kotlinHandlerScope()), indent, readsResult(type))}`)
     } else if (a.kind === 'spread' && isUserComponent) {
       argParts.push(...expandKotlinSpread(a.argument, e.tag, explicitNames, indent))
     }
@@ -12082,7 +12124,8 @@ function kotlinNumericKind(e: ExprIR): 'int' | 'double' | 'other' {
 }
 
 /** `result`: the type its `return`s are written for, when it is the type of the function itself. */
-function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+function emitKotlinArrow(given: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  const e = given.async === true ? promiseArrow(given) : given
   // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
   // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
   // conversion method").
@@ -12150,8 +12193,8 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
         // safe: a Kotlin lambda yields its LAST expression. Return-bearing
         // bodies get a NAMED warning (previously a SILENT sentinel drop) —
         // the labeled-callback call-site wiring is the tracked follow-up.
-        const hasReturn = JSON.stringify(e.stmts).includes('"kind":"return"')
-        if (hasReturn) {
+        // A `return` of a closure in the body is that closure's.
+        if (bodyReturns(e.stmts)) {
           // An ANONYMOUS FUNCTION allows plain `return` (a lambda needs a
           // call-site label). When every param carries an annotation and the
           // return type is declared, emit `fun(p: T): R { ... }` — the
@@ -12281,7 +12324,7 @@ function resetKotlinEmitState(): void {
   _activeRouterTabsKotlin = null
   _layoutComponentNames = new Set()
   _emittingLayoutComponentKotlin = false
-  _hasAsyncHandler = false
+  _needsPageScope = false
   _needsAndroidContext = false
   _emitWarnings = []
   _kotlinThrowingFns = new Set()

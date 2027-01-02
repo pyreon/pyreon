@@ -187,6 +187,7 @@ describe('a write is a native MUTATION component', () => {
   })
 
   const QUERY_RUNTIME = join(__dirname, '../../../../fundamentals/query/native')
+  const CORE_KOTLIN = join(__dirname, '../../../../native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime')
 
   // CI runs this file with PYREON_REQUIRE_NATIVE_VALIDATE=1 on the runner that
   // installs kotlinc (native-validate.yml), where a missing toolchain FAILS.
@@ -196,12 +197,12 @@ describe('a write is a native MUTATION component', () => {
     if (!isKotlincAvailable()) expect.fail('kotlinc is not on PATH (PYREON_REQUIRE_NATIVE_VALIDATE=1 requested).')
     // The shipped files stand in for their stubs (no `augment`): a signature the
     // stub got wrong fails here even though every stub gate passes.
-    const real = (file: string) =>
-      readFileSync(join(QUERY_RUNTIME, 'kotlin/com/pyreon/runtime', file), 'utf8')
+    const real = (file: string, from = join(QUERY_RUNTIME, 'kotlin/com/pyreon/runtime')) =>
+      readFileSync(join(from, file), 'utf8')
         .replace(/^package .*$/m, '')
         .replace(/^import androidx\.compose\.runtime\..*$/gm, '')
     const modules = MODULES.map((path) => transform(mod(path), { target: 'kotlin' }).code)
-    const r = validateKotlinFiles([...modules, real('PyreonQuery.kt'), real('PyreonMutation.kt')], { augment: [] })
+    const r = validateKotlinFiles([...modules, real('PyreonUser.kt', CORE_KOTLIN), real('PyreonQuery.kt'), real('PyreonMutation.kt')], { augment: [] })
     expect(r.error ?? '').toBe('')
   }, 600_000)
   })
@@ -227,7 +228,9 @@ describe('a write is a native MUTATION component', () => {
           join(QUERY_RUNTIME, 'swift/PyreonQuery.swift'),
           join(CORE_SWIFT, 'PyreonHttp.swift'),
           join(CORE_SWIFT, 'PyreonJSON.swift'),
+          join(CORE_SWIFT, 'PyreonPage.swift'),
           join(CORE_SWIFT, 'PyreonSchema.swift'),
+          join(CORE_SWIFT, 'PyreonUser.swift'),
         ],
         { stdio: 'pipe', encoding: 'utf8' },
       )

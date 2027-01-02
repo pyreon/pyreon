@@ -23,6 +23,7 @@
  * disagree about it. Each owns its own spelling.
  */
 
+import { isAsyncBlock } from './async-function'
 import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { forEachExpr } from './expr-walk'
@@ -312,9 +313,11 @@ export function binderName(subject: ExprIR, readers: readonly ExprIR[]): string 
 export function statementBinder(subject: ExprIR, stmts: readonly StatementIR[]): string {
   const name = binderName(subject, stmtExprs(stmts))
   let asked = false
-  forEachNestedStatement(stmts, (s) => {
+  const visit = (s: StatementIR): void => {
     asked ||= s.kind === 'if' && testsAgain(s.cond, subject)
-  })
+    forEachNestedStatement(startedStatements(s), visit)
+  }
+  forEachNestedStatement(stmts, visit)
 
   return asked && unparen(subject).kind === 'call' && name === pathRoot(subject) ? `${name}Value` : name
 }
@@ -480,7 +483,12 @@ export function narrowExpr(e: ExprIR, subject: ExprIR, binder: string): ExprIR |
  * takes the value of that round, which can be missing.
  */
 export function narrowStmts(stmts: readonly StatementIR[], subject: ExprIR, binder: string, inLoop = false): StatementIR[] | null {
-  const ex = (e: ExprIR): ExprIR | null => narrowExpr(e, subject, binder)
+  const ex = (e: ExprIR): ExprIR | null => {
+    if (!isAsyncBlock(e)) return narrowExpr(e, subject, binder)
+    const later = narrowStmts(e.callee.stmts, subject, binder, inLoop)
+
+    return later && { ...e, callee: { ...e.callee, stmts: later } }
+  }
   const out: StatementIR[] = []
   const parts = unparen(subject).kind === 'identifier' ? stmts : stmts.flatMap((s) => testApart(s, subject))
   for (const [i, s] of parts.entries()) {
@@ -701,11 +709,19 @@ export function planGuard(
   return rewritten === null ? null : { narrowing: n, binder, exitBody: s.then, rest: rewritten, isRead: readsName(rewritten, binder) }
 }
 
+/** The statements of `(async () => { … })()`, the part of a function that waits: they read what is narrowed before them. */
+const startedStatements = (s: StatementIR): readonly StatementIR[] => ((s.kind === 'expr' || s.kind === 'return' || s.kind === 'let') && isAsyncBlock(s.expr) ? s.expr.callee.stmts : [])
+
 /** Every expression a statement list contains, shallowly enough for "does it read X". */
 function restExprs(stmts: readonly StatementIR[]): ExprIR[] {
   const out: ExprIR[] = []
   const walk = (xs: readonly StatementIR[]): void => {
     for (const s of xs) {
+      const started = startedStatements(s)
+      if (started.length > 0) {
+        walk(started)
+        continue
+      }
       switch (s.kind) {
         case 'let':
           out.push(s.expr)

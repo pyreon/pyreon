@@ -42,6 +42,7 @@
 
 import Foundation
 import Observation
+import PyreonRuntime
 
 /// The four auth states. Mirrors the Kotlin `PyreonAuthStatus`.
 public enum PyreonAuthStatus: Sendable {
@@ -107,11 +108,13 @@ public final class PyreonAuth<User> {
         self.status = .error
     }
 
-    /// Sign out: `status = .signedOut`, clear `user` + `error`. The caller
-    /// also clears the persisted token (`PyreonSecureStorage.remove`).
+    /// Sign out: `status = .signedOut`, clear `user` + `error`, and end what
+    /// was started for the user (`PyreonUser`). The caller also clears the
+    /// persisted token (`PyreonSecureStorage.remove`).
     public func signOut() {
         self.user = nil
         self.error = nil
         self.status = .signedOut
+        PyreonUser.signedOut()
     }
 }

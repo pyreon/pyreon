@@ -36,6 +36,7 @@
  */
 
 import { execSync, spawnSync } from 'node:child_process'
+import { MAIN_DISPATCHER_STUB } from './main-dispatcher-stub'
 import { SMOKE_SKIPPED_MARKER } from './smoke-marker'
 import { mkdtempSync, writeFileSync, rmSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1959,6 +1960,9 @@ try {
   if (SERVICE === 'PyreonToast') {
     writeFileSync(kotlinxCoroutinesPath, KOTLINX_COROUTINES_STUBS, 'utf8')
   }
+  if (SERVICE === 'PyreonPromise') {
+    writeFileSync(kotlinxCoroutinesPath, MAIN_DISPATCHER_STUB, 'utf8')
+  }
   const hapticFeedbackPath = join(tempDir, 'AndroidxComposeHaptic.kt')
   if (SERVICE === 'PyreonHaptics') {
     writeFileSync(hapticFeedbackPath, ANDROIDX_COMPOSE_HAPTIC_STUBS, 'utf8')
@@ -2096,7 +2100,7 @@ try {
       ? [androidContentPath, androidxCoreContentPath, kotlinxCoroutinesPath]
       : []
   // PyreonToast-only stub source: kotlinx.coroutines (auto-dismiss coroutine).
-  const toastStubs = SERVICE === 'PyreonToast' ? [kotlinxCoroutinesPath] : []
+  const toastStubs = SERVICE === 'PyreonToast' || SERVICE === 'PyreonPromise' ? [kotlinxCoroutinesPath] : []
   // PyreonHaptics-only stub source (the Compose hapticfeedback package).
   const hapticStubs = SERVICE === 'PyreonHaptics' ? [hapticFeedbackPath] : []
   const graphicsStubs = SERVICE === 'PyreonFlowEdgeGeometry' ? [composeGraphicsPath] : []

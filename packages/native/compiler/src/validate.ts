@@ -454,6 +454,14 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'PyreonTimers.setTimeout', file: 'PyreonTimers.swift' },
   { name: 'PyreonTimers.setInterval', file: 'PyreonTimers.swift' },
   { name: 'PyreonTimers.clear', file: 'PyreonTimers.swift' },
+  // An async function gives a `PyreonPromise`, `await` waits for one, and an error nobody waits for is printed.
+  { name: 'PyreonPromise', file: 'PyreonPromise.swift' },
+  { name: 'PyreonPromise.resolve', file: 'PyreonPromise.swift' },
+  { name: 'PyreonPromise.starting', file: 'PyreonPromise.swift' },
+  { name: 'PyreonPromise.all', file: 'PyreonPromise.swift' },
+  { name: 'PyreonPromise.race', file: 'PyreonPromise.swift' },
+  { name: 'pyreonAwait', file: 'PyreonPromise.swift' },
+  { name: 'pyreonUnheard', file: 'PyreonPromise.swift' },
   // `JSON.parse(s)` lowers to `PyreonJSON.parse(T.self, s)`.
   { name: 'PyreonJSON.parse', file: 'PyreonJSON.swift' },
   // A fetch / query / stream body decodes through `PyreonJSON.decode(T.self, from:)` (document key order).

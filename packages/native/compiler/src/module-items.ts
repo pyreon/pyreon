@@ -290,6 +290,11 @@ export interface ExprEmitter {
    */
   readonly throws?: boolean | undefined
   /**
+   * The expression holds functions of the app that run while a request does (the token of a `bearer` middleware), so
+   * nothing of it is read where it stands. An async function of iOS leaves it in its task then.
+   */
+  readonly readsLater?: boolean | undefined
+  /**
    * The expression is a SYNCHRONOUS call that throws on bad input, the way `JSON.parse` does (`Pet.parse(x)`). It rides
    * the core's error model exactly like a call to a throwing helper: Swift wraps it `try` where the enclosing function
    * or `try` block can propagate it and `try!` (with a warning) where it cannot, and the enclosing helper becomes

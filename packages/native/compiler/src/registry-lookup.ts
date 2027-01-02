@@ -14,7 +14,7 @@ import { isBuiltInTag, isOfApp } from './canonical-primitives'
 import type { ElementLowering, RetagContext } from './element-lowering'
 import type { ScopeProvider } from './scope-provider'
 import type { SignalPersistence } from './signal-persistence'
-import type { ServiceDescriptor } from './services'
+import type { AsyncMethods, ServiceDescriptor } from './services'
 import {
   emitExtDecl,
   stampExtDecl,
@@ -262,6 +262,9 @@ export function hashServiceDeclsAsLegacy(_key: string, value: unknown): unknown 
 export function extDeclLifecycle(d: ExtDecl): DeclLifecycle | undefined {
   return activeRegistries().calls.emitter(d.plugin, d.type)?.lifecycle
 }
+
+/** The methods of a plugin's container that the platform answers later. */
+export const asyncMethodsOf = (d: ExtDecl | undefined): AsyncMethods | undefined => d && activeRegistries().calls.emitter(d.plugin, d.type)?.asyncMethods
 
 /** Type a read rooted at an item through its owning plugin. */
 export function pluginItemType(
@@ -853,6 +856,11 @@ export function pluginResultTypeMember(t: Extract<TypeIR, { kind: 'typeRef' }>, 
 /** Whether `e` is a plugin expression its owner declared FALLIBLE (`ExprEmitter.throws`). */
 export function isThrowingPluginExpr(e: ExprIR): boolean {
   return e.kind === 'ext-expr' && activeRegistries().items.exprEmitter(e.plugin, e.type)?.throws === true
+}
+
+/** Whether `e` is a plugin expression that reads nothing where it stands (`ExprEmitter.readsLater`). */
+export function isPluginExprReadLater(e: ExprIR): boolean {
+  return e.kind === 'ext-expr' && activeRegistries().items.exprEmitter(e.plugin, e.type)?.readsLater === true
 }
 
 /**

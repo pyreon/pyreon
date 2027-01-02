@@ -256,7 +256,7 @@ function App() {
   const out = signal('')
   const flash = () => { out.set('saved'); setTimeout(() => out.set(''), 2000) }
   const load = async () => { const r = await fetch('https://x.test/a'); out.set(String(r.status)) }
-  const both = async () => { await Promise.all([load(), load()]) }
+  const both = async () => { await Promise.allSettled([load(), load()]) }
   const keep = () => localStorage.setItem('k', out())
   const day = (iso: string) => iso.normalize('NFC')
   return (<Stack><Text>{out()}</Text><Text>{day('x')}</Text><Button onPress={flash}>f</Button><Button onPress={both}>b</Button>

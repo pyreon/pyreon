@@ -1650,13 +1650,38 @@ object Dispatchers {
 }
 suspend fun <T> withContext(context: Any, block: () -> T): T = block()
 
-// M4.5: the coroutine-scope surface an \`async () => { await … }\` event handler
-// emits — a composable-top \`val scope = rememberCoroutineScope()\` then
-// \`scope.launch { <suspend body> }\`. Real: rememberCoroutineScope() is
-// @Composable returning a kotlinx CoroutineScope, and launch is a
-// kotlinx.coroutines extension. Modeled here with launch as a method — the emit
-// \`scope.launch { … }\` type-checks against either shape, and the suspend-lambda
-// parameter is the load-bearing constraint (a suspend call inside it resolves).
+// Promises and the scope of the app's async functions (runtime-kotlin's PyreonPromise.kt), with its exact signatures.
+object pyreonAsyncScope {
+  fun launch(work: suspend () -> Unit) {}
+}
+class PyreonPromise<T> internal constructor() {
+  constructor(start: (resolve: (T) -> Unit, reject: (Throwable) -> Unit) -> Unit) : this()
+  suspend fun await(): T = throw IllegalStateException()
+  fun <R> then(done: suspend (T) -> R): PyreonPromise<R> = PyreonPromise()
+  fun <R> then(done: suspend (T) -> R, failed: suspend (Throwable) -> R): PyreonPromise<R> = PyreonPromise()
+  fun catch(failed: suspend (Throwable) -> T): PyreonPromise<T> = this
+  fun caught(failed: suspend (Throwable) -> Unit): PyreonPromise<T?> = PyreonPromise()
+  fun finally(done: suspend () -> Unit): PyreonPromise<T> = this
+  val done: PyreonPromise<Unit> get() = PyreonPromise()
+  companion object {
+    fun <T> resolve(value: T): PyreonPromise<T> = PyreonPromise()
+    fun <T> reject(error: Throwable): PyreonPromise<T> = PyreonPromise()
+    fun starting(start: (resolve: () -> Unit, reject: (Throwable) -> Unit) -> Unit): PyreonPromise<Unit> = PyreonPromise()
+    fun <T> all(promises: List<PyreonPromise<T>>): PyreonPromise<List<T>> = PyreonPromise()
+    fun <T> race(promises: List<PyreonPromise<T>>): PyreonPromise<T> = PyreonPromise()
+  }
+}
+fun <T> pyreonPromise(work: suspend () -> T): PyreonPromise<T> = PyreonPromise()
+@JvmName("pyreonAwaitPromise")
+suspend fun <T> pyreonAwait(promise: PyreonPromise<T>): T = promise.await()
+@JvmName("pyreonAwaitOptional")
+suspend fun <T> pyreonAwait(promise: PyreonPromise<T>?): T? = promise?.await()
+suspend fun <T> pyreonAwait(value: T): T = value
+
+// A composable-top \`val scope = rememberCoroutineScope()\`, then \`scope.launch { <suspend body> }\`. Real:
+// rememberCoroutineScope() is @Composable returning a kotlinx CoroutineScope, and launch is a kotlinx.coroutines
+// extension. Modeled here with launch as a method — the emit \`scope.launch { … }\` type-checks against either shape,
+// and the suspend-lambda parameter is the load-bearing constraint (a suspend call inside it resolves).
 class CoroutineScope {
   fun launch(block: suspend () -> Unit) {}
 }
@@ -1757,7 +1782,7 @@ class PyreonClipboard(context: Context, scope: CoroutineScope) {
   fun reset() {}
 }
 
-// M3.5: authenticate is a suspend fun — awaited inside pyreonAsyncScope.launch { }.
+// authenticate is a suspend fun — awaited inside pyreonAsyncScope.launch { }.
 interface PyreonBiometricGate {
   fun isAvailable(): Boolean
   suspend fun prompt(reason: String): Boolean

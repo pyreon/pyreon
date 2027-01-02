@@ -6,7 +6,7 @@
 // handler is wrapped in an async scope:
 //   Swift:  Button("X") { Task { let ok = await bio.authenticate("r"); … } }
 //   Kotlin: onClick = { pyreonAsyncScope.launch { val ok = bio.authenticate("r"); … } }
-//           + a composable-top `val pyreonAsyncScope = rememberCoroutineScope()`.
+//           on the runtime's scope of the app, so a started handler ends also when its screen is gone.
 // A Kotlin suspend call carries NO `await` keyword (the coroutine provides the
 // context); Swift keeps `await`.
 //
@@ -79,9 +79,9 @@ describe('M4.5 async-await lowering — Swift', () => {
 })
 
 describe('M4.5 async-await lowering — Kotlin', () => {
-  it('wraps an async handler in pyreonAsyncScope.launch { … } + hoists the scope', () => {
+  it('wraps an async handler in pyreonAsyncScope.launch { … }, on no scope of the composition', () => {
     const out = transform(SRC, { target: 'kotlin' }).code
-    expect(out).toContain('val pyreonAsyncScope = rememberCoroutineScope()')
+    expect(out).not.toContain('rememberCoroutineScope()')
     expect(out).toContain('pyreonAsyncScope.launch {')
     // Kotlin suspend calls carry NO `await` keyword.
     expect(out).toContain('val ok = bio.authenticate("Unlock")')
@@ -93,7 +93,7 @@ describe('M4.5 async-await lowering — Kotlin', () => {
     expect(out).toContain('pyreonAsyncScope.launch { bio.authenticate("Gate") }')
   })
 
-  it('a SYNC handler is NOT wrapped in launch, and no scope is hoisted', () => {
+  it('a SYNC handler is NOT wrapped in launch', () => {
     const out = transform(SRC_SYNC, { target: 'kotlin' }).code
     expect(out).not.toContain('.launch {')
     expect(out).not.toContain('rememberCoroutineScope()')

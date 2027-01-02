@@ -128,7 +128,9 @@ export function C() {
 }`
     const { swift, kotlin } = both(SRC)
     expect(swift.warnings).toEqual([])
-    expect(swift.code).toContain('PyreonURL.query("", "user", user, "keep", true)')
+    // The value of the call: iOS starts the task a moment later.
+    expect(swift.code).toContain('let __sent1 = user')
+    expect(swift.code).toContain('PyreonURL.query("", "user", __sent1, "keep", true)')
     expect(kotlin.code).toContain('PyreonURL.query("", "user", user, "keep", true)')
     compiles(SRC)
   }, 120_000)
@@ -179,6 +181,30 @@ export function C() {
     expect(swift.warnings).toEqual([])
     expect(swift.code).toContain('upload: .multipart(PyreonMultipartBody("b", "x", "note", note))')
     expect(kotlin.code).toContain('upload = PyreonHttpUpload.Multipart(PyreonMultipartBody("b", "x", "note", note))')
+  })
+
+  it('compiles', () => compiles(SRC), 120_000)
+})
+
+describe('an upload that is the first thing a handler waits for', () => {
+  const SRC = `
+export function C() {
+  const note = signal('a')
+  const meta = signal<Meta>({ tag: 'a', n: 1 })
+  const go = async () => { await upload({ multipart: { note: note(), meta: meta(), f: await fileFromUri(note()) } }); note.set('sent') }
+  const each = async () => { for (const n of [1, 2]) await upload({ multipart: { n } }) }
+  return <Stack><Button onPress={() => { go(); note.set('b') }}>Go</Button><Button onPress={each}>Each</Button></Stack>
+}`
+
+  it('iOS sends the fields as they were at the call', () => {
+    const { swift } = both(SRC)
+    expect(swift.warnings).toEqual([])
+    expect(swift.code).toContain('let __sent1 = note\n    let __sent2 = meta\n    let __sent3 = note\n    _Concurrency.Task {')
+    expect(swift.code).toContain('PyreonMultipartBody("note", __sent1, "meta", PyreonJSON.stringify(__sent2), "f", try await PyreonUploadFile.from(__sent3))')
+  })
+
+  it('what cannot change stays in the task', () => {
+    expect(both(SRC).swift.code).toContain('for n in [1, 2] {')
   })
 
   it('compiles', () => compiles(SRC), 120_000)

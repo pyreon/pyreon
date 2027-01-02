@@ -128,11 +128,13 @@ public class PyreonAuth<User>(
         this.status.value = PyreonAuthStatus.ERROR
     }
 
-    /** Sign out: status = SIGNED_OUT, clear [user] + [error]. The caller
-     * also clears the persisted token (PyreonSecureStorage.remove). */
+    /** Sign out: status = SIGNED_OUT, clear [user] + [error], and end what was
+     * started for the user ([PyreonUser]). The caller also clears the persisted
+     * token (PyreonSecureStorage.remove). */
     public fun signOut() {
         this.user.value = null
         this.error.value = null
         this.status.value = PyreonAuthStatus.SIGNED_OUT
+        PyreonUser.signedOut()
     }
 }

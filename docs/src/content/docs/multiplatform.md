@@ -1674,7 +1674,8 @@ every warning; treat any warning as "this construct is outside v1."
 | `Number(n)` over a number — **the int→double conversion** | PMTC types a bare `number` as an integer unless it sees float evidence, and neither target converts implicitly (Swift has no Int→Double conversion; Kotlin `Long / Long` truncates). `Number(n)` is the identity on the web and lowers to `Double(n)` / `(n).toDouble()` over an integer, and to `n` itself over a value already known to be a Double. Write `const nF: Double = Number(n)` where a count meets float arithmetic; never convert by counting (`let f = 0.0; for (…) f = f + 1.0`) |
 | `NaN` / `Infinity` / `Number.NaN` · `POSITIVE_INFINITY` · `NEGATIVE_INFINITY` · `MAX_VALUE` · `MIN_VALUE` · `EPSILON` | Lower to the Double constants (`Double.nan` / `Double.NaN`, `Double.infinity` / `Double.POSITIVE_INFINITY`, …; `number-constants.ts`). They used to reach the output verbatim and fail to compile, so shared code spelled NaN `0.0 / 0.0` — kotlinc warns "division by zero" for that; write `NaN` |
 | `a.localeCompare(b)` / `crypto.randomUUID()` / `console.log`·`info`·`debug`·`warn`·`error` | `localeCompare` → Foundation `localizedCompare` / `java.text.Collator` (the default locale's collation, -1 / 0 / 1; a locale or options argument warns). `crypto.randomUUID()` → a lower-case v4 UUID on both. Every `console` level → the platform print, arguments joined with a space |
-| any other JavaScript/browser global (`fetch`, `Promise`, `localStorage`, `window`, `document`, …) or JavaScript-only method (`toISOString`, `getFullYear`, `toPrecision`, …) | Not lowered. The compiler warns about each one that reaches the emitted Swift or Kotlin, and says what to write instead |
+| any other JavaScript/browser global (`fetch`, `localStorage`, `window`, `document`, …) or JavaScript-only method (`toISOString`, `getFullYear`, `toPrecision`, …) | Not lowered. The compiler warns about each one that reaches the emitted Swift or Kotlin, and says what to write instead |
+| `async` functions, `await`, `Promise<T>`, `.then` / `.catch` / `.finally`, `Promise.all` / `race` / `resolve` / `reject`, `new Promise(…)` | Since 0.64, as on the web: see [Async functions](#async-functions). `Promise.allSettled` and `Promise.any` are named as not lowered |
 | `setTimeout(fn, ms)` / `setInterval(fn, ms)` / `clearTimeout(id)` / `clearInterval(id)` | Lower to the runtimes' `PyreonTimers` (`PyreonTimers.swift` — a `Timer` in the main run loop's common modes, so it fires during a scroll as a browser's does; `PyreonTimers.kt` — the main looper's `Handler`). The web's contract holds on both: main-thread callbacks after at least `ms` (a negative delay is 0), positive never-reused ids (an Int / Long you can keep in a signal), a clear of an unknown, fired or cleared id is a no-op, a timeout forgets itself once run and an interval lives until cleared. A named function reference is called from a closure. Extra arguments (`setTimeout(fn, ms, a)`) warn. A timer started directly in the component body (`const id = setInterval(fn, ms)`, `let t = setTimeout(…)`, or a bare `setInterval(fn, ms)` statement) starts once when the view mounts, as the web's run-once body does: the id becomes state assigned in `.onAppear` / `LaunchedEffect(Unit)`, never a value re-evaluated per render; a timer nested inside some other body value (`[setTimeout(f, 1)]`) warns by name. For a timer tied to the component's lifetime, `useTimeout` / `useInterval` from @pyreon/hooks still lower and clear themselves. Executed against the web's own ordering by `native-timers.test.ts` (both runtimes) |
 | `Intl.DateTimeFormat` / `Intl.NumberFormat` / `toLocaleString` (#3980) | `new Intl.DateTimeFormat(locale, { dateStyle, timeStyle, timeZone, weekday, year, month, day, hour, minute, second, hour12, hourCycle, timeZoneName })` and `new Intl.NumberFormat(locale, { style: decimal\|currency\|percent, currency, currencyDisplay: symbol\|code\|name, minimum/maximumFractionDigits, minimumIntegerDigits, useGrouping })` lower to the runtimes' `PyreonDateTimeFormat` / `PyreonNumberFormat` (Foundation `DateFormatter`/`NumberFormatter`; `android.icu`), bound to a `const` (module or component) or inline; `fmt.format(x)` takes epoch milliseconds (`Date.now()`, a number signal) or `new Date(ms)` / `new Date()` written at the call. `n.toLocaleString(locale?, opts?)` and `new Date(ms).toLocaleDateString/TimeString/String(…)` lower with ECMA-402's per-method defaults. Component options become the SAME ICU skeleton V8 builds, so the pattern choice is the web's algorithm; the strings differ from Chrome only where the platform's CLDR data does — the iOS output matched Safari's `Intl` on all 350 differential cases, and a curated table matches V8 exactly (`intl-differential.test.ts`). Every other option, `Intl` member (`PluralRules`, `RelativeTimeFormat`, …) and formatter method (`formatToParts`, `resolvedOptions`, …) is a NAMED warning; a locale LIST uses its first entry (warned). Formatter bindings are recognized per FILE, so another `.format()`-bearing binding of the same name elsewhere in the file would be claimed too |
 | `{cond && <View/>}` conditional render | lowers to `if cond { view }` (SwiftUI) / `if (cond) { view }` (Compose) — the same form `<Show>` emits; parens are seen through so `{cond && (a ? <X/> : <Y/>)}` lowers too. (A value-only `a && b` with no view RHS stays a value expression.) |
@@ -1879,7 +1880,7 @@ lowering follows each one:
 - **Kotlin** exceptions are unchecked, like JavaScript's: `throw` and
   `try`/`catch (e: Exception)`/`finally` map one-to-one and no signature
   changes. A catch around a body that suspends rethrows coroutine
-  cancellation, so a disposed composition still unwinds.
+  cancellation, which is no error.
 - **Swift** errors are checked: a helper that lets an error escape is emitted
   `throws`, so is every helper that calls it without catching (computed as a
   fixed point over the file's helpers), and each call is marked `try`. The
@@ -1901,6 +1902,62 @@ throwing a non-`Error` value, a destructured `catch ({ message })` binding,
 and a `finally` block that `return`s or `throw`s (Swift cannot leave a `defer`).
 At the TOP level of a component's body, `try` warns and a `throw` is a compile
 error: return what the page shows then.
+
+#### Async functions
+
+Since 0.64 an `async` function works on iOS and Android as it does on the web:
+
+```tsx
+async function verify(id: string): Promise<boolean> { /* … */ }
+
+const buy = async () => {
+  busy.set(true)
+  try {
+    if (await verify(id())) done.set(true)
+  } catch (e) {
+    message.set((e as Error).message)
+  } finally {
+    busy.set(false)
+  }
+}
+```
+
+- `await` waits for your own functions, for a store's actions, for a function in
+  a prop and for a stored promise. It gives the value, or throws the error to
+  the `catch` around it. Before, the code after `await` ran at once.
+- What stands before the first `await` runs at the call: `buy(); id.set('')`
+  buys the old `id`. On iOS a few shapes start a moment later, and the build
+  names each one (a loop over something that is not a list, a labelled loop, the
+  right side of `a ?? (await b())`).
+- A condition can choose a promise: `await (known() ?? load())`,
+  `return ready() ? ask() : false`, and `ready() && save()` as a statement, a
+  press handler or a `.then` callback, also where `save` is not async. A `const`
+  cannot hold a promise or `false`, and the build names it: write
+  `const asked = ready() ? ask() : undefined`.
+- `return load()` in a `try` waits inside of that `try`, as `return await load()`
+  does. On the web it leaves the `try` at once: its `catch` does not hear the
+  error. The build names such a `return`. Write the `await` for the same on all
+  three.
+- Two functions that wait at the same time may go on in another order than in a
+  browser. Where the order counts, `await` the first before you start the second.
+- A route guard answers at once, so a guard that calls an `async` function is a
+  compile error. Load the state first, and read it in the guard.
+- An error that nothing catches is printed to the device log, and the app goes
+  on.
+- Give an exported or shared `async` function its type, as in `verify`: where
+  neither the type nor the body says what the promise gives, the build asks for
+  it.
+
+An async function that gives a value to nobody, such as a press handler, costs
+no promise: it stays a plain function that starts its work.
+
+**When the page has left** — what it has started goes on, as on the web: an
+`async` handler or `onMount` reaches its last line, and a mutation runs the
+callbacks of its `useMutation` options. The state of the page is not written any
+more, the callbacks of one `mutate(…)` call do not run, and the `refetch()` of its
+query ends with it. iOS keeps a page that another one covers: its state is still
+written, and the callbacks of a `mutate(…)` call run only while the page is on top
+of its stack. Since 0.64.
 
 **`JSON.parse`** lowers to a typed decode — Swift `JSONDecoder`, Kotlin
 kotlinx-serialization, both through the runtime's `PyreonJSON.parse` /

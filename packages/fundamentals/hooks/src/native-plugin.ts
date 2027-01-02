@@ -266,6 +266,8 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonBiometrics({id}Ctx) }',
       ],
+      methodReturns: { authenticate: bool },
+      asyncMethods: ['authenticate'],
     },
     // M3.4 — photo picker. `pick()` is async. Android delivers the asset through
     // an ActivityResult callback whose launcher MUST be registered at composition
@@ -283,6 +285,7 @@ const nativePlugin = {
         '  ) { uri -> {id}.onResult(uri?.toString()) }',
       ],
       methodReturns: { pick: OPTIONAL_URI },
+      asyncMethods: ['pick'],
     },
     // M3.8 — document picker over the SAF `OpenDocument` contract; same
     // composition-time registration rule as the image picker.
@@ -296,6 +299,7 @@ const nativePlugin = {
         '  ) { uri -> {id}.onResult(uri?.toString()) }',
       ],
       methodReturns: { pick: OPTIONAL_URI },
+      asyncMethods: ['pick'],
     },
     // Camera capture. UIImagePickerController presents from the key window, so
     // iOS only needs the presenter; Android assigns the launcher from the
@@ -309,6 +313,7 @@ const nativePlugin = {
         '{id}.launch = rememberCameraLauncher { uri -> {id}.onResult(uri) }',
       ],
       methodReturns: { capture: OPTIONAL_URI },
+      asyncMethods: ['capture'],
     },
     // ── Containers with satellite behaviour (see the vocabulary above) ─────────
 

@@ -23,6 +23,13 @@ export function withoutReturnedValues(body: readonly StatementIR[], unread: (e: 
   return bodyReturnsValue(body) ? rewrite(body) : [...body]
 }
 
+/** `body` without a bare `return` at its end, which does nothing. */
+export const withoutLastReturn = (body: StatementIR[]): StatementIR[] => {
+  const last = body.at(-1)
+
+  return last?.kind === 'return' && last.expr === undefined ? body.slice(0, -1) : body
+}
+
 /** `handler` without its result, unless somebody reads it. A promise is nothing to read natively. */
 export const withoutResult = (handler: ExprIR, isRead = false): ExprIR =>
   handler.kind === 'arrow' && handler.stmts !== undefined && (!isRead || handler.async === true) ? { ...handler, stmts: withoutReturnedValues(handler.stmts) } : handler

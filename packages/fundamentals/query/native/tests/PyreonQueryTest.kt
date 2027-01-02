@@ -475,6 +475,13 @@ fun testAnOptimisticWriteFromBeforeIsNotRolledBack() {
     patch?.rollback()
     check(q.data.value == 20 && PyreonQueryCache.lookup<Int>("todo:1")?.first == 20) { "what was loaded after the clear stays" }
 
+    // After a sign-out a rollback does not run: what was loaded since stays, and is asked for again.
+    val undo = PyreonQueryCache.setQueryData<Int>("todo:1") { 21 }
+    PyreonUser.signedOut()
+    PyreonQueryCache.write("todo:1", 30)
+    undo?.rollback()
+    check(PyreonQueryCache.lookup<Int>("todo:1") == Pair(30, Long.MAX_VALUE)) { "a sign-out takes the rollback away" }
+
     // A mutation that succeeds after the clear invalidates what is live by then.
     val asked = calls
     start { PyreonQueryCache.settleMutation("todo") { 1 } }

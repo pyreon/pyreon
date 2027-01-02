@@ -85,7 +85,7 @@ describe('native-module FFI — Kotlin emit', () => {
 
   it('passes member calls through verbatim and composes with the async lowering', () => {
     const out = transform(SRC, { target: 'kotlin' }).code
-    expect(out).toContain('val pyreonAsyncScope = rememberCoroutineScope()')
+    expect(out).toContain('pyreonAsyncScope.launch {')
     // Kotlin carries NO `await` keyword — the coroutine provides the context.
     expect(out).toContain('val ok = bt.connect("cuff")')
     expect(out).not.toContain('await bt.connect')

@@ -31,6 +31,17 @@ export function irSideTable<T extends SideTable>(table: T): T {
 
 const locations = irSideTable(new WeakMap<object, string>())
 
+/** `made`, a node that stands for `from`, with every fact recorded about that one. */
+export function withFactsOf<T extends object>(from: object, made: T): T {
+  for (const table of sideTables) {
+    if (!table.has(from)) continue
+    if (table instanceof WeakSet) table.add(made)
+    else table.set(made, table.get(from))
+  }
+
+  return made
+}
+
 /** Record that `node` was parsed from `loc` (`line:col`). */
 export function recordSourceLocation(node: object, loc: string): void {
   locations.set(node, loc)

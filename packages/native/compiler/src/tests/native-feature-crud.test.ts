@@ -136,7 +136,7 @@ describe('@pyreon/feature CRUD hooks — native lowering', () => {
     it('useList / useById → remembered PyreonQuery with the same requests', () => {
       expect(code).toContain('val list = remember { PyreonQuery<List<PyreonFeatureSchema_Todo>>(queryKey = "todo:list", staleMillis = 5000L) }')
       expect(code).toContain(`PyreonHttpRequest(method = PyreonHttpMethod.GET, url = "${API}")`)
-      expect(code).toContain('list.run(launch = { __refetch -> pyreonAsyncScope.launch { __refetch() } }) {')
+      expect(code).toContain('list.run(launch = { __refetch -> pyreonPageScope.launch { __refetch() } }) {')
       expect(code).toContain('PyreonJson.decode<List<PyreonFeatureSchema_Todo>>(__response.body)')
       expect(code).toContain('LaunchedEffect("todo:${id}") {')
       expect(code).toContain(`PyreonHttpRequest(method = PyreonHttpMethod.GET, url = "${API}/\${PyreonURL.encodePathParam(id)}")`)

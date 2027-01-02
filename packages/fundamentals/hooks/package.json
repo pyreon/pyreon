@@ -111,7 +111,8 @@
         ],
         "PyreonAuth": [
           "PyreonAuth.kt",
-          "@base/PyreonHttp.kt"
+          "@base/PyreonHttp.kt",
+          "@base/PyreonUser.kt"
         ],
         "PyreonBluetooth": [
           "PyreonBluetooth.kt"

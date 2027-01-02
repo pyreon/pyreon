@@ -77,16 +77,22 @@ export function jvmPath(): string | undefined {
   }
 }
 
-/** The real kotlinx-serialization from the Gradle cache plus kotlinc's serialization plugin (PyreonJson.kt needs both). */
-export function kotlinToolchain(): { classpath: string; plugin: string; stdlib: string } | undefined {
-  if (!isKotlincAvailable() || jvmPath() === undefined) return undefined
+/** The jars kotlinc comes with: its standard library, the compiler plugins, kotlinx-coroutines. */
+export function kotlincLib(): string | undefined {
   let home: string
   try {
     home = join(dirname(realpathSync(execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim())), '..')
   } catch {
     return undefined
   }
-  const lib = [join(home, 'lib'), join(home, 'libexec', 'lib')].find((d) => existsSync(join(d, 'kotlin-stdlib.jar')))
+
+  return [join(home, 'lib'), join(home, 'libexec', 'lib')].find((d) => existsSync(join(d, 'kotlin-stdlib.jar')))
+}
+
+/** The real kotlinx-serialization from the Gradle cache plus kotlinc's serialization plugin (PyreonJson.kt needs both). */
+export function kotlinToolchain(): { classpath: string; plugin: string; stdlib: string } | undefined {
+  if (!isKotlincAvailable() || jvmPath() === undefined) return undefined
+  const lib = kotlincLib()
   if (lib === undefined) return undefined
   const plugin = join(lib, 'kotlinx-serialization-compiler-plugin.jar')
   const stdlib = join(lib, 'kotlin-stdlib.jar')

@@ -74,7 +74,7 @@ describe('useQuery() emit', () => {
       'val q = remember { PyreonQuery<Todo>(queryKey = "todo:1", staleMillis = 60000L) }',
     )
     expect(r.code).toContain(
-      'LaunchedEffect(Unit) {\n    q.run(launch = { __refetch -> pyreonAsyncScope.launch { __refetch() } }) {',
+      'LaunchedEffect(Unit) {\n    q.run(launch = { __refetch -> pyreonPageScope.launch { __refetch() } }) {',
     )
     // A bare `fetch(url)` reads the body whatever the status, as the web's `fetch` + `r.json()` and the Swift twin do.
     expect(r.code).toContain('PyreonHttp.send(PyreonHttpRequest(url = "https://api.example.com/todos/1"), fallback = PyreonHttpOkHttp) }.body')
@@ -219,12 +219,12 @@ export function TodoPage() {
   it('Kotlin: the request and a scope launcher are handed to run, the scope declared before the harness', () => {
     const r = transform(REFETCH_SRC, { target: 'kotlin' })
     expect(r.warnings).toEqual([])
-    expect(r.code).toContain('q.run(launch = { __refetch -> pyreonAsyncScope.launch { __refetch() } }) {')
+    expect(r.code).toContain('q.run(launch = { __refetch -> pyreonPageScope.launch { __refetch() } }) {')
     expect(r.code).toContain('onClick = { q.refetch() }')
     for (const inline of ['q.begin()', 'q.resolve(', 'q.reject(', 'q.isStale']) expect(r.code).not.toContain(inline)
     // A local is only visible below its declaration, so the scope must precede the LaunchedEffect that reads it.
-    expect(r.code.indexOf('val pyreonAsyncScope = rememberCoroutineScope()')).toBeGreaterThan(-1)
-    expect(r.code.indexOf('val pyreonAsyncScope = rememberCoroutineScope()')).toBeLessThan(r.code.indexOf('LaunchedEffect(Unit)'))
+    expect(r.code.indexOf('val pyreonPageScope = rememberCoroutineScope()')).toBeGreaterThan(-1)
+    expect(r.code.indexOf('val pyreonPageScope = rememberCoroutineScope()')).toBeLessThan(r.code.indexOf('LaunchedEffect(Unit)'))
   })
 
   it.runIf(isSwiftcAvailable())('Swift refetch emit typechecks against the stubs', () => {

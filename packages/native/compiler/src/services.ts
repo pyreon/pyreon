@@ -46,6 +46,9 @@ import type { TypeIR } from './types'
  */
 export const ERROR_OBJECT: TypeIR = { kind: 'typeRef', name: 'Error', args: [] }
 
+/** The methods of a container that the platform answers later (`async` in Swift, `suspend` in Kotlin); `all` where nothing else is known. */
+export type AsyncMethods = readonly string[] | 'all'
+
 export interface ServiceDescriptor {
   /** The hook the author calls, e.g. `useShare`. */
   readonly hook: string
@@ -123,6 +126,8 @@ export interface ServiceDescriptor {
    * runtime's optional where a value is required (swiftc: "value of optional type 'String?' must be unwrapped").
    */
   readonly methodReturns?: Readonly<Record<string, TypeIR>>
+  /** The member methods that both runtimes answer later (`async` in Swift): `await` waits for these and for no other. */
+  readonly asyncMethods?: AsyncMethods
   /**
    * A member METHOD's parameters, by name, in order. An argument is built as its parameter's type: an object literal
    * for a parameter typed as one of `structs` becomes that runtime type (`PyreonPaymentActions(purchase:restore:)`),

@@ -179,7 +179,7 @@ describe('throw + try/catch/finally — emit shape', () => {
     const swift = code(validation, 'swift')
     expect(swift).toMatch(/do \{\s*defer \{\s*input = ""\s*\}\s*do \{\s*msg = \(try describeAge\(input\)\)\s*\} catch let e \{/)
     expect(swift).toContain('pyreonErrorMessage(e)')
-    expect(swift).toContain('private struct PyreonThrown: Error')
+    expect(swift).toContain('private struct PyreonThrown: LocalizedError')
   })
 
   it('Kotlin: native exceptions, no signature changes', () => {
@@ -258,7 +258,8 @@ describe('an uncaught throw in a closure that cannot throw', () => {
     const asyncSrc = asyncHandler
     const swift = code(asyncSrc, 'swift')
     expect(swift).toContain('(try parseAge(""))')
-    expect(swift).toContain('Unhandled error in an async handler')
+    // It waits for nothing, so it runs at the press; the runtime prints the error.
+    expect(swift).toContain('catch let __pyError {\n          pyreonUnheard(__pyError)')
     expect(code(asyncSrc, 'kotlin')).toContain('Unhandled error in an async handler')
     for (const target of ['swift', 'kotlin'] as const) {
       expect(warnings(asyncSrc, target)).not.toContain('TERMINATES')

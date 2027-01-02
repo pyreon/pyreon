@@ -26,7 +26,10 @@ import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
+import { awaitedChoice, awaitedType, givesPromise, isUntyped, NO_VALUE, promiseArrow, promiseCallType, settledType } from './promise-lowering'
 import { childStatementLists } from './throw-lowering'
+import { bodyReturnsValue } from './async-function'
+import { isSignalWrite } from './callback-body'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
@@ -507,7 +510,7 @@ function componentFnReturns(
   const merged = new Map(helperReturns ?? [])
   for (const d of local) {
     if (d.kind !== 'function') continue
-    if (d.returnType !== undefined && d.returnType.kind !== 'unknown') {
+    if (d.returnType !== undefined && !isUntyped(d.returnType)) {
       merged.set(d.name, d.returnType)
     }
   }
@@ -532,11 +535,22 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
   const map = ctx.helperReturns ?? new Map<string, TypeIR>()
   for (const d of local) {
     if (d.kind !== 'function') continue
-    if (d.returnType !== undefined && d.returnType.kind !== 'unknown') continue
-    const inferred = inferReturnType(d.params, d.body, ctx)
-    if (inferred.kind !== 'unknown') map.set(d.name, inferred)
+    if (d.returnType !== undefined && !isUntyped(d.returnType)) continue
+    // An async one that gives no promise is read by nobody (`lowerAsyncFunctions`).
+    const inferred = d.async === true || !bodyReturnsValue(d.body) ? NO_VALUE : inferReturnType(d.params, d.body, ctx)
+    if (!isUntyped(inferred)) map.set(d.name, inferred)
   }
   ctx.helperReturns = map
+}
+
+/** Whether `e`, a side of `&&`, `||` or `? :`, is a call that gives nothing, so that the whole gives no value to read. */
+function isCallOfNothing(e: ExprIR, ctx: InferenceCtx): boolean {
+  if (e.kind === 'paren') return isCallOfNothing(e.inner, ctx)
+  if (e.kind === 'call' && isSignalWrite(e, (name) => ctx.signals.has(name) && !ctx.locals.has(name))) return true
+  if (e.kind !== 'call' && e.kind !== 'await' && e.kind !== 'logical' && e.kind !== 'ternary') return false
+  const t = inferType(e, ctx)
+
+  return t.kind === 'unknown' && t.isVoid === true
 }
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
@@ -2257,6 +2271,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       return { kind: 'unknown' }
     }
     case 'call': {
+      const promise = promiseCallType(expr, { infer: (e) => inferType(e, ctx), isSignal: (name) => ctx.signals.has(name) && !ctx.locals.has(name), result: (params, stmts) => inferReturnType(params, stmts, ctx) })
+      if (promise !== undefined) return promise
       // A plugin-lowered function declares what it returns (`FunctionLowering.returns`). Not when a local of the same name shadows it.
       if (expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
         const returns = findFunctionLowering(expr.callee.name)?.lowering.returns
@@ -2342,9 +2358,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // that type, whatever its arity.
       if (expr.callee.kind === 'identifier') {
         const calleeT = ctx.locals.get(expr.callee.name)
-        // A Promise result is left untyped, as before: an async helper's result has no native value to type.
         const ret = calleeT?.kind === 'function' ? calleeT.returnType : undefined
-        if (ret !== undefined && !(ret.kind === 'typeRef' && ret.name === 'Promise')) return normalizeNumericAlias(ret)
+        if (ret !== undefined) return normalizeNumericAlias(ret)
       }
       if (expr.callee.kind === 'identifier' && expr.args.length >= 1) {
         // A call to a file-scope pure-logic HELPER (`dbl(21)`) infers the
@@ -2539,7 +2554,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // `nums.map(n => n * 2)` → Array<Int>; `objs.map(o => o.field)`
               // → Array<fieldType> when the element is object-typed. Falls
               // back to Array<unknown> when the body can't be inferred.
-              const cb = expr.args[0]
+              const cb = givesPromise(expr.args[0])
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
                 const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
                 scratch.locals.set(cb.params[0]!, objType.element)
@@ -2686,6 +2701,10 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           }
         }
       }
+
+      // A function of the component's props, a field or a list entry that gives a promise.
+      const fn = expr.callee.kind === 'arrow' ? undefined : unwrapOptionalType(inferType(expr.callee, ctx))
+      if (fn?.kind === 'function' && awaitedType(fn.returnType) !== undefined) return fn.returnType
 
       return { kind: 'unknown' }
     }
@@ -2966,8 +2985,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     case 'paren':
       return inferType(expr.inner, ctx)
     case 'await':
-      // M4.5: `await X` has the type of the awaited value X.
-      return inferType(expr.expr, ctx)
+      // A promise gives its value; a native call is typed as what it gives.
+      return settledType(inferType(awaitedChoice(expr.expr, (e) => awaitedType(inferType(e, ctx)) !== undefined) ?? expr.expr, ctx))
     case 'json-stringify':
       // `JSON.stringify(x)` serializes to a String on both targets.
       return { kind: 'string' }
@@ -3013,6 +3032,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return fallback
       }
+      if (expr.kind === 'logical' && isCallOfNothing(expr.right, ctx)) return NO_VALUE
       if (expr.kind === 'logical' && expr.op === '||') {
         // A value-producing `a || b` the emitters lower (see `logicalOrValueKind`) has the operands' type, not Bool.
         const k = logicalOrValueKind(inferType(expr.left, ctx), inferType(expr.right, ctx))
@@ -3056,6 +3076,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // emitters bind it (`v.map { v in … } ?? d` / smart cast). Without it `v === undefined ? 0.0 : v` joined
       // `Double` with `Double?` into `unknown`, and `String(…)` / a template fell back to native number formatting
       // (`2.0` where the web prints `2`).
+      if (isCallOfNothing(expr.then, ctx) || isCallOfNothing(expr.otherwise, ctx)) return NO_VALUE
       const narrowed = ternaryNarrowing(expr.cond, ctx)
       const branchCtx = (present: boolean): InferenceCtx => {
         if (narrowed === null || narrowed.presentWhenTrue !== present) return ctx
@@ -3121,6 +3142,15 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // handles the common path.
       return { kind: 'unknown' }
     case 'arrow':
+      if (expr.async === true) {
+        // It gives a promise, also where nobody stated of what: `const add = async (n: number) => { sum += n }`.
+        const plain = promiseArrow(expr)
+        const params = expr.params.map((name, i) => ({ name, type: expr.paramTypes?.[i] ?? ({ kind: 'unknown' } as const) }))
+        const inside: InferenceCtx = { ...ctx, locals: new Map([...ctx.locals, ...params.map((p) => [p.name, p.type] as const)]) }
+        const returnType = plain.returnAnnot ?? inferType(plain.body, inside)
+
+        return isUntyped(returnType) || params.some((p) => p.type.kind === 'unknown') ? { kind: 'unknown' } : { kind: 'function', params, returnType }
+      }
       // An arrow whose parameters and return are all annotated is a value of a known function type, so a local bound
       // to it (`const grow = (d: Domain): Domain => …`) types the calls made through it.
       if (
@@ -3136,7 +3166,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       }
       // A parameterless expression-bodied arrow (`() => 1`) is a function returning its body's type: an array of them
       // types its elements, so `fs.map((f) => f())` calls each one (#5161) instead of reading it as a signal.
-      if (expr.params.length === 0 && expr.stmts === undefined && expr.async !== true) {
+      if (expr.params.length === 0 && expr.stmts === undefined) {
         const returnType = inferType(expr.body, ctx)
         if (returnType.kind !== 'unknown') return { kind: 'function', params: [], returnType }
       }

@@ -762,7 +762,9 @@ describe('computeLayout native lowering', { timeout: 30_000 }, () => {
 
   it('routes the public helper to the async Swift native engine', () => {
     const result = transform(source, { target: 'swift' })
-    expect(result.code).toContain('await pyreonComputeFlowLayout(flow.nodes, edges: flow.edges, algorithm: "tree", options: PyreonFlowLayoutOptions(direction: "RIGHT", nodeSpacing: 50, layerSpacing: 80, animate: false))')
+    // The nodes and edges of the press: iOS starts the task a moment later.
+    expect(result.code).toMatch(/let __sent1 = flow\.nodes\s*let __sent2 = flow\.edges\s*_Concurrency\.Task \{/)
+    expect(result.code).toContain('await pyreonComputeFlowLayout(__sent1, edges: __sent2, algorithm: "tree", options: PyreonFlowLayoutOptions(direction: "RIGHT", nodeSpacing: 50, layerSpacing: 80, animate: false))')
     expect(result.warnings.join(' ')).not.toContain('computeLayout (from @pyreon/flow)')
     if (isSwiftcAvailable()) expect(validateSwiftWithStubs(result.code).ok).toBe(true)
   })

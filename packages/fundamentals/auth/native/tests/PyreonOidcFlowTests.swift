@@ -6,6 +6,7 @@
 import AuthenticationServices
 import CryptoKit
 import Foundation
+import PyreonRuntime
 
 final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     let issuer = "https://idp.example"
@@ -300,8 +301,14 @@ enum PyreonOidcFlowTests {
         rvp.revocationStatus = 200
         let rv = make(rvp, CountingStore(), rvb)
         await rv.signInNow()
+        var leftBehind = 0
+        _ = PyreonUser.untilSignOut { leftBehind += 1 }
         await rv.signOutNow()
         expect(rv.status == PyreonOidcStatus.signedOut && rv.accessToken == nil, "signed out locally")
+        expect(leftBehind == 1 && PyreonUser.runningCount == 0, "what was started for the user ends with them (\(leftBehind))")
+        _ = PyreonUser.untilSignOut { leftBehind += 1 }
+        rv.signOut()
+        expect(leftBehind == 2, "`signOut()` ends it as well (\(leftBehind))")
         expect(rvp.revoked == [["token": "rt-0", "client_id": "app", "token_type_hint": "refresh_token"],
                                ["token": "at-0", "client_id": "app", "token_type_hint": "access_token"]],
                "refresh then access token revoked: \(rvp.revoked)")

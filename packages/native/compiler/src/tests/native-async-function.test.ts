@@ -1,9 +1,11 @@
-// A component-local `async` function (`const shoot = async () => { await … }`) used to emit a plain `func`/`fun`,
-// which neither target lets `await` in: Swift rejects it in a non-async function, Kotlin rejects a suspend call outside
-// a coroutine. It is now fire-and-forget on both (`Task { … }` / `pyreonAsyncScope.launch { … }`), like an inline async
-// handler. A function that RETURNS a value is a Promise a caller may await — named in a warning, never mis-lowered.
+// A component-local `async` function (`const shoot = async () => { await … }`) that nobody waits for starts its work on
+// both targets (`Task { … }` / `pyreonAsyncScope.launch { … }`), like an inline async handler. One whose result
+// somebody uses gives a promise: native-async-execute.test.ts runs those.
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { FIRST_PARTY_PLUGINS } from '../../../../../scripts/native-first-party-plugins'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
@@ -40,18 +42,220 @@ describe('async component function', () => {
     expect(r.warnings ?? []).toEqual([])
   })
 
-  it('Kotlin launches on the composition scope and hoists the scope', () => {
+  it('Kotlin launches on the scope of the app, which no screen ends', () => {
     const r = transform(SRC, { target: 'kotlin' })
     expect(r.code).toMatch(/fun check\(\) \{\s*pyreonAsyncScope\.launch \{/)
-    expect(r.code).toContain('val pyreonAsyncScope = rememberCoroutineScope()')
+    expect(r.code).not.toContain('rememberCoroutineScope()')
     expect(r.warnings ?? []).toEqual([])
   })
 
-  it('a value-returning async function warns by name on both targets', () => {
-    for (const target of ['swift', 'kotlin'] as const) {
-      const w = (transform(SRC_VALUE, { target }).warnings ?? []).join('\n')
-      expect(w, target).toContain('async function `ask` returns a value')
+  it('a value that nobody reads needs no promise', () => {
+    const [swift, kotlin] = [transform(SRC_VALUE, { target: 'swift' }), transform(SRC_VALUE, { target: 'kotlin' })]
+    expect([swift.warnings, kotlin.warnings]).toEqual([[], []])
+    expect(swift.code).toMatch(/private func ask\(\) \{\s*_Concurrency\.Task \{/)
+    expect(kotlin.code).toMatch(/fun ask\(\) \{\s*pyreonAsyncScope\.launch \{/)
+  })
+})
+
+/** A page whose button runs `use`, after `body`. */
+const page = (body: string, use: string, top = ''): string => `import { signal } from '@pyreon/reactivity'
+import { Button, Text } from '@pyreon/primitives'
+${top}
+export function App() {
+  const word = signal('a')
+  ${body}
+  return <Button onPress={() => { ${use} }}><Text>{word()}</Text></Button>
+}`
+
+describe('what an async function waits for', () => {
+  const MACHINE = `import { createMachine } from '@pyreon/machine'`
+  const machine = `const m = createMachine({ initial: 'idle', states: { idle: { on: { GO: 'busy' } }, busy: { on: { STOP: 'idle' } } } })`
+
+  it('a call that the platform does at once runs at the call, before what follows it', () => {
+    const { code } = transform(page(`${machine}\n  const go = async () => { await m.send('GO'); word.set('done') }`, `go(); m.send('STOP')`, MACHINE), { target: 'swift' })
+
+    expect(code).toMatch(/func go\(\) \{\s*m\.send\("GO"\)\s*_Concurrency\.Task \{\s*word = "done"/)
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: a call that gives no promise there is named', (target) => {
+    const warned = transform(page(`${machine}\n  const go = async () => { await m.send('GO'); word.set('done') }`, `go()`, MACHINE), { target }).warnings
+
+    expect(warned).toEqual([expect.stringContaining('Nothing on iOS and Android waits for `m.send(…)`')])
+  })
+
+  it('a function of a package that the platform answers later is waited for, with the values of the call', () => {
+    const FLOW = `import { computeLayout, createFlow } from '@pyreon/flow'`
+    const flow = `const flow = createFlow({ nodes: [{ id: 'a', position: { x: 0, y: 0 }, data: { label: 'A' } }], edges: [] })`
+    const src = page(`${flow}\n  const go = async () => { const placed = await computeLayout(flow.nodes(), flow.edges(), 'tree'); word.set(String(placed.length)) }`, `go()`, FLOW)
+    const swift = transform(src, { target: 'swift' })
+    const kotlin = transform(src, { target: 'kotlin' })
+
+    expect([...swift.warnings, ...kotlin.warnings]).toEqual([])
+    expect(swift.code).toMatch(/let __sent1 = flow\.nodes\s*let __sent2 = flow\.edges\s*_Concurrency\.Task \{\s*let placed = await pyreonComputeFlowLayout\(__sent1, edges: __sent2, algorithm: "tree"\)/)
+    expect(kotlin.code).toMatch(/pyreonAsyncScope\.launch \{\s*val placed = pyreonComputeFlowLayout\(flow\.nodes, flow\.edges, algorithm = "tree"\)/)
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: a promise that a `try` gives is named, because natively the `try` waits for it', (target) => {
+    const warned = (body: string, hook = ''): string[] =>
+      transform(
+        page(`${hook}\n  const get = async (id: string): Promise<string | undefined> => { ${body} }`, `get('a').then((text) => word.set(text ?? ''))`, `import { useCamera } from '@pyreon/hooks'\nasync function load(id: string): Promise<string> { return id }`),
+        { target },
+      ).warnings
+    const named = (call: string) => [expect.stringContaining(`\`return ${call}\` stands in a \`try\``)]
+
+    expect(warned(`try { return load(id) } catch { return 'none' }`)).toEqual(named('load(…)'))
+    expect(warned(`try { const text = load(id); return text } finally { word.set('b') }`)).toEqual(named('text'))
+    expect(warned(`try { await load('b') } catch { if (id === 'a') return load(id) } finally { word.set('b') } return 'none'`)).toEqual(named('load(…)'))
+    expect(warned(`try { return camera.capture() } catch { return 'none' }`, 'const camera = useCamera()')).toEqual(named('camera.capture()'))
+    // The same on the web: the `try` waits there too, or nothing of it comes after the `return`.
+    expect(warned(`try { return await load(id) } catch { return 'none' }`)).toEqual([])
+    expect(warned(`try { await load('b') } catch { return load(id) } return load('c')`)).toEqual([])
+    expect(warned(`const text = camera.capture(); try { return await text } catch { return camera.capture() }`, 'const camera = useCamera()')).toEqual([])
+  })
+
+  const HOOKS = `import { useBiometrics, useCamera } from '@pyreon/hooks'\nasync function yes(id: string): Promise<boolean> { return id === 'a' }`
+  const SERVICES = `const bio = useBiometrics()\n  const camera = useCamera()`
+
+  it.each(['swift', 'kotlin'] as const)('%s: a promise on one side of a condition is named where a name holds it, and nowhere else', (target) => {
+    const warned = (body: string, press = 'go()'): string[] => transform(page(`${SERVICES}\n  const go = async () => { ${body} }`, press, HOOKS), { target }).warnings
+    const named = (call: string, op: string) => [expect.stringContaining(`\`${call}\` gives a promise on one side of a \`${op}\``)]
+
+    expect(warned(`const asked = word() === 'a' && bio.authenticate('Unlock'); word.set('b'); if (await asked) word.set('c')`)).toEqual(named('bio.authenticate(…)', '&&'))
+    expect(warned(`const asked = word() === 'a' ? yes('a') : false; word.set('b'); if (await asked) word.set('c')`)).toEqual(named('yes(…)', '? :'))
+    // A promise that may be missing has a type.
+    expect(warned(`const asked = word() === 'a' ? yes('a') : undefined; word.set('b'); if (await asked) word.set('c')`)).toEqual([])
+    expect(warned(`if (await (word() === 'a' && yes('a'))) word.set('b')`)).toEqual([])
+    expect(warned(`word() === 'a' ? yes('a') : word.set('b')`, `word() === 'a' && yes('b')`)).toEqual([])
+  })
+
+  const CHOICES = {
+    'a picture or a text': `const taken = await (word() === 'a' ? camera.capture() : 'none'); word.set(taken ?? 'b')`,
+    'one call of two': `const ok = await (word() === 'a' ? bio.authenticate('Unlock') : yes('a')); word.set(ok ? 'b' : 'c')`,
+    'a choice in a choice': `const ok = await (word() === 'a' && (word() === 'b' ? yes('a') : false)); word.set(ok ? 'b' : 'c')`,
+    'a value that may be missing, as a statement': `known() ?? bio.authenticate('Unlock'); await (known() ?? yes('a'))`,
+    'a choice in a timer and in a `then`': `setTimeout(() => word() === 'a' && yes('a'), 10); setTimeout(() => word() === 'a' ? bio.authenticate('Unlock') : word.set('c'), 10); yes('a').then((ok) => (ok ? yes('b') : false)).then((ok) => word.set(ok ? 'b' : 'c'))`,
+    'a list or none': `const all = async (): Promise<string[]> => ['a']; for (const one of await (word() === 'a' ? all() : [])) word.set(one)`,
+    'a call or nothing, as a statement': `await (word() === 'a' ? yes('a') : undefined); await (word() === 'a' || bio.authenticate('Unlock'))`,
+  }
+  const choice = (body: string): string => page(`${SERVICES}\n  const known = signal<boolean | undefined>(undefined)\n  const go = async () => { ${body} }`, 'go()', HOOKS)
+
+  it.skipIf(!isSwiftcAvailable()).each(Object.entries(CHOICES))('its Swift waits for %s', (_, body) => {
+    const res = validateSwiftWithStubs(transform(choice(body), { target: 'swift' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
+
+  it.skipIf(!isKotlincAvailable()).each(Object.entries(CHOICES))('its Kotlin waits for %s', (_, body) => {
+    const res = validateKotlin(transform(choice(body), { target: 'kotlin' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
+
+  it('a name hides a service in its own block alone', () => {
+    const { code } = transform(page(`${SERVICES}\n  const go = async () => { if (word() === 'a') { const bio = 'x'; word.set(bio) } bio.authenticate('Unlock'); word.set('c') }`, 'go()', HOOKS), { target: 'swift' })
+
+    expect(code).toMatch(/let bio = "x"\s*word = bio\s*\}\s*_Concurrency\.Task \{\s*await bio\.authenticate\("Unlock"\)\s*\}\s*word = "c"/)
+  })
+
+  const DECLARED = page(`const go = async () => { word.set(await load(word())) }`, `go(); word.set('b')`, `declare function load(id: string): Promise<string>`)
+
+  it('a function that the app only declares may be `async` in the native project: it is called in the task, with the values of the call', () => {
+    expect(transform(DECLARED, { target: 'swift' }).code).toMatch(/let __sent1 = word\s*_Concurrency\.Task \{\s*(?:do \{\s*)?word = \(try await pyreonAwait\(load\(__sent1\)\)\)/)
+    expect(transform(DECLARED, { target: 'kotlin' }).code).toMatch(/pyreonAsyncScope\.launch \{\s*try \{\s*word = pyreonAwait\(load\(word\)\)/)
+  })
+
+  it.skipIf(!isSwiftcAvailable()).each(['func load(_ id: String) async throws -> String { id }', 'func load(_ id: String) -> String { id }', '@MainActor func load(_ id: String) -> PyreonPromise<String> { .resolve(id) }'])(
+    'its Swift can be `%s`',
+    (own) => {
+      const res = validateSwiftWithStubs(`${transform(DECLARED, { target: 'swift' }).code}\n${own}\n`)
+      expect(res.ok, res.error ?? '').toBe(true)
+    },
+  )
+
+  it.skipIf(!isKotlincAvailable()).each(['suspend fun load(id: String): String = id', 'fun load(id: String): String = id', 'fun load(id: String): PyreonPromise<String> = PyreonPromise.resolve(id)'])('its Kotlin can be `%s`', (own) => {
+    const res = validateKotlin(`${transform(DECLARED, { target: 'kotlin' }).code}\n${own}\n`)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
+
+  // What the native project has can be `async`, answer at once or give a promise: each place of a promise takes all three.
+  const LATER = 'declare function load(id: string): Promise<string>'
+  const PLACES = {
+    'in a `return`': page(`const get = async (): Promise<string> => load('x')\n  const go = async () => { word.set(await get()) }`, `go()`, LATER),
+    'before a `then`': page('', `load('x').then((text) => word.set(text))`, LATER),
+    'in `Promise.all`': page(`const go = async () => { const [a, b] = await Promise.all([load('x'), load('y')]); word.set(a + b) }`, `go()`, LATER),
+    'in an object': page(`const go = async () => { word.set(await api.load(word())) }`, `go(); word.set('b')`, 'declare const api: { load(id: string): Promise<string> }'),
+  }
+  const SWIFT_FORMS = ['async throws -> String { id }', '-> String { id }', '-> PyreonPromise<String> { .resolve(id) }']
+  const KOTLIN_FORMS = [['suspend ', ': String = id'], ['', ': String = id'], ['', ': PyreonPromise<String> = PyreonPromise.resolve(id)']] as const
+
+  it.skipIf(!isSwiftcAvailable()).each(Object.entries(PLACES))('its Swift builds %s', (_, src) => {
+    for (const form of SWIFT_FORMS) {
+      const load = `func load(_ id: String) ${form}`
+      const res = validateSwiftWithStubs(`${transform(src, { target: 'swift' }).code}\n${src.includes('const api') ? `@MainActor final class Api { ${load} }\n@MainActor let api = Api()` : `@MainActor ${load}`}\n`)
+      expect(res.ok, `${form}: ${res.error ?? ''}`).toBe(true)
     }
+  })
+
+  it.skipIf(!isKotlincAvailable()).each(Object.entries(PLACES))('its Kotlin builds %s', (_, src) => {
+    for (const [head, rest] of KOTLIN_FORMS) {
+      const load = `${head}fun load(id: String)${rest}`
+      const res = validateKotlin(`${transform(src, { target: 'kotlin' }).code}\n${src.includes('const api') ? `object api { ${load} }` : load}\n`)
+      expect(res.ok, `${load}: ${res.error ?? ''}`).toBe(true)
+    }
+  })
+
+  it.each(Object.entries(PLACES))('it is called in a task %s', (_, src) => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code } = transform(src, { target })
+      const calls = code.match(/\bload\(/g) ?? []
+
+      expect(calls.length).toBeGreaterThan(0)
+      expect(code.match(/pyreonAwait\((?:api\.)?load\(/g)).toHaveLength(calls.length)
+    }
+  })
+
+  it('a loop reads the variable outside it at the call, also where a block of the loop has one of the same name', () => {
+    const src = page(
+      `const send = async (n: number): Promise<number> => n\n  const go = async () => { for (const i of [1, 2]) { if (i > limit) { break } await send(i); if (i > 1) { const limit = 5; word.set(String(limit)) } } }`,
+      `limit = 0; go()`,
+      `let limit = 1`,
+    )
+    const { code } = transform(src, { target: 'swift' })
+    const go = code.slice(code.indexOf('func go()'))
+
+    expect(go.search(/i > \w*\.?limit/)).toBeGreaterThan(0)
+    expect(go.search(/i > \w*\.?limit/)).toBeLessThan(go.indexOf('_Concurrency.Task'))
+  })
+
+  it('the packages name the functions that both platforms answer later, and no other', () => {
+    const functions = FIRST_PARTY_PLUGINS.flatMap((plugin) => Object.entries(plugin.functions ?? {}))
+    const root = join(import.meta.dirname, '../../../../fundamentals/flow/native')
+    const swift = readFileSync(join(root, 'swift/PyreonFlowState.swift'), 'utf8')
+    const kotlin = readFileSync(join(root, 'kotlin/com/pyreon/runtime/PyreonFlowState.kt'), 'utf8')
+
+    expect(functions.length).toBeGreaterThan(10)
+    expect(functions.flatMap(([name, lowering]) => (lowering.answersLater === true ? [name] : []))).toEqual(['computeLayout'])
+    expect(swift.match(/^public func \w+(?=(?:(?!^\}).)*?\) async)/gms)).toEqual(['public func pyreonComputeFlowLayout'])
+    expect(kotlin.match(/^suspend fun .*?\w+(?=\()/gm)).toEqual(['suspend fun <T> pyreonComputeFlowLayout'])
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: a promise whose value has a type nobody stated is named', (target) => {
+    const given = (made: string) => transform(page(`const go = async () => { const v = await ${made}; word.set(v) }`, `go()`, `declare function once(f: (x: string) => void): void`), { target }).warnings
+
+    expect(given(`new Promise((resolve) => { once(resolve) })`)).toEqual([expect.stringContaining('What `new Promise(…)` gives has a type that nobody stated')])
+    expect(given(`new Promise<string>((resolve) => { once(resolve) })`)).toEqual([])
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: a promise that is only told that it is done has no value', (target) => {
+    for (const start of [`setTimeout(resolve, 5)`, `setTimeout(() => resolve(), 5)`, `resolve()`]) {
+      const { warnings } = transform(page(`const go = async () => { await new Promise((resolve) => { ${start} }); word.set('b') }`, `go()`), { target })
+      expect(warnings).toEqual([])
+    }
+  })
+
+  it('only the write of a signal gives nothing: a `set` of anything else gives its result to the next `then`', () => {
+    const src = page('', `send('a').then((v) => box.set(v)).then((n) => word.set(String(n)))`, `async function send(x: string): Promise<string> { return x }\nconst box = { set: (x: string): number => x.length }`)
+
+    expect(transform(src, { target: 'swift' }).code).toContain('.then({ v in return box.set(v) }).then({ n in word = String(n) })')
+    expect(transform(src, { target: 'kotlin' }).code).toContain('return@then box.set(v)')
   })
 })
 

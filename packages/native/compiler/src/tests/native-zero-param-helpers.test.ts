@@ -73,7 +73,8 @@ describe('a zero-parameter helper is a helper (#5044)', () => {
     for (const target of ['swift', 'kotlin'] as const) {
       const { code, warnings } = transform(src, { target })
       expect(code, target).not.toMatch(/struct later: View|@Composable\s+fun later\(/)
-      expect(warnings.filter((w) => w.includes('async function `later` returns a value')), target).toHaveLength(1)
+      expect(code, target).toMatch(target === 'swift' ? /func later\(\) -> PyreonPromise<Int>/ : /fun later\(\): PyreonPromise<Long>/)
+      expect(warnings, target).toEqual([])
     }
   })
 

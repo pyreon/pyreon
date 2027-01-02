@@ -274,6 +274,6 @@ export const endpointCallExpr: ExprEmitter = {
     const send = `withContext(Dispatchers.IO) { PyreonHttp.call(__request, fallback = PyreonHttpOkHttp${tail}) }`
     if ((e.payload as unknown as CallPayload).role === 'awaited') return `${request}.let { __request -> ${send} }`
     // Fire-and-forget: built before the launch, sent inside it, a failure reported rather than crashing the app.
-    return `${request}.let { __request -> ${ctx.coroutineScope()}.launch { try { ${send} } catch (e: Throwable) { if (e is kotlin.coroutines.cancellation.CancellationException) throw e; System.err.println("[Pyreon] Unhandled error in an endpoint call: $e") } } }`
+    return `${request}.let { __request -> ${ctx.lastingScope()}.launch { try { ${send} } catch (e: Throwable) { if (e is kotlin.coroutines.cancellation.CancellationException) throw e; System.err.println("[Pyreon] Unhandled error in an endpoint call: $e") } } }`
   },
 }

@@ -694,6 +694,8 @@ extension View {
   // labelsHidden — chained on every <Toggle> emit (its label is always "").
   public func labelsHidden() -> some View { self }
   public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { self }
+  // PyreonRuntime: a page of the router, which can tell whether another one covers it.
+  public func pyreonPage(_ path: String? = nil, in stack: @escaping () -> [String]) -> some View { self }
   // navigationDestination(for:destination:) — the multi-screen router emit's
   // push target. \`D: Hashable\` mirrors SwiftUI's real constraint (route values
   // must be Hashable to key the navigation path); a loose \`D\` would let an
@@ -1410,6 +1412,9 @@ public final class PyreonRouter {
   // The root page behind the global guards: what the root view and the pushed screens read.
   public func rootRefused(_ tab: String? = nil) -> Bool { false }
   public var canGoBack: Bool { false }
+  // The pages of the stack, and of one tab: what pyreonPage(in:) compares a page with.
+  public var path: [String] { [] }
+  public func tabPath(_ name: String) -> [String] { [] }
   public var afterEachHooks: [(String) -> Void] = []
   // Search parameters, mirroring the real PyreonRouter. useUrlState lowers to
   // a value type over these two, so a stub missing them would reject a correct
@@ -2000,13 +2005,36 @@ public func pyreonDateMake(_ utc: Bool, _ parts: Double...) -> Double { 0 }
 }
 // PyreonTimers — JS setTimeout / setInterval / clear* (PyreonTimers.swift). Mirrors the real surface.
 public enum PyreonTimers {
-  @discardableResult public static func setTimeout(_ ms: Double, _ fn: @escaping () -> Void) -> Int { 0 }
-  @discardableResult public static func setTimeout(_ ms: Int, _ fn: @escaping () -> Void) -> Int { 0 }
-  @discardableResult public static func setInterval(_ ms: Double, _ fn: @escaping () -> Void) -> Int { 0 }
-  @discardableResult public static func setInterval(_ ms: Int, _ fn: @escaping () -> Void) -> Int { 0 }
+  @discardableResult public static func setTimeout(_ ms: Double, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int { 0 }
+  @discardableResult public static func setTimeout(_ ms: Int, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int { 0 }
+  @discardableResult public static func setInterval(_ ms: Double, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int { 0 }
+  @discardableResult public static func setInterval(_ ms: Int, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int { 0 }
   public static func clear(_ id: Int?) {}
   public static var pendingCount: Int { 0 }
 }
+// Promises (runtime-swift's PyreonPromise.swift), with its exact signatures.
+public final class PyreonPromise<T>: @unchecked Sendable {
+  @discardableResult public init(@_implicitSelfCapture _ work: @escaping @MainActor () async throws -> T) {}
+  @discardableResult public init(start: (_ resolve: @escaping (T) -> Void, _ reject: @escaping (Error) -> Void) throws -> Void) {}
+  public static func resolve(_ value: T) -> PyreonPromise<T> { fatalError() }
+  public static func reject(_ error: Error) -> PyreonPromise<T> { fatalError() }
+  public static func all(_ promises: [PyreonPromise<T>]) -> PyreonPromise<[T]> { fatalError() }
+  public static func race(_ promises: [PyreonPromise<T>]) -> PyreonPromise<T> { fatalError() }
+  @discardableResult @MainActor public func wait() async throws -> T { fatalError() }
+  @discardableResult public func then<R>(@_implicitSelfCapture _ done: @escaping @MainActor (T) async throws -> R) -> PyreonPromise<R> { fatalError() }
+  @discardableResult public func then<R>(@_implicitSelfCapture _ done: @escaping @MainActor (T) async throws -> R, @_implicitSelfCapture _ failed: @escaping @MainActor (Error) async throws -> R) -> PyreonPromise<R> { fatalError() }
+  @discardableResult public func \`catch\`(@_implicitSelfCapture _ failed: @escaping @MainActor (Error) async throws -> T) -> PyreonPromise<T> { fatalError() }
+  @discardableResult public func caught(@_implicitSelfCapture _ failed: @escaping @MainActor (Error) async throws -> Void) -> PyreonPromise<T?> { fatalError() }
+  @discardableResult public func finally(@_implicitSelfCapture _ done: @escaping @MainActor () async throws -> Void) -> PyreonPromise<T> { fatalError() }
+  public var done: PyreonPromise<Void> { fatalError() }
+}
+extension PyreonPromise where T == Void {
+  @discardableResult public static func starting(_ start: (_ resolve: @escaping () -> Void, _ reject: @escaping (Error) -> Void) throws -> Void) -> PyreonPromise<Void> { fatalError() }
+}
+public func pyreonUnheard(_ error: Error) {}
+@discardableResult @MainActor public func pyreonAwait<T>(_ promise: PyreonPromise<T>) async throws -> T { fatalError() }
+@discardableResult @MainActor public func pyreonAwait<T>(_ promise: PyreonPromise<T>?) async throws -> T? { nil }
+@_disfavoredOverload @discardableResult @MainActor public func pyreonAwait<T>(_ value: T) async throws -> T { value }
 // Intl.DateTimeFormat / Intl.NumberFormat — the real PyreonIntl.swift surface,
 // exactly: every parameter defaulted, labelled, in declaration order.
 public final class PyreonDateTimeFormat {
