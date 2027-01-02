@@ -207,7 +207,7 @@ describe('plugin and project context', () => {
 })
 
 describe('native reach — only under the multiplatform target', () => {
-  const reachOf = (entries: Array<[string, { reach: string; reason?: string }]>) =>
+  const reachOf = (entries: Array<[string, { reach: string; reason?: string; leftOut?: string[] }]>) =>
     new Map(entries) as GenerateResult['reach']
 
   it('reports the ratio of operations that reach native', () => {
@@ -223,6 +223,23 @@ describe('native reach — only under the multiplatform target', () => {
     )
     expect(out).toContain('native reach')
     expect(out).toContain('1 of 2 operations')
+  })
+
+  it('counts an operation with parameters left out as native, and says how many', () => {
+    const out = render(
+      result({
+        reach: reachOf([
+          ['listPets', { reach: 'web+native', leftOut: ['`tags` (an array)', '`X-Trace` (a header)'] }],
+          ['listToys', { reach: 'web+native', leftOut: ['`tags` (an array)'] }],
+          ['getPet', { reach: 'web+native' }],
+        ]),
+      }),
+      RAN,
+      { target: 'multiplatform' },
+    )
+    expect(out).toContain('3 of 3 operations')
+    expect(out).toContain('2 operations: listPets (2 parameters), listToys (1 parameter)')
+    expect(out).not.toContain('web-only')
   })
 
   it('GROUPS web-only operations by reason', () => {

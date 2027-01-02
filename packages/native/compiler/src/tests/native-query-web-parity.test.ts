@@ -493,3 +493,39 @@ export function T(props: { id: string }) {
     expect(kt).toContain('if (__response.status == 204) throw PyreonQueryDataUndefined("[\\"todo\\",${PyreonJson.stringify(id)}]")')
   })
 })
+
+describe('a query value that may be missing', () => {
+  const source = `
+import { Stack, Text } from '@pyreon/primitives'
+import { createHttp } from '@pyreon/http'
+import { useQuery } from '@pyreon/query'
+import { signal } from '@pyreon/reactivity'
+const api = createHttp({ baseUrl: 'https://api.example.com' })
+const list = api.endpoint('GET /items')
+type Item = { id: string }
+export function Items(props: { limit?: number; q?: string | undefined; open?: boolean | null }) {
+  const page = signal<number | undefined>(undefined)
+  const items = useQuery<Item[]>(() => list.query({ query: { q: props.q, limit: props.limit, open: props.open, page: page() } }))
+  return <Stack><Text>{items.data()?.length ?? 0}</Text></Stack>
+}
+export function App() { return <Items limit={5} /> }
+`
+
+  it('lowers: it is left out of the address, and asked again when it changes', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code, warnings } = transform(source, { target })
+      expect(warnings, target).toEqual([])
+      // `open` is a word of Swift.
+      const open = target === 'swift' ? '`open`' : 'open'
+      expect(code, target).toContain(`PyreonURL.query("?", "q", q, "limit", limit, "open", ${open}, "page", page)`)
+    }
+  })
+
+  it('compiles in Swift', { skip: !isSwiftcAvailable(), timeout: 180_000 }, () => {
+    expect(validateSwiftWithStubs(transform(source, { target: 'swift' }).code).error ?? '').toBe('')
+  })
+
+  it('compiles in Kotlin', { skip: !isKotlincAvailable(), timeout: 180_000 }, () => {
+    expect(validateKotlin(transform(source, { target: 'kotlin' }).code).error ?? '').toBe('')
+  })
+})

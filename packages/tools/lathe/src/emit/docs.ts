@@ -25,7 +25,7 @@ import {
   type IrDocument,
   type IrOperation,
   type IrType,
-  type Reach,
+  type OperationReach,
 } from "../core/ir";
 import { hookOf, propKey } from "../core/naming";
 import { bodyArg, byTag, endpointSpec, isMutation, tagFile } from "./client";
@@ -44,7 +44,7 @@ export const DOCS_DIR = "docs";
 export interface DocsOptions {
   /** Per-operation native reach, from the same analysis the CLI reports. */
   reach?:
-    | ReadonlyMap<string, { reach: Reach; reason?: string | undefined }>
+    | ReadonlyMap<string, OperationReach>
     | undefined;
   /** Whether the run emitted hooks, which decides if the usage snippet shows one. */
   hasQueries: boolean;
@@ -248,7 +248,7 @@ function tagPage(
     if (op.summary) lines.push(md(op.summary), "");
 
     lines.push(`- **Reach** — ${reachLabel(info)}`);
-    if (info?.reason) lines.push(`  - ${prose(info.reason)}`);
+    for (const note of reachNotes(info)) lines.push(`  - ${prose(note)}`);
     if (!isStreamOnly(op))
       lines.push(`- **Response** — ${typeCell(op.response)}`);
     if (op.stream) {
@@ -447,10 +447,20 @@ function sample(type: IrType): string {
 }
 
 function reachLabel(
-  info: { reach: Reach; reason?: string | undefined } | undefined,
+  info: OperationReach | undefined,
 ): string {
   if (!info) return "web";
   return info.reach === "web+native" ? "web · iOS · Android" : "web only";
+}
+
+/** Why an operation is web only, and which parameters its native component does not send. */
+function reachNotes(info: OperationReach | undefined): readonly string[] {
+  const sentWithout = info?.leftOut?.map((n) => `\`${n}\``).join(", ");
+
+  return [
+    ...(info?.reason ? [info.reason] : []),
+    ...(sentWithout ? [`On iOS and Android its component does not send ${sentWithout}.`] : []),
+  ];
 }
 
 function countReach(

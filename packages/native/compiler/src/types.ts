@@ -709,8 +709,10 @@ export type ExprIR =
    * `JSON.stringify(x)` → a native serialization of an Encodable/@Serializable
    * value. Swift `String(data: try! JSONEncoder().encode(x), …)`, Kotlin
    * `Json.encodeToString(x)`. `JSON.parse` is the `json-parse` kind below.
+   * A value that may be `undefined` stops the build, unless the reader of the text
+   * takes `null` for it (`undefinedIsNull`).
    */
-  | { kind: 'json-stringify'; arg: ExprIR }
+  | { kind: 'json-stringify'; arg: ExprIR; undefinedIsNull?: true }
   /**
    * `JSON.parse(text)` with the result type the SOURCE names — `JSON.parse(s) as T`, `const x: T = JSON.parse(s)`,
    * or the `return` of a helper annotated `: T`. Natively a decode needs a static type, so `type` is undefined only

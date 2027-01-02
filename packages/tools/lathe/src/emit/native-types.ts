@@ -71,6 +71,15 @@ export function nativeModelType(name: string, type: IrType, models: ReadonlyMap<
   return view(declared, ctx, name, false)
 }
 
+/** Is `null` one of the values of `type` itself, through every name on the way? */
+export function mayBeNull(type: IrType, models: ReadonlyMap<string, IrType>, seen: ReadonlySet<string> = new Set()): boolean {
+  if (type.kind === 'union') return type.options.some((o) => mayBeNull(o, models, seen))
+  if (type.kind !== 'ref') return type.kind === 'nullable' || type.kind === 'null'
+  const target = seen.has(type.name) ? undefined : models.get(type.name)
+
+  return target !== undefined && mayBeNull(target, models, new Set(seen).add(type.name))
+}
+
 function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrType {
   switch (type.kind) {
     case 'ref': {

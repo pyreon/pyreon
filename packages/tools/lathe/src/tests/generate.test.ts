@@ -171,10 +171,12 @@ describe('generate', () => {
     )
   })
 
-  it('calls the data signal in a native data component', () => {
+  it('calls the signals in a native data component', () => {
     // Result fields are signals. Passing `q.data` uncalled hands the child a
     // function, which renders as the closure source.
-    expect(file(generate(SPEC, native), 'books.native.tsx')).toContain('props.children(__q.data())')
+    expect(file(generate(SPEC, native), 'books.native.tsx')).toContain(
+      'props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())',
+    )
   })
 
   it('emits mock fixtures under `json`, from the /mock subpath', () => {

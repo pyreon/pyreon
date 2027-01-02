@@ -31,6 +31,7 @@ import {
 } from "../emit/client";
 import { tagFile, typeIdent } from "./naming";
 import { docsImportBase, emitDocs } from "../emit/docs";
+import { propsOf, type NativeComponentKind } from "../emit/native-props";
 import { emitFaker } from "../emit/faker";
 import { emitMcpTools } from "../emit/mcp";
 import { emitMocks } from "../emit/mock";
@@ -41,7 +42,7 @@ import { emitSchemas, emitTypes } from "../emit/schema";
 import { emitWebhooks } from '../emit/webhooks'
 import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
-import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
+import type { IrDocument, IrNote, IrOperation, IrType, OperationReach } from "./ir";
 import { usesBigInt, visitTypes } from "./walk";
 import { cyclicModels, modelDependencies, smallestValues } from "./graph";
 import { byCodeUnit } from "./order";
@@ -74,7 +75,7 @@ export interface GenerateResult {
   doc: IrDocument;
   files: GeneratedFile[];
   /** Per-operation native reach, decided statically from the IR. */
-  reach: Map<string, { reach: Reach; reason?: string }>;
+  reach: Map<string, OperationReach>;
   /**
    * The comparable API surface of THIS run.
    *
@@ -495,7 +496,7 @@ function noteLargeNativeSchemas(doc: IrDocument, content: NativeContent): void {
 function noteNativeFreeForm(
   doc: IrDocument,
   content: NativeContent,
-  reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
+  reach: ReadonlyMap<string, OperationReach>,
 ): void {
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
   const source = new Map(doc.models.map((m) => [m.name, m.source?.at]));
@@ -527,7 +528,7 @@ function noteNativeFreeForm(
 function noteOperationFreeForm(
   doc: IrDocument,
   models: ReadonlyMap<string, IrType>,
-  reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
+  reach: ReadonlyMap<string, OperationReach>,
 ): void {
   for (const op of doc.operations) {
     if (reach.get(op.id)?.reach !== "web+native") continue;
@@ -727,8 +728,8 @@ function assertUniquePaths(files: readonly GeneratedFile[]): void {
 function reachOf(
   doc: IrDocument,
   config: ResolvedConfig,
-): Map<string, { reach: Reach; reason?: string }> {
-  const out = new Map<string, { reach: Reach; reason?: string }>();
+): Map<string, OperationReach> {
+  const out = new Map<string, OperationReach>();
   const baseUrl = config.baseUrl ?? doc.baseUrl;
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
   for (const op of doc.operations) {
@@ -742,7 +743,7 @@ function decide(
   baseUrl: string,
   models: ReadonlyMap<string, IrType>,
   nativeAuth: boolean,
-): { reach: Reach; reason?: string } {
+): OperationReach {
   if (baseUrl === "") {
     return {
       reach: "web-only",
@@ -769,20 +770,20 @@ function decide(
     // decoded INTO its declared event type; a non-GET one is TRIGGERED
     // (`enabled` + a `json` body prop). Asked of the emitter, so the report and
     // the native layout agree about which streams get a component.
-    if (hasNativeStreamComponent(op, nativeAuth)) return { reach: "web+native" };
+    if (hasNativeStreamComponent(op, models, nativeAuth)) return reachesNative(op, models, "stream");
     return {
       reach: "web-only",
-      reason: nativeStreamBlocker(op, nativeAuth) ?? "no native stream component is generated for it.",
+      reason: nativeStreamBlocker(op, models, nativeAuth) ?? "no native stream component is generated for it.",
     };
   }
   if (isMutation(op)) {
     // A write lowers through `useMutation` to the native `PyreonMutation`
     // runtime (#4835). Asked of the emitter, so the report and the native
     // layout agree about which writes get a component.
-    if (hasNativeMutationComponent(op)) return { reach: "web+native" };
+    if (hasNativeMutationComponent(op, models)) return reachesNative(op, models, "mutation");
     return {
       reach: "web-only",
-      reason: nativeMutationBlocker(op) ?? "no native mutation component is generated for it.",
+      reason: nativeMutationBlocker(op, models) ?? "no native mutation component is generated for it.",
     };
   }
   if (op.method !== "GET") {
@@ -795,7 +796,12 @@ function decide(
   // native layout must agree about which reads get a data component.
   const blocker = nativeDataBlocker(op, models);
   if (blocker !== undefined) return { reach: "web-only", reason: blocker };
-  return { reach: "web+native" };
+  return reachesNative(op, models, "data");
+}
+
+function reachesNative(op: IrOperation, models: ReadonlyMap<string, IrType>, kind: NativeComponentKind): OperationReach {
+  const { leftOut } = propsOf(op, models, kind);
+  return leftOut.length === 0 ? { reach: "web+native" } : { reach: "web+native", leftOut: leftOut.map((p) => p.name) };
 }
 
 export type { GeneratedFile };

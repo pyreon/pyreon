@@ -148,14 +148,19 @@ export function swiftRun(files: Record<string, string>): RunResult {
   })
 }
 
-/** Compile with the REAL kotlinx.serialization plugin and run `mainClass`. */
-export function kotlinRun(files: Record<string, string>, mainClass: string, kx: KotlinxSerialization): RunResult {
+/** Whether a Kotlin program without kotlinx.serialization can be compiled and run here. */
+export function canRunPlainKotlin(): boolean {
+  return hasKotlinc() && which('kotlin') !== undefined
+}
+
+/** Compile and run `mainClass`, with the REAL kotlinx.serialization plugin when `kx` is given. */
+export function kotlinRun(files: Record<string, string>, mainClass: string, kx?: KotlinxSerialization): RunResult {
   return inTemp('lathe-kotlin-run-', files, (dir) => {
-    const cp = kx.classpath.join(delimiter)
-    const built = run('kotlinc', ['-nowarn', `-Xplugin=${kx.plugin}`, '-cp', cp, '-d', 'out', ...Object.keys(files)], dir)
+    const serialization = kx ? [`-Xplugin=${kx.plugin}`, '-cp', kx.classpath.join(delimiter)] : []
+    const built = run('kotlinc', ['-nowarn', ...serialization, '-d', 'out', ...Object.keys(files)], dir)
     if (!built.ok) return built
 
-    return run('kotlin', ['-cp', [join(dir, 'out'), ...kx.classpath].join(delimiter), mainClass], dir)
+    return run('kotlin', ['-cp', [join(dir, 'out'), ...(kx?.classpath ?? [])].join(delimiter), mainClass], dir)
   })
 }
 

@@ -45,6 +45,8 @@ const CASES: readonly Case[] = [
   [['tag', ['a', 'b c', null, 'd']], ['id', [1, 2.5, undefined]]],
   [['a', null], ['b', undefined]],
   [['empty', ''], ['arr', []]],
+  // An optional parameter: only an absent one is left out.
+  [['q', ''], ['page', 0], ['open', false], ['gone', undefined]],
 ]
 
 /** What the web sends for a case. */

@@ -208,6 +208,19 @@ struct PyreonQueryTests {
             check(cache.lookup("b", as: Int.self) == nil, "nor cached under the new key")
         }
 
+        // a key change drops the old key's error: the new key's value stands beside none
+        do {
+            let cache = PyreonQueryCache()
+            cache.write("b", 2)
+            let q = PyreonQuery<Int>(queryKey: "a", staleSeconds: 60, cache: cache)
+            await q.run { throw URLError(.badServerResponse) }
+            check(q.error != nil && q.data == nil, "key a failed")
+            q.setKey("b")
+            await q.run { 3 }
+            check(q.data == 2, "key b is served from the cache")
+            check(q.error == nil, "the error of key a is not shown for key b")
+        }
+
         // invalidateQueries(root) refetches every LIVE query under root — the
         // key `root` or a `root:` key — and leaves every other key alone.
         do {
