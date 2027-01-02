@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path'
 import {
   survivesInOutput,
+  typeSurvivesInOutput,
   platformLeftovers,
   verbatimPyreonCallWarnings,
   verbatimPyreonTypeWarnings,
@@ -12,7 +13,7 @@ import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { scanStateOf } from './module-scan'
 import { authorsNames, inOwnNames, nativeNames, ownName, restoreAuthorsNames } from './own-names'
-import { parsePyreon, prepareForInlining } from './parse'
+import { compileError, parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
@@ -423,6 +424,17 @@ function recordUnreachableImports(module: CompilerModule, imported: ImportedDecl
   const others = [...imported.warnings, ...module.warnings]
   for (const { local, why } of undeclared) {
     ;(module.refusals ??= []).push({ names: [local], message: `\`${local}\` is read here, and nothing declares it natively:`, reasons: [...new Set([why, ...others])] })
+  }
+}
+
+/**
+ * A type imported from a file that exports nothing by its name: the output names a type nothing declares, and the
+ * native build fails far from the import. An import the output does not name does no harm natively.
+ */
+function refuseMissingTypes(missing: ReadonlyMap<string, string>, code: string): void {
+  for (const [local, why] of missing) {
+    if (!typeSurvivesInOutput(local, code)) continue
+    throw compileError(`The type \`${local}\` is used here, and nothing declares it natively: ${why}. Import a type that the file exports, or declare one here.`, [])
   }
 }
 
@@ -922,6 +934,7 @@ export function createCompiler<Target extends string = never>(
         return result
       }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
     )
+    inSourceSpelling(fileNames, () => refuseMissingTypes(parsed.imported.missing, emitted.code))
     if (guardReads !== undefined) {
       const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
       inSourceSpelling(fileNames, () => refuseGuardLeftovers(guardReads, { source: fileNames.source, code: emitted.code, target }, filename, isAppImport))

@@ -73,6 +73,58 @@ export function astContainsInlineValidateSafeParse(node: AnyNode, sNames: Readon
 }
 
 /**
+ * True when every use of `<s>` stands in the `response` option of an endpoint declaration,
+ * `api.endpoint('GET /pets', { response: s.array(Pet) })`, and there is at least one.
+ */
+export function validateOnlyDescribesResponses(body: AnyNode, sNames: ReadonlySet<string>): boolean {
+  let inside = 0
+  let outside = 0
+  const visit = (node: AnyNode, inResponse: boolean): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child, inResponse)
+      return
+    }
+    if (node.type === 'ImportDeclaration') return
+    if (node.type === 'Identifier' && sNames.has(node.name as string)) {
+      if (inResponse) inside++
+      else outside++
+    }
+    const response = endpointResponse(node)
+    for (const key in node) {
+      if (key === 'type' || key === 'start' || key === 'end') continue
+      // The `s` of `x.s` and of `{ s: 1 }` is a name, not the namespace.
+      if ((key === 'property' || key === 'key') && node.computed === false) continue
+      const child = (node as Record<string, unknown>)[key] as AnyNode | undefined
+      if (key === 'arguments' && response !== undefined) {
+        for (const arg of node.arguments as AnyNode[]) visitArgument(arg, response, inResponse)
+      } else visit(child, inResponse)
+    }
+  }
+  const visitArgument = (arg: AnyNode, response: AnyNode, inResponse: boolean): void => {
+    if (arg.type !== 'ObjectExpression') return visit(arg, inResponse)
+    for (const prop of arg.properties as AnyNode[]) {
+      if (prop === response) visit(prop.value, true)
+      else visit(prop, inResponse)
+    }
+  }
+  visit(body, false)
+
+  return inside > 0 && outside === 0
+}
+
+/** The `response: …` property of an `<client>.endpoint(route, { … })` call. */
+function endpointResponse(node: AnyNode): AnyNode | undefined {
+  if (node.type !== 'CallExpression') return undefined
+  const callee = node.callee as AnyNode | undefined
+  if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'endpoint') return undefined
+  const options = (node.arguments as AnyNode[] | undefined)?.[1]
+  if (options?.type !== 'ObjectExpression') return undefined
+
+  return (options.properties as AnyNode[]).find((p) => p.type === 'Property' && staticPropKey(p) === 'response')
+}
+
+/**
  * The STRUCTURAL half of the `withField` recognizer: is this top-level node a single-declarator
  * `const X = withField(…)`?
  *

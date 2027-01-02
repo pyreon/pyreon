@@ -1,5 +1,10 @@
 import { topLevelDeclarators, type ModuleScan } from '@pyreon/native-compiler/plugin-api'
-import { astContainsInlineValidateSafeParse, extractLiteralFieldMeta, withFieldDeclShape } from './ast'
+import {
+  astContainsInlineValidateSafeParse,
+  extractLiteralFieldMeta,
+  validateOnlyDescribesResponses,
+  withFieldDeclShape,
+} from './ast'
 import { validateFacts } from './facts'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
@@ -74,5 +79,8 @@ export function scanValidate(scan: ModuleScan): void {
   // An INLINE `s.object({ … }).safeParse(x)` anywhere in the tree (inside a computed / component body) ALSO
   // lowers, so the blanket `s` warning must be suppressed for it too.
   if (astContainsInlineValidateSafeParse(scan.body as unknown as AnyNode, facts.names)) schemaLowered = true
+  // `{ response: s.array(Pet) }` of an `@pyreon/http` endpoint: the device decodes the answer into the type of the
+  // query, so nothing of `s` is left to lower.
+  if (validateOnlyDescribesResponses(scan.body as unknown as AnyNode, facts.names)) schemaLowered = true
   if (schemaLowered) scan.lowered('@pyreon/validate', 's')
 }

@@ -54,11 +54,11 @@ import {
   type ModelTypes,
   HELD_KEY,
   QUERY_HOOK_KEY_OPTION,
-  resolve as resolveType,
   responseTypeOf,
 } from "./operation-types";
 import { modelDoc, operationDoc } from "./jsdoc";
 import { emitInfinite } from "./pagination";
+import { leftOutDoc, optionalDoc, paramArgs, paramPropTypes, paramVarTypes, propsOf, requestProps } from "./native-props";
 import {
   PURE,
   schemaExpr,
@@ -83,9 +83,11 @@ import {
   isNullableStruct,
   isStructType,
   nativeModelType,
+  mayBeNull,
   nativeView,
   type NativeHoist,
 } from "./native-types";
+import { nativeGaps } from "./native-gaps";
 import { assertNativeSize, nestsReferences, type NativeContent } from "./native-size";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
@@ -722,10 +724,7 @@ export function hasNativeDataComponent(op: IrOperation, models: ReadonlyMap<stri
  * Why a read gets NO native data component — or `undefined` when it gets one.
  * The one place that decides it; the reach report quotes the string verbatim.
  *
- * A REQUIRED query parameter becomes a prop and travels as `query`, the way a
- * path parameter travels as `params`. It used to be left out, so the module
- * lowered cleanly and every native request was missing it (a 400 on any API
- * that enforces it) while the reach report said `web+native`.
+ * The parameters are decided by `requestProps`, for all three components.
  */
 export function nativeDataBlocker(op: IrOperation, models: ReadonlyMap<string, IrType>): string | undefined {
   // `hook: false` turns off query generation for the operation on EVERY
@@ -733,35 +732,20 @@ export function nativeDataBlocker(op: IrOperation, models: ReadonlyMap<string, I
   if (op.hook === false) {
     return "its hook is turned off (`operations.<id>.hook: false`, `naming.hook` or a plugin), so no native data component is generated.";
   }
-  const unsent = [
-    ...op.headerParams.map((p) => ["header", p] as const),
-    ...op.cookieParams.map((p) => ["cookie", p] as const),
-  ].find(([, p]) => p.required);
-  if (unsent !== undefined) {
-    return `its required ${unsent[0]} parameter \`${unsent[1].name}\` is not sent by the native data component, which passes path and query parameters only.`;
-  }
-  const owned = new Set(["children", ...op.pathParams.map((p) => p.name)]);
-  for (const p of requiredQuery(op)) {
-    const t = resolveType(p.type, models);
-    const scalar = t.kind === "string" || t.kind === "number" || t.kind === "boolean" || t.kind === "enum";
-    if (!scalar) {
-      return `its required query parameter \`${p.name}\` is ${t.kind === "array" ? "an array" : `a ${t.kind}`}, and the native data component sends scalar query values only.`;
-    }
-    if (ident(p.name) !== p.name || owned.has(p.name)) {
-      return `its required query parameter \`${p.name}\` cannot be a prop of the native data component (${owned.has(p.name) ? "the name is taken" : "not a plain identifier"}).`;
-    }
-    owned.add(p.name);
-  }
-  if (typedResponse(op) === undefined) {
+  const props = requestProps(op, models, "data");
+  if ("blocker" in props) return props.blocker;
+  const response = typedResponse(op);
+  if (response === undefined) {
     return "no typed JSON response (no content, or a media type Lathe cannot type) -- a native query decodes into a declared type, so there is nothing to lower it to.";
+  }
+  const gap = nativeGaps(op, models)?.reason;
+  if (gap !== undefined) return gap;
+  // `swiftc` refuses it too: the query of an `Order | null` holds an `Order??`.
+  if (mayBeNull(response, models)) {
+    return "its answer may be `null`, and natively `null` is also what stands for an answer that is not there yet -- a data component could not tell the two apart.";
   }
 
   return undefined;
-}
-
-/** The query parameters a native data component must send — the required ones. */
-function requiredQuery(op: IrOperation): IrOperation["queryParams"] {
-  return op.queryParams.filter((p) => p.required);
 }
 
 /**
@@ -782,12 +766,9 @@ function requiredQuery(op: IrOperation): IrOperation["queryParams"] {
  * body only. The reach analysis in `core/generate.ts` asks this same predicate
  * (through `nativeStreamBlocker`), so the two cannot disagree.
  */
-export function hasNativeStreamComponent(op: IrOperation, nativeAuth = false): boolean {
-  return op.stream !== undefined && isStreamOnly(op) && nativeStreamBlocker(op, nativeAuth) === undefined;
+export function hasNativeStreamComponent(op: IrOperation, models: ReadonlyMap<string, IrType>, nativeAuth = false): boolean {
+  return op.stream !== undefined && isStreamOnly(op) && nativeStreamBlocker(op, models, nativeAuth) === undefined;
 }
-
-/** Props a generated stream component owns, which a path param must not shadow. */
-const STREAM_COMPONENT_PROPS = ["children", "enabled", "json"] as const;
 
 /** Is this stream component TRIGGERED (`enabled` + optional `json`) rather than opened on mount? */
 export function isTriggeredStream(op: IrOperation): boolean {
@@ -799,7 +780,7 @@ export function isTriggeredStream(op: IrOperation): boolean {
  * `undefined` when it gets one. The one place that decides it; the reach
  * report quotes the string verbatim.
  */
-export function nativeStreamBlocker(op: IrOperation, nativeAuth = false): string | undefined {
+export function nativeStreamBlocker(op: IrOperation, models: ReadonlyMap<string, IrType>, nativeAuth = false): string | undefined {
   const s = op.stream;
   if (!s) return "not a streaming operation.";
   if (op.hook === false) {
@@ -816,15 +797,10 @@ export function nativeStreamBlocker(op: IrOperation, nativeAuth = false): string
   if (isTriggeredStream(op) && op.body !== undefined && op.body.encoding !== "json") {
     return `its request body is \`${op.body.mediaType}\` (${op.body.encoding}), and a native stream request carries a JSON body only -- the triggered component sends its \`json\` prop.`;
   }
-  const clash = op.pathParams.find((p) => (STREAM_COMPONENT_PROPS as readonly string[]).includes(p.name));
-  if (clash !== undefined) {
-    return `its path parameter \`${clash.name}\` has the name of a prop the generated stream component owns (${STREAM_COMPONENT_PROPS.map((n) => `\`${n}\``).join(", ")}).`;
-  }
-  return undefined;
-}
+  const props = requestProps(op, models, "stream");
 
-/** Props a generated mutation component owns, which a path param must not shadow. */
-const MUTATION_COMPONENT_PROPS = ["children", "json"] as const;
+  return "blocker" in props ? props.blocker : nativeGaps(op, models)?.reason;
+}
 
 /**
  * Does this operation get a native MUTATION COMPONENT?
@@ -837,15 +813,15 @@ const MUTATION_COMPONENT_PROPS = ["children", "json"] as const;
  * (#4835). The reach analysis in `core/generate.ts` asks this same predicate
  * (through `nativeMutationBlocker`), so the two cannot disagree.
  */
-export function hasNativeMutationComponent(op: IrOperation): boolean {
-  return isMutation(op) && !isStreamOnly(op) && nativeMutationBlocker(op) === undefined;
+export function hasNativeMutationComponent(op: IrOperation, models: ReadonlyMap<string, IrType>): boolean {
+  return isMutation(op) && !isStreamOnly(op) && nativeMutationBlocker(op, models) === undefined;
 }
 
 /**
  * Why a write gets NO native mutation component — or `undefined` when it gets
  * one. The one place that decides it; the reach report quotes the string verbatim.
  */
-export function nativeMutationBlocker(op: IrOperation): string | undefined {
+export function nativeMutationBlocker(op: IrOperation, models: ReadonlyMap<string, IrType>): string | undefined {
   if (!isMutation(op)) return "not a write operation.";
   if (op.hook === false) {
     return "its hook is turned off (`operations.<id>.hook: false`, `naming.hook` or a plugin), so no native mutation component is generated.";
@@ -857,20 +833,9 @@ export function nativeMutationBlocker(op: IrOperation): string | undefined {
   if (kind !== "json") {
     return `its response is \`${op.responseMedia ?? kind}\` (${kind}) -- a native mutation decodes a JSON body into a declared type, or reads nothing.`;
   }
-  const required = [
-    ...op.queryParams.map((p) => ["query", p] as const),
-    ...op.headerParams.map((p) => ["header", p] as const),
-    ...op.cookieParams.map((p) => ["cookie", p] as const),
-  ].find(([, p]) => p.required);
-  if (required !== undefined) {
-    return `its required ${required[0]} parameter \`${required[1].name}\` is not sent by the native mutation component, which passes path parameters and a JSON body only.`;
-  }
-  const clash = op.pathParams.find((p) => (MUTATION_COMPONENT_PROPS as readonly string[]).includes(p.name));
-  if (clash !== undefined) {
-    return `its path parameter \`${clash.name}\` has the name of a prop the generated mutation component owns (${MUTATION_COMPONENT_PROPS.map((n) => `\`${n}\``).join(", ")}).`;
-  }
+  const props = requestProps(op, models, "mutation");
 
-  return undefined;
+  return "blocker" in props ? props.blocker : nativeGaps(op, models)?.reason;
 }
 
 /** Does this operation mutate? Decides query vs mutation binding. */
@@ -1099,11 +1064,7 @@ function endpointDecl(
     errorTypes.push(`${key}: typeof ${binding}`)
   }
   if (errorEntries.length > 0) entries.push(`errors: { ${errorEntries.join(', ')} }`)
-  const styles = op.queryParams.flatMap((p) => {
-    const style = runtimeQueryStyle(p, models);
-    return style ? [`${propKey(p.name)}: ${style}`] : [];
-  });
-  if (styles.length > 0) entries.push(`queryStyle: { ${styles.join(", ")} }`);
+  entries.push(...queryStyleEntry(op, models));
   // Declared ON the endpoint because they are properties of the API, not of a
   // call: a raw body's media type, and how each form field serializes.
   if (op.body) {
@@ -1149,16 +1110,11 @@ function endpointDecl(
  * `QueryOptionsLike<unknown>` and every generated hook fails to typecheck in
  * the consumer's repo. It also buys real runtime validation for free.
  */
-function responseCfg(
-  op: IrOperation,
-  native: boolean,
-  validator: ValidatorName = "pyreon",
-  models?: ReadonlyMap<string, IrType>,
-): string {
+function nativeResponseEntry(op: IrOperation, validator: ValidatorName, models: ReadonlyMap<string, IrType>): string[] {
   const response = typedResponse(op);
-  if (!response) return "";
-  const nameStructs = native && models !== undefined && !nestsReferences(response, models);
-  return `, { response: ${schemaExpr(response, { native, validator, models, nameStructs })} }`;
+  if (!response) return [];
+
+  return [`response: ${schemaExpr(response, { native: true, validator, models, nameStructs: !nestsReferences(response, models) })}`];
 }
 
 /**
@@ -1186,6 +1142,17 @@ export function typedResponse(op: IrOperation): IrType | undefined {
 function nativeTs(type: IrType, models: ReadonlyMap<string, IrType>): string {
   // PMTC has no bigint: an int64 is the platform integer on native. `native` spells a number `Int` / `Double`.
   return tsType(bigintAsNumber(nativeView(type, models)), 0, true, true);
+}
+
+/** The `queryStyle` of an endpoint, in the web files and in the native one: none when every default is right. */
+function queryStyleEntry(op: IrOperation, models: ReadonlyMap<string, IrType>): string[] {
+  const styles = op.queryParams.flatMap((p) => {
+    const style = runtimeQueryStyle(p, models);
+
+    return style ? [`${propKey(p.name)}: ${style}`] : [];
+  });
+
+  return styles.length > 0 ? [`queryStyle: { ${styles.join(", ")} }`] : [];
 }
 
 /**
@@ -1504,6 +1471,30 @@ function assertNativeAuthNames(doc: IrDocument, auth: ResolvedNativeAuth): void 
   }
 }
 
+/** Why an operation is in no native module, by its id: native code has no type for something it carries. */
+function absentOperations(doc: IrDocument): ReadonlyMap<string, string> {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const out = new Map<string, string>();
+  for (const op of doc.operations) {
+    const reason = nativeGaps(op, models)?.reason;
+    if (reason !== undefined) out.set(op.id, reason);
+  }
+
+  return out;
+}
+
+/** The operations of a tag that its native module does not have, listed at its top with the reason. */
+function absentDoc(ops: readonly IrOperation[], absent: ReadonlyMap<string, string>): string[] {
+  const byReason = new Map<string, string[]>();
+  for (const op of ops) {
+    const reason = absent.get(op.id);
+    if (reason !== undefined) byReason.set(reason, [...(byReason.get(reason) ?? []), `\`${op.id}\``]);
+  }
+  if (byReason.size === 0) return [];
+
+  return ["", "Not here, on the web only:", ...[...byReason].map(([reason, ids]) => `- ${ids.join(", ")}: ${reason}`)];
+}
+
 /**
  * What a generated render-prop component returns: an ACCESSOR over `call`, so
  * the body (which runs once) re-reads the query, stream or mutation state.
@@ -1519,12 +1510,12 @@ function renderAccessor(call: string): string {
 }
 
 /** The models that the native part of `ops` names directly. */
-function nativeRefs(ops: readonly IrOperation[], nativeAuth: boolean): Set<string> {
+function nativeRefs(ops: readonly IrOperation[], models: ReadonlyMap<string, IrType>, nativeAuth: boolean): Set<string> {
   const refs = new Set<string>();
   for (const op of ops) {
     collectRefs(op.response, refs);
     collectRefs(op.body?.type, refs);
-    if (hasNativeStreamComponent(op, nativeAuth)) collectRefs(op.stream?.event, refs);
+    if (hasNativeStreamComponent(op, models, nativeAuth)) collectRefs(op.stream?.event, refs);
   }
 
   return refs;
@@ -1532,14 +1523,16 @@ function nativeRefs(ops: readonly IrOperation[], nativeAuth: boolean): Set<strin
 
 /** What {@link emitNativeModules} writes for `doc`, for whoever has to know it before the modules exist. */
 export function nativeContent(doc: IrDocument, nativeAuth: boolean): NativeContent {
-  const declared = reachableModels(doc, nativeRefs(doc.operations, nativeAuth));
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const written = doc.operations.filter((op) => nativeGaps(op, models) === undefined);
+  const declared = reachableModels(doc, nativeRefs(written, models, nativeAuth));
 
   return {
     models: doc.models.filter((m) => declared.has(m.name)),
-    operations: doc.operations.map((op) => {
-      const streams = hasNativeStreamComponent(op, nativeAuth);
+    operations: written.map((op) => {
+      const streams = hasNativeStreamComponent(op, models, nativeAuth);
       const schema = streams ? undefined : typedResponse(op);
-      const sent = streams ? isTriggeredStream(op) : hasNativeMutationComponent(op);
+      const sent = streams ? isTriggeredStream(op) : hasNativeMutationComponent(op, models);
       const types = [streams ? op.stream?.event : schema, sent ? op.body?.type : undefined];
 
       return { op, schema, types: types.filter((t) => t !== undefined) };
@@ -1568,9 +1561,11 @@ export function emitNativeModules(
   // implementation `emitSchemas` walks, so nothing is duplicated by calling it.
   const dialect = dialectOf(opts.validator ?? "pyreon");
   const auth = opts.nativeAuth;
-  const streams = (op: IrOperation): boolean => hasNativeStreamComponent(op, auth !== undefined);
+  const streams = (op: IrOperation): boolean => hasNativeStreamComponent(op, modelTypes, auth !== undefined);
   if (auth) assertNativeAuthNames(doc, auth);
   assertNativeSize(nativeContent(doc, auth !== undefined), new Map(doc.models.map((m) => [m.name, m.type])));
+  // With the spec's own names, as in the report.
+  const absent = absentOperations(doc);
   doc = capNativeModelNames(doc);
   // Model types by name, so a `$ref` FIELD can be inlined on the native path.
   // PMTC drops a field that NAMES another schema; an inlined ref is a nested
@@ -1606,7 +1601,11 @@ export function emitNativeModules(
     return schema;
   };
 
-  for (const [tag, ops] of byTag(doc)) {
+  for (const [tag, all] of byTag(doc)) {
+    // One value without a native type keeps the whole file from building, so its operation is not in the file at all:
+    // no component, no endpoint, and no model that only it needs.
+    const ops = all.filter((op) => !absent.has(op.id));
+    if (ops.length === 0) continue;
     const path = `${tagFile(tag)}.native.tsx`;
     const f = new SourceFile(path);
     // A named inline type (`<Op>Response` / `Body` / `Result` / `Event`) is a `@Serializable` class natively.
@@ -1623,7 +1622,7 @@ export function emitNativeModules(
     // `needed` is the TRANSITIVE closure, not just the models an operation
     // names: a native module imports nothing, so inlining `Order` while leaving
     // out the `Customer` it references emits a module that does not even typecheck.
-    const needed = reachableModels(doc, nativeRefs(ops, auth !== undefined));
+    const needed = reachableModels(doc, nativeRefs(ops, modelTypes, auth !== undefined));
     // The `zodSchema(...)` wrapper is used ONLY by a named object-model binding
     // (`export const Pet = zodSchema(z.object({ … }))`). An operation that
     // inlines its response as `z.object(…)` and names no model never calls it,
@@ -1645,7 +1644,7 @@ export function emitNativeModules(
     // Each component returns a `VNodeChild`, so `<ListItemsData>` is a valid JSX element (#4952). A type-only import:
     // TypeScript erases it, and PMTC reads `@pyreon/core` types without a warning.
     if (dataOps.length > 0) f.import("@pyreon/query", "useQuery");
-    const mutationOps = ops.filter(hasNativeMutationComponent);
+    const mutationOps = ops.filter((op) => hasNativeMutationComponent(op, modelTypes));
     if (mutationOps.length > 0) f.import("@pyreon/query", "useMutation");
     const streamOps = ops.filter(streams);
     if (streamOps.length > 0) {
@@ -1664,6 +1663,7 @@ export function emitNativeModules(
       "",
       "Self-contained on purpose: the native compiler reads one file at a time,",
       "so the client, schemas and endpoints it lowers all live here.",
+      ...absentDoc(all, absent),
     );
     // `nativeAuth`: the literal `use: [bearer(() => …)]` `@pyreon/http`'s native plugin lowers, reading the token from
     // the app's store on each request. Every client of the module gets it; `bearer` keeps a token to its own origin.
@@ -1747,11 +1747,13 @@ export function emitNativeModules(
       const client = op.baseUrl ? (clientOf.get(op.baseUrl) as string) : "api";
       // A streamed endpoint hands back the raw body on the web — the same
       // declaration the web layout's `<op>Stream` builds on.
-      const cfg = streams(op)
-        ? ", { responseType: 'stream' }"
-        : responseCfg(op, true, dialect.name, modelTypes);
+      const entries = [
+        ...(streams(op) ? ["responseType: 'stream'"] : nativeResponseEntry(op, dialect.name, modelTypes)),
+        ...queryStyleEntry(op, modelTypes),
+      ];
+      const config = entries.length > 0 ? `, { ${entries.join(", ")} }` : "";
       f.line(
-        `export const ${op.id} = ${client}.endpoint(${q(`${op.method} ${op.path}`)}${cfg})`,
+        `export const ${op.id} = ${client}.endpoint(${q(`${op.method} ${op.path}`)}${config})`,
       );
     }
 
@@ -1775,47 +1777,31 @@ export function emitNativeModules(
       // Kotlin compiles the component's lambdas to `<File>Kt$<Name>$1$1$1.class`, which a long operation id made too
       // long to write (#4974): shortened only when that file would not fit.
       const name = fitClassFile(`${typeIdent(op.id)}Data`, componentClassFile(path, "data"));
-      // A path param becomes a PROP, and the `params` object is built from
-      // those props. PMTC lowers this to native string interpolation and keys
-      // the query harness on the resulting URL, so passing a different id
-      // re-fetches — the same thing the web does.
-      //
-      // Every path param is REQUIRED by construction (a URL cannot omit a
-      // segment), so they are non-optional props regardless of what the spec
-      // marked them.
-      const params = op.pathParams;
-      // A path param's name is `ident()`-normalized at CONVERSION (see
-      // `input/openapi.ts`), so it is a valid identifier here by construction
-      // — which is what lets it be a bare `props.x` member access rather than
-      // the quoted-key form the other emitters need. If that normalization
-      // ever moves, this breaks loudly at typecheck rather than silently.
-      // A REQUIRED query parameter is a prop too, sent as `query`; an
-      // optional one is left to the web hook.
-      const query = requiredQuery(op);
+      // The parameters become PROPS, and the request is built from them. PMTC
+      // lowers it to native string interpolation and keys the query harness on
+      // the resulting URL, so passing a different value re-fetches, as the web
+      // does. Always `props.x`, never a destructure: that would read the
+      // getter once, and the query would stop following the parent.
+      const request = propsOf(op, modelTypes, "data");
       const propsType = [
-        ...params.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
-        ...query.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
-        `children: (data: ${ret} | undefined) => VNodeChild`,
+        ...paramPropTypes(request),
+        `children: (data: ${ret} | undefined, error: Error | undefined, refetch: () => void) => VNodeChild`,
       ].join("; ");
-      // `props.x`, never a destructure: destructuring reads the getter once
-      // and freezes the value, which is the single most common way to lose
-      // reactivity in Pyreon — and here it would also stop the query
-      // re-fetching when the parent passes a new id.
-      const parts = [
-        ...(params.length ? [`params: { ${params.map((p) => `${p.name}: props.${p.name}`).join(", ")} }`] : []),
-        ...(query.length ? [`query: { ${query.map((p) => `${p.name}: props.${p.name}`).join(", ")} }`] : []),
-      ];
+      const parts = paramArgs(request);
       const args = parts.length ? `({ ${parts.join(", ")} })` : "()";
-      const propNames = [...params, ...query].map((p) => `\`${p.name}\``);
+      const propNames = [...request.path, ...request.query].map((p) => `\`${p.name}\``);
       f.line();
       f.doc(
         `Fetches \`${endpointSpec(op)}\` and renders it through \`children\`.`,
+        "",
+        "`children` receives the data, the error when there is no data because the request failed, and `refetch` to ask again. While it loads, both are `undefined`.",
         ...(propNames.length
           ? [
               "",
-              `Takes ${propNames.join(", ")} as ${propNames.length === 1 ? "a prop" : "props"} and re-fetches when ${propNames.length === 1 ? "it changes" : "they change"}.`,
+              `Takes ${propNames.join(", ")} as ${propNames.length === 1 ? "a prop" : "props"} and re-fetches when ${propNames.length === 1 ? "it changes" : "they change"}.${optionalDoc(request)}`,
             ]
           : []),
+        ...leftOutDoc(op, request.leftOut, "data"),
       );
       f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       // `__q`, not `q`: a component's locals and its props share one scope
@@ -1828,7 +1814,11 @@ export function emitNativeModules(
       // stayed at its loading state forever. The accessor re-reads `q.data()`
       // in a tracked scope, and PMTC lowers it to the same render-prop view.
       // (`q.data` is a SIGNAL; it is still CALLED inside the accessor.)
-      f.line(`  return ${renderAccessor("props.children(__q.data())")}`);
+      //
+      // The error is only read while there is no data: a refresh in the
+      // background that fails must not build the children again, because what
+      // a person typed in there would be gone.
+      f.line(`  return ${renderAccessor("props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())")}`);
       f.line("}");
     }
 
@@ -1852,7 +1842,8 @@ export function emitNativeModules(
       const item = s.format === "sse" ? `SseEvent<${data}>` : data;
       // A stream component compiles to no class of its own (measured), so its name has no class-file limit.
       const name = `${typeIdent(op.id)}Stream`;
-      const params = op.pathParams;
+      const request = propsOf(op, modelTypes, "stream");
+      const propNames = [...request.path, ...request.query].map((p) => `\`${p.name}\``);
       // A TRIGGERED (non-GET) stream: `enabled` starts it, and a JSON body
       // travels as the `json` prop. An inline object body is named once, for
       // the same reason the event is (one struct per occurrence on Kotlin).
@@ -1870,7 +1861,7 @@ export function emitNativeModules(
         }
       }
       const propsType = [
-        ...params.map((p) => `${p.name}: ${tsType(p.type)}`),
+        ...paramPropTypes(request),
         ...(triggered ? ["enabled: boolean"] : []),
         ...(bodyType !== undefined ? [`json: ${bodyType}`] : []),
         // `readonly`: the web hook's `events()` is a readonly array. PMTC
@@ -1878,9 +1869,7 @@ export function emitNativeModules(
         `children: (events: readonly ${/[|&]/.test(item) ? `(${item})` : item}[]) => VNodeChild`,
       ].join("; ");
       const epArgs = [
-        ...(params.length
-          ? [`params: { ${params.map((p) => `${p.name}: props.${p.name}`).join(", ")} }`]
-          : []),
+        ...paramArgs(request),
         ...(bodyType !== undefined ? ["json: props.json"] : []),
         "signal: c.signal",
         // The spec's own media type when it is not the format's default, so
@@ -1909,9 +1898,10 @@ export function emitNativeModules(
               "false stops the stream and keeps the events received so far.",
             ]
           : []),
-        ...(params.length
-          ? [`Reopens the stream when ${params.map((p) => `\`${p.name}\``).join(", ")} ${params.length === 1 ? "changes" : "change"}.`]
+        ...(propNames.length
+          ? [`Reopens the stream when ${propNames.join(", ")} ${propNames.length === 1 ? "changes" : "change"}.${optionalDoc(request)}`]
           : []),
+        ...leftOutDoc(op, request.leftOut, "stream"),
       );
       f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       f.line(`  const __s = useStream<${item}>(`);
@@ -1962,17 +1952,14 @@ export function emitNativeModules(
           bodyType = alias;
         }
       }
-      const params = op.pathParams;
+      const request = propsOf(op, modelTypes, "mutation");
+      const propNames = [...[...request.path, ...request.query].map((p) => `\`${p.name}\``), ...(bodyType !== undefined ? ["`json`"] : [])];
       const vars = [
-        ...(params.length
-          ? [`params: { ${params.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`).join("; ")} }`]
-          : []),
+        ...paramVarTypes(request),
         ...(bodyType !== undefined ? [`json: ${bodyType}`] : []),
       ];
       const args = [
-        ...(params.length
-          ? [`params: { ${params.map((p) => `${p.name}: props.${p.name}`).join(", ")} }`]
-          : []),
+        ...paramArgs(request),
         ...(bodyType !== undefined ? ["json: props.json"] : []),
       ];
       const slots = [
@@ -1982,7 +1969,7 @@ export function emitNativeModules(
         "error: Error | undefined",
       ];
       const propsType = [
-        ...params.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
+        ...paramPropTypes(request),
         // Required even where the spec marks the body optional: a native
         // request carries the value it is given, and `undefined` would be sent
         // as `null` there while the web sends no body at all.
@@ -1995,11 +1982,10 @@ export function emitNativeModules(
         `Sends \`${endpointSpec(op)}\` when \`children\` calls \`mutate\`${bodyType !== undefined ? ", with `json` as the body" : ""}.`,
         "",
         `\`children\` receives the trigger${data !== undefined ? ", the latest response (`undefined` until one arrives)" : ""}, whether a request is in flight, and the latest error.`,
-        ...(params.length || bodyType !== undefined
-          ? [
-              `${[...params.map((p) => `\`${p.name}\``), ...(bodyType !== undefined ? ["`json`"] : [])].join(", ")} ${params.length + (bodyType !== undefined ? 1 : 0) === 1 ? "is" : "are"} read when \`mutate\` is called.`,
-            ]
+        ...(propNames.length
+          ? [`${propNames.join(", ")} ${propNames.length === 1 ? "is" : "are"} read when \`mutate\` is called.${optionalDoc(request)}`]
           : []),
+        ...leftOutDoc(op, request.leftOut, "mutation"),
       );
       f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       // `unknown` for a write with no typed response: PMTC reads it as "decode

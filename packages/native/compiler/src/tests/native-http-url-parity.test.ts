@@ -173,6 +173,50 @@ describe('endpoint DSL — query params encode exactly as the web does', () => {
   })
 })
 
+describe('endpoint DSL — an array is written the way the endpoint declares it (`queryStyle`)', () => {
+  const STYLES = { csv: { style: 'form', explode: false }, pipes: { style: 'pipeDelimited', explode: false }, each: { style: 'form', explode: true }, mine: { style: 'deepObject' } } as const
+  const source = (query: string, style = JSON.stringify(STYLES)): string => `
+import { createHttp } from '@pyreon/http'
+import { useQuery } from '@pyreon/query'
+import { Stack, Text } from '${P}'
+interface User { id: string }
+const api = createHttp({ baseUrl: '${BASE}' })
+const getUser = api.endpoint('GET /users', { queryStyle: ${style} })
+export function S(props: { ids: string[]; some?: number[] }) {
+  const u = useQuery<User>(() => getUser.query({ query: ${query} }))
+  return <Stack><Text>{u.data()?.id ?? ''}</Text></Stack>
+}
+`
+
+  it('a literal array, as the web writes it', () => {
+    const query = { csv: ['a b', 'c,d'], pipes: [1, 2], each: ['x', 'y'], mine: ['x', 'y'], none: [], csvNone: [] }
+    const web = buildUrl(BASE, '/users', undefined, query, STYLES)
+    expect(web).toBe('/api/users?csv=a+b%2Cc%2Cd&pipes=1%7C2&each=x&each=y&mine=x&mine=y')
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(source(JSON.stringify(query)), { target })
+      expect(r.warnings).toEqual([])
+      expect(r.code).toContain(`GET:${web}"`)
+    }
+  })
+
+  it('an array that the app knows when it runs', () => {
+    const src = source(`{ csv: props.ids, pipes: props.some, each: props.ids, page: 'x' }`)
+    const swift = transform(src, { target: 'swift' })
+    const kotlin = transform(src, { target: 'kotlin' })
+    for (const r of [swift, kotlin]) {
+      expect(r.warnings).toEqual([])
+      expect(r.code).toContain('PyreonURL.query("?", "csv", PyreonURL.joined(ids, ","), "pipes", PyreonURL.joined(some, "|"), "each", ids, "page", "x")')
+    }
+    if (isSwiftcAvailable()) expect(validateSwiftWithStubs(swift.code).error ?? '').toBe('')
+    if (isKotlincAvailable()) expect(validateKotlin(kotlin.code).error ?? '').toBe('')
+  })
+
+  it('a style that the source does not give is named', () => {
+    const r = transform(source('{ csv: props.ids }', '{ csv: { style: STYLE, explode: false } }').replace('const api', "declare const STYLE: 'form'\nconst api"), { target: 'swift' })
+    expect(r.warnings.join('\n')).toContain("the endpoint declaration's `queryStyle` has no native equivalent and is IGNORED on iOS and Android")
+  })
+})
+
 describe('endpoint DSL — a value that cannot lower is NAMED, never dropped', () => {
   const REACTIVE_QUERY = `
 import { createHttp } from '@pyreon/http'

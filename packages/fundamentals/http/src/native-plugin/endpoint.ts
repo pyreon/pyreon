@@ -28,6 +28,7 @@ import {
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
 import { scanCallRoles } from './call'
 import { importSiblingFacts } from './cross-file'
+import { buildQueryString, readArrayDelimiters, readQueryEntries, runtimeQuery } from './query-entries'
 import { endpointQueryHash } from './query-hash'
 import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
@@ -62,6 +63,8 @@ export interface EndpointDef {
   declUnlowerable: string[]
   /** `'stream'` is what a streamed endpoint is declared with; honoured by `useStream`, WARNED on `useFetch` / `useQuery`. */
   responseType?: string
+  /** The declaration's `queryStyle`: what stands between the values of an array that is sent as one entry, by parameter. */
+  arrayDelimiters?: ReadonlyMap<string, string>
   /** The declaration's `timeout` (see {@link TimeoutSetting}); absent when it declares none. */
   timeout?: TimeoutSetting
   /**
@@ -144,90 +147,6 @@ function readResponseSchemaRef(node: AnyNode | undefined): ResponseSchemaRef | u
  * one would resume mid-string on its second caller and silently skip params.
  */
 const pathParamPattern = (): RegExp => /\\:|:([A-Za-z_][A-Za-z0-9_]*)/g
-
-/**
- * Serialize literal query entries EXACTLY as the web's `buildQuery` does — by
- * running the SAME `URLSearchParams` it runs.
- *
- * POSITION MATTERS, which is why this cannot share an encoder with
- * {@link encodePathParam}: `URLSearchParams` is
- * application/x-www-form-urlencoded, so a space becomes `+` and `'` becomes
- * `%27`, whereas the same characters in a path segment are `%20` and a literal
- * `'`. One encoder for both positions is wrong in both.
- */
-function buildQueryString(entries: readonly (readonly [string, string])[]): string {
-  if (entries.length === 0) return ''
-  const search = new URLSearchParams()
-  for (const [k, v] of entries) search.append(k, v)
-  const out = search.toString()
-
-  return out ? `?${out}` : ''
-}
-
-/**
- * Read an endpoint call's `query` object into ORDERED key/value pairs.
- *
- * Ordered PAIRS rather than a record because the web repeats a key per array
- * entry (`{ tag: ['a','b'] }` → `?tag=a&tag=b`). `undefined` / `null` entries
- * are dropped, matching `buildQuery`. Anything else that cannot be read as a
- * literal is reported through `onUnlowerable` rather than dropped — a query
- * parameter that silently disappears from the native request is a data bug,
- * not a missing feature.
- */
-type QueryEntry = readonly [key: string, value: string | { readonly runtime: AnyNode }]
-
-function readQueryEntries(
-  obj: AnyNode | undefined,
-  onUnlowerable: (key: string) => void,
-): QueryEntry[] {
-  const out: QueryEntry[] = []
-  if (obj === undefined) return out
-  if (obj.type !== 'ObjectExpression') {
-    onUnlowerable('query')
-    return out
-  }
-  for (const prop of (obj.properties as AnyNode[] | undefined) ?? []) {
-    if (prop.type === 'SpreadElement') {
-      onUnlowerable('query (spread)')
-      continue
-    }
-    if (hasDynamicKey(prop)) {
-      onUnlowerable('query (computed key)')
-      continue
-    }
-    const key = propName(prop)
-    if (key === undefined) continue
-    const v = prop.value as AnyNode | undefined
-    // The web DROPS nullish entries rather than serializing "undefined".
-    if (isNullishLiteral(v)) continue
-    if (v?.type === 'ArrayExpression') {
-      for (const el of (v.elements as AnyNode[] | undefined) ?? []) {
-        if (isNullishLiteral(el)) continue
-        const item = literalScalar(el)
-        if (item === undefined) {
-          onUnlowerable(key)
-          continue
-        }
-        out.push([key, String(item)])
-      }
-      continue
-    }
-    const scalar = literalScalar(v)
-    if (scalar !== undefined) {
-      out.push([key, String(scalar)])
-      continue
-    }
-    // An object literal (a nested query) has no default serialization this resolver mirrors; anything else is a
-    // RUNTIME value the caller may or may not be able to honour (see `resolveEndpointParts`).
-    if (v === undefined || v.type === 'ObjectExpression' || v.type === 'ArrayExpression') {
-      onUnlowerable(key)
-      continue
-    }
-    out.push([key, { runtime: v }])
-  }
-
-  return out
-}
 
 /**
  * Read a literal `headers` object into string pairs, naming anything that
@@ -545,6 +464,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       let keyScope: string | null | undefined
       let responseSchema: ResponseSchemaRef | undefined
       let endpointTimeout: TimeoutSetting | undefined
+      let arrayDelimiters: ReadonlyMap<string, string> | undefined
       const optsArg = init.arguments?.[1] as AnyNode | undefined
       const declHeaders = readLiteralHeaders(readObjectProp(optsArg, 'headers'), (what) =>
         declUnlowerable.push(what),
@@ -582,6 +502,11 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
           endpointTimeout = readTimeout(prop.value as AnyNode | undefined)
           continue
         }
+        if (key === 'queryStyle') {
+          arrayDelimiters = readArrayDelimiters(prop.value as AnyNode | undefined)
+          if (arrayDelimiters === undefined) declUnlowerable.push(key)
+          continue
+        }
         if (key === 'throwHttpErrors') {
           // The native harness ALWAYS rejects a non-2xx, so `true` matches it
           // exactly and only an opt-OUT is unhonourable.
@@ -602,6 +527,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
         ...(responseSchema !== undefined ? { responseSchema } : {}),
         ...(keyScope !== undefined ? { keyScope } : {}),
         ...(endpointTimeout !== undefined ? { timeout: endpointTimeout } : {}),
+        ...(arrayDelimiters !== undefined ? { arrayDelimiters } : {}),
       })
     }
   }
@@ -806,43 +732,28 @@ function resolveEndpointParts(
   quasis[0] = prefix + (quasis[0] ?? '')
 
   // --- query -------------------------------------------------------------
-  const queryEntries = readQueryEntries(readObjectProp(arg, 'query'), (key) => {
+  const queryEntries = readQueryEntries(readObjectProp(arg, 'query'), def.arrayDelimiters, (key) => {
     warn(
       `query parameter \`${key}\` is a nested object or an array holding a non-literal, which has no native serialization — it is OMITTED on iOS and Android. Pass a scalar or an array of scalars.`,
     )
   })
-  const runtimeQuery = queryEntries.some(([, v]) => typeof v !== 'string')
-  let sawRuntimeQuery = false
+  const firstRuntime = queryEntries.find(([, v]) => typeof v !== 'string')?.[0]
+  const sawRuntimeQuery = firstRuntime !== undefined
   // A runtime query value is honourable wherever the request is built at RUNTIME: by a re-running caller (a keyed
   // query, a stream), or by one that builds it exactly once at the moment the web evaluates the call (`useFetch`,
   // whose promise source the web also evaluates once, at setup).
-  if (runtimeQuery && !allowRuntimeParams && !runtimeValues) {
-    const name = queryEntries.find(([, v]) => typeof v !== 'string')?.[0] ?? ''
+  if (sawRuntimeQuery && !allowRuntimeParams && !runtimeValues) {
     warn(
-      `query parameter \`${name}\` is a runtime value, and \`useFetch\` lowers to a ONE-SHOT native task — the query would be fixed at its first value. Use \`useQuery(() => ${endpointName}.query({ query: { ${name} } }))\` instead: its native harness is keyed on the URL, so it re-fetches when the value changes. This call stays web.`,
+      `query parameter \`${firstRuntime}\` is a runtime value, and \`useFetch\` lowers to a ONE-SHOT native task — the query would be fixed at its first value. Use \`useQuery(() => ${endpointName}.query({ query: { ${firstRuntime} } }))\` instead: its native harness is keyed on the URL, so it re-fetches when the value changes. This call stays web.`,
     )
 
     return null
   }
-  if (runtimeQuery) {
-    // The query is serialized at RUNTIME by \`PyreonURL.query\`, which mirrors the
-    // web's \`buildQuery\` (URLSearchParams: form-encoding, an array repeating
-    // its key, \`null\` / \`undefined\` dropped, JS \`String()\` for a number). Every
-    // pair goes through it — the literal ones too — so source ORDER is kept.
-    sawRuntimeQuery = true
-    const args: ExprIR[] = [{ kind: 'literal', value: url.includes('?') ? '&' : '?' }]
-    for (const [key, value] of queryEntries) {
-      args.push({ kind: 'literal', value: key })
-      args.push(typeof value === 'string' ? { kind: 'literal', value } : ctx.expr(value.runtime))
-    }
-    exprs.push({
-      kind: 'call',
-      callee: { kind: 'member', object: madeIdentifier('PyreonURL'), property: 'query' },
-      args,
-    })
+  if (sawRuntimeQuery) {
+    exprs.push(runtimeQuery(queryEntries, url.includes('?') ? '&' : '?', ctx))
     quasis.push('')
   }
-  const qs = runtimeQuery ? '' : buildQueryString(queryEntries as (readonly [string, string])[])
+  const qs = sawRuntimeQuery ? '' : buildQueryString(queryEntries as (readonly [string, string])[])
   // Mirrors the web's `buildUrl`: a path template that already carries a `?`
   // takes `&`, and the leading `?` is stripped from the serialized query.
   //

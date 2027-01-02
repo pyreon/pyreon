@@ -1514,6 +1514,7 @@ object PyreonURL {
   @JvmStatic fun encodePathParam(value: Long): String = ""
   @JvmStatic fun encodePathParam(value: Double): String = ""
   @JvmStatic fun query(joiner: String, vararg pairs: Any?): String = ""
+  @JvmStatic fun joined(value: Any?, delimiter: String): String? = null
   @JvmStatic fun formEncode(text: String): String = text
 }
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed

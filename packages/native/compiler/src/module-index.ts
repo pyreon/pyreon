@@ -70,6 +70,8 @@ export interface UnresolvedExport {
   readonly standsFor?: readonly ImportedFrom[]
   /** Where the app writes it, when it has no name of its own there: a destructured `const`, or a `default` expression. */
   readonly declaredAt?: ResolvedExport
+  /** No file on the way declares or exports the name, and all of them could be read. */
+  readonly absent?: boolean
 }
 
 /**
@@ -329,7 +331,7 @@ function findExport(
 ): Found {
   const key = `${path}#${exportName}`
   const { seen, depth } = trail
-  if (seen.has(key) || depth > MAX_REEXPORT_DEPTH) return { reason: `re-exports \`${exportName}\` in a cycle` }
+  if (seen.has(key) || depth > MAX_REEXPORT_DEPTH) return { reason: `re-exports \`${exportName}\` in a cycle`, absent: seen.has(key) }
   seen.add(key)
   const stmts = body(path)
   if (stmts === undefined) return { reason: 'does not parse' }
@@ -366,17 +368,19 @@ function findExport(
   }
   // `export * from './x'` never re-exports a default.
   const packages: ImportedFrom[] = []
+  let absent = !stmts.some((stmt) => declaredNames(stmt.declaration ?? stmt).includes(exportName))
   if (exportName !== 'default') {
     for (const stmt of stmts) {
       if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
       const found = scope.follow(stmt.source.value, exportName)
       if (!('reason' in found)) return found
+      absent &&= found.absent === true
       // A package's own exports are not read, so the name can be any of theirs.
       packages.push(...(found.standsFor ?? []))
     }
   }
 
-  if (packages.length === 0) return { reason: `exports nothing named \`${exportName}\`` }
+  if (packages.length === 0) return { reason: `exports nothing named \`${exportName}\``, absent }
 
   return { reason: `passes it on from the package '${packages[0]!.module}' (\`export *\`)`, standsFor: packages }
 }
@@ -605,6 +609,11 @@ export interface ImportedDeclarations {
   readonly names: ReadonlySet<string>
   /** Every used import of an app module by local name: the declaration it binds, or why native code cannot reach it. */
   readonly bindings: ReadonlyMap<string, ImportBinding>
+  /**
+   * The imports whose file exports nothing by their name, by local name, with the reason. A type among them is silent
+   * until a compiler looks for it, so the output is asked for each (`compiler.ts`).
+   */
+  readonly missing: ReadonlyMap<string, string>
   readonly warnings: string[]
 }
 
@@ -642,6 +651,7 @@ const EMPTY: ImportedDeclarations = Object.freeze({
   enums: [],
   names: new Set<string>(),
   bindings: new Map<string, ImportBinding>(),
+  missing: new Map<string, string>(),
   warnings: [],
 })
 
@@ -658,6 +668,7 @@ export function importedDeclarations(source: string, filename: string | undefine
   if (index.readModule(callerPath) === undefined) return EMPTY
   const parsed = parseModule(callerPath, source)
   if (parsed.errors.length > 0) return EMPTY
+  const used = referencedNames(parsed.program as Node)
   const out: Collected = {
     components: [],
     moduleDecls: [],
@@ -667,9 +678,9 @@ export function importedDeclarations(source: string, filename: string | undefine
     enums: [],
     names: new Set<string>(),
     bindings: new Map<string, ImportBinding>(),
+    missing: missingNames(parsed.program as Node, used, callerPath, resolution),
     warnings: [],
   }
-  const used = referencedNames(parsed.program as Node)
   const members = namespaceMembers(parsed.program as Node)
   for (const imp of (parsed.program as Node).body as Node[]) {
     if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
@@ -692,6 +703,23 @@ export function importedDeclarations(source: string, filename: string | undefine
   carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
 
   return out
+}
+
+/** The used imports of an app module, types too, whose file exports nothing by their name (`ImportedDeclarations.missing`). */
+function missingNames(program: Node, used: ReadonlySet<string>, callerPath: string, { index, view }: ImportResolution): Map<string, string> {
+  const missing = new Map<string, string>()
+  for (const imp of program.body as Node[]) {
+    if (imp.type !== 'ImportDeclaration') continue
+    const spec = imp.source.value as string
+    const mod = index.isAppImport(callerPath, spec) ? index.resolve(callerPath, spec) : undefined
+    if (mod === undefined) continue
+    for (const sp of (imp.specifiers as Node[]).filter((one) => one.type === 'ImportSpecifier' && used.has(one.local.name))) {
+      const found = resolveMember(index, mod.path, (sp.imported.name ?? sp.imported.value) as string, view)
+      if ('reason' in found && found.absent) missing.set(sp.local.name as string, `'${spec}' ${found.reason}`)
+    }
+  }
+
+  return missing
 }
 
 /**
@@ -879,7 +907,7 @@ function namespaceRead(n: Node): readonly [string, string] | undefined {
 }
 
 type Collected = {
-  -readonly [K in keyof ImportedDeclarations]: K extends 'names' ? Set<string> : K extends 'bindings' ? Map<string, ImportBinding> : ImportedDeclarations[K]
+  -readonly [K in keyof ImportedDeclarations]: K extends 'names' ? Set<string> : K extends 'bindings' ? Map<string, ImportBinding> : K extends 'missing' ? Map<string, string> : ImportedDeclarations[K]
 }
 
 /** One imported binding: `local`, imported as `exportName` from `spec` (found at `path`, or not found). */

@@ -3,7 +3,8 @@
  *
  *  - G1: a warning is classified by what it SAYS happened, so a verbatim
  *    reproduction is fatal — only `does NOT compile` used to be.
- *  - G2: a dropped field is `partial`, per declaration, not `lowers`.
+ *  - G2: a dropped part is `partial`, per declaration, not `lowers`. A field that only the native SCHEMA leaves out
+ *    is not: an answer is decoded into the model's type, which has it, so it is named as `unchecked`.
  *  - G4: identical warnings give identical verdicts on both targets.
  *  - G5: non-object models are inlined, so an array model no longer reaches
  *    PMTC as a verbatim `s.array(...)` / `zodSchema(z.array(...))`.
@@ -31,7 +32,11 @@ describe('warning classes', () => {
   it('classify by what PMTC says happened', () => {
     expect(classifyWarning('`zodSchema` declaration `Pets`: … is reproduced VERBATIM — the native build then fails on a symbol')).toBe('fatal')
     expect(classifyWarning('Declaration q: useQuery without a response type … which does NOT compile')).toBe('fatal')
-    expect(classifyWarning('null declaration `Pet`: field `category` has unsupported shape — dropping.')).toBe('dropped')
+    expect(classifyWarning('useDroppable declaration `zone`: `canDrop` must be a one-parameter arrow — dropping.')).toBe('dropped')
+    expect(classifyWarning('null declaration `Pet`: field `category` has unsupported shape — dropping.')).toBe('unchecked')
+    expect(classifyWarning('s declaration `Pet`: every field was dropped (`category`), so the native struct has NO fields')).toBe('unchecked')
+    // Something that stops the build stays fatal, whatever it is about.
+    expect(classifyWarning('s declaration `Pet`: field `class` collides, so the generated Kotlin does NOT compile.')).toBe('fatal')
     expect(classifyWarning('null declaration `Status`: no recognized fields. Falling back to silent-drop.')).toBe('unlowered')
     expect(classifyWarning('something informational')).toBe('info')
   })
@@ -42,11 +47,40 @@ describe('warning classes', () => {
     expect(r.files[0]?.declarations).toEqual([expect.objectContaining({ name: 'Pets', verdict: 'broken' })])
   })
 
-  it('a dropped field is partial, named per declaration (G2)', () => {
-    const r = verifyNative([file], fake(['null declaration `Pet`: field `tags` is z.array() with an unsupported inner type … Dropping field.']))
+  it('a dropped part is partial, named per declaration (G2)', () => {
+    const r = verifyNative([file], fake(['useDroppable declaration `zone`: `canDrop` must be a one-parameter arrow — dropping.']))
     expect(r.files.map((f) => f.verdict)).toEqual(['partial', 'partial'])
-    expect(r.files[0]?.declarations[0]).toMatchObject({ name: 'Pet', verdict: 'partial' })
+    expect(r.files[0]?.declarations[0]).toMatchObject({ name: 'zone', verdict: 'partial' })
     expect(worstVerdict(r)).toBe('partial')
+  })
+
+  it('a field that only the schema leaves out keeps the verdict, and is named once', () => {
+    const r = verifyNative(
+      [file],
+      fake([
+        'null declaration `Pet`: field `tags` is z.array() with an unsupported inner type … Dropping field.',
+        'null declaration `Pet`: field `tags` (array element): `.nullable()` on an array element … is NOT lowered to native',
+        'null declaration `Pet`: every field was dropped (`tags`), so the native struct has NO fields',
+      ]),
+    )
+    expect(r.files.map((f) => [f.verdict, f.unchecked])).toEqual([
+      ['lowers', ['Pet.tags']],
+      ['lowers', ['Pet.tags']],
+    ])
+    expect(r.files[0]?.declarations).toEqual([])
+    expect(r.files[0]?.warnings).toHaveLength(3)
+    expect(worstVerdict(r)).toBe('lowers')
+    expect(verifyNative([file], fake([])).files[0]).not.toHaveProperty('unchecked')
+  })
+
+  it('a file of endpoints alone lowers: each of them is web-only, so the output has no marker', () => {
+    const endpoints = { path: 'things.native.tsx', contents: `const api = createHttp({ baseUrl: 'https://x.test' })\n\nexport const ping = api.endpoint('GET /ping')\n` }
+    const silent = () => ({ code: '', warnings: [] })
+    expect(verifyNative([endpoints], silent).files.map((f) => f.verdict)).toEqual(['lowers', 'lowers'])
+    // A warning, or anything that asks for native code, is still looked at.
+    expect(verifyNative([endpoints], () => ({ code: '', warnings: ['something'] })).files[0]?.verdict).toBe('web-only')
+    expect(verifyNative([{ ...endpoints, contents: `${endpoints.contents}export const q = () => useQuery(() => ping.query())\n` }], silent).files[0]?.verdict).toBe('web-only')
+    expect(verifyNative([{ ...endpoints, contents: 'export const x = 1\n' }], silent).files[0]?.verdict).toBe('broken')
   })
 
   it('identical warnings give identical verdicts on both targets (G4)', () => {

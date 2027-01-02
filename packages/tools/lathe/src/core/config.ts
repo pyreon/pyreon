@@ -445,7 +445,10 @@ export interface LatheSection {
    */
   format?: LatheFormatter;
   /**
-   * Fail the run when a generated native module does not lower.
+   * Fail the run when a generated native module does not lower, or when an
+   * operation is left out of the native modules because it carries a type
+   * native code does not have. `operations.<id>.hook: false` says that the web
+   * is enough for that operation.
    *
    * Off by default: a spec is usually partly un-lowerable and that is fine and
    * expected. Turn it on in CI for an app that means to ship on iOS/Android,

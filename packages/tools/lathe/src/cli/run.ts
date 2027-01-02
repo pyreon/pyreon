@@ -24,7 +24,7 @@ import {
   noteSeverity,
   type IrNote,
   type IrNoteSeverity,
-  type Reach,
+  type OperationReach,
 } from "../core/ir";
 import { OUTPUT_MANIFEST, orphanedPaths } from "../core/output-manifest";
 import {
@@ -41,6 +41,7 @@ import {
 } from "../verify/lower";
 import { closest } from "../core/suggest";
 import { byTag } from "../emit/client";
+import { lacksNativeType } from "../emit/native-gaps";
 import { tagFile } from "../core/naming";
 import {
   CONTRACT_FORMATS,
@@ -507,7 +508,8 @@ Options
   --validator ${ALL_VALIDATORS.join("|")}         schema library (default: pyreon; both reach native)
   --config <file>                config file (default: nearest pyreon.config.* upward)
   --dry-run                      report what generate would write and remove; touch nothing
-  --strict-native                exit 1 when a native module fails to lower
+  --strict-native                exit 1 when a native module fails to lower, or an
+                                 operation has a type native code does not
   --fail-on-breaking             exit 1 when the spec breaks the client contract;
                                  pair with generate, whose run causes the change
   --json                         machine-readable output (one shape; see the README)
@@ -569,7 +571,7 @@ export interface JsonProject {
   removed: string[];
   stale: string[];
   dryRun: boolean;
-  reach: Record<string, { reach: Reach; reason?: string }>;
+  reach: Record<string, OperationReach>;
   notes: Array<IrNote & { severity: IrNoteSeverity }>;
   verify: ReturnType<typeof verifyNative>;
   changes: SurfaceChange[];
@@ -982,10 +984,11 @@ interface RunOutcome {
 function report(runs: RunOutcome[], argv: Argv, elapsedMs: number): RunResult {
   const worst = (a: number, b: number): number => Math.max(a, b);
   const code = runs
-    .map(({ config, verify, stale, changes }) =>
+    .map(({ config, result, verify, stale, changes }) =>
       exitCode(
         config.strictNative,
         verify,
+        result.reach,
         stale,
         argv.command,
         argv.failOnBreaking,
@@ -1131,6 +1134,7 @@ function documentsOf(runs: ReadonlyArray<{ result: { documents: readonly string[
 function exitCode(
   strictNative: boolean,
   verify: ReturnType<typeof verifyNative>,
+  reach: ReadonlyMap<string, OperationReach>,
   stale: string[],
   command: Argv["command"],
   failOnBreaking: boolean,
@@ -1146,8 +1150,10 @@ function exitCode(
   // `--strict-native` means the app intends to ship native. A SKIPPED
   // verification must fail there too: "we could not check" is not "it is fine",
   // and treating it as a pass is exactly the dead-gate shape this repo bans.
-  const worst = worstVerdict(verify);
-  return worst === "lowers" ? 0 : 1;
+  //
+  // An operation that is not in the native files because of a type counts too: the files that are there may all be
+  // fine. `hook: false` on it says that the web is enough.
+  return worstVerdict(verify) === "lowers" && !lacksNativeType(reach) ? 0 : 1;
 }
 
 function dirOf(path: string): string {

@@ -58,7 +58,8 @@ function jsonPieces(node: AnyNode | undefined, ctx: ParseContext): JsonPiece[] |
   }
   if (v.type === 'ObjectExpression') return objectPieces(v, ctx)
 
-  return [{ kind: 'json-stringify', arg: ctx.expr(v) }]
+  // An optional value (`query: { page: props.page }`): the message of the error says `null` where the web leaves it out.
+  return [{ kind: 'json-stringify', arg: ctx.expr(v), undefinedIsNull: true }]
 }
 
 /** An object literal's JSON with its keys sorted (TanStack's `hashKey`), or `undefined` when a key is not static. */

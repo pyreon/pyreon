@@ -11,8 +11,10 @@
  * as a nested object with no fields and dropped — taking a map-only model's
  * whole struct with it, so `zodSchema(z.object(…))` was reproduced verbatim.
  *
- * Each shape below must now lower on both targets with no dropped field. The
- * two that still cannot (a map of arrays, free-form JSON) must say so by name.
+ * Each shape below must now lower on both targets with no dropped field. A
+ * map of arrays builds too; only the native schema cannot check it, and the
+ * report says so by name. What native code has no type for (free-form JSON) is
+ * in `native-gaps.test.ts`.
  */
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
@@ -243,14 +245,17 @@ describe('#4924: a map is a record on the native path', () => {
   })
 })
 
-describe('shapes that still cannot lower say so by name', () => {
-  it('a map of arrays: the field is reported, the rest of the model lowers', () => {
+describe('a map that the native schema cannot check is named', () => {
+  it('a map of arrays: the field is named, and the module lowers', () => {
     const { module } = run({
       Thing: thing({ m: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } } }),
     })
     const report = verifyNative([module], transform)
     for (const f of report.files) {
-      expect(f.verdict).toBe('partial')
+      expect(f.verdict).toBe('lowers')
+      expect(f.unchecked).toEqual(['Thing.m'])
+      // The type an answer is decoded into has the field.
+      expect(transform(module.contents, { target: f.target }).code).toMatch(f.target === 'swift' ? /struct Thing: Codable \{[^}]*var m: PyreonMap<String, \[String\]>\?/ : /class Thing\([^)]*var m: MutableMap<String, List<String>>\?/)
       expect(f.warnings.join('\n')).toMatch(/field `m` is a z\.record\(\) with an unsupported value type \(z\.array\(\)\)/)
     }
   })
@@ -272,7 +277,7 @@ describe('shapes that still cannot lower say so by name', () => {
         expect(text).not.toMatch(/VERBATIM|not an inline literal|silent-drop/)
         expect(code).not.toMatch(/zodSchema\(|\bz\.(object|record|array|string)\(/)
         const report = verifyNative([module], transform)
-        expect(report.files.find((f) => f.target === target)?.verdict).toBe('partial')
+        expect(report.files.find((f) => f.target === target)).toMatchObject({ verdict: 'lowers', unchecked: ['Thing.m'] })
       })
     }
 
@@ -299,99 +304,5 @@ describe('shapes that still cannot lower say so by name', () => {
       expect(text).toMatch(/field `m` is a s\.record\(\) with a value that is not a s\.X\(\) call \(`O`: a reference to another schema/)
       expect(text).toMatch(/Dropping field/)
     }
-  })
-
-  it('free-form JSON is a `native-free-form-json` note naming every such field', () => {
-    const { out } = run({
-      Thing: thing({ m: { type: 'object', additionalProperties: true }, u: {}, free: { type: 'object' } }),
-    })
-    const notes = out.doc.notes.filter((n) => n.code === 'native-free-form-json')
-    expect(notes).toHaveLength(1)
-    expect(notes[0]?.at).toBe('#/components/schemas/Thing')
-    expect(notes[0]?.message).toMatch(/`Thing\.m\{\}`, `Thing\.u`, `Thing\.free\{\}` are free-form JSON/)
-  })
-
-  // A native component names its operation's response, body and stream event directly, so free-form JSON reached
-  // from there (inline, or through an alias the native view expands) is named too, not only a model's fields.
-  describe('free-form JSON reached from an operation, not a model', () => {
-    const META = { type: 'object', properties: { id: { type: 'string' }, meta: {} }, required: ['id'] }
-    const json = (schema: unknown) => ({ content: { 'application/json': { schema } } })
-    const opSpec = (paths: Record<string, unknown>, schemas: Record<string, unknown> = {}): string =>
-      JSON.stringify({
-        openapi: '3.1.0',
-        info: { title: 'Repro', version: '1.0.0' },
-        servers: [{ url: 'https://api.example.invalid' }],
-        paths,
-        components: { schemas },
-      })
-    const notesOf = (text: string) => {
-      const out = generate(text, resolveConfig({ input: 'x', target: 'multiplatform', validator: 'zod' }))
-      return { out, notes: out.doc.notes.filter((n) => n.code === 'native-free-form-json') }
-    }
-
-    const cases: [string, string, string, RegExp][] = [
-      [
-        'an inline response',
-        opSpec({ '/bag': { get: { operationId: 'getBag', responses: { 200: { description: 'ok', ...json(META) } } } } }),
-        'getBag',
-        /`GET \/bag response\.meta` is free-form JSON .* native component for `GET \/bag` does not build/,
-      ],
-      [
-        'a non-struct alias named by the response',
-        opSpec(
-          { '/bags': { get: { operationId: 'getBags', responses: { 200: { description: 'ok', ...json(ref('Bags')) } } } } },
-          { Bags: { type: 'array', items: META } },
-        ),
-        'getBags',
-        /`GET \/bags response\[\]\.meta` is free-form JSON/,
-      ],
-      [
-        'a request body',
-        opSpec({
-          '/bag': {
-            post: { operationId: 'createBag', requestBody: { required: true, ...json(META) }, responses: { 204: { description: 'ok' } } },
-          },
-        }),
-        'createBag',
-        /`POST \/bag body\.meta` is free-form JSON/,
-      ],
-      [
-        'a stream event',
-        opSpec({
-          '/events': {
-            get: {
-              operationId: 'bagEvents',
-              responses: { 200: { description: 'ok', content: { 'text/event-stream': { itemSchema: META } } } },
-            },
-          },
-        }),
-        'bagEvents',
-        /`GET \/events event\.meta` is free-form JSON/,
-      ],
-    ]
-
-    for (const [name, text, opId, message] of cases) {
-      it(name, () => {
-        const { out, notes } = notesOf(text)
-        expect(out.reach.get(opId)?.reach).toBe('web+native')
-        expect(notes).toHaveLength(1)
-        expect(notes[0]?.message).toMatch(message)
-        expect(notes[0]?.at).toMatch(/^#\/paths\//)
-      })
-    }
-
-    it('a $ref to a struct model is reported once, at the model', () => {
-      const { notes } = notesOf(
-        opSpec({ '/bag': { get: { operationId: 'getBag', responses: { 200: { description: 'ok', ...json(ref('Bag')) } } } } }, { Bag: META }),
-      )
-      expect(notes.map((n) => n.at)).toEqual(['#/components/schemas/Bag'])
-    })
-  })
-
-  it('the note is quiet for typed maps and for a web target', () => {
-    const typed = run(LOWERS['map of numbers beside a field'] as Record<string, unknown>).out
-    expect(typed.doc.notes.some((n) => n.code === 'native-free-form-json')).toBe(false)
-    const web = generate(spec({ Thing: thing({ u: {} }) }), resolveConfig({ input: 'x', validator: 'zod' }))
-    expect(web.doc.notes.some((n) => n.code === 'native-free-form-json')).toBe(false)
   })
 })

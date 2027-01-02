@@ -1910,6 +1910,7 @@ public enum PyreonURL {
   public static func encodePathParam(_ value: Int) -> String { "" }
   public static func encodePathParam(_ value: Double) -> String { "" }
   public static func query(_ joiner: String, _ pairs: Any?...) -> String { "" }
+  public static func joined(_ value: Any?, _ delimiter: String) -> String? { nil }
 }
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed
 // template interpoland lowers through. Mirrors the real overload pair.

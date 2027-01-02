@@ -1248,6 +1248,49 @@ send byte-identical requests. Mocks sit at the BOTTOM of every library — the
 fetch client's fetch, axios's `adapter`, ky's `fetch` option — so interceptors
 and auth run on a mocked request exactly as on a real one.
 
+### Components for iOS and Android
+
+With `target: 'multiplatform'` each tag also gets a `<tag>.native.tsx` with one
+component per operation: `<Op>Data` for a read, `<Op>Mutation` for a write,
+`<Op>Stream` for a stream. The same components run on the web.
+
+```tsx
+import { ListItemsData } from './gen/items.native'
+
+<ListItemsData limit={limit()}>
+  {(items, error, refetch) => {
+    if (items) return <For each={items} by={(item) => item.id}>{(item) => <Text>{item.name}</Text>}</For>
+    if (error) return <Button onPress={refetch}>Try again</Button>
+
+    return <Text>Loading…</Text>
+  }}
+</ListItemsData>
+```
+
+- **`children(data, error, refetch)`** (`error` and `refetch` since 0.64): while
+  the request is on its way, `data` and `error` are both `undefined`. `error` is
+  set when there is no data because the request failed, and goes away when you
+  ask again. A refresh that fails while there is data leaves everything on the
+  screen as it is. To show such a failure too, use `useQuery` with the exported
+  endpoint (`listItems`). On the web the query client asks a failed request
+  again before `error` is set (its `retry` option); iOS and Android set it at
+  once. On iOS and Android read `error.message`; the `status`
+  of an `HttpError` can only be read on the web.
+- **An answer that may be `null` as a whole** has no component. Natively `null`
+  also stands for an answer that is not there yet, so a component could not tell
+  the two apart. A field that may be `null` is no problem.
+- **Parameters are props.** Path parameters and required query parameters are
+  required, optional query parameters are optional (since 0.64). A value of
+  `undefined` is not sent; `''`, `0` and `false` are. A changed prop asks again.
+- **What a component does not send** is named in the comment above it, with the
+  reason: an optional header or cookie, an optional query parameter that is an
+  array, an object or a union, and one whose name cannot be a prop (`x-page`,
+  `onSale`, `children`). `lathe generate` counts them under "native reach". A
+  *required* parameter of this kind leaves the operation web-only, and so does a
+  path parameter that is not a text, a number or a boolean.
+- **A `number` parameter** takes a whole number on iOS and Android. A fraction
+  (`km={0.5}`) works on the web only.
+
 ### Native credentials
 
 A native module (`target: 'multiplatform'`) is compiled ahead of time, so it
@@ -1295,6 +1338,8 @@ stream would open without the token.
 - **Query `style` / `explode`** — CSV (`form`, `explode: false`), space- and
   pipe-delimited arrays, `deepObject` and exploded `form` objects are declared
   on the endpoint (`queryStyle`), so the wire matches the spec on every client.
+  iOS and Android write an array the same way; an object in the query is for the
+  web only.
 - **Non-JSON responses** decode by media type: `text/*` and XML as a string,
   `text/event-stream` / NDJSON as a `ReadableStream`, everything else (PDFs,
   images, octet-stream) as a `Blob` — typed accordingly.
@@ -1545,7 +1590,7 @@ Paths passed on the command line are relative to the working directory.
 | `patches` | `({ op: "add"; path: string; value: unknown; } \| { op: "replace"; path: string; value: unknown; } \| { op: "remove"; path: string; })[]` | — | Corrections applied to the spec BEFORE it is read — RFC 6902 `add` / `replace` / `remove` at an RFC 6901 pointer. A note's `at` (`#/paths/…`) can be pasted in as the path. A patch whose target no longer exists FAILS the run: the spec changed under it and it needs another look. |
 | `naming` | `LatheNaming` | — | Rename what Lathe generates. Each function receives Lathe's own choice as `default`, so returning it keeps it. Results are checked: an invalid name or two things mapped to one name is an error naming both. |
 | `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and the `swift` / `kotlin` model files are never passed. Must be deterministic, like everything else here. |
-| `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower. |
+| `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower, or when an operation is left out of the native modules because it carries a type native code does not have. `operations.<id>.hook: false` says that the web is enough for that operation. |
 | `nativeModels` | `NativeModelsConfig` | — | Options for the `swift` and `kotlin` plugins, which write the spec's models as plain native types -- `swift/Models.swift` (`Codable` structs) and `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) -- for an iOS / Android app with its own networking. No Pyreon runtime is involved; point Xcode / Gradle at those files. |
 | `nativeAuth` | `NativeAuthConfig` | — | The credential the generated NATIVE modules send (`target: 'multiplatform'`). |
 | `projects` | `{ name, input, …any key above }[]` | — | Several specs in one run, each with its own output and target. |
@@ -1576,7 +1621,7 @@ lathe [spec]                   # same as lathe generate [spec]
 | `--base-url <url>` | override `baseUrl` |
 | `--config <file>` | use this config instead of the nearest `pyreon.config.*` |
 | `--dry-run` | report what `generate` would write and remove; touch nothing |
-| `--strict-native` | exit 1 when a native module fails to lower |
+| `--strict-native` | exit 1 when a native module fails to lower, or an operation has a type native code does not |
 | `--fail-on-breaking` | exit 1 when the spec breaks the client contract |
 | `--format text\|markdown\|github\|json` | `diff` only — how the report is rendered |
 | `--json` | machine-readable output (shape below) |
@@ -1624,7 +1669,7 @@ interface JsonReport {
     removed: string[]               // orphans removed (see below)
     stale: string[]                 // check / --dry-run: paths that would change
     dryRun: boolean
-    reach: Record<string, { reach: 'web+native' | 'web-only'; reason?: string }>
+    reach: Record<string, { reach: 'web+native' | 'web-only'; reason?: string; leftOut?: string[]; noNativeType?: string[] }>
     notes: Array<{ code: string; at: string; message: string; severity: 'loss' | 'choice' }>
     verify: { ran: boolean; reason?: string; files: unknown[] }
     changes: Array<{ code: string; severity: 'breaking' | 'additive'; subject: string; detail: string }>
@@ -1813,7 +1858,6 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
-| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
 | `native-large-schema` | loss | `validator: 'zod'` with `target: 'multiplatform'` and a model or response of a native module whose schema would hold more than 10,000 types with the models it refers to nested in it — it names those models instead, and the native check skips the fields that refer to another model |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
@@ -1855,43 +1899,51 @@ never touched. Commit the manifest with the rest of the output.
   key (HTTP digest, mutual TLS) gets no `auth` helper and is reported as a loss.
 - **A read with no typed JSON response** gets a web hook typed `unknown` and no
   native data component.
-- **A native write sends path parameters and a JSON body only.** A form,
-  multipart or raw body, a non-JSON response, or a required query, header or
-  cookie parameter leaves that write `web-only`, with the reason in the report.
+- **A native write sends path parameters, scalar query parameters and a JSON
+  body.** A form, multipart or raw body, a non-JSON response, or a required
+  header, cookie, array or object parameter leaves that write `web-only`, with
+  the reason in the report.
 - **A relative `baseUrl` makes every operation web-only** — PMTC bakes the
   request URL at compile time.
 - **The generated data components need PMTC render-prop support.** Each one
-  returns an accessor, `() => props.children(__q.data())`, so it re-renders on
+  returns an accessor, `() => props.children(__q.data(), …)`, so it re-renders on
   the web when the query settles. A body that ran once would stay at its
   loading state. Only a `@pyreon/native-compiler` with render-prop support
   lowers that shape. The verifier compiles each module when `swiftc` /
   `kotlinc` are installed, and against an older compiler it reports these
   modules `BROKEN` rather than claiming they lower.
 - A verdict of **`partial`** means the module lowers but PMTC dropped part of
-  a model (a field it cannot represent); the report names the declaration.
+  it; the report names the declaration. A field that only the native schema
+  leaves out, or checks differently than the web, does not change the verdict:
+  the line `schema` names it. An answer has such a field in full. It matters
+  where your own code calls `parse`.
 - **No multi-project composition.** `projects: [...]` writes N independent
   output trees; there is no combined entry across them.
 - **`faker` does not reach native**, and neither do the preview components.
-- **Free-form JSON does not reach native.** A field with no schema, a bare
-  `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
-  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
-  operation's component) holding it does not build; reported as
-  `native-free-form-json`, naming each field. A web app that uses the same
-  module shows such values as they are.
-- **Unions the compiler cannot type do not reach native.** A `oneOf` /
-  `anyOf` of different shapes, with or without a `discriminator`, is typed
-  Swift `Any` / Kotlin `Any` in a native module, which neither platform
-  decodes, so the model holding it does not build. The compiler does not say
-  so; the verifier reads its output and names every `Any`-typed field of a
-  `Codable` struct / `@Serializable` class (`lathe: declaration \`Thing\`:
-  field \`shape\` is \`Any\` …`), so the module is `broken` and
-  `--strict-native` fails, whether or not `swiftc` / `kotlinc` are installed.
-  A union the compiler collapses to one type is not reported, because it
-  builds: a string or a `uuid` string, a string or a string enum, the same
-  `$ref` twice, two integer enums (`X | null` is an optional `X`). The plain
-  `swift` / `kotlin` model plugins do declare a union, as an enum / sealed
-  interface. The module's schema, which the web build also validates every
-  response with, accepts every member of the union.
+- **Some types have no native counterpart**, and an operation that carries one
+  stays on the web:
+  - free-form JSON (no schema, a bare `type: object`,
+    `additionalProperties: true`);
+  - an object without fields (`properties: {}`);
+  - one of several types: a `oneOf` / `anyOf` of different shapes, with or
+    without a `discriminator`, or an `enum` of texts and numbers. Types that
+    are written alike are one type and no problem: a string or a `uuid`
+    string, a string or a string enum, the same `$ref` twice, an integer or a
+    number, `X | null`;
+  - a field that is always `null`;
+  - a model inside itself by value (`Node { next: Node | null }`). Through a
+    list or a map it is no problem.
+
+  The other operations of the tag reach native. The top of the `.native.tsx`
+  file lists what is not in it, `lathe generate` names the place (`Order.meta`)
+  under "native reach", and `--strict-native` fails. To get the operation back,
+  give the value another type with `patches`. If the web is enough for it, set
+  `operations.<id>.hook: false`, and `--strict-native` passes. The plain `swift`
+  / `kotlin` model plugins do declare a union, as an enum / sealed interface.
+- **`null` in an optional field of a body** (`note?: string | null`) is left out
+  on iOS and Android, where `null` and "not there" are one value. Where `null`
+  clears the field on your server, make it required with `patches`.
+- **A tag can have no native file**, when no operation of it is left for one.
 - **A compile that ran outranks a prediction.** When `swiftc` / `kotlinc`
   compile a module, a warning that predicts a failure that compile could have
   caught no longer counts against it (it is still reported). One the stub

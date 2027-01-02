@@ -148,7 +148,11 @@ function enumTs(values: readonly IrLiteral[], widen: boolean, native: boolean): 
   if (native) {
     // The native path narrows to one scalar schema (see `schemaExpr`).
     const kinds = new Set(values.map((v) => typeof v))
-    return kinds.size === 1 ? (kinds.has('number') ? 'number' : kinds.has('boolean') ? 'boolean' : 'string') : 'string'
+    if (kinds.size > 1) return 'string'
+    // A plain `number` is a whole one natively.
+    if (kinds.has('number')) return values.every(Number.isInteger) ? 'number' : 'Double'
+
+    return kinds.has('boolean') ? 'boolean' : 'string'
   }
   if (widen && values.length > 1 && values.every((v) => typeof v === 'string')) return 'string'
   return values.map((v) => (typeof v === 'string' ? q(v) : String(v))).join(' | ')
@@ -462,7 +466,7 @@ function nativeUnionExpr(
   let expr: string
   if (rendered.length === 1) expr = rendered[0] as string
   else if (members.every((o) => o.kind === 'string' || isEnumOf(o, 'string'))) expr = `${c('string')}()`
-  else if (members.every((o) => o.kind === 'number' || isEnumOf(o, 'number'))) expr = `${c('number')}()`
+  else if (members.every((o) => o.kind === 'number' || o.kind === 'bigint' || isEnumOf(o, 'number'))) expr = `${c('number')}()`
   else expr = `${c('union')}([${rendered.join(', ')}])`
 
   return members.length < type.options.length ? `${expr}.nullable()` : expr
