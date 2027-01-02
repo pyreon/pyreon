@@ -55,6 +55,7 @@ afterEach(() => {
   document.title = ''
   window.history.replaceState(null, '', '/')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('the first page', () => {
@@ -100,7 +101,6 @@ describe('the first page', () => {
     expect([el.textContent, heard]).toEqual(['', []])
     await settle(30)
     expect([fetched.mock.calls.length, heard]).toEqual([1, ['/a from nowhere: A']])
-    vi.unstubAllGlobals()
   })
 
   it('that a guard sends elsewhere, in an app that takes over the page of the server: only the one that shows, too', async () => {
