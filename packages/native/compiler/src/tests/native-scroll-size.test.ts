@@ -17,6 +17,7 @@ const scrolls = (attrs: string, around: (scroll: string) => string = (scroll) =>
 
   return { chain: code.split('\n').find((line) => /(?:vertical|horizontal)Scroll\(/.test(line))?.trim(), warnings }
 }
+
 const V = '.verticalScroll(rememberScrollState())'
 const H = '.horizontalScroll(rememberScrollState())'
 
