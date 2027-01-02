@@ -137,30 +137,23 @@ const Component: PyreonElement = (props) => {
   // paths — interned bundles, one-shot render, zero perf change.
   const slotsReactive = hasGetterProps(own, SLOT_KEYS)
   const layoutReactive = slotsReactive || hasGetterProps(own, LAYOUT_KEYS)
+  const hasBefore = () => hasSlotContent(own.beforeContent)
+  const hasAfter = () => hasSlotContent(own.afterContent)
 
   // Wrapper-level direction/alignX/alignY derivation — LIVE reads (each call
   // re-fires the prop getters), exact same conditional semantics as the old
   // eager consts.
   const computeWrapperLayout = (isSimple: boolean) => {
-    const contentDirection = own.contentDirection ?? defaultContentDirection
-    const contentAlignX = own.contentAlignX ?? defaultAlignX
-    const contentAlignY = own.contentAlignY ?? defaultAlignY
+    const alignX = own.alignX ?? defaultAlignX
+    const alignY = own.alignY ?? defaultAlignY
+    if (!isSimple) return { direction: own.direction || defaultDirection, alignX, alignY }
 
-    let direction: typeof own.direction = own.direction
-    let alignX: NonNullable<typeof own.alignX> = own.alignX ?? defaultAlignX
-    let alignY: NonNullable<typeof own.alignY> = own.alignY ?? defaultAlignY
-
-    if (isSimple) {
-      if (contentDirection) direction = contentDirection
-      if (contentAlignX) alignX = contentAlignX
-      if (contentAlignY) alignY = contentAlignY
-    } else if (own.direction) {
-      direction = own.direction
-    } else {
-      direction = defaultDirection
+    // The only box takes the layout of its content. An empty text there says nothing, so the value of the Element counts.
+    return {
+      direction: (own.contentDirection ?? defaultContentDirection) || own.direction,
+      alignX: (own.contentAlignX ?? defaultAlignX) || alignX,
+      alignY: (own.contentAlignY ?? defaultAlignY) || alignY,
     }
-
-    return { direction, alignX, alignY }
   }
 
   // Getter — preserves reactivity of own.content (which may be _rp() wrapped).
@@ -191,11 +184,7 @@ const Component: PyreonElement = (props) => {
 
   // MOUNT-TIME feature gate (reads the slot getters once for the decision;
   // the equalize() body itself re-reads own.direction live per resize).
-  if (
-    own.equalBeforeAfter &&
-    hasSlotContent(own.beforeContent) &&
-    hasSlotContent(own.afterContent)
-  ) {
+  if (own.equalBeforeAfter && hasBefore() && hasAfter()) {
     // Run once on mount AND continue equalizing as the element resizes —
     // catches async slot content (font swaps, lazy text, viewport resize)
     // that a one-shot measurement would miss. Mirrors vitus-labs's Element
@@ -220,7 +209,7 @@ const Component: PyreonElement = (props) => {
     })
   }
 
-  const buildBody = (hasBefore: boolean, hasAfter: boolean): VNodeChildAtom => {
+  const buildBody = (before: boolean, after: boolean): VNodeChildAtom => {
     // --------------------------------------------------------
     // check if should render only single element
     // --------------------------------------------------------
@@ -233,7 +222,7 @@ const Component: PyreonElement = (props) => {
     // selection below is re-evaluated. What it reads besides makes it run
     // again too, and the content would start new: layout and slot values are
     // read in the accessors below.
-    const isSimpleElement = !hasBefore && !hasAfter
+    const isSimpleElement = !before && !after
 
     // --------------------------------------------------------
     // common wrapper props (LAZY)
@@ -395,7 +384,7 @@ const Component: PyreonElement = (props) => {
     }
 
     const compoundChildren: VNodeChildAtom[] = []
-    if (hasBefore) {
+    if (before) {
       compoundChildren.push(
         contentVNode(
           'before',
@@ -422,7 +411,7 @@ const Component: PyreonElement = (props) => {
         () => resolveSlot(getChildren()),
       ),
     )
-    if (hasAfter) {
+    if (after) {
       compoundChildren.push(
         contentVNode(
           'after',
@@ -456,8 +445,6 @@ const Component: PyreonElement = (props) => {
   // getter-shaped, the whole body is a reactive accessor so a flip
   // re-selects the simple/compound branch. Otherwise the body runs once
   // (the old one-shot shape, byte-equivalent for static props).
-  const hasBefore = () => hasSlotContent(own.beforeContent)
-  const hasAfter = () => hasSlotContent(own.afterContent)
   if (!slotsReactive) return buildBody(hasBefore(), hasAfter())
   const before = computed(hasBefore)
   const after = computed(hasAfter)
