@@ -21,6 +21,8 @@ export interface NativeShape {
    * written as one scalar, and a value of the other type in the answer cannot be read.
    */
   readonly built?: readonly ('swiftc' | 'kotlinc')[]
+  /** Its types are fine, and it has no component for this reason. The endpoint is in the file. */
+  readonly noComponent?: string
 }
 
 const TEXT = { type: 'string' }
@@ -109,9 +111,9 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
 
   // Nothing but `null`, and an answer that may be `null` as a whole.
   onlyNull: { schema: ref('Gone'), models: { Gone: object({ id: TEXT, was: NULL }) }, gaps: ['Gone.was'] },
-  nullOrAText: { schema: ref('Empty'), models: { Empty: object({ was: { enum: ['gone', null] } }) } },
-  aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) } },
-  aListOrNull: { schema: { type: ['array', 'null'], items: TEXT } },
+  anEnumWithNull: { schema: ref('Empty'), models: { Empty: object({ was: { enum: ['gone', null] } }) } },
+  aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) }, noComponent: 'its answer may be `null`' },
+  aListOrNull: { schema: { type: ['array', 'null'], items: TEXT }, noComponent: 'its answer may be `null`' },
   aResultOrNull: { as: 'result', schema: { anyOf: [ref('Stool'), NULL] }, models: { Stool: object({ row: INT }) } },
 
   // What is sent, and what a stream brings.

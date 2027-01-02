@@ -255,7 +255,7 @@ describe('a map that the native schema cannot check is named', () => {
       expect(f.verdict).toBe('lowers')
       expect(f.unchecked).toEqual(['Thing.m'])
       // The type an answer is decoded into has the field.
-      expect(transform(module.contents, { target: f.target }).code).toMatch(f.target === 'swift' ? /struct Thing: Codable \{[^}]*var m: PyreonMap<String, \[String\]>\?/ : /class Thing\([^)]*var m: PyreonMap<String, List<String>>\?/)
+      expect(transform(module.contents, { target: f.target }).code).toMatch(f.target === 'swift' ? /struct Thing: Codable \{[^}]*var m: PyreonMap<String, \[String\]>\?/ : /class Thing\([^)]*var m: MutableMap<String, List<String>>\?/)
       expect(f.warnings.join('\n')).toMatch(/field `m` is a z\.record\(\) with an unsupported value type \(z\.array\(\)\)/)
     }
   })

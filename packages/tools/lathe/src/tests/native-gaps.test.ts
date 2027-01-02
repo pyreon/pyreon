@@ -48,9 +48,10 @@ describe.each(VALIDATORS)('what Lathe says, with %s', (validator) => {
   const { files, reach } = filesOf(NAMES, validator)
 
   it.each(NAMES)('%s', (name) => {
-    const gaps = SHAPES[name]?.gaps
+    const { gaps, noComponent } = SHAPES[name] as (typeof SHAPES)[string]
     const file = files.get(name) as string
-    expect(reach.get(name)?.reach).toBe(gaps === undefined ? 'web+native' : 'web-only')
+    expect(reach.get(name)?.reach).toBe((gaps ?? noComponent) === undefined ? 'web+native' : 'web-only')
+    if (noComponent !== undefined) expect(reach.get(name)?.reason).toContain(noComponent)
     expect(reach.get(name)?.noNativeType).toEqual(gaps)
     // The operation beside it is there in any case.
     expect(reach.get(`${name}Beside`)).toEqual({ reach: 'web+native' })
@@ -59,6 +60,7 @@ describe.each(VALIDATORS)('what Lathe says, with %s', (validator) => {
     if (gaps === undefined) {
       expect(file).toContain(`export const ${name} = `)
       expect(file).not.toContain('Not here')
+      expect(new RegExp(`function ${name}(?:Data|Mutation|Stream)\\b`, 'i').test(file)).toBe(noComponent === undefined)
     } else {
       expect(file).not.toContain(`export const ${name} = `)
       for (const model of Object.keys(SHAPES[name]?.models ?? {})) expect(file).not.toMatch(new RegExp(`export (?:const|type) ${model}\\b`))

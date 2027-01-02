@@ -14,4 +14,4 @@ Lathe: an operation with a type that iOS and Android have no counterpart for sta
 - `@pyreon/validate`: `s` in the `response` of an endpoint no longer warns that it has no native code. Nothing of it is left on the device.
 - `@pyreon/native-compiler`: a type imported from a file that exports nothing by its name stops the build, with the name of the type and the file.
 
-Upgrade: manual — if your app imports such an operation or model from a `.native.tsx` file, import it from the web files that Lathe writes next to it (`endpoints.ts`, `queries.ts`, `schemas/`), in code for the web. For iOS and Android give the value another type with `patches` and run `lathe generate` again.
+Upgrade: manual — if your app imports such an operation or model from a `.native.tsx` file, import it from the web files that Lathe writes next to it (`endpoints/`, `queries/`, `schemas/`), in code for the web. For iOS and Android give the value another type with `patches` and run `lathe generate` again.
