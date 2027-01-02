@@ -1,5 +1,5 @@
-// An early `return []` in a callback of `flatMap` is a list of nothing and does not say what the items are. Each case gives
-// the web's value on both platforms.
+// An early `return []` in a callback of `flatMap` is a list of nothing and does not say what the items are, and `[n / 2, 1]`
+// is a list of fractions. Each case gives the web's value on both platforms.
 import { describe, expect, it } from 'vitest'
 import { transform } from '../index'
 import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
@@ -56,6 +56,13 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   emptyAndAWrittenUnionOfTexts: ["return [1, 2, 3].flatMap((n): Mood[] => { if (n === 1) return []; if (n === 2) return ['calm']; return ['loud'] }).join()", 'calm,loud'],
   emptyAndValuesOfAUnionOfTexts: ["return MOODS.flatMap((m) => { if (m === 'calm') return []; return [m, m] }).join()", 'loud,loud'],
   emptyAndObjectsWithAUnionOfTexts: ["return [1, 2].flatMap((n): Felt[] => { if (n === 1) return []; return [{ id: n, mood: 'calm' }] }).map((f) => f.mood + String(f.id)).join()", 'calm2'],
+  // a whole number in a list of fractions
+  aFractionAndAWhole: ['const xs: number[] = [1, 2].flatMap((n) => [n / 2, 1]); return xs.join()', '0.5,1,1,1'],
+  aFractionAndAWholeCounted: ['return [1, 2].flatMap((n) => [1, n / 2]).map((x) => x + 1).join()', '2,1.5,2,2'],
+  aFractionAndAWholeInABlock: ['return [1, 2].flatMap((n) => { const half = n / 2; return [half, -1] }).join()', '0.5,-1,1,-1'],
+  aFractionAndAWholeInAChoice: ['return [1, 2].flatMap((n) => (n === 1 ? [n / 2, 1] : [])).join()', '0.5,1'],
+  aFractionAndAWholeInLists: ["return [1, 2].flatMap((n) => [[n / 2, 1]]).map((pair) => pair.join('-')).join()", '0.5-1,1-1'],
+  aFractionAndAWholeWithAWrittenResult: ['return [1, 2].flatMap((n): number[] => [n / 2, 1]).join()', '0.5,1,1,1'],
   // the others stay as they are
   mapToNullBesideAnUndefined: ["return ROWS.map((r) => { if (r.name === undefined) { return null } else { return r.name } }).map((n) => (n === null ? '-' : n)).join()", '-,x,-'],
   mapToObjects: ["return ROWS.map((r) => { if (r.id === 1) return { a: 1 }; return { a: r.id * 2 } }).map((o) => o.a).join()", '1,4,6'],

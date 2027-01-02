@@ -208,6 +208,7 @@ import {
   objectLengthRangeForm,
   optionalMemberTernary,
   recordObservation,
+  returnedValues,
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
@@ -1703,16 +1704,34 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
 }
 
 /**
- * The type of what `f` gives in `list.flatMap(f)` with an early `return []`. Swift has to hear it: it takes that `[]` for
- * one item of the result. 'untyped': it has no type for Swift. Undefined for every other call.
+ * The type of what `f` gives in `list.flatMap(f)`, where Swift has to hear it: it takes an early `return []` for one item
+ * of the result, and the items of `[n / 2, 1]` for `Any`. 'untyped': it has no type for Swift. Undefined for every other
+ * call.
  */
 function swiftFlatList(e: Extract<ExprIR, { kind: 'call' }>): TypeIR | 'untyped' | undefined {
   if (e.callee.kind !== 'member' || e.callee.property !== 'flatMap') return undefined
   const list = inferType(e.callee.object, _activeInferCtx)
-  const fits = list.kind === 'array' ? listsBesideEmpty(e.args[0], list.element, _activeInferCtx)?.fits : undefined
+  const cb = e.args[0]
+  if (list.kind !== 'array' || cb?.kind !== 'arrow') return undefined
+  const fits = listsBesideEmpty(cb, list.element, _activeInferCtx)?.fits
   if (fits?.kind === 'unknown' || (fits?.kind === 'array' && swiftAnnotationIsUntyped(swiftType(fits)))) return 'untyped'
+  if (fits !== undefined) return fits.kind === 'array' ? fits : undefined
+  const flat = inferType(e, _activeInferCtx)
+  const given = cb.stmts === undefined ? [cb.body] : returnedValues(cb.stmts)
 
-  return fits?.kind === 'array' ? fits : undefined
+  return given.some((value) => hasWholeBesideFraction(value, flat)) ? flat : undefined
+}
+
+/** Does `e`, a value of the type `type`, have a whole number in a list of fractions (`[n / 2, 1]`)? */
+function hasWholeBesideFraction(e: ExprIR | undefined, type: TypeIR): boolean {
+  if (e?.kind === 'paren') return hasWholeBesideFraction(e.inner, type)
+  if (e?.kind === 'ternary') return hasWholeBesideFraction(e.then, type) || hasWholeBesideFraction(e.otherwise, type)
+  if (e?.kind !== 'array' || type.kind !== 'array') return false
+  const { element } = type
+  if (element.kind === 'array') return e.elements.some((item) => hasWholeBesideFraction(item, element))
+  const isWhole = (t: TypeIR): boolean => t.kind === 'number' && !isFloatTypeIR(t)
+
+  return isFloatTypeIR(element) && e.elements.some((item) => isWhole(inferType(item, _activeInferCtx)))
 }
 
 /** Test/debug-only helper to read accumulated warnings without
