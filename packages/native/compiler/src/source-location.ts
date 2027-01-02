@@ -49,13 +49,6 @@ export function recordSourceOffset(node: object, offset: number | undefined): vo
   if (offset !== undefined) offsets.set(node, offset)
 }
 
-/** `made`, built to stand in the place of `node`: an error in it is an error there. */
-export function inPlaceOf<T extends object>(node: object, made: T): T {
-  if (made !== node && !offsets.has(made)) recordSourceOffset(made, offsets.get(node))
-
-  return made
-}
-
 /** `to`, which a pass made out of the node `from`, with the place of `from`: an error about it names that place. */
 export function locatedAs<T extends object>(from: object, to: T): T {
   recordSourceOffset(to, offsets.get(from))

@@ -21,7 +21,7 @@
 // emitting the sentinel in silence.
 import { madeIdentifier } from './binding'
 import { isCanonicalPrimitive } from './canonical-primitives'
-import { inPlaceOf, locatedAs } from './source-location'
+import { locatedAs } from './source-location'
 import type { ChildIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
@@ -192,8 +192,7 @@ export function liftBlockAccessors(decls: DeclIR[], returnExpr: ExprIR): ExprIR 
   }
 
   // Walk the JSX tree at the component's scope. Arrows are not entered: their bodies are another scope.
-  const walk = (e: ExprIR): ExprIR => inPlaceOf(e, walked(e))
-  const walked = (e: ExprIR): ExprIR => {
+  const walk = (e: ExprIR): ExprIR => {
     switch (e.kind) {
       case 'jsx-element': {
         const values = hostsValues(e.tag)

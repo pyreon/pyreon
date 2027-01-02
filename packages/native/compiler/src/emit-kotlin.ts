@@ -9041,13 +9041,19 @@ const HEADING_TYPOGRAPHY: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
 /** While the runs of a text are written: a `<Text>` is a run of it then, no composable of its own. */
 let _inTextRuns = false
 
+/**
+ * The builder of a text, by a name that no app has. `buildAnnotatedString { append(…) }` would call the app's own function
+ * where it has one called `append` or `pop`, and read the builder's `length` where the app has a constant of that name.
+ */
+const RUNS = '__pyreonRuns'
+
 /** The runs of a text (`text-runs.ts`), as the statements that append them. */
 function kotlinTextRuns(runs: ChildIR[], indent: number): string[] {
   const outer = _inTextRuns
   _inTextRuns = true
   try {
     return groupRuns(runs).map((run) =>
-      Array.isArray(run) ? `append(${kotlinTextArg(madeElement('Text', [], run), indent)})` : emitKotlinChild({ kind: 'expr', expr: run }, indent),
+      Array.isArray(run) ? `${RUNS}.append(${kotlinTextArg(madeElement('Text', [], run), indent)})` : emitKotlinChild({ kind: 'expr', expr: run }, indent),
     )
   } finally {
     _inTextRuns = outer
@@ -9065,11 +9071,11 @@ function emitKotlinTextRun(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
     ...(weight === undefined ? [] : [`fontWeight = ${weight}`]),
   ]
   const lines = kotlinTextRuns(e.children, indent + 2)
-  if (own.length === 0 && lines.length < 2) return lines[0] ?? 'append("")'
+  if (own.length === 0 && lines.length < 2) return lines[0] ?? `${RUNS}.append("")`
   const pad = ' '.repeat(indent)
 
   // One expression, because a run can be a branch of a condition.
-  return `run {\n${(own.length === 0 ? lines : [`pushStyle(SpanStyle(${own.join(', ')}))`, ...lines, 'pop()']).map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}`
+  return `run {\n${(own.length === 0 ? lines : [`${RUNS}.pushStyle(SpanStyle(${own.join(', ')}))`, ...lines, `${RUNS}.pop()`]).map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}`
 }
 
 function kotlinTextArg(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -9078,7 +9084,7 @@ function kotlinTextArg(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     if (!runs.some((run) => run.kind === 'expr' && exprContainsJsx(run.expr))) return kotlinTextArg({ ...e, children: runs }, indent)
     const pad = ' '.repeat(indent + 2)
 
-    return `buildAnnotatedString {\n${kotlinTextRuns(runs, indent + 2).map((line) => pad + line).join('\n')}\n${' '.repeat(indent)}}`
+    return `AnnotatedString.Builder().also { ${RUNS} ->\n${kotlinTextRuns(runs, indent + 2).map((line) => pad + line).join('\n')}\n${' '.repeat(indent)}}.toAnnotatedString()`
   }
   if (e.children.length === 0) return '""'
   if (e.children.length === 1 && e.children[0]!.kind === 'text') return kotlinStr(e.children[0]!.value)

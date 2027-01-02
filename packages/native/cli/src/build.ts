@@ -578,8 +578,8 @@ export function conditionalKotlinImports(emitted: string): string {
     imports.push('import androidx.compose.ui.text.style.TextAlign')
   }
   // A `<Text>` inside a text: the string is built from styled runs.
-  if (emitted.includes('buildAnnotatedString {')) {
-    imports.push('import androidx.compose.ui.text.buildAnnotatedString')
+  if (emitted.includes('AnnotatedString.Builder()')) {
+    imports.push('import androidx.compose.ui.text.AnnotatedString')
   }
   if (emitted.includes('SpanStyle(')) {
     imports.push('import androidx.compose.ui.text.SpanStyle')

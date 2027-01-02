@@ -2077,6 +2077,7 @@ public struct Font {
   // signature says CGFloat, which is the same type on 64-bit and is not
   // reliably resolvable on the Linux toolchain this gate runs on.
   public static func custom(_ name: String, size: Double) -> Font { Font() }
+  public func weight(_ weight: Weight) -> Font { self }
   // .system(size:weight:design:) — the emit uses it for a numeric font size.
   // Real SwiftUI defaults weight and design, so both are optional here too; a
   // stub that REQUIRED them would reject the emit's one-argument call, which is

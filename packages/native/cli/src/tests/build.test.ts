@@ -428,9 +428,9 @@ describe('@pyreon/native-cli build', () => {
   })
 
   it('Kotlin conditional imports: the runs of a text pull theirs', () => {
-    const runs = conditionalKotlinImports('Text(text = buildAnnotatedString {\n  pushStyle(SpanStyle(fontSize = 14.sp))\n})')
+    const runs = conditionalKotlinImports('Text(text = AnnotatedString.Builder().also { runs -> runs.pushStyle(SpanStyle(fontSize = 14.sp)) }.toAnnotatedString())')
     const plain = conditionalKotlinImports('Text(text = "x")')
-    for (const line of ['import androidx.compose.ui.text.buildAnnotatedString', 'import androidx.compose.ui.text.SpanStyle']) {
+    for (const line of ['import androidx.compose.ui.text.AnnotatedString', 'import androidx.compose.ui.text.SpanStyle']) {
       expect(runs).toContain(line)
       expect(plain).not.toContain(line)
     }
