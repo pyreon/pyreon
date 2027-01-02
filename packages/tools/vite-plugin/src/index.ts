@@ -62,6 +62,7 @@ import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { appPackages, broughtAlong, installedPyreonPackages, pyreonFolders } from './app-packages'
 import { clientCommonjs } from './client-commonjs'
+import { isInstalled } from './installed-packages'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
@@ -106,7 +107,7 @@ import { ModuleSyntax } from './module-syntax'
 import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { isPyreon, librariesOn, nameOf } from './libraries'
-import { ownVersions } from './own-version'
+import type { OwnVersions } from './own-version'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type SourceMapLike } from './source-map-chain'
@@ -692,8 +693,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let compatServer: CompatPackages | undefined
   /** The installed packages that are built on Pyreon. */
   let libraries: ReadonlySet<string> = new Set()
-  // One build: it remembers the folders of the packages it has looked up.
-  const versions = ownVersions((name) => libraries.has(name))
+  /** Loaded when a server build meets an import of an installed package. It remembers what it has looked up. */
+  let versions: OwnVersions | undefined
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -820,7 +821,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
       checkWritten(this, bundle)
-      versions.checkBundle(this, bundle)
+      versions?.checkBundle(this, bundle)
     },
 
     config(userConfig, env) {
@@ -1097,8 +1098,13 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
           return resolved ?? undefined
         }
-        const file = await versions.fileOf(env, id, importer)
-        if (file) return this.resolve(file, importer, { skipSelf: true })
+        if (pkg && isInstalled(importer)) {
+          const { ownVersions } = await import('./own-version')
+          // Asked after the wait: several imports can come here at once, and all of them need the same one.
+          versions ??= ownVersions((name) => libraries.has(name))
+          const file = await versions.fileOf(env, id, importer)
+          if (file) return this.resolve(file, importer, { skipSelf: true })
+        }
       }
 
       // The dev-error-printer virtual module imports `@pyreon/compiler/diagnose`,
@@ -1152,7 +1158,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     load(id) {
-      versions.checkFile(this, id)
+      versions?.checkFile(this, id)
       if (id === HMR_RUNTIME_ID) {
         return HMR_RUNTIME_SOURCE
       }
