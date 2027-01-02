@@ -16,8 +16,8 @@ export interface Behind {
 interface Given {
   readonly at: AnyNode
   readonly value: AnyNode
-  /** It is put into what the name stands for (`fs.push(f)`). */
-  readonly isPart: boolean
+  /** `part`: it is put into what the name stands for (`fs.push(f)`). `default`: the name can have another value too (`(f = drop) =>`). */
+  readonly as: 'default' | 'part' | 'value'
 }
 
 /** These give a number, a text or a yes or no, or something that is drawn later. */
@@ -33,23 +33,24 @@ export const isStandard = (method: string | undefined): boolean => method !== un
 
 const givenIn = new WeakMap<AnyNode, ReadonlyMap<string, readonly Given[]>>()
 
-/** All that the file gives each name: at its declaration, in an assignment, as the item of a loop, or put into it. */
+/** All that the file gives each name: at its declaration, as its default, in an assignment, as the item of a loop, or put into it. */
 function allGiven(program: AnyNode): ReadonlyMap<string, readonly Given[]> {
   const before = givenIn.get(program)
   if (before !== undefined) return before
   const out = new Map<string, Given[]>()
-  const give = (names: readonly (string | undefined)[], at: AnyNode, value: AnyNode, isPart = false): void => {
-    for (const name of names) if (name !== undefined && value != null) out.set(name, [...(out.get(name) ?? []), { at, value, isPart }])
+  const give = (names: readonly (string | undefined)[], at: AnyNode, value: AnyNode, as: Given['as'] = 'value'): void => {
+    for (const name of names) if (name !== undefined && value != null) out.set(name, [...(out.get(name) ?? []), { at, value, as }])
   }
   someNode(program, (at) => {
     if (at.type === 'VariableDeclarator') give(namesIn(at.id), at.id, at.init)
+    if (at.type === 'AssignmentPattern') give(namesIn(at.left), at.left, at.right, 'default')
     if (at.type === 'AssignmentExpression') for (const target of targetsOf(at)) give([rootNameOf(target)], target, at.right)
     if (/^For(?:In|Of)Statement$/.test(at.type as string)) give(at.left.type === 'VariableDeclaration' ? namesIn(at.left.declarations[0].id) : targetsOf(at).map(rootNameOf), at.body, at.right)
     const method = at.type === 'CallExpression' ? methodOf(unwrapped(at.callee)) : undefined
     if (method === undefined) return false
     const list = unwrapped(at.callee).object
     for (const arg of at.arguments as AnyNode[]) {
-      if (MUTATING_METHODS.has(method) || COLLECTION_METHODS.has(method)) give([rootNameOf(list)], list, arg, true)
+      if (MUTATING_METHODS.has(method) || COLLECTION_METHODS.has(method)) give([rootNameOf(list)], list, arg, 'part')
       // `all.forEach((f) => f())`: `f` is an item of `all`.
       if (isStandard(method) && FUNCTIONS.has(arg.type as string)) give((arg.params as AnyNode[]).flatMap(namesIn), arg.body, list)
     }
@@ -121,11 +122,11 @@ function search(value: AnyNode, place: NamePlace, without: AnyNode | undefined, 
     if (name === 'undefined') return
     const declared = place.declared(name, at)
     const given = declared === undefined ? [] : (allGiven(place.program).get(name) ?? []).filter((one) => place.declared(name, one.at)?.node === declared.node)
-    isOutside ||= declared === undefined || (declared.parameter && given.length === 0)
+    isOutside ||= declared === undefined || (declared.parameter && given.every((one) => one.as === 'default'))
     if (declared === undefined || declared.node === without || !isNew(declared.node, `${name}.${field}`)) return
     if (FUNCTIONS.has(declared.node.type as string) && !declared.parameter) functions.add(declared.node)
     if ((declared.node.type as string).startsWith('Class')) visit(declared.node)
-    for (const { value: one, isPart } of given) if (!isPart || !isStandard(field)) visit(one, field)
+    for (const { value: one, as } of given) if (as !== 'part' || !isStandard(field)) visit(one, field)
   }
 
   const visitObject = (at: AnyNode, field?: string): void => {

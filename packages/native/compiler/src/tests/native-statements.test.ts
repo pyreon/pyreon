@@ -253,6 +253,28 @@ describe('what no platform can say stops the build, with the line and what to wr
     for (const target of TARGETS) expect(() => transform(source, { target }), target).toThrow(/input\.tsx:2:\d+: .*starts at `from`, which can be a fraction.*Math\.floor\(from\)/)
   })
 
+  describe('a map that a function changes, which is the default of a parameter', () => {
+    const file = (rest: string, body: string): string => `import { Text } from '@pyreon/primitives'
+const m = new Map<string, number>([['a', 1], ['b', 2], ['c', 3]])
+function drop(): void { m.delete('b') }
+interface Opt { end?: (text: string) => string }
+${rest}
+function all(): string { let s = ''; for (const [k] of m) { ${body} } return s }
+export function App() { return <Text onPress={drop}>{all()}</Text> }`
+
+    it.each([
+      ['its name', 'function go(f: () => void = drop): void { f() }', 'go(); s += k'],
+      ['an arrow that calls it', 'function go(f: () => void = () => drop()): void { f() }', 'go(); s += k'],
+      ['of the second parameter', 'function go(s: string, f: () => void = drop): string { f(); return s }', 's += go(k)'],
+    ])('%s', (_name, rest, body) => {
+      for (const target of TARGETS) expect(() => transform(file(rest, body), { target }), target).toThrow(/changes `m` while it walks over it, in `go`/)
+    })
+    it('a default that changes nothing is fine', () => {
+      const source = file("function end(text: string, o: Opt = {}): string { return o.end?.(text) ?? text }", 's += end(k)')
+      for (const target of TARGETS) expect(transform(source, { target }).code, target).toContain('end(k)')
+    })
+  })
+
   it('a Set of a component that its functions change, and that a loop walks', () => {
     const source = `import { Button, Text } from '@pyreon/primitives'
 import { signal } from '@pyreon/reactivity'
