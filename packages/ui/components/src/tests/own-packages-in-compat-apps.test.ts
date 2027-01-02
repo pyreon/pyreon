@@ -144,6 +144,16 @@ const views = (jsx: Make, panel: () => VNodeChild): [string, () => View][] => {
 
       return (n) => jsx(flow.Flow, { instance, class: `t${n}`, children: panel() })
     }],
+    ['Flow with a node in its JSX', () => {
+      const instance = flowOf()
+
+      return (n) => jsx(flow.Flow, { instance, class: `t${n}`, nodeTypes: { default: ({ id }: { id: string }) => jsx('b', { children: id }) }, children: jsx(flow.Panel, { children: panel() }) })
+    }],
+    ['Flow with an edge in its JSX', () => {
+      const instance = flow.createFlow({ nodes: flowOf().nodes(), edges: [{ id: 'ab', source: 'a', target: 'b', type: 'own' }] })
+
+      return (n) => jsx(flow.Flow, { instance, class: `t${n}`, edgeTypes: { own: () => jsx('path', { d: 'M0 0' }) }, children: jsx(flow.Panel, { children: panel() }) })
+    }],
     ['Background', inFlow((n) => jsx(flow.Background, { color: `t${n}` }))],
     ['MiniMap', inFlow((n) => jsx(flow.MiniMap, { class: `t${n}` }))],
     ['Controls', inFlow((n) => jsx(flow.Controls, { showLock: true, children: jsx('div', { title: `t${n}`, children: panel() }) }))],
@@ -328,6 +338,26 @@ describe.each(layers)('in a %s app', (_, load) => {
     expect(log).toEqual(hasPanel ? ['+1', '-1'] : [])
   })
 
+  it.each<[string, unknown]>([
+    ['CodeEditor', code.CodeEditor],
+    ['RichText', RichText],
+  ])('%s shows another editor when it gets one', async (_name, component) => {
+    const [one, two] = ['one', 'two'].map((name) => ({ _themeExplicit: true, _mount: async (el: HTMLElement) => el.append(name) }))
+    let next = (): void => {}
+    const App = () => {
+      const [instance, setInstance] = layer.useState(one)
+      next = () => setInstance(two)
+
+      return jsx(component, { instance })
+    }
+    stops.push(mount(jsx(App, {}), document.body.appendChild(document.createElement('div'))))
+    await settled()
+    expect(document.body.textContent).toBe('one')
+    next()
+    await settled()
+    expect(document.body.textContent).toBe('two')
+  })
+
   it.each([
     ['FileDrop', upload.FileDrop],
     ['FilePicker', upload.FilePicker],
@@ -345,12 +375,16 @@ describe.each(layers)('in a %s app', (_, load) => {
     stops.push(mount(jsx(App, {}), document.body.appendChild(document.createElement('div'))))
     await settled()
     const input = query<HTMLInputElement>(document.body, 'input[type=file]')
+    // A screen reader says a new text only in a region that was there before.
+    const region = query(document.body, '[data-pyreon-live]')
     for (const round of [1, 2]) {
       Object.defineProperty(input, 'files', { value: [new File(['1'], 'a.png'), new File(['1'], 'b.pdf')], configurable: true })
       input.dispatchEvent(new Event('change', { bubbles: true }))
       await settled()
       expect(document.body.textContent).toContain(`${round} taken, 1 refused`)
       expect(query(document.body, 'p').textContent).toBe('b.pdf')
+      expect(region.isConnected).toBe(true)
+      expect(region.textContent).toContain('1 file added')
     }
   })
 })

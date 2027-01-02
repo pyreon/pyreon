@@ -19,10 +19,12 @@ import type { RichTextProps } from '../types'
  * ```
  */
 export const RichText = /* @__PURE__ */ nativeCompat(function RichText(props: RichTextProps): VNodeChild {
-  // The element gets its editor when it is mounted, and keeps it: `instance` is read once.
+  // The element gets its editor when it is mounted, and keeps it: `instance` is read once, here, so that an app that comes
+  // from React or Preact gets a new element for another one.
+  const { instance } = props
   const containerRef = (el: Element | null): void => {
     if (!el) return
-    void props.instance._mount(el as HTMLElement)
+    void instance._mount(el as HTMLElement)
   }
 
   return (
