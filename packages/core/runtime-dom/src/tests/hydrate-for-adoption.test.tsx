@@ -194,6 +194,23 @@ describe('For hydration — keyed adoption', () => {
     end()
   })
 
+  // Each row as its key and its text.
+  it.each([
+    ['no row has a key', [[undefined, 'a'], [undefined, 'b'], [undefined, 'c']], [[undefined, 'a'], [undefined, 'b'], [undefined, 'c']], ['a'], [0]],
+    ['the browser has a key twice', [[1, 'a'], [2, 'c']], [[1, 'a'], [1, 'b'], [2, 'c']], ['a', 'c'], [0, 1]],
+  ])('%s: the first row with a key stays, as in any other update', async (_, server, browser, texts, kept) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const rows = (all: unknown[][]): RowData[] => all.map(([id, text]) => ({ id: id as number, label: signal(text as string) }))
+    const host = await ssrInto(rows(server))
+    const sent = [...host.querySelectorAll('b')]
+    const end = hydrateRoot(host, makeApp(() => rows(browser)))
+    warn.mockRestore()
+    const shown = [...host.querySelectorAll('b')]
+    expect(shown.map((b) => b.textContent)).toEqual(texts)
+    expect(shown.map((b) => sent.indexOf(b))).toEqual(kept)
+    end()
+  })
+
   it('one other row: that one is new, the rows beside it stay', async () => {
     const host = await ssrInto(mk([1, 2, 3]))
     const before = Array.from(host.querySelectorAll('b'))

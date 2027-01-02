@@ -1297,7 +1297,9 @@ function placesOf(keys: ListKey[], raws: string[], path: string): ((row: number)
   if (shown.length === texts.length) {
     if (other >= 0) differs(`row ${String(shown[other])}`, `row ${texts[other]}`)
   } else differs(`${shown.length} rows`, `${texts.length} rows`)
-  const places = new Map(keys.map((key, at) => [String(key), at]))
+  // Of two rows with one key the first one stays, as in every other update.
+  const places = new Map<string, number>()
+  for (const [at, key] of keys.entries()) if (!places.has(String(key))) places.set(String(key), at)
 
   return (row) => places.get(texts[row] as string)
 }
