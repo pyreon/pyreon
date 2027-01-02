@@ -12,8 +12,12 @@
  *     where a file that uses the type under another name calls something else so: `import { Row } from '@pyreon/coolgrid'`
  *     beside `import type { Row as Entry } from './models'`. Of several types the only exported one keeps its name.
  *
+ * `type Double = number` is none of them: it is the native type of its name (`native-scalars.ts`), so it keeps that in every
+ * file, and another type with the name steps aside (`Double_`). So does one with a name of TypeScript (`interface Record`).
+ *
  * A constant gives way to a type: `const Book = s.object({ … })` beside `type Book` is `BookValue`, wherever an import
- * names it. The type is what other files write down, and what a decoder takes.
+ * names it. The type is what other files write down, and what a decoder takes. A component gives way to a native type: beside
+ * `type Float = number` it is `FloatValue`.
  *
  * An import under another name (`import type { Item as Row }`), a type of a namespace import (`models.Item`), one that a
  * barrel passes on included, and `import('./models').Item` read as the import of the type itself: there is no second name
@@ -25,8 +29,10 @@ import { kotlinIdent, localBase, swiftIdent } from './identifier-safety'
 import { rebase } from './inline-hooks'
 import { type ModuleIndex, pathKey } from './module-index'
 import { type Declaration, type NameTable, nameTable } from './name-table'
+import { isNativeScalar, NATIVE_SCALARS } from './native-scalars'
+import { TS_UTILITY_TYPE_NAMES } from './parse'
 import { applyEdits } from './source-trace'
-import { type RenamedBindings, Renamer } from './swift-reserved-rename'
+import { isSwiftReservedName, type RenamedBindings, Renamer } from './swift-reserved-rename'
 import { escapeRegExp } from './verbatim-call-warning'
 
 // oxc's ESTree output, read structurally.
@@ -52,6 +58,8 @@ interface FileNames {
   readonly types: ReadonlyMap<string, boolean>
   /** The types that are values as well: an `enum`. */
   readonly enums: ReadonlySet<string>
+  /** The ones that are the native type of their name: `type Double = number`. */
+  readonly scalars: ReadonlySet<string>
   readonly values: ReadonlyMap<string, DeclaredValue>
   readonly imports: ReadonlyMap<string, PassedOn>
   readonly exports: ReadonlyMap<string, PassedOn>
@@ -168,6 +176,7 @@ function declaredBy(body: readonly Node[]): FileNames {
   const { listed, ...passedOn } = passedOnBy(body)
   const types = new Map<string, boolean>()
   const enums = new Set<string>()
+  const scalars = new Set<string>()
   const values = new Map<string, DeclaredValue>()
   for (const stmt of body) {
     const d = stmt.declaration ?? stmt
@@ -177,6 +186,7 @@ function declaredBy(body: readonly Node[]): FileNames {
       own.push(d.id.name)
       types.set(d.id.name, isExported || types.get(d.id.name) === true)
       if (d.type === 'TSEnumDeclaration') enums.add(d.id.name)
+      if (isNativeScalar(d)) scalars.add(d.id.name)
     } else {
       for (const { id, init } of d.type === 'VariableDeclaration' ? (d.declarations as Node[]) : [d]) {
         if (id?.type !== 'Identifier') continue
@@ -191,7 +201,7 @@ function declaredBy(body: readonly Node[]): FileNames {
     if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
   }
 
-  return { types, enums, values, ...passedOn }
+  return { types, enums, scalars, values, ...passedOn }
 }
 
 /** One declaration of the app. */
@@ -237,11 +247,16 @@ function declarationOf(path: string, name: string, index: ModuleIndex, seen = ne
   return imported && follow(imported)
 }
 
-/** The name native code would have for a type `name` if the app had no other: no character it cannot hold, and no word of the language. */
+/** The names that the compiler reads as a type of their own, whoever declares one: `Double`, and TypeScript's `Record` and `Date`. */
+const READ_BY_NAME: ReadonlySet<string> = new Set([...NATIVE_SCALARS.keys(), ...TS_UTILITY_TYPE_NAMES, 'Date'])
+
+/** The name native code would have for a type `name` if the app had no other: no character it cannot hold, no word of the language and none that is read as another type. */
 function nativeName(name: string, target: string): string {
   const base = localBase(name)
+  // `swift-reserved-rename.ts` gives Swift's own names their `_`.
+  const isTaken = READ_BY_NAME.has(base) && !(target === 'swift' && isSwiftReservedName(base))
 
-  return (target === 'swift' ? swiftIdent(base) : kotlinIdent(base)) === base ? base : `${base}_`
+  return !isTaken && (target === 'swift' ? swiftIdent(base) : kotlinIdent(base)) === base ? base : `${base}_`
 }
 
 /** `roots`, and every file of the app that one of them reaches. */
@@ -340,13 +355,17 @@ interface TypeRead {
   readonly name: string
 }
 
-/** The types that `file` reads: its own, the imported ones, those it passes on, and the members of a file (`models.Row`), which the text answers for. */
-function typesReadBy({ path, source }: AppFile, { types, imports, exports }: FileNames, index: ModuleIndex): TypeRead[] {
-  const reads: TypeRead[] = [...types.keys()].map((name) => ({ as: name, path, name }))
+/**
+ * The types that `file` reads: its own, the imported ones, those it passes on, and the members of a file (`models.Row`), which
+ * the text answers for. None that is a native type: it has one name everywhere.
+ */
+function typesReadBy({ path, source }: AppFile, { types, scalars, imports, exports }: FileNames, index: ModuleIndex): TypeRead[] {
+  const reads: TypeRead[] = [...types.keys()].filter((name) => !scalars.has(name)).map((name) => ({ as: name, path, name }))
   // A file compiled from memory has none beside it.
   if (index.readModule(path) === undefined) return reads
   const read = (as: string, found: { path: string; name: string } | undefined): void => {
-    if (found !== undefined && namesAt(found.path, index).types.has(found.name)) reads.push({ as, ...found })
+    const at = found && namesAt(found.path, index)
+    if (at?.types.has(found!.name) && !at.scalars.has(found!.name)) reads.push({ as, ...found! })
   }
   for (const [local, passedOn] of imports) {
     const found = behind(path, passedOn, index)
@@ -439,8 +458,10 @@ function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex
   const without = new Set(yielding.map(({ path, name }) => keyOf(path, name)))
   const parsed = filesToName(texts, target, new Set(yielding.map(({ name }) => nativeName(name, target))), index)
   const byName = new Map<string, OneType[]>()
+  const scalars = new Set(parsed.flatMap(({ names }) => [...names.scalars]))
   for (const { path, names } of parsed) {
     for (const [name, isExported] of names.types) {
+      if (names.scalars.has(name)) continue
       const native = nativeName(name, target)
       byName.set(native, [...(byName.get(native) ?? []), { path, name, isExported }])
     }
@@ -451,7 +472,7 @@ function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex
   const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
   for (const [native, types] of byName) given.addTypes(native, types, ({ path, name }) => !values.has(native) && !without.has(keyOf(path, name)))
   for (const { path, names } of parsed) {
-    for (const [name, { isConstant }] of names.values) if (isConstant && byName.has(nativeName(name, target))) given.addValue(path, name, 'Value')
+    for (const [name, { isConstant }] of names.values) if (scalars.has(name) || (isConstant && byName.has(nativeName(name, target)))) given.addValue(path, name, 'Value')
   }
   const inTexts = new Map(texts.map(({ file, types }) => [pathKey(file.path), types]))
 

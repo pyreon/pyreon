@@ -23,6 +23,7 @@
  * (`type Int = number`, a documented way to pick a native number type) are exempt.
  */
 
+import { NATIVE_SCALARS } from './native-scalars'
 import { applyEdits } from './source-trace'
 import { SWIFT_RESERVED_NAMES } from './swift-reserved-names'
 import { swiftCode } from './swift-source'
@@ -33,9 +34,6 @@ import { looksLikeAppModule } from './module-resolve'
 // oxlint-disable-next-line typescript/no-explicit-any
 type Node = any
 
-/** Names with a meaning the compiler gives them by spelling: a user alias `type Int = number` selects Swift's `Int`. */
-const PRIMITIVE_SPELLINGS: ReadonlySet<string> = new Set(['Double', 'Float', 'Int', 'Bool', 'String'])
-
 /**
  * Whether a user declaration named `name` must be renamed in Swift: a reserved name, or a reserved name followed by
  * underscores (`Task_`). The second half keeps the rename injective with no knowledge of other files: `Task` becomes
@@ -45,7 +43,7 @@ export function isSwiftReservedName(name: string | undefined): boolean {
   if (name === undefined) return false
   const stem = name.replace(/_+$/, '')
 
-  return SWIFT_RESERVED_NAMES.has(stem) && !PRIMITIVE_SPELLINGS.has(stem)
+  return SWIFT_RESERVED_NAMES.has(stem) && !NATIVE_SCALARS.has(stem)
 }
 
 /** The Swift spelling of a reserved user name: one more trailing underscore. */
