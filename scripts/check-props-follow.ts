@@ -11,7 +11,9 @@
 //
 // It knows the props by where they come from: a first parameter that is called `props` or `…Props`, or whose type is, and
 // what `splitProps`, `mergeProps`, `omit` or `pick` make of it. It does NOT see a value on its way through a `const`
-// (`const size = props.size`, `const { size } = props`), which is how a component reads a setting.
+// (`const size = props.size`, `const { size } = props`), which is how a component reads a setting. Nor does it see props
+// that are taken apart in the parameter (`({ size }: BoxProps)`), a component that returns one (`return props.label`),
+// and elements made with `jsx()` or `createElement()`.
 //
 // The follow tests see that too, and a part that follows beside a part that does not. So every component that a compiled
 // package exports is used in a `*follow*.test.ts` of the package (`@pyreon/test-utils/follows`), or in NOT_SWEPT with a

@@ -104,7 +104,8 @@ export function createFieldComponent<TValues extends object>(
     const name = info.name
     // Everything that an app can change is read in an accessor, so it follows a
     // signal. Only the binding below is chosen once, with the first `type`.
-    const inputType = props.type ?? inputTypeFor(info)
+    const inputType = () => props.type ?? inputTypeFor(info)
+    const firstType = inputType()
     const inputClass = () => props.inputClass
     const options = () => props.options ?? info.enumValues ?? []
     // Required is conveyed PROGRAMMATICALLY, not only by the visual " *" (which
@@ -121,10 +122,10 @@ export function createFieldComponent<TValues extends object>(
     //  - date → a Date. `z.date()` rejects the `yyyy-mm-dd` string the input
     //    produces, so the value is converted in and out here.
     const textBinding = (): Record<string, unknown> => {
-      if (inputType === 'number') {
+      if (firstType === 'number') {
         return { ...form.register(name, { type: 'number' }), inputmode: 'decimal' }
       }
-      if (inputType === 'date' && info.type === 'date') {
+      if (firstType === 'date' && info.type === 'date') {
         const base = form.register(name)
         return {
           ...base,
@@ -167,7 +168,7 @@ export function createFieldComponent<TValues extends object>(
               () => options().map((v) => h('option', { value: String(v) }, String(v))),
             )
           : h('input', {
-              type: () => props.type ?? inputType,
+              type: inputType,
               ...textBinding(),
               ...a11y,
               placeholder: () => props.placeholder,

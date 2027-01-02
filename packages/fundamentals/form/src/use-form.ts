@@ -1363,12 +1363,15 @@ function makeForm<TValues extends object>(options: UseFormOptions<TValues>): For
       return { threw: false }
     }
 
-    isSubmitting.set(true)
     try {
+      // Taken before the form says that it submits: with `<Form disabled={form.pending()}>` that disables every field,
+      // and a disabled field sends no value.
+      const values = getSubmitValues()
+      isSubmitting.set(true)
       // `issues` (from `@pyreon/form/issues`) decides whether what `onSubmit`
       // returned or threw carries field issues; when it does, they are on the
       // fields and the submit failed. Without it the core knows no carriers.
-      const result = await onSubmit(getSubmitValues() as Record<string, unknown>)
+      const result = await onSubmit(values as Record<string, unknown>)
       if (issues?.(result, false, startedAt === resets ? form : undefined)) return { threw: false }
       if (submit === submits) isSubmitSuccessful.set(true)
 

@@ -31,7 +31,7 @@ const Table = (props: Props) => h(Tasks.Table, mergeProps(props, { of: Tasks.use
 it('Field', async () => {
   const text = await follows<FieldProps<Row>>(
     Field,
-    { label: ['Title', 'Task'], type: ['text', 'password'], placeholder: ['Water the plants', 'Buy milk'], class: ['field', 'field wide'], inputClass: ['input', 'input wide'] },
+    { label: ['Title', 'Task'], type: ['password', 'search'], placeholder: ['Water the plants', 'Buy milk'], class: ['field', 'field wide'], inputClass: ['input', 'input wide'] },
     { around, props: { name: 'title' } },
   )
   expect(summary(text)).toEqual([])
@@ -43,6 +43,6 @@ it('Field', async () => {
 })
 
 it('Table', async () => {
-  const found = await follows<TableProps<Row>>(Table, { class: ['rows', 'rows wide'], cell: 'a row stays the element of its record, and draws a cell once' }, { around })
+  const found = await follows<TableProps<Row>>(Table, { class: ['rows', 'rows wide'], sortable: [true, false], cell: 'a row stays the element of its record, and draws a cell once' }, { around })
   expect(summary(found)).toEqual([])
 })

@@ -326,6 +326,28 @@ describe('disabled / readOnly', () => {
     expect(form.disabled()).toBe(true)
   })
 
+  it.each(['a value', 'an accessor'])('<Form disabled> that is %s: a form that is disabled while it submits sends all its values', async (written) => {
+    let sent: unknown
+    let finish = (): void => {}
+    const form = useForm({
+      initialValues: { email: 'a@b.cz', age: 3 },
+      onSubmit: (values) => {
+        sent = values
+
+        return new Promise<void>((resolve) => (finish = resolve))
+      },
+    })
+    const props = written === 'a value' ? { of: form, get disabled() { return form.pending() } } : { of: form, disabled: form.pending }
+    mount(h(Form, props), document.createElement('div'))
+
+    const submitted = form.handleSubmit()
+    await vi.waitFor(() => expect(form.disabled()).toBe(true))
+    expect(sent).toEqual({ email: 'a@b.cz', age: 3 })
+    finish()
+    await submitted
+    expect(form.disabled()).toBe(false)
+  })
+
   it('<Form readOnly> sets form-level readOnly', () => {
     const form = useForm({ initialValues: { name: '' }, onSubmit: () => {} })
     const ctr = document.createElement('div')
