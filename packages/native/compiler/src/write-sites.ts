@@ -71,8 +71,9 @@ function collect(n: unknown, out: WriteSite[]): void {
   const node = n as ExprIR
   if (node.kind === 'arrow') return
   if (node.kind === 'update') {
-    out.push({ kind: 'update', target: node.argument })
+    out.push(node.value === undefined ? { kind: 'update', target: node.argument } : { kind: 'assign', target: node.argument, op: node.op, value: node.value })
     collectIndexes(node.argument, out)
+    if (node.value !== undefined) collect(node.value, out)
 
     return
   }

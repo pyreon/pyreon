@@ -27,18 +27,14 @@ import androidx.compose.ui.input.pointer.pointerInput
  */
 fun <T> Modifier.pyreonSortableItem(state: PyreonSortableState<T>, key: String): Modifier =
     this.pointerInput(key) {
-        val extent =
-            if (state.axis == PyreonSortAxis.VERTICAL) size.height.toFloat()
-            else size.width.toFloat()
         detectDragGesturesAfterLongPress(
             onDragStart = { state.pickUp(key) },
             onDragEnd = { state.drop() },
             onDragCancel = { state.cancel() },
             onDrag = { change, dragAmount ->
                 change.consume()
-                val delta =
-                    if (state.axis == PyreonSortAxis.VERTICAL) dragAmount.y else dragAmount.x
-                state.dragBy(delta, extent)
+                if (state.axis == PyreonSortAxis.VERTICAL) state.dragBy(dragAmount.y, size.height.toFloat())
+                else state.dragBy(dragAmount.x, size.width.toFloat())
             },
         )
     }

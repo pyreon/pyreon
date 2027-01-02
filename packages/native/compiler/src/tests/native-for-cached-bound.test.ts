@@ -2,7 +2,7 @@
 // A native range loop evaluates its bound once, which is what caching it in a
 // second declarator does in JS, so when the extra names are read only in the
 // test, inlining them into the test and lowering the ordinary count loop is
-// exact. Any other use of an extra name keeps the loop warned, by name.
+// exact. Any other use of an extra name declares it before the loop, which is a `while` then.
 import { describe, expect, it } from 'vitest'
 import { validateKotlin, validateSwiftWithStubs } from '../validate'
 import { transform } from './first-party-plugins'
@@ -32,12 +32,14 @@ describe('for loop with a cached bound', () => {
   for (const [label, helper] of [
     ['the extra name is used in the body', `function sum(xs: number[]): number { let t = 0; for (let i = 0, n = xs.length; i < n; i++) { t += n } return t }`],
     ['the extra initialiser reads the counter', `function sum(xs: number[]): number { let t = 0; for (let i = 0, n = i + 3; i < n; i++) { t += i } return t }`],
-    ['the extra name is never read (its initialiser would be dropped)', `function sum(xs: number[]): number { let t = 0; for (let i = 0, j = xs.pop(); i < 2; i++) { t += i } return t }`],
+    ['the extra name is never read (its initialiser runs all the same)', `function sum(xs: number[]): number { let t = 0; for (let i = 0, j = xs.pop(); i < 2; i++) { t += i } return t }`],
   ] as const) {
-    it(`still warns, by name, when ${label}`, () => {
-      const r = transform(app(helper), { target: 'swift' })
-      expect(r.warnings.some((w) => w.includes('cached bound'))).toBe(true)
-      expect(r.code).not.toContain('for i in')
+    it(`is a while when ${label}`, () => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(app(helper), { target })
+        expect(r.code).toMatch(target === 'swift' ? /while i </ : /while \(i </)
+        expect(r.code).toMatch(/(?:let|var|val) [nj] = /)
+      }
     })
   }
 

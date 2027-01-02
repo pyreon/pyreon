@@ -62,7 +62,10 @@ public final class PyreonSortableState<T> {
     /// The nearest edge of `overKey`, `nil` when none.
     public private(set) var currentEdge: PyreonDropEdge?
 
-    public let axis: PyreonSortAxis
+    /// Which way the list runs. Can change while the list is on the screen.
+    public var axis: PyreonSortAxis
+    /// Whether the list refuses to be reordered now.
+    public var disabled = false
 
     public init(axis: PyreonSortAxis = .vertical) {
         self.axis = axis
@@ -97,6 +100,7 @@ public final class PyreonSortableState<T> {
 
     /// The pointer is over `key`, nearest `edge`.
     public func dragOver(_ key: String, edge: PyreonDropEdge) {
+        if disabled { return }
         overKey = key
         currentEdge = edge
     }
@@ -123,7 +127,7 @@ public final class PyreonSortableState<T> {
     @discardableResult
     public func drop(source: String, on target: String, edge: PyreonDropEdge) -> Bool {
         defer { cancel() }
-        guard let next = reordered(dragKey: source, dropKey: target, edge: edge) else {
+        guard !disabled, let next = reordered(dragKey: source, dropKey: target, edge: edge) else {
             return false
         }
         onReorderFn(next)

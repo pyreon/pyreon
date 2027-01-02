@@ -43,6 +43,7 @@ import { ElementNames } from './written-names'
 import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
+import { declaresLength, swiftCountLoop, swiftIndices, swiftLength, type RangeBound } from './swift-range'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
@@ -141,6 +142,7 @@ import {
   namedInlineParamType,
   classifyDynamicStylingAttr,
   exprHasOptionalLink,
+  asAssignment,
   exprReferencesIdent,
   structShapeKey as rawStructShapeKey,
   literalShapeKey,
@@ -208,8 +210,19 @@ import {
   optionalMemberTernary,
   recordObservation,
   rewriteObjectMapCall,
+  OBJECT_IS_NUMBERS,
+  refusedPatternDefault,
+  pairRead,
+  rewriteObjectIs,
   rewriteObjectKeys,
   rewriteObjectValues,
+  walkedPairs,
+  walksNothing,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -226,7 +239,6 @@ import {
   enumTyping,
   annotatedBindingType,
   keepsWrittenOptional,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -235,7 +247,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -269,6 +281,7 @@ import {
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { cutsAFraction, startsAtAFraction } from './whole-numbers'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -1600,6 +1613,13 @@ function paramEscapes(name: string, body: unknown): boolean {
 }
 
 /** number+float OR the source-spelled `Double`/`Float` alias typeRef. */
+/** A bound of a count loop, or a length, for swift-range.ts. */
+const swiftRangeBound = (expr: ExprIR, indent: number, text = emitSwiftExpr(expr, indent)): RangeBound => ({
+  expr,
+  text,
+  isFraction: isFloatTypeIR(inferType(expr, _activeInferCtx)),
+})
+
 function isFloatTypeIR(t: TypeIR): boolean {
   return (
     (t.kind === 'number' && t.float === true) ||
@@ -1669,26 +1689,8 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     if (recvT.kind === 'array') {
       const seed = e.args[1]
       const accT = seed !== undefined ? inferType(seed, _activeInferCtx) : recvT.element
-      const bindings: [string, TypeIR][] = [
-        [cb.params[0]!, accT],
-        [cb.params[1]!, recvT.element],
-      ]
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _activeInferCtx.locals.has(n),
-        prev: _activeInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) {
-        if (t.kind !== 'unknown') _activeInferCtx.locals.set(n, t)
-      }
-      try {
-        return e.args.map((a) => emitSwiftExpr(a, indent))
-      } finally {
-        for (const x of saved.reverse()) {
-          if (x.had) _activeInferCtx.locals.set(x.n, x.prev!)
-          else _activeInferCtx.locals.delete(x.n)
-        }
-      }
+
+      return withSwiftLocals([[cb.params[0]!, accT], [cb.params[1]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
     }
   }
 
@@ -3868,6 +3870,11 @@ function annotateComputedLiteral(
   return anno
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
 /**
  * Run `fn` with the given names typed in BOTH inference contexts (they alias
  * inside a component and differ at file scope), restoring them after. Every
@@ -3886,17 +3893,16 @@ function withSwiftLocals<T>(
     hadExpr: _exprInferCtx.locals.has(name),
     prevExpr: _exprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) {
-    if (t === undefined) continue
-    _activeInferCtx.locals.set(name, t)
-    _exprInferCtx.locals.set(name, t)
-  }
+  for (const [name, t] of bindings) for (const c of [_activeInferCtx, _exprInferCtx]) bindLocal(c, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const s of saved.reverse()) {
       if (s.had) _activeInferCtx.locals.set(s.name, s.prev!)
       else _activeInferCtx.locals.delete(s.name)
@@ -4067,7 +4073,7 @@ function bindsCallableHere(e: ExprIR): boolean {
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
  */
-function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): string[] {
+function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number, names?: LocalNames): string[] {
   // A local declared in a NESTED list (a loop body, a switch case, an if
   // branch) is typed here as it is declared, scoped to the list. The callers
   // seed only a body's TOP-LEVEL locals, so `for (const x of xs) { const v =
@@ -4078,10 +4084,9 @@ function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): stri
   // through one would stop reaching the other.
   const ctxs = [_exprInferCtx, _activeInferCtx] as const
   const saved = ctxs.map((c) => c.locals)
-  const exprCopy = new Map(saved[0])
-  _exprInferCtx.locals = exprCopy
-  if (_activeInferCtx !== _exprInferCtx)
-    _activeInferCtx.locals = saved[1] === saved[0] ? exprCopy : new Map(saved[1])
+  enterList(stmts, _exprInferCtx, names)
+  if (saved[1] === saved[0]) _activeInferCtx.locals = _exprInferCtx.locals
+  else enterList(stmts, _activeInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -4120,16 +4125,7 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
       return out
     }
     out.push(`${pad}${emitSwiftStatement(s, indent)}`)
-    if (s.kind === 'let') {
-      for (const c of [_exprInferCtx, _activeInferCtx]) {
-        if (c.locals.has(s.name)) continue
-        const t = inferType(s.expr, c)
-        const typed = localBindingType(s, t, c)
-        // Any known type, not only an optional one: every type-gated lowering of a nested local
-        // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-        if (typed.kind !== 'unknown') c.locals.set(s.name, typed)
-      }
-    }
+    if (s.kind === 'let') for (const c of [_exprInferCtx, _activeInferCtx]) bindLet(s, c)
   }
 
   return out
@@ -4621,6 +4617,19 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // callback arrows inside the bound closure's body see it false.
 let _typedClosureLet = false
 
+/** What a `for … in` walks over. Pairs are tuples of `key` and `value` (`walkedPairs`), as `PyreonMap` gives them. */
+function swiftWalked(iterable: ExprIR, indent: number): string {
+  const nothing = walksNothing(iterable, _activeInferCtx)
+  if (nothing !== undefined) throw thrownIn(iterable, new Error(`[Pyreon] ${nothing}`))
+  const pairs = walkedPairs(iterable, _activeInferCtx)
+  if (pairs === undefined) return emitSwiftExpr(iterable, indent)
+  if (pairs.from === 'fields') return `zip(${emitSwiftExpr(pairs.keys, indent)}, ${emitSwiftExpr(pairs.values, indent)}).map { (key: $0, value: $1) }`
+  const of = emitSwiftExpr(pairs.of, indent)
+  if (pairs.from === 'map') return of
+
+  return pairs.from === 'list' ? `${of}.enumerated().map { (key: $0.offset, value: $0.element) }` : `zip(pyreonRecordKeys(${of}), pyreonRecordValues(${of})).map { (key: $0, value: $1) }`
+}
+
 function emitSwiftStatement(s: StatementIR, indent: number): string {
   switch (s.kind) {
     // `let out: string` with no initializer. Always `var`: the whole point of
@@ -4721,6 +4730,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
+      const cut = cutsAFraction(s, inferType(s.target, _activeInferCtx), inferType(s.value, _activeInferCtx))
+      if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
@@ -4730,7 +4741,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         _pluginScope,
         () => swiftEmitContext(indent),
       )
+      const isFraction = numericFloatness(s.target) === 'double'
+      // Swift has no `%=` of fractions.
+      if (s.op === '%=' && isFraction && isReReadableExpr(s.target)) return emitSwiftStatement({ ...s, op: '=', value: { kind: 'binary', op: '%', left: s.target, right: s.value } }, indent)
       const target = emitSwiftExpr(s.target, indent)
+      if (spelled === undefined && isFraction && numericFloatness(s.value) === 'int' && unparenExpr(s.value).kind !== 'literal') return `${target} ${s.op} Double(${value})`
       // `x += y` over two integers through the overflow-safe helper, as the binary operator is.
       if (spelled === undefined && s.op.length === 2 && numericFloatness(s.target) === 'int') {
         const op = s.op[0]!
@@ -4768,6 +4783,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // as a statement (`{ let v = i; i += 1; return v }()` → "cannot call
       // value of non-function type"). Swift removed `++`/`--` in Swift 3.
       if (s.expr.kind === 'update') {
+        if (s.expr.value !== undefined) return emitSwiftStatement(asAssignment(s.expr), indent)
         const target = emitSwiftExpr(s.expr.argument, indent)
         if (numericFloatness(s.expr.argument) === 'int') {
           return `${target} = ${s.expr.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${target}, 1)`
@@ -4861,25 +4877,15 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'for-of': {
       const pad = ' '.repeat(indent)
-      const iter = emitSwiftExpr(s.iterable, indent)
+      const iter = swiftWalked(s.iterable, indent)
       // The item carries the iterated array's element type in the body's
       // scope — the sibling of the `for-range` counter registration below.
       // Unregistered, `acc += it * RATE` over an `[Int]` inferred `it` as
       // unknown, the binary coercion never fired, and swiftc rejected
       // `Int * Double` (Kotlin promotes, so only iOS failed).
-      const iterT = inferType(s.iterable, _activeInferCtx)
       // Both contexts: the narrowing guard reads the expression context, so an
       // item typed only in the active one could not be seen as optional.
-      const itemCtxs =
-        _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-      const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      itemCtxs.forEach((c, i) => {
-        const [had, prev] = itemSaved[i]!
-        if (had) c.locals.set(s.item, prev!)
-        else c.locals.delete(s.item)
-      })
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       const lbl = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
 
       return `${lbl}for ${swiftLoopBinding(s.item, lines)} in ${iter} {\n${lines}\n${pad}}`
@@ -4894,60 +4900,30 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Canonical count-loop. Step 1 → the range literals (`0..<n` /
       // `0...n`); a literal step > 1 → `stride(from:to:by:)`
       // (inclusive → `through:`). Ranges keep break/continue semantics.
+      const fraction = startsAtAFraction(s, inferType(s.from, _activeInferCtx))
+      if (fraction !== undefined) throw thrownIn(s.from, fraction)
       const pad = ' '.repeat(indent)
-      const fromT = inferType(s.from, _activeInferCtx)
-      const fromRaw = emitSwiftExpr(s.from, indent)
-      // A float FROM bound cannot seed an Int range/stride (and a Double
-      // stride would type the counter Double, breaking the Int-counter
-      // contract the body coercion relies on). Identity for integral-valued
-      // Doubles — the dominant shape, a Math.ceil/max result typed Double by
-      // JS `number`. Descending starts at floor(f), ascending at ceil(f).
-      const from = isFloatTypeIR(fromT)
-        ? s.down === true
-          ? `Int(floor(Double(${fromRaw})))`
-          : `Int(ceil(Double(${fromRaw})))`
-        : fromRaw
-      const toT = inferType(s.to, _activeInferCtx)
-      const toRaw = emitSwiftExpr(s.to, indent)
-      // A Double TO-bound makes `0..<n` a Range<Double> — not a Sequence at
-      // all. JS `i < n` trips ceil(n) times for fractional n (identity for
-      // integral), so the bound wraps `Int(ceil(...))`.
-      // Descending mirror: exclusive `i > n` stops ABOVE n (floor), the
-      // inclusive `i >= n` reaches down to ceil(n).
-      const to = isFloatTypeIR(toT)
-        ? s.down === true && s.inclusive !== true
-          ? `Int(floor(Double(${toRaw})))`
-          : `Int(ceil(Double(${toRaw})))`
-        : toRaw
+      // The counter is an Int, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
+      const from = swiftRangeBound(s.from, indent)
+      const to = swiftRangeBound(s.to, indent)
       // The counter is an Int in the body's scope — registering it lets the
       // binary-op coercion wrap `Double(i)` when it meets a Double
       // (`first + step * i` was 'Int * Double' on the charts engine; an
       // unregistered counter inferred unknown, so the coercion never fired).
-      const hadItem = _activeInferCtx.locals.has(s.item)
-      const prevItem = _activeInferCtx.locals.get(s.item)
-      _activeInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
-      else _activeInferCtx.locals.delete(s.item)
-      // Swift has no descending range literal — a `down` loop is always a
-      // negative-step stride (`stride(from: n, through: 0, by: -1)`).
-      const head =
-        s.down === true
-          ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${s.step !== undefined ? `-${emitSwiftExpr(s.step, indent)}` : '-1'})`
-          : s.step !== undefined
-            ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${emitSwiftExpr(s.step, indent)})`
-            : s.inclusive === true
-              ? `${from}...${to}`
-              : `${from}..<${to}`
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
+      const step = s.step === undefined ? undefined : emitSwiftExpr(s.step, indent)
+      const head = swiftCountLoop({ from, to, inclusive: s.inclusive === true, down: s.down === true, step })
 
-      return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
+
+      return `${rangeLabel}for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = swiftCondition(s.cond, (x) => emitSwiftExpr(x, indent))
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
 
-      return `repeat {\n${lines}\n${pad}} while ${cond}`
+      return `${s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''}repeat {\n${lines}\n${pad}} while ${cond}`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
@@ -5036,7 +5012,8 @@ function emitSwiftTry(s: Extract<StatementIR, { kind: 'try' }>, indent: number):
     // to an implicit `error`, which shadowed any user identifier named `error` in the body (a signal assigned there
     // failed `swiftc` with "cannot assign to value: 'error' is immutable"). `_` binds nothing.
     const binder = s.catchParam !== undefined ? ` let ${swiftIdent(s.catchParam)}` : ' _'
-    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2).join('\n')
+    const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2, names).join('\n')
     core = `${ipad}do {\n${bodyLines}\n${ipad}} catch${binder} {\n${catchLines}\n${ipad}}`
   } else {
     core = bodyLines
@@ -5901,6 +5878,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // known, so the rewrite lowers to a plain string-array literal;
       // recursing into the array emit produces the precise `[String]`.
       {
+        const same = rewriteObjectIs(e, _exprInferCtx)
+        if (same === 'numbers') throw new Error(`[Pyreon] ${OBJECT_IS_NUMBERS}`)
+        if (same !== null) return emitSwiftExpr(same, indent)
         const record = recordObservation(e, _exprInferCtx)
         if (record !== null) return `${record.fn}(${emitSwiftExpr(record.arg, indent)})`
         const rw = rewriteObjectMapCall(e, _exprInferCtx) ?? rewriteObjectKeys(e, _exprInferCtx)
@@ -6161,22 +6141,14 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           // `Array.from({ length: n }, (_, i) => body)` → `(0..<n).map { i in body }`.
           const range = objectLengthRangeForm(e)
           if (range !== null) {
-            // Seed the INDEX param as Int for the body emit — without it,
-            // every type-dependent lowering inside the body sees the param
-            // as unknown; the load-bearing case is the object-literal
-            // struct synthesis (`{ id: i, label: … }` bailed to a labelled
-            // TUPLE, whose key paths break `ForEach(id: \\.id)` — the 10k
-            // list-row shape). Save/restore mirrors the element-callback
-            // seeding idiom.
-            const had = _exprInferCtx.locals.has(range.indexParam)
-            const prev = _exprInferCtx.locals.get(range.indexParam)
-            _exprInferCtx.locals.set(range.indexParam, { kind: 'number' })
-            try {
-              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftExpr(range.body, indent)} })`
-            } finally {
-              if (had) _exprInferCtx.locals.set(range.indexParam, prev!)
-              else _exprInferCtx.locals.delete(range.indexParam)
-            }
+            // The index is a whole number in the body: without that every
+            // type-dependent lowering there sees it as unknown (`'row ' + i`,
+            // and an object literal `{ id: i, label: … }`, which became a
+            // labelled TUPLE, whose key paths break `ForEach(id: \\.id)`).
+            const turns = swiftIndices(swiftRangeBound(range.lenExpr, indent))
+            const body = withSwiftLocals([[range.indexParam, { kind: 'number' }]], () => emitSwiftExpr(range.body, indent))
+
+            return `(${turns}).map({ ${swiftIdent(range.indexParam)} in ${body} })`
           }
           const mapForm = arrayFromMapRewrite(e)
           if (mapForm !== null) return emitSwiftExpr(mapForm, indent)
@@ -6968,7 +6940,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 typeof padArg.value === 'string' &&
                 padArg.value.length === 1)
             if (e.args.length >= 1 && okPad) {
-              const len = argExprs[0]!
+              const len = isFloatTypeIR(inferType(e.args[0]!, _activeInferCtx)) ? `pyreonLength(${argExprs[0]!})` : argExprs[0]!
               const pad = e.args.length >= 2 ? argExprs[1]! : '" "'
               // The target length is in UTF-16 units, like `.length`.
               const fill = `String(repeating: ${pad}, count: max(0, (${len}) - ${obj}${objDot}utf16.count))`
@@ -6980,7 +6952,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           case 'repeat':
             // JS `str.repeat(n)` → Swift `String(repeating:count:)`.
             // Kotlin's `String.repeat(n)` matches JS as-is.
-            if (e.args.length === 1) return `String(repeating: ${obj}, count: ${argExprs[0]!})`
+            if (e.args.length === 1) return `String(repeating: ${obj}, count: ${swiftLength(swiftRangeBound(e.args[0]!, indent, argExprs[0]!))})`
             break
           case 'concat':
             // JS `arr.concat(other)` → Swift `arr + other` (immutable
@@ -7003,7 +6975,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 objExpr.callee.name === 'Array' &&
                 objExpr.args.length === 1
               ) {
-                const count = emitSwiftExpr(objExpr.args[0]!, indent)
+                const count = swiftLength(swiftRangeBound(objExpr.args[0]!, indent))
                 return `Array(repeating: ${argExprs[0]!}, count: ${count})`
               }
 
@@ -7364,6 +7336,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      const half = pairRead(e, _exprInferCtx)
+      if (half !== undefined) return emitSwiftExpr(half, indent)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7522,7 +7496,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const obj = emitSwiftExpr(e.object, indent)
         return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${obj})` : `${obj}.map { ${ERROR_MESSAGE_FN}($0) }`
       }
-      if (e.property === 'length') {
+      if (e.property === 'length' && !declaresLength(recvType, _exprInferCtx.structs)) {
         // `.utf16.count`, NOT `.count`, for a STRING receiver. Swift's
         // `String.count` counts GRAPHEME CLUSTERS; JS `.length` and Kotlin
         // `.length` both count UTF-16 code units. Executed on all three:
@@ -7781,6 +7755,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // parenthesized, and so is an operand whose own top-level operator is
       // one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const refused = refusedPatternDefault(e, _activeInferCtx)
+        if (refused !== undefined) throw new Error(`[Pyreon] ${refused}`)
         // `x ?? null` (the web's undefined → null) over a NON-optional `x` is `Optional(x)`: the same optional type
         // the inference gives the expression, without swiftc's "left side of nil coalescing operator has
         // non-optional type" (`x ?? nil`). An optional `x` keeps the `?? nil`. Kotlin drops it (no nested optional).
@@ -7939,6 +7915,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // usually the case in struct-init args). Swift's closure-return
       // inference covers it without annotation.
       const arg = emitSwiftExpr(e.argument, indent)
+      if (e.value !== undefined) return `({ ${emitSwiftStatement(asAssignment(e), indent)}; return ${arg} }())`
       const whole = numericFloatness(e.argument) === 'int'
       const step = whole ? `= ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1)` : e.op === '++' ? '+= 1' : '-= 1'
       // `++x` yields the value AFTER the step (#5287): step first, then read.
@@ -13666,17 +13643,18 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, r
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
   const seedCtxs = _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = paramsOf(e, _namesGivenTypes)
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
-  for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
+  for (const c of seedCtxs) for (const [n, t] of seeded) bindLocal(c, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
   _returnsFromTypedFunction = result !== undefined
   if (result !== undefined) _currentReturnType = result
   try {
     return emitSwiftArrowBody(e, indent)
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
       if (had) c.locals.set(n, prev!)
@@ -13787,6 +13765,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  */
 function resetSwiftEmitState(): void {
   _judged = false
+  _namesGivenTypes = NO_NAMES
   _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()

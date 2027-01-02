@@ -52,13 +52,12 @@ describe('assignment statements', () => {
     }
   })
 
-  it('lowers arithmetic compound assignment (+= -= *= /= %=)', () => {
+  it('lowers arithmetic compound assignment (+= -= *= %=)', () => {
     const body = `  const f = () => {
     let s = 1
     s += 10
     s -= 2
     s *= 3
-    s /= 2
     s %= 5
     return s
   }`
@@ -70,16 +69,34 @@ describe('assignment statements', () => {
     }
   })
 
+  it('`/=` keeps the fraction: the local is a Double from its first value on', () => {
+    const body = `  const f = () => {
+    let s = 27
+    s /= 2
+    s %= 5
+    return s
+  }`
+    for (const tgt of ['swift', 'kotlin'] as const) {
+      const out = transform(app(body), { target: tgt }).code
+      expect(out).toContain('var s = 27.0')
+      expect(out).toContain('s /= 2')
+      expect(out).toMatch(/f\(\)(?: ->|:) Double/)
+    }
+  })
+
   it('a NON-reassigned local stays immutable (let / val)', () => {
     const body = `  const f = () => { const k = 5; return k + 1 }`
     expect(transform(app(body), { target: 'swift' }).code).toContain('let k = 5')
     expect(transform(app(body), { target: 'kotlin' }).code).toContain('val k = 5')
   })
 
-  it('an exotic compound op (**=) keeps the warn-fallback (not lowered)', () => {
+  it('`**=` is an assignment like the others', () => {
     const body = `  const f = () => { let s = 2; s **= 3; return s }`
-    const r = transform(app(body), { target: 'swift' })
-    expect(r.warnings.some((w) => w.includes('AssignmentExpression'))).toBe(true)
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(app(body), { target })
+      expect(r.warnings).toEqual([])
+      expect(r.code).toMatch(/\bs = .*\bs\b.*3/)
+    }
   })
 
   it.skipIf(!isSwiftcAvailable())('Swift: loop-with-accumulator parses via swiftc -parse', () => {

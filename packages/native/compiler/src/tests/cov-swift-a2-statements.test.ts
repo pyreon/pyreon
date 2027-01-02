@@ -207,15 +207,20 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     // all — and a Double FROM bound would type the counter Double, breaking
     // the Int-counter contract the body coercion relies on.
     const { code } = sw(`    let s = 0
-    for (let i = 0; i < props.f; i++) { s += i }
-    for (let j = 0; j < props.d; j++) { s += j }
-    for (let k = props.f; k >= 0; k--) { s += k }
+    const wide = props.f
+    const high = props.d
+    for (let i = 0; i < wide; i++) { s += i }
+    for (let j = 0; j < high; j++) { s += j }
+    for (let k = Math.floor(props.f); k >= 0; k--) { s += k }
     n.set(s)`, 'props: { f: Float; d: Double }')
     // JS `i < n` trips ceil(n) times for a fractional n
-    expect(code).toContain('for i in 0..<Int(ceil(Double(f))) {')
-    expect(code).toContain('for j in 0..<Int(ceil(Double(d))) {')
-    // descending starts at floor(f)
-    expect(code).toContain('for k in stride(from: Int(floor(Double(f))), through: 0, by: -1) {')
+    expect(code).toContain('for i in stride(from: 0, through: pyreonLastTurn(Double(wide), inclusive: false), by: 1) {')
+    expect(code).toContain('for j in stride(from: 0, through: pyreonLastTurn(Double(high), inclusive: false), by: 1) {')
+    expect(code).toMatch(/for k in stride\(from: pyreonFirstTurn\(.*f.*, down: true\), through: 0, by: -1\) \{/)
+  })
+
+  it('a FROM bound that can be a fraction is named: a range would lose the fraction', () => {
+    for (const name of ['f', 'd']) expect(() => sw(`    for (let k = props.${name}; k >= 0; k--) { n.set(k) }`, 'props: { f: Float; d: Double }')).toThrow(`this \`for\` starts at \`props.${name}\`, which can be a fraction`)
   })
 
   it('an INT-typed bound is left exactly as written', () => {
@@ -223,6 +228,6 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     for (let i = 0; i < 4; i++) { s += i }
     n.set(s)`)
     expect(code).toContain('for i in 0..<4 {')
-    expect(code).not.toContain('Int(ceil(Double(4)))')
+    expect(code).not.toContain('Double(4)')
   })
 })

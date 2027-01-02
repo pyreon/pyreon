@@ -13,7 +13,7 @@ import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
-import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
+import type { AssignOp, AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
 
 /**
  * The body `const`s initialized with an object literal that a later statement writes THROUGH a property
@@ -908,6 +908,9 @@ export function isReReadableExpr(expr: ExprIR): boolean {
  * `Array.from({length}, (el, i) => …)` element-param guard): a false "yes"
  * only defers a lowering to a warning, never mis-emits.
  */
+/** `x = v`, used as a value, as the statement it is as well. */
+export const asAssignment = (e: Extract<ExprIR, { value: ExprIR; op: AssignOp }>): Extract<StatementIR, { kind: 'assign' }> => ({ kind: 'assign', target: e.argument, op: e.op, value: e.value })
+
 export function exprReferencesIdent(expr: ExprIR, name: string): boolean {
   switch (expr.kind) {
     case 'new-collection':
@@ -935,8 +938,9 @@ export function exprReferencesIdent(expr: ExprIR, name: string): boolean {
     case 'logical':
       return exprReferencesIdent(expr.left, name) || exprReferencesIdent(expr.right, name)
     case 'unary':
-    case 'update':
       return exprReferencesIdent(expr.argument, name)
+    case 'update':
+      return exprReferencesIdent(expr.argument, name) || (expr.value !== undefined && exprReferencesIdent(expr.value, name))
     case 'ternary':
       return (
         exprReferencesIdent(expr.cond, name) ||
@@ -1105,11 +1109,18 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
 
       return { ...expr, left, right }
     }
-    case 'unary':
-    case 'update': {
+    case 'unary': {
       const argument = substituteMatching(expr.argument, subst)
       if (argument === null) return null
       return { ...expr, argument }
+    }
+    case 'update': {
+      const argument = substituteMatching(expr.argument, subst)
+      if (argument === null) return null
+      if (expr.value === undefined) return { ...expr, argument }
+      const value = substituteMatching(expr.value, subst)
+
+      return value === null ? null : { ...expr, argument, value }
     }
     case 'ternary': {
       const cond = substituteMatching(expr.cond, subst)
@@ -1335,8 +1346,9 @@ function walkLowerParams(
     case 'logical':
       return { ...expr, left: rec(expr.left), right: rec(expr.right) }
     case 'unary':
-    case 'update':
       return { ...expr, argument: rec(expr.argument) }
+    case 'update':
+      return expr.value === undefined ? { ...expr, argument: rec(expr.argument) } : { ...expr, argument: rec(expr.argument), value: rec(expr.value) }
     case 'ternary':
       return { ...expr, cond: rec(expr.cond), then: rec(expr.then), otherwise: rec(expr.otherwise) }
     case 'arrow':

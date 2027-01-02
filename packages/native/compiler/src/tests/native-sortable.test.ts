@@ -195,9 +195,66 @@ export function App() {
       expect(w.some((x) => x.includes('onCrossListReceive'))).toBe(true)
     })
 
-    it('label (screen-reader text) warns and points at accessibilityLabel', () => {
-      const w = transform(withOption(`label: (i) => i`), { target: 'swift' }).warnings
-      expect(w.some((x) => x.includes('label') && x.includes('accessibilityLabel'))).toBe(true)
+    it.each(['label: (i) => i', `messages: { roleDescription: 'row' }`])('`%s` (screen-reader text) warns and points at accessibilityLabel', (option) => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const w = transform(withOption(option), { target }).warnings
+        expect(w.some((x) => x.includes(`\`${option.split(':')[0]}\``) && x.includes('accessibilityLabel'))).toBe(true)
+      }
+    })
+
+    it('a `disabled` with several statements warns by name', () => {
+      const w = transform(withOption('disabled: () => { return items().length < 2 }'), { target: 'swift' }).warnings
+      expect(w.some((x) => x.includes('`disabled` must be a boolean or a function with one expression'))).toBe(true)
+    })
+  })
+
+  describe('`axis` and `disabled` follow a prop or a signal', () => {
+    const list = (options: string) => `import { signal } from '@pyreon/reactivity'
+import { useSortable } from '@pyreon/dnd'
+import { Stack, Text } from '@pyreon/primitives'
+export function Row(props: { across: boolean; axis: 'vertical' | 'horizontal'; locked: boolean }) {
+  const items = signal<string[]>(['a', 'b'])
+  const wide = signal(false)
+  const s = useSortable({ items: () => items(), by: (i) => i, onReorder: (n) => items.set(n), ${options} })
+  return (<Stack ref={s.containerRef}>
+    <For each={items()} by={(i) => i}>
+      {(item) => <Text ref={s.itemRef(item)}>{item}</Text>}
+    </For>
+  </Stack>)
+}`
+    const cases = [
+      ['a prop as the axis', 'axis: props.axis'],
+      ['a choice by a prop', `axis: props.across ? 'horizontal' : 'vertical'`],
+      ['a choice by a signal', `axis: wide() ? 'horizontal' : 'vertical'`],
+      ['a prop as disabled', 'disabled: props.locked'],
+      ['a function as disabled', 'disabled: () => props.locked || wide()'],
+      ['both', `axis: props.axis, disabled: () => wide()`],
+    ] as const
+
+    it.each(cases)('%s', (_name, options) => {
+      const [ios, android] = [swift(list(options)), kotlin(list(options))]
+      expect([ios.warnings, android.warnings]).toEqual([[], []])
+      expect(ios.code).not.toContain('PyreonSortableState<String>(axis:')
+      for (const property of ['axis', 'disabled']) {
+        const set = options.includes(`${property}:`)
+        // `initial: true` sets the first value; the comparison is made in `body`, so a prop is the current one.
+        expect(new RegExp(`\\.onChange\\(of: .+, initial: true\\) \\{ _, pyreonNow in s\\.${property} = pyreonNow`).test(ios.code)).toBe(set)
+        expect(android.code.includes(`s.${property} = `)).toBe(set)
+      }
+    })
+
+    it.skipIf(!isSwiftcAvailable())('Swift: every form type-checks', () => {
+      for (const [name, options] of cases) {
+        const r = validateSwiftWithStubs(swift(list(options)).code)
+        expect(r.ok, `${name}: ${r.error ?? ''}`).toBe(true)
+      }
+    })
+
+    it.skipIf(!isKotlincAvailable())('Kotlin: every form type-checks', () => {
+      for (const [name, options] of cases) {
+        const r = validateKotlin(kotlin(list(options)).code)
+        expect(r.ok, `${name}: ${r.error ?? ''}`).toBe(true)
+      }
     })
   })
 

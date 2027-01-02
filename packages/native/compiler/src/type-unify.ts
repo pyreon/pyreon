@@ -230,8 +230,10 @@ export function propertyWriteClashWarning(target: ExprIR, declared: TypeIR, valu
   )
 }
 
-function memberPath(e: ExprIR): string | undefined {
+/** `p.x`, `xs[…].n`: a place, for a message. */
+export function memberPath(e: ExprIR): string | undefined {
   if (e.kind === 'identifier') return e.name
+  if (e.kind === 'unary' && e.op === 'non-null') return memberPath(e.argument)
   if (e.kind !== 'member' && e.kind !== 'index') return undefined
   const object = memberPath(e.object)
   if (object === undefined) return undefined

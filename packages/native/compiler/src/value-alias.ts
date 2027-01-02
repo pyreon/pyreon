@@ -576,6 +576,14 @@ function accessPath(e: ExprIR, ids: WeakMap<ExprIR, string>): string | undefined
   return undefined
 }
 
+/** The path of `xs` in `xs.entries()` and in `Object.entries(xs)` (`keys`, `values`). */
+function entriesPath(e: ExprIR, ids: WeakMap<ExprIR, string>): string | undefined {
+  if (e.kind !== 'call' || e.callee.kind !== 'member' || !/^(?:entries|keys|values)$/.test(e.callee.property)) return undefined
+  const isObject = e.callee.object.kind === 'identifier' && e.callee.object.name === 'Object'
+
+  return isObject ? e.args[0] && accessPath(e.args[0], ids) : e.args.length === 0 ? accessPath(e.callee.object, ids) : undefined
+}
+
 /** How a written target reads in the warning: `o.inner.n`, `todos()[…].done`. */
 export function describeAccess(e: ExprIR): string {
   return display(e)
@@ -784,8 +792,14 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     use(`${path}[]`, false)
     iterate(path)
     visitIndexes(s.iterable, (i) => own.push(i))
+  } else if (s.kind === 'for-of' && entriesPath(s.iterable, ids) !== undefined) {
+    // The same for `xs.entries()` and `Object.entries(r)`. A body that changes what they walk over has stopped the build
+    // (`statementForm`), but for the entry of the turn.
+    use(`${entriesPath(s.iterable, ids)}[]`, false)
+    visitIndexes(s.iterable, (i) => own.push(i))
   } else if (s.kind === 'expr' && s.expr.kind === 'update') {
     visitIndexes(s.expr.argument, (i) => own.push(i))
+    if (s.expr.value !== undefined) own.push(s.expr.value)
   } else {
     for (const [k, v] of Object.entries(s)) {
       if (s.kind === 'let' && k === 'name') continue

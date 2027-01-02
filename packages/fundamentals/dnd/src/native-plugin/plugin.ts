@@ -6,10 +6,10 @@
 // containers (`midOrder`): `.onAppear` on SwiftUI (a `@State` initializer cannot capture `self`), a `bind` call
 // in the composable body on Compose.
 //
-// v1 lowers the four load-bearing options. Options that would silently do NOTHING natively — `groupId` /
-// `onCrossListDrop` / `onCrossListReceive` (cross-list boards) and `label` (screen-reader announcement text) —
-// WARN by name rather than being dropped without a word, because a board that quietly stops accepting
-// cross-list drops on device is the worst possible failure.
+// `axis` and `disabled` are properties of the engine that follow their value: `.onChange(of:initial:)` on SwiftUI (the
+// closure of `.onAppear` would keep the first value of a prop), an assignment in the composable body on Compose. A written
+// `axis` stays an argument. Every other option of the web hook is a warning with its name: a board that stops accepting
+// cross-list drops on a device must not do so without a word.
 
 import {
   staticPropKey,
@@ -39,7 +39,11 @@ interface SortablePayload {
   readonly keyBody: ExprIR
   readonly reorderParam: string
   readonly reorderBody: readonly StatementIR[]
+  /** Written out: `'vertical'` or `'horizontal'`. */
   readonly axis: 'vertical' | 'horizontal'
+  /** A test that is true while the list runs horizontally. */
+  readonly horizontal: ExprIR | null
+  readonly disabled: ExprIR | null
 }
 
 const payloadOf = (decl: ExtDecl): SortablePayload => decl.payload as unknown as SortablePayload
@@ -60,6 +64,8 @@ const recognizeSortable: CallRecognizer = (_call, ctx) => {
   let reorderParam: string | undefined
   let reorderBody: StatementIR[] | undefined
   let axis: 'vertical' | 'horizontal' = 'vertical'
+  let horizontal: ExprIR | null = null
+  let disabled: ExprIR | null = null
 
   for (const prop of (configArg.properties as AnyNode[] | undefined) ?? []) {
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
@@ -97,14 +103,24 @@ const recognizeSortable: CallRecognizer = (_call, ctx) => {
             : [{ kind: 'expr' as const, expr: ctx.expr(valueNode.body as AnyNode) }]
       }
     } else if (keyName === 'axis') {
-      if (valueNode?.type === 'Literal' && valueNode.value === 'horizontal') axis = 'horizontal'
+      if (valueNode?.type === 'Literal') axis = valueNode.value === 'horizontal' ? 'horizontal' : 'vertical'
+      else {
+        const value = ctx.expr(valueNode as AnyNode)
+        const isCompound = value.kind === 'ternary' || value.kind === 'logical'
+        horizontal = { kind: 'comparison', op: '==', left: isCompound ? { kind: 'paren', inner: value } : value, right: { kind: 'literal', value: 'horizontal' } }
+      }
+    } else if (keyName === 'disabled') {
+      const getter = valueNode?.type === 'ArrowFunctionExpression' || valueNode?.type === 'FunctionExpression'
+      if (getter && valueNode.body?.type === 'BlockStatement') {
+        ctx.report(`useSortable declaration \`${name}\`: \`disabled\` must be a boolean or a function with one expression (\`() => locked()\`). It is left out, so the list can always be reordered.`)
+      } else disabled = ctx.expr((getter ? valueNode.body : valueNode) as AnyNode)
     } else if (keyName === 'groupId' || keyName === 'onCrossListDrop' || keyName === 'onCrossListReceive') {
       ctx.report(
         `useSortable declaration \`${name}\`: \`${keyName}\` (cross-list boards) has NO native lowering — the native engine reorders WITHIN one list only, so a drag between two lists will not fire on iOS/Android. Keep a cross-list board behind a \`<Web>\` escape hatch, or model the move explicitly (remove from one signal, insert into the other).`,
       )
-    } else if (keyName === 'label') {
+    } else if (keyName === 'label' || keyName === 'messages') {
       ctx.report(
-        `useSortable declaration \`${name}\`: \`label\` (screen-reader announcement text) is not used natively — VoiceOver/TalkBack announce the item's own accessibility label instead. Set \`accessibilityLabel\` on the row for a native-friendly announcement.`,
+        `useSortable declaration \`${name}\`: \`${keyName}\` (screen-reader announcement text) is not used natively — VoiceOver/TalkBack announce the item's own accessibility label instead. Set \`accessibilityLabel\` on the row for a native-friendly announcement.`,
       )
     }
   }
@@ -127,7 +143,7 @@ const recognizeSortable: CallRecognizer = (_call, ctx) => {
     )
     return undefined
   }
-  return { type: SORTABLE_TYPE, payload: { itemsBody, keyParam, keyBody, reorderParam, reorderBody, axis } as never }
+  return { type: SORTABLE_TYPE, payload: { itemsBody, keyParam, keyBody, reorderParam, reorderBody, axis, horizontal, disabled } as never }
 }
 
 const rowElement = (type: TypeIR): TypeIR => (type.kind === 'array' ? type.element : { kind: 'unknown' })
@@ -148,6 +164,16 @@ const kotlinKey = (ctx: EmitContext, key: ExprIR, at: number): string => {
   return ctx.inferType(key).kind === 'string' ? emitted : `(${emitted}).toString()`
 }
 
+/** The engine properties that follow a value: the property, the value, and what the property gets for it. */
+const followed = (decl: ExtDecl, ctx: EmitContext, axis: (test: string) => string): { property: string; value: string; set: (now: string) => string }[] => {
+  const { horizontal, disabled } = payloadOf(decl)
+
+  return [
+    ...(horizontal === null ? [] : [{ property: 'axis', value: ctx.expr(horizontal, 8), set: axis }]),
+    ...(disabled === null ? [] : [{ property: 'disabled', value: ctx.expr(disabled, 8), set: (now: string) => now }]),
+  ]
+}
+
 const sortableDecl: DeclEmitter = {
   // The declaration was a closed `sortable` compiler kind before it moved here; the struct names the compiler
   // derives from a declaration's shape hash it under that name, so emitted names did not move.
@@ -161,6 +187,8 @@ const sortableDecl: DeclEmitter = {
       const name = ctx.ident(decl.name)
       // An empty callback body is ONE blank line (the statements joined), which a caller leaves unindented.
       const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 10, undefined, { callback: true }).map((st) => `    ${st}`)
+      const follows = followed(decl, ctx, (test) => `${test} ? .horizontal : .vertical`)
+
       return [
         `.onAppear {`,
         `  ${name}.bind(`,
@@ -171,15 +199,19 @@ const sortableDecl: DeclEmitter = {
         `    }`,
         `  )`,
         `}`,
+        ...follows.map((f) => `.onChange(of: ${f.value}, initial: true) { _, pyreonNow in ${name}.${f.property} = ${f.set('pyreonNow')} }`),
       ]
     },
     kotlin(decl, ctx) {
       const { itemsBody, keyParam, keyBody, reorderParam, reorderBody } = payloadOf(decl)
       const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 4, undefined, { callback: true }).map((st) => `  ${st}`)
+      const follows = followed(decl, ctx, (test) => `if (${test}) PyreonSortAxis.HORIZONTAL else PyreonSortAxis.VERTICAL`)
+
       return [
         `${ctx.ident(decl.name)}.bind({ ${ctx.expr(itemsBody, 2)} }, { ${ctx.ident(keyParam)} -> ${kotlinKey(ctx, keyBody, 2)} }) { ${ctx.ident(reorderParam)} ->`,
         ...body,
         `}`,
+        ...follows.map((f) => `${ctx.ident(decl.name)}.${f.property} = ${f.set(f.value)}`),
       ]
     },
   },

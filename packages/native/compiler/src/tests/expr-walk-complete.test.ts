@@ -21,7 +21,7 @@ const SAMPLES: { [K in ExprIR['kind']]: { expr: Extract<ExprIR, { kind: K }>; ma
   comparison: { expr: { kind: 'comparison', op: '==', left: id('m'), right: id('m') }, markers: 2 },
   logical: { expr: { kind: 'logical', op: '&&', left: id('m'), right: id('m') }, markers: 2 },
   unary: { expr: { kind: 'unary', op: '!', argument: id('m') }, markers: 1 },
-  update: { expr: { kind: 'update', op: '++', argument: id('m') }, markers: 1 },
+  update: { expr: { kind: 'update', op: '=', argument: id('m'), value: id('m') }, markers: 2 },
   ternary: { expr: { kind: 'ternary', cond: id('m'), then: id('m'), otherwise: id('m') }, markers: 3 },
   arrow: { expr: { kind: 'arrow', params: [], body: id('m') }, markers: 1 },
   'ext-expr': { expr: { kind: 'ext-expr', plugin: 'p', type: 'n', payload: {}, args: [id('m')] }, markers: 1 },

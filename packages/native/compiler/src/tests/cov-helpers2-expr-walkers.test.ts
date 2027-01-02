@@ -168,7 +168,7 @@ export function App() {
 
 /** True when the range lowering FIRED (so the walker found no free `el`). */
 function lowered(body: string): boolean {
-  return sw(rangeApp(body)).includes('(0..<n).map({ i in')
+  return sw(rangeApp(body)).includes('(0..<Swift.max(0, n)).map({ i in')
 }
 
 describe('exprReferencesIdent — the walker reaches every node kind', () => {

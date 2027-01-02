@@ -16,9 +16,8 @@ import { transform } from '../index'
 import {
   isSwiftcAvailable,
   isKotlincAvailable,
-  isSwiftUIAvailable,
   validateSwift,
-  validateSwiftTypecheck,
+  validateSwiftWithStubs,
   validateKotlin,
 } from '../validate'
 
@@ -38,7 +37,7 @@ const COMPUTEDS = `  const created = computed(() => Array(n()).fill(0))
 describe('JS .fill / .at → native idiom', () => {
   it('Swift: fill → Array(repeating:count:); at → bounds-checked Optional', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'swift' }).code
-    expect(out).toContain('Array(repeating: 0, count: n)')
+    expect(out).toContain('Array(repeating: 0, count: pyreonLength(n))')
     expect(out).toContain('private var created: [Int]')
     // at: negative index resolves count + i, bounds-checked → nil; typed T?
     expect(out).toContain('ids.indices.contains')
@@ -50,7 +49,7 @@ describe('JS .fill / .at → native idiom', () => {
 
   it('Kotlin: fill → List(n){v}; at → getOrNull with negative-index resolve', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'kotlin' }).code
-    expect(out).toContain('List((n).toInt()) { 0L }')
+    expect(out).toContain('List(pyreonLength(n)) { 0L }')
     expect(out).toContain('ids.getOrNull(if ((0) < 0) ids.size + (0) else (0))')
     expect(out).toContain('ids.size + (-1)')
     expect(out).not.toContain('.fill(')
@@ -65,9 +64,10 @@ describe('JS .fill / .at → native idiom', () => {
 
   // Bisect-load-bearing: the OLD `Array(n).fill(0)` / `ids.at(i)` emit are
   // swiftc TYPE errors (no such members) — `-parse` does NOT catch them.
-  it.skipIf(!isSwiftUIAvailable())('emitted Swift TYPECHECKS against real SwiftUI', () => {
+  // The length goes through the runtime (`pyreonLength`), so the runtime's declarations are there too.
+  it.skipIf(!isSwiftcAvailable())('emitted Swift TYPECHECKS with the runtime', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'swift' }).code
-    const r = validateSwiftTypecheck(out)
+    const r = validateSwiftWithStubs(out)
     expect(r.ok, r.error ?? '').toBe(true)
   })
 

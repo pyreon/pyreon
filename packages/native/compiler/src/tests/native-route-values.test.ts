@@ -112,8 +112,8 @@ describe('what a list or an object is given counts for what holds it', () => {
   bothWays({
     'a list in a map': ["() => { for (const act of kinds.get('a')) act() }", "const kinds: any = new Map()\nfunction on(name: string, act: any) { if (!kinds.has(name)) kinds.set(name, []); kinds.get(name).push(act) }\non('a', OWN)"],
     'a list that a method gives': ['() => { for (const act of kinds[key]()) act() }', 'const list: any[] = []\nconst kinds: any = { all: () => list }\nkinds[key]().push(OWN)'],
-    'by a function that copies': ['() => kit.go()', 'const kit: any = { go: () => 1 }\nconst copy = (to: any, from: any) => { for (const name of Object.keys(from)) to[name] = from[name] }\ncopy(kit, { go: OWN })'],
-    'by a method that copies': ['() => kit.go()', 'const kit: any = { go: () => 1 }\nconst tools = { copy(to: any, from: any) { for (const name of Object.keys(from)) to[name] = from[name] } }\ntools.copy(kit, { go: OWN })'],
+    'by a function that copies': ['() => kit.go()', 'const kit: any = { go: () => 1 }\nconst copy = (to: any, from: Record<string, () => unknown>) => { for (const name of Object.keys(from)) to[name] = from[name] }\ncopy(kit, { go: OWN })'],
+    'by a method that copies': ['() => kit.go()', 'const kit: any = { go: () => 1 }\nconst tools = { copy(to: any, from: Record<string, () => unknown>) { for (const name of Object.keys(from)) to[name] = from[name] } }\ntools.copy(kit, { go: OWN })'],
   })
 })
 

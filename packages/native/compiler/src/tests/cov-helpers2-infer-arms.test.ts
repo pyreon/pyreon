@@ -272,7 +272,7 @@ describe('objectLengthRangeForm — every refusal is a NAMED warning, not a mis-
       transform(app(`  const a = computed(() => Array.from({ length: n() }, (_, i) => { return i }))`), {
         target: 'swift',
       }).code,
-    ).toContain('(0..<n).map({ i in')
+    ).toContain('(0..<Swift.max(0, n)).map({ i in')
   })
 
   it('a MULTI-statement block body IS deferred (the guard that does fire)', () => {
@@ -769,15 +769,10 @@ export function App() { return (<Stack><Text>{pick(2)}</Text></Stack>) }`,
     ).toContain('var lbl: String')
   })
 
-  it('but the for-of ITEM binding is NOT seeded, so returning it degrades to Any', () => {
-    // A documented asymmetry, locked so a future fix is a deliberate change:
-    // `findFirstReturnExpr` seeds `let` bindings it walks past but not a
-    // for-of item (unlike `widenFloatLocals`, which binds the item from the
-    // iterated element type). Degrading is SAFE — `Any` compiles for an
-    // interpolation — but it is a real gap for a typed consumer.
+  it('…where the ITEM of the loop has the type of an element, so returning it is typed', () => {
     expect(
       annot(`  const lbl = computed(() => { for (const x of ss()) { return x } return 'none' })`, 'lbl'),
-    ).toContain('var lbl: Any')
+    ).toContain('var lbl: String')
   })
 
   it('…and binds a `let` seen ABOVE the return, so the return resolves through it', () => {

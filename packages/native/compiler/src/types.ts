@@ -451,6 +451,9 @@ export type RouteGuardIR =
  * and `expr` (call-expression as statement). Future expansions
  * (`for`, `while`, `try`) deliberately deferred.
  */
+/** The assignments that both platforms have. The others (`**=`, `??=`) are written out: `x = x ** v`. */
+export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=' | '%='
+
 export type StatementIR =
   /**
    * `const text = draft().trim()` — local binding inside a fn body.
@@ -534,7 +537,10 @@ export type StatementIR =
       kind: 'for-range'
       item: string
       from: ExprIR
+      /** The source says that `from` is a whole number, whatever its type is: `Math.floor(x)` is a Double. */
+      isWholeStart?: true
       to: ExprIR
+      label?: string
       inclusive?: boolean
       /** A DESCENDING loop (`for (let i = n; i >= 0; i--)` / `i -= k`) — Swift `stride(by: -k)`, Kotlin `downTo`. */
       down?: boolean
@@ -547,19 +553,20 @@ export type StatementIR =
    * leaving semantically wrong residue (the post-loop reads saw the
    * initial values).
    */
-  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[] }
+  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[]; label?: string }
   /**
    * `switch (x) { case 'a': …; default: … }` — Swift `switch x { case
    * "a": … }` / Kotlin `when (x) { "a" -> { … } }`. Each entry groups
    * consecutive `case` labels (`tests`) that share one body; `tests: []`
-   * is the `default` / `else` branch. JS fall-through is NOT modeled
-   * beyond empty-case label grouping (Swift/Kotlin don't fall through) —
-   * a trailing `break` per case is stripped at parse.
+   * is the `default` / `else` branch. Each body holds all that its case runs
+   * (`switch-case.ts`): Swift and Kotlin don't fall through.
    */
   | {
       kind: 'switch'
       discriminant: ExprIR
       cases: { tests: ExprIR[]; body: StatementIR[] }[]
+      /** A `break` stands where `when` of Kotlin cannot leave: a name that refuses the Android build (`Refusal`). */
+      refusedOnAndroid?: ExprIR
     }
   /**
    * `throw new Error(message)` / `throw 'message'` (`message`), or a rethrow of
@@ -850,7 +857,14 @@ export type ExprIR =
    * the same short-circuit semantics. JS's `??` (nullish coalescing) maps
    * differently per target but isn't in the TodoMVC slice — deferred.
    */
-  | { kind: 'logical'; op: '&&' | '||' | '??'; left: ExprIR; right: ExprIR }
+  | {
+      kind: 'logical'
+      op: '&&' | '||' | '??'
+      left: ExprIR
+      right: ExprIR
+      /** A default in a pattern (`{ a = 1 }`): the web uses it for `undefined`, and keeps a `null`. */
+      isPatternDefault?: true
+    }
   /**
    * Ternary conditional (`cond ? a : b`). Both Swift and Kotlin have
    * the ternary form verbatim (Kotlin uses `if (cond) a else b` as the
@@ -871,7 +885,9 @@ export type ExprIR =
    * `x++` / `x--`, or `++x` / `--x` when `prefix`. In VALUE position the two differ: the postfix form yields the value
    * before the step, the prefix form the value after it. As a statement they are the same.
    */
-  | { kind: 'update'; op: '++' | '--'; argument: ExprIR; prefix?: true }
+  | { kind: 'update'; op: '++' | '--'; argument: ExprIR; prefix?: true; value?: undefined }
+  /** `x = v`, `x += v` where the value is used (`const b = (i += 2)`): it assigns, then yields `x`. A statement is an `assign`. */
+  | { kind: 'update'; op: AssignOp; argument: ExprIR; value: ExprIR }
   /**
    * Arrow function. A single-expression body (`() => count.set(1)`) or a
    * block body with exactly one expression/return statement lands in
@@ -1105,6 +1121,8 @@ export interface Refusal {
   readonly message: string
   /** Each cause, one line under the message. */
   readonly reasons: readonly string[]
+  /** The one target that cannot say it. Undefined: none can. */
+  readonly on?: TargetLanguage
 }
 
 export interface ParseResult {

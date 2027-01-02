@@ -15,6 +15,31 @@ export function Counter() {
   return (<VStack><Text>{shown()}</Text><Button onPress={() => { bump(); shown.set(hits) }}>go</Button></VStack>)
 }`
 
+// The two other ways to write to a variable: a pattern on the left, and the variable of a loop.
+const SWAPPED = `import { Button, Text, VStack } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function Pair() {
+  let first = 1
+  let second = 2
+  const shown = signal(0)
+  const swap = () => { [first, second] = [second, first] }
+  return (<VStack><Text>{shown()}</Text><Button onPress={() => { swap(); shown.set(first - second) }}>go</Button></VStack>)
+}`
+
+const LOOPED = `import { Button, Text, VStack } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function Last() {
+  let last = 0
+  const shown = signal(0)
+  const walk = () => { for (last of [4, 5]) { shown.set(shown() + 1) } }
+  return (<VStack><Text>{shown()}</Text><Button onPress={() => { walk(); shown.set(last) }}>go</Button></VStack>)
+}`
+
+const WRITTEN = [
+  ['[first, second] = [second, first]', SWAPPED, ['first', 'second']],
+  ['for (last of …)', LOOPED, ['last']],
+] as const
+
 // Controls: a `let` never reassigned in a closure, and a `const`, must keep their value-const lowering.
 const UNMUTATED = `export function Label() {
   let title = 'hi'
@@ -32,6 +57,16 @@ describe('closure-mutated component let', () => {
     expect(kt.warnings ?? []).toEqual([])
   })
 
+  it.each(WRITTEN)('can change when a function writes `%s`', (_form, source, names) => {
+    const swift = transform(source, { target: 'swift' })
+    const kotlin = transform(source, { target: 'kotlin' })
+    for (const name of names) {
+      expect(swift.code).toContain(` private var ${name}: Int = `)
+      expect(kotlin.code).toContain(`var ${name} by remember { `)
+    }
+    expect([...swift.warnings, ...kotlin.warnings]).toEqual([])
+  })
+
   it('leaves an un-mutated let and a const as plain values', () => {
     const sw = transform(UNMUTATED, { target: 'swift' }).code
     expect(sw).not.toContain('@State private var title')
@@ -44,11 +79,21 @@ describe.skipIf(!isSwiftcAvailable())('closure-mutated let compiles (swiftc)', (
     const res = validateSwiftWithStubs(transform(MUTATED, { target: 'swift' }).code)
     expect(res.ok, res.error ?? '').toBe(true)
   })
+
+  it.each(WRITTEN)('type-checks `%s`', (_form, source) => {
+    const res = validateSwiftWithStubs(transform(source, { target: 'swift' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
 })
 
 describe.skipIf(!isKotlincAvailable())('closure-mutated let compiles (kotlinc)', () => {
   it('type-checks', () => {
     const res = validateKotlin(transform(MUTATED, { target: 'kotlin' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
+
+  it.each(WRITTEN)('type-checks `%s`', (_form, source) => {
+    const res = validateKotlin(transform(source, { target: 'kotlin' }).code)
     expect(res.ok, res.error ?? '').toBe(true)
   })
 })

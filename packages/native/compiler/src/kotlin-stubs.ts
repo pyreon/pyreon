@@ -1638,6 +1638,11 @@ fun <V> pyreonRecordValues(record: Map<String, V>): List<V> = record.values.toLi
 // (runtime-kotlin's PyreonSlice.kt).
 fun <T> pyreonSlice(a: List<T>, start: Long, end: Long? = null): List<T> = a
 fun pyreonSlice(s: String, start: Long, end: Long? = null): String = s
+fun pyreonLastTurn(end: Double, inclusive: Boolean, down: Boolean = false): Long = 0L
+fun pyreonFirstTurn(start: Double, down: Boolean = false): Long = 0L
+fun pyreonLength(n: Double): Int = 0
+fun pyreonLength(n: Long): Int = 0
+fun pyreonLength(n: Int): Int = n
 fun <T> pyreonAt(xs: List<T>, i: Double): T? = null
 fun pyreonSubstring(s: String, start: Long, end: Long? = null): String = s
 fun pyreonSplit(s: String, separator: String, limit: Long? = null): List<String> = listOf(s)

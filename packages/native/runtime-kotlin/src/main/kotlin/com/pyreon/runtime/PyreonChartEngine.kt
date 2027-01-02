@@ -731,7 +731,8 @@ fun patternImageCells(p: PyreonChartPattern, bounds: PyreonChartRect, imageW: Do
 fun labelSlots(labels: List<String>): List<Long> {
     val seen: MutableList<String> = mutableListOf()
     val out: MutableList<Long> = mutableListOf()
-    for (i in 0L until labels.length) {
+    var i = 0L
+    while (i < labels.length) {
       val label = labels[(i).toInt()]
       var slot = -1L
       for (k in 0L until seen.length) {
@@ -744,6 +745,7 @@ fun labelSlots(labels: List<String>): List<Long> {
         seen.add(label)
       }
       out.add(slot)
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -960,10 +962,10 @@ fun fixed(places: Long): (Double) -> String {
       val s = "${pyreonNumberString(r)}"
       val dot = s.indexOf(".").toLong()
       if (dot < 0L) {
-        return "${s}.${"0".repeat((p).toInt())}"
+        return "${s}.${"0".repeat(pyreonLength(p))}"
       }
       val decimals = pyreonSub(pyreonSub(s.length.toLong(), dot), 1L)
-      return if (decimals >= p) s else "${s}${"0".repeat((pyreonSub(p, decimals)).toInt())}"
+      return if (decimals >= p) s else "${s}${"0".repeat(pyreonLength(pyreonSub(p, decimals)))}"
     }
   }
 
@@ -979,7 +981,7 @@ fun percent(places: Long = 0L): (Double) -> String {
 
 fun padded(v: Double, width: Long): String {
     val s = "${pyreonNumberString(pyreonRound(v))}"
-    return if (s.length.toLong() >= width) s else "${"0".repeat((pyreonSub(width, s.length.toLong())).toInt())}${s}"
+    return if (s.length.toLong() >= width) s else "${"0".repeat(pyreonLength(pyreonSub(width, s.length.toLong())))}${s}"
   }
 
 fun formatDate(ms: Double, pattern: String): String {
@@ -1555,7 +1557,8 @@ fun layoutArcsWith(slices: List<Slice>, cfg: ArcConfig): List<ArcGeometry> {
     val kept: MutableList<Long> = mutableListOf()
     var total = 0.0
     var peak = 0.0
-    for (i in 0L until slices.length) {
+    var i = 0L
+    while (i < slices.length) {
       val v = slices[(i).toInt()].value
       if (v > 0.0 || (cfg.zeros && v == 0.0)) {
         kept.add(i)
@@ -1566,6 +1569,7 @@ fun layoutArcsWith(slices: List<Slice>, cfg: ArcConfig): List<ArcGeometry> {
           peak = v
         }
       }
+      i = pyreonAdd(i, 1L)
     }
     val count = kept.length
     if (count == 0L || (total <= 0.0 && !cfg.zeros)) {
@@ -1627,11 +1631,11 @@ fun arcPolygon(center: PyreonChartPt, outerR: Double, innerR: Double, start: Dou
     val sweep = Math.abs(end - start)
     val steps = Math.max((2L).toDouble(), Math.ceil((sweep / TAU) * 64.0))
     val pts: MutableList<PyreonChartPt> = mutableListOf()
-    for (i in 0L..Math.floor(steps).toInt()) {
+    for (i in 0L..pyreonLastTurn(steps, inclusive = true)) {
       pts.add(pointOnCircle(center, outerR, start + (sweep * i) / steps))
     }
     if (innerR > 0.0) {
-      for (i in Math.floor(steps).toInt() downTo 0L) {
+      for (i in pyreonFirstTurn(steps, down = true) downTo 0L) {
         pts.add(pointOnCircle(center, innerR, start + (sweep * i) / steps))
       }
     } else {
@@ -1861,8 +1865,10 @@ fun layoutPieLabels(arcs: List<ArcGeometry>, center: PyreonChartPt, radius: Doub
           }
         }
         val moved = shiftOnY(list, ty.toList(), rh, view.y, view.y + view.h)
-        for (k in 0L until moved.order.length) {
+        var k = 0L
+        while (k < moved.order.length) {
           ty[(moved.order[(k).toInt()]).toInt()] = moved.ys[(k).toInt()]
+          k = pyreonAdd(k, 1L)
         }
         if (moved.adjusted && o.alignTo == "none") {
           for (half in 0L until 2L) {
@@ -2053,8 +2059,10 @@ fun shiftOnY(list: List<Long>, ty: List<Double>, rh: Double, minBound: Double, m
 
 fun shiftRange(pos: List<Double>, d: Double, from: Long, to: Long): List<Double> {
     val out: MutableList<Double> = mutableListOf()
-    for (k in 0L until pos.length) {
+    var k = 0L
+    while (k < pos.length) {
       out.add(if (k >= from && k < to) pos[(k).toInt()] + d else pos[(k).toInt()])
+      k = pyreonAdd(k, 1L)
     }
     return out
   }
@@ -2238,7 +2246,8 @@ fun renderRadar(axes: List<RadarAxis>, series: List<RadarSeries>, box: PyreonCha
     val radius = Math.max(0.0, Math.min(box.w, box.h) / 2.0 - pad)
     val center = PyreonChartPt(x = box.x + box.w / 2.0, y = box.y + box.h / 2.0)
     val angles = radarAngles(n)
-    for (r in 1L..opts.rings) {
+    var r = 1L
+    while (r <= opts.rings) {
       val rr = (radius * r) / (opts.rings).toDouble()
       val ring: MutableList<PyreonChartPt> = mutableListOf()
       for (a in angles) {
@@ -2246,6 +2255,7 @@ fun renderRadar(axes: List<RadarAxis>, series: List<RadarSeries>, box: PyreonCha
       }
       ring.add(ring[0])
       out.add(PyreonDrawCmd(kind = "polyline", stroke = opts.gridColor, width = 1.0, points = ring))
+      r = pyreonAdd(r, 1L)
     }
     for (a in angles) {
       out.add(PyreonDrawCmd(kind = "line", from = center, to = pointOnCircle(center, radius, a), stroke = opts.gridColor, width = 1.0))
@@ -2317,7 +2327,8 @@ fun hitRadarIndex(axes: List<RadarAxis>, series: List<RadarSeries>, box: PyreonC
     val center = PyreonChartPt(x = box.x + box.w / 2.0, y = box.y + box.h / 2.0)
     var best = tolerance * tolerance
     var hit = miss
-    for (si in 0L until series.length) {
+    var si = 0L
+    while (si < series.length) {
       val pts = radarPolygon(series[(si).toInt()].values, axes, center, radius)
       for (ai in 0L until pts.length) {
         val dx = pts[(ai).toInt()].x - px
@@ -2328,6 +2339,7 @@ fun hitRadarIndex(axes: List<RadarAxis>, series: List<RadarSeries>, box: PyreonC
           hit = RadarHitIndex(series = si, axis = ai)
         }
       }
+      si = pyreonAdd(si, 1L)
     }
     return hit
   }
@@ -2401,13 +2413,15 @@ fun slantNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
       every = next
       left = row.left
       line = fitLine(row.names, every, limit, row.fontSize, measure)
-      for (k in 0L until line.widths.length) {
+      var k = 0L
+      while (k < line.widths.length) {
         val i = pyreonMul(k, every)
         val share = if (i < row.at.length) row.at[(i).toInt()] else ((i).toDouble() + 0.5) / (n).toDouble()
         val reach = (Math.min(line.widths[(k).toInt()], line.room) + row.fontSize / 2.0) * 0.7071
         if (share < 1.0) {
           left = Math.max(left, (reach - end * share) / (1.0 - share))
         }
+        k = pyreonAdd(k, 1L)
       }
       left = Math.min(left, row.left + row.room / 2.0)
       next = everyIn(end - left)
@@ -2441,12 +2455,14 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
       val before = shared
       val limit = if (round < 4L) room else room * 1.5
       val short: MutableList<String> = mutableListOf()
-      for (i in 0L until drawn.length) {
-        if (round % 4L > 0L && alike[(i).toInt()] == 0L) {
-          short.add(last[(i).toInt()])
+      var __pyLoop0 = 0L
+      while (__pyLoop0 < drawn.length) {
+        if (round % 4L > 0L && alike[(__pyLoop0).toInt()] == 0L) {
+          short.add(last[(__pyLoop0).toInt()])
         } else {
-          short.add(if (widths[(i).toInt()] > limit) shortName(drawn[(i).toInt()], limit, before[(i).toInt()], fontSize, measure) else drawn[(i).toInt()])
+          short.add(if (widths[(__pyLoop0).toInt()] > limit) shortName(drawn[(__pyLoop0).toInt()], limit, before[(__pyLoop0).toInt()], fontSize, measure) else drawn[(__pyLoop0).toInt()])
         }
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
       last = short
       alike = sharedStarts(drawn, short)
@@ -2464,8 +2480,10 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
       return NameLine(names = line, widths = widths, room = length)
     }
     val fitted: MutableList<String> = mutableListOf()
-    for (i in 0L until names.length) {
-      fitted.add(if (pyreonRem(i, every) == 0L) line[(floorRatio((i).toDouble(), (every).toDouble())).toInt()] else names[(i).toInt()])
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < names.length) {
+      fitted.add(if (pyreonRem(__pyLoop1, every) == 0L) line[(floorRatio((__pyLoop1).toDouble(), (every).toDouble())).toInt()] else names[(__pyLoop1).toInt()])
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     return NameLine(names = fitted, widths = widths, room = length)
   }
@@ -2474,7 +2492,8 @@ fun sharedStarts(names: List<String>, short: List<String>): List<Long> {
     val first = mutableMapOf<String, Long>()
     val shared: MutableList<Long> = mutableListOf()
     var some = false
-    for (i in 0L until names.length) {
+    var i = 0L
+    while (i < names.length) {
       val name = names[(i).toInt()]
       val k = (first[short[(i).toInt()]] ?: i)
       val other = names[(k).toInt()]
@@ -2483,6 +2502,7 @@ fun sharedStarts(names: List<String>, short: List<String>): List<Long> {
         first[short[(i).toInt()]] = i
       }
       if (name == other) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       var count = 0L
@@ -2497,6 +2517,7 @@ fun sharedStarts(names: List<String>, short: List<String>): List<Long> {
       }
       shared[(k).toInt()] = if (shared[(k).toInt()] > 0L) Math.min(shared[(k).toInt()], count) else count
       some = true
+      i = pyreonAdd(i, 1L)
     }
     return if (some) short.map({ text -> shared[((first[text] ?: 0L)).toInt()] }) else listOf()
   }
@@ -2588,8 +2609,10 @@ fun shortName(name: String, room: Double, shared: Long, fontSize: Double, measur
 
 fun labelsBelow(ticks: List<Tick>, every: Long, rotate: Double, y: Double, theme: ChartTheme): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
-    for (i in 0L until ticks.length) {
+    var i = 0L
+    while (i < ticks.length) {
       if (pyreonRem(i, every) != 0L) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val tick = ticks[(i).toInt()]
@@ -2599,6 +2622,7 @@ fun labelsBelow(ticks: List<Tick>, every: Long, rotate: Double, y: Double, theme
       } else {
         out.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = at, size = theme.fontSize, align = "middle", baseline = "top"))
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -2885,15 +2909,19 @@ fun stackLevels(seriesValues: List<List<Double>>): StackLevels {
     }
     val flatBase: MutableList<Double> = mutableListOf()
     val flatTop: MutableList<Double> = mutableListOf()
-    for (c in 0L until pyreonMul(k, n)) {
+    var c = 0L
+    while (c < pyreonMul(k, n)) {
       flatBase.add(Double.NaN)
       flatTop.add(Double.NaN)
+      c = pyreonAdd(c, 1L)
     }
     for (s in 0L until k) {
       val own = seriesValues[(s).toInt()]
-      for (i in 0L until n) {
+      var i = 0L
+      while (i < n) {
         val v = if (i < own.length) own[(i).toInt()] else Double.NaN
         if (!isFiniteNumber(v)) {
+          i = pyreonAdd(i, 1L)
           continue
         }
         var sum = v
@@ -2908,6 +2936,7 @@ fun stackLevels(seriesValues: List<List<Double>>): StackLevels {
         }
         flatTop[(pyreonAdd(pyreonMul(s, n), i)).toInt()] = sum
         flatBase[(pyreonAdd(pyreonMul(s, n), i)).toInt()] = base
+        i = pyreonAdd(i, 1L)
       }
     }
     val bases: MutableList<List<Double>> = mutableListOf()
@@ -2915,9 +2944,11 @@ fun stackLevels(seriesValues: List<List<Double>>): StackLevels {
     for (s in 0L until k) {
       val bRow: MutableList<Double> = mutableListOf()
       val tRow: MutableList<Double> = mutableListOf()
-      for (i in 0L until n) {
+      var i = 0L
+      while (i < n) {
         bRow.add(flatBase[(pyreonAdd(pyreonMul(s, n), i)).toInt()])
         tRow.add(flatTop[(pyreonAdd(pyreonMul(s, n), i)).toInt()])
+        i = pyreonAdd(i, 1L)
       }
       bases.add(bRow)
       tops.add(tRow)
@@ -2962,10 +2993,13 @@ fun layoutStackLevels(levels: StackLevels, values: List<List<Double>>, plot: Pyr
     val band = plot.w / countOf(n)
     val bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     var fi = 0.0
-    for (i in 0L until n) {
-      for (s in 0L until levels.tops.length) {
+    var i = 0L
+    while (i < n) {
+      var s = 0L
+      while (s < levels.tops.length) {
         val top = levels.tops[(s).toInt()][(i).toInt()]
         if (!isFiniteNumber(top)) {
+          s = pyreonAdd(s, 1L)
           continue
         }
         val b = levels.bases[(s).toInt()][(i).toInt()]
@@ -2974,8 +3008,10 @@ fun layoutStackLevels(levels: StackLevels, values: List<List<Double>>, plot: Pyr
         val yBot = yPx(yDomain, plot, base)
         val own = values[(s).toInt()]
         out.add(StackSegment(rect = PyreonChartRect(x = plot.x + band * fi + (band - bw) / 2.0, y = if (yTop < yBot) yTop else yBot, w = bw, h = Math.abs(yBot - yTop)), seriesIndex = s, datumIndex = i, value = if (i < own.length) own[(i).toInt()] else 0.0))
+        s = pyreonAdd(s, 1L)
       }
       fi = fi + 1.0
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -2995,10 +3031,13 @@ fun layoutStackLevelsH(levels: StackLevels, values: List<List<Double>>, plot: Py
     val band = plot.h / countOf(n)
     val bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     var fi = 0.0
-    for (i in 0L until n) {
-      for (s in 0L until levels.tops.length) {
+    var i = 0L
+    while (i < n) {
+      var s = 0L
+      while (s < levels.tops.length) {
         val top = levels.tops[(s).toInt()][(i).toInt()]
         if (!isFiniteNumber(top)) {
+          s = pyreonAdd(s, 1L)
           continue
         }
         val b = levels.bases[(s).toInt()][(i).toInt()]
@@ -3007,8 +3046,10 @@ fun layoutStackLevelsH(levels: StackLevels, values: List<List<Double>>, plot: Py
         val xStart = xPx(vDomain, plot, base)
         val own = values[(s).toInt()]
         out.add(StackSegment(rect = PyreonChartRect(x = if (xStart < xEnd) xStart else xEnd, y = plot.y + band * fi + (band - bh) / 2.0, w = Math.abs(xEnd - xStart), h = bh), seriesIndex = s, datumIndex = i, value = if (i < own.length) own[(i).toInt()] else 0.0))
+        s = pyreonAdd(s, 1L)
       }
       fi = fi + 1.0
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -3041,7 +3082,8 @@ fun layoutGroupedBarsH(seriesValues: List<List<Double>>, plot: PyreonChartRect, 
     val pitchH = barH * (1.0 + gapH)
     val zero = zeroLine(vDomain)
     val zeroX = xPx(vDomain, plot, zero)
-    for (i in 0L until n) {
+    var i = 0L
+    while (i < n) {
       val gy = plot.y + band * i + (band - (barH + pitchH * (countOf(k) - 1.0))) / 2.0
       for (s in 0L until k) {
         val raw = (seriesValues[(s).toInt()].getOrNull((i).toInt()) ?: 0.0)
@@ -3049,6 +3091,7 @@ fun layoutGroupedBarsH(seriesValues: List<List<Double>>, plot: PyreonChartRect, 
         val vx = xPx(vDomain, plot, v)
         out.add(StackSegment(rect = PyreonChartRect(x = if (vx < zeroX) vx else zeroX, y = gy + pitchH * s, w = Math.abs(vx - zeroX), h = barH), seriesIndex = s, datumIndex = i, value = v))
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -3088,7 +3131,8 @@ fun layoutGroupedBars(seriesValues: List<List<Double>>, plot: PyreonChartRect, y
     val pitchW = barW * (1.0 + gapW)
     val zero = zeroLine(yDomain)
     val zeroY = yPx(yDomain, plot, zero)
-    for (i in 0L until n) {
+    var i = 0L
+    while (i < n) {
       val gx = plot.x + band * i + (band - (barW + pitchW * (countOf(k) - 1.0))) / 2.0
       for (s in 0L until k) {
         val raw = (seriesValues[(s).toInt()].getOrNull((i).toInt()) ?: 0.0)
@@ -3096,6 +3140,7 @@ fun layoutGroupedBars(seriesValues: List<List<Double>>, plot: PyreonChartRect, y
         val vy = yPx(yDomain, plot, v)
         out.add(StackSegment(rect = PyreonChartRect(x = gx + pitchW * s, y = if (vy < zeroY) vy else zeroY, w = barW, h = Math.abs(zeroY - vy)), seriesIndex = s, datumIndex = i, value = v))
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -3117,23 +3162,27 @@ fun normalizeStack(seriesValues: List<List<Double>>): List<List<Double>> {
       }
     }
     val totals: MutableList<Double> = mutableListOf()
-    for (i in 0L until n) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < n) {
       var sum = 0.0
       for (s in seriesValues) {
-        val v = if (i < s.length) s[(i).toInt()] else 0.0
+        val v = if (__pyLoop0 < s.length) s[(__pyLoop0).toInt()] else 0.0
         if (v > 0.0) {
           sum = sum + v
         }
       }
       totals.add(sum)
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val out: MutableList<List<Double>> = mutableListOf()
     for (s in seriesValues) {
       val row: MutableList<Double> = mutableListOf()
-      for (i in 0L until s.length) {
+      var i = 0L
+      while (i < s.length) {
         val v = s[(i).toInt()]
         val total = totals[(i).toInt()]
         row.add(if (total > 0.0) v / total else if (isFiniteNumber(v)) 0.0 else v)
+        i = pyreonAdd(i, 1L)
       }
       out.add(row)
     }
@@ -3288,7 +3337,7 @@ fun sausagePolygon(center: PyreonChartPt, outer: Double, inner: Double, lo: Doub
     }
     val sweep = hi - lo
     val steps = Math.max((2L).toDouble(), Math.ceil((sweep / (kotlin.math.PI * 2.0)) * 64.0))
-    for (i in 0L..Math.floor(steps).toInt()) {
+    for (i in 0L..pyreonLastTurn(steps, inclusive = true)) {
       val a = lo + (sweep * i) / steps
       pts.add(PyreonChartPt(x = center.x + Math.cos(a) * r, y = center.y + Math.sin(a) * r))
     }
@@ -3297,7 +3346,7 @@ fun sausagePolygon(center: PyreonChartPt, outer: Double, inner: Double, lo: Doub
       val phi = hi + (kotlin.math.PI * i) / (capSteps).toDouble()
       pts.add(PyreonChartPt(x = c1.x + Math.cos(phi) * dr, y = c1.y + Math.sin(phi) * dr))
     }
-    for (i in Math.floor(steps).toInt() downTo 0L) {
+    for (i in pyreonFirstTurn(steps, down = true) downTo 0L) {
       val a = lo + (sweep * i) / steps
       pts.add(PyreonChartPt(x = center.x + Math.cos(a) * r0, y = center.y + Math.sin(a) * r0))
     }
@@ -3330,19 +3379,20 @@ fun renderDial(spec: DialSpec, center: PyreonChartPt, r: Double, palette: List<S
     val step = span / (spec.splitNumber).toDouble()
     val subStep = step / (spec.tickSplit).toDouble()
     var angle = start
-    for (i in 0L..spec.splitNumber) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 <= spec.splitNumber) {
       val ux = Math.cos(angle)
       val uy = Math.sin(angle)
       if (spec.splitShow) {
         val d = if (spec.splitDistance != 0.0) spec.splitDistance + spec.lineWidth else spec.lineWidth
-        val stroke = if (spec.splitColor == "auto") dialColor(spec.stops, (i).toDouble() / (spec.splitNumber).toDouble()) else spec.splitColor
+        val stroke = if (spec.splitColor == "auto") dialColor(spec.stops, (__pyLoop0).toDouble() / (spec.splitNumber).toDouble()) else spec.splitColor
         layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "line", from = PyreonChartPt(x = ux * (r - d) + center.x, y = uy * (r - d) + center.y), to = PyreonChartPt(x = ux * (r - splitLen - d) + center.x, y = uy * (r - splitLen - d) + center.y), stroke = stroke, width = spec.splitWidth)))
         seq = seq + 1.0
       }
-      if (spec.labelShow && i < spec.labels.length) {
+      if (spec.labelShow && __pyLoop0 < spec.labels.length) {
         val d = spec.labelDistance + spec.splitDistance
         val at = PyreonChartPt(x = ux * (r - splitLen - d) + center.x, y = uy * (r - splitLen - d) + center.y)
-        val fill = if (spec.labelColor == "") dialColor(spec.stops, (i).toDouble() / (spec.splitNumber).toDouble()) else spec.labelColor
+        val fill = if (spec.labelColor == "") dialColor(spec.stops, (__pyLoop0).toDouble() / (spec.splitNumber).toDouble()) else spec.labelColor
         var rot = 0.0
         if (spec.labelRotate == "radial") {
           rot = -angle + kotlin.math.PI * 2.0
@@ -3361,29 +3411,33 @@ fun renderDial(spec: DialSpec, center: PyreonChartPt, r: Double, palette: List<S
         if (rot == 0.0) {
           val baseline = if (uy < -0.8) "top" else if (uy > 0.8) "bottom" else "middle"
           val align = if (ux < -0.4) "start" else if (ux > 0.4) "end" else "middle"
-          layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "text", fill = fill, text = spec.labels[(i).toInt()], at = at, size = spec.labelSize, align = align, baseline = baseline)))
+          layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "text", fill = fill, text = spec.labels[(__pyLoop0).toInt()], at = at, size = spec.labelSize, align = align, baseline = baseline)))
         } else {
-          layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "text", fill = fill, text = spec.labels[(i).toInt()], at = at, size = spec.labelSize, align = "middle", baseline = "middle", rotate = (-rot * 180.0) / kotlin.math.PI)))
+          layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "text", fill = fill, text = spec.labels[(__pyLoop0).toInt()], at = at, size = spec.labelSize, align = "middle", baseline = "middle", rotate = (-rot * 180.0) / kotlin.math.PI)))
         }
         seq = seq + 1.0
       }
-      if (spec.tickShow && i != spec.splitNumber) {
+      if (spec.tickShow && __pyLoop0 != spec.splitNumber) {
         val d = if (spec.tickDistance != 0.0) spec.tickDistance + spec.lineWidth else spec.lineWidth
-        for (j in 0L..spec.tickSplit) {
+        var j = 0L
+        while (j <= spec.tickSplit) {
           val tx = Math.cos(angle)
           val ty = Math.sin(angle)
-          val stroke = if (spec.tickColor == "auto") dialColor(spec.stops, (i + (j).toDouble() / (spec.tickSplit).toDouble()) / (spec.splitNumber).toDouble()) else spec.tickColor
+          val stroke = if (spec.tickColor == "auto") dialColor(spec.stops, (__pyLoop0 + (j).toDouble() / (spec.tickSplit).toDouble()) / (spec.splitNumber).toDouble()) else spec.tickColor
           layers.add(Layered(z = 0.0, seq = seq, cmd = PyreonDrawCmd(kind = "line", from = PyreonChartPt(x = tx * (r - d) + center.x, y = ty * (r - d) + center.y), to = PyreonChartPt(x = tx * (r - tickLen - d) + center.x, y = ty * (r - tickLen - d) + center.y), stroke = stroke, width = spec.tickWidth)))
           seq = seq + 1.0
           angle = angle + subStep
+          j = pyreonAdd(j, 1L)
         }
         angle = angle - subStep
       } else {
         angle = angle + step
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val textZ = if (spec.pointerAbove) 0.0 else 2.0
-    for (di in 0L until spec.data.length) {
+    var di = 0L
+    while (di < spec.data.length) {
       val d = spec.data[(di).toInt()]
       val auto = dialColor(spec.stops, fraction(d.value, spec.min, spec.max))
       if (spec.titleShow && d.name != "") {
@@ -3416,6 +3470,7 @@ fun renderDial(spec: DialSpec, center: PyreonChartPt, r: Double, palette: List<S
         }
         seq = seq + 1.0
       }
+      di = pyreonAdd(di, 1L)
     }
     if (spec.anchorShow) {
       val at = PyreonChartPt(x = center.x + dialLen(spec.anchorX, r), y = center.y + dialLen(spec.anchorY, r))
@@ -3538,13 +3593,15 @@ fun subPath(pts: List<PyreonChartPt>, from: Double, to: Double): List<PyreonChar
     }
     out.add(pointAlong(pts, from))
     var walked = 0.0
-    for (i in 1L until pts.length) {
+    var i = 1L
+    while (i < pts.length) {
       val a = pts[(pyreonSub(i, 1L)).toInt()]
       val b = pts[(i).toInt()]
       walked = walked + Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
       if (walked > from && walked < to) {
         out.add(b)
       }
+      i = pyreonAdd(i, 1L)
     }
     out.add(pointAlong(pts, to))
     return out
@@ -3965,10 +4022,12 @@ fun barsLaid(spec: ChartSpec, k: Long, plot: PyreonChartRect, dom: Domain): List
 
 fun indicesOf(spec: ChartSpec, kind: String): List<Long> {
     val out: MutableList<Long> = mutableListOf()
-    for (k in 0L until spec.series.length) {
+    var k = 0L
+    while (k < spec.series.length) {
       if (spec.series[(k).toInt()].kind == kind) {
         out.add(k)
       }
+      k = pyreonAdd(k, 1L)
     }
     return out
   }
@@ -4070,7 +4129,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       val cut = span * progress
       val whole = Math.floor(cut)
       val outPts: MutableList<PyreonChartPt> = mutableListOf()
-      for (i in 0L..Math.floor(whole).toInt()) {
+      for (i in 0L..pyreonLastTurn(whole, inclusive = true)) {
         outPts.add(pts[(i).toInt()])
       }
       val frac = cut - whole
@@ -4229,18 +4288,21 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
     if (areaStack.length > 0L) {
       val levels = levelsOf(areaStack)
       val origin = zeroLine(yDomain)
-      for (k in 0L until areaStack.length) {
+      var k = 0L
+      while (k < areaStack.length) {
         val sA = areaStack[(k).toInt()]
         val top = levels.tops[(k).toInt()]
         val base = levels.bases[(k).toInt()]
         val upper: MutableList<PyreonChartPt> = mutableListOf()
         val lower: MutableList<PyreonChartPt> = mutableListOf()
-        for (i in 0L until top.length) {
-          val xAt = plot.x + (plot.w / Math.max(1.0, countToDouble(top.length))) * (countToDouble(i) + 0.5)
-          val lo = if (isFiniteNumber(base[(i).toInt()])) base[(i).toInt()] else origin
-          val hiV = if (isFiniteNumber(top[(i).toInt()])) top[(i).toInt()] else if (k > 0L && isFiniteNumber(levels.tops[(pyreonSub(k, 1L)).toInt()][(i).toInt()])) levels.tops[(pyreonSub(k, 1L)).toInt()][(i).toInt()] else lo
+        var __pyLoop0 = 0L
+        while (__pyLoop0 < top.length) {
+          val xAt = plot.x + (plot.w / Math.max(1.0, countToDouble(top.length))) * (countToDouble(__pyLoop0) + 0.5)
+          val lo = if (isFiniteNumber(base[(__pyLoop0).toInt()])) base[(__pyLoop0).toInt()] else origin
+          val hiV = if (isFiniteNumber(top[(__pyLoop0).toInt()])) top[(__pyLoop0).toInt()] else if (k > 0L && isFiniteNumber(levels.tops[(pyreonSub(k, 1L)).toInt()][(__pyLoop0).toInt()])) levels.tops[(pyreonSub(k, 1L)).toInt()][(__pyLoop0).toInt()] else lo
           upper.add(PyreonChartPt(x = xAt, y = yPx(yDomain, plot, hiV)))
-          lower.add(PyreonChartPt(x = xAt, y = yPx(yDomain, plot, if (isFiniteNumber(top[(i).toInt()])) lo else hiV)))
+          lower.add(PyreonChartPt(x = xAt, y = yPx(yDomain, plot, if (isFiniteNumber(top[(__pyLoop0).toInt()])) lo else hiV)))
+          __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
         }
         if (upper.length > 1L) {
           val poly: MutableList<PyreonChartPt> = mutableListOf()
@@ -4264,14 +4326,17 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             }
           }
         }
+        k = pyreonAdd(k, 1L)
       }
     }
     val endYs: MutableList<Double> = mutableListOf()
     val endTexts: MutableList<String> = mutableListOf()
     val endColors: MutableList<String> = mutableListOf()
-    for (sIdx in 0L until spec.series.length) {
+    var sIdx = 0L
+    while (sIdx < spec.series.length) {
       val s = spec.series[(sIdx).toInt()]
       if (s.kind == "stacked" || s.kind == "grouped" || s.kind == "stackedArea") {
+        sIdx = pyreonAdd(sIdx, 1L)
         continue
       }
       val xs = (spec.xValues ?: listOf())
@@ -4282,10 +4347,12 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       val sGrad = if (sGradAll.stops.length == 0L) null else sGradAll
       if (spec.horizontal == true) {
         if (s.kind != "bars") {
+          sIdx = pyreonAdd(sIdx, 1L)
           continue
         }
         val rects = barsLaidH(spec, sIdx, plot, yDomain)
-        for (ri in 0L until rects.length) {
+        var ri = 0L
+        while (ri < rects.length) {
           val r = rects[(ri).toInt()]
           val grown = growRectH(r, zeroLine(yDomain))
           val fillH = stateFill(s, ri, s.color)
@@ -4297,30 +4364,38 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               out.add(c)
             }
           }
+          ri = pyreonAdd(ri, 1L)
         }
-        for (i in 0L until rects.length) {
-          val lvl = seriesEmphasisLevel(spec, s, i)
+        var __pyLoop1 = 0L
+        while (__pyLoop1 < rects.length) {
+          val lvl = seriesEmphasisLevel(spec, s, __pyLoop1)
           if (lvl > 0L) {
-            out.add(emphasisOutline(growRectH(rects[(i).toInt()], zeroLine(yDomain)), lvl, t.label))
+            out.add(emphasisOutline(growRectH(rects[(__pyLoop1).toInt()], zeroLine(yDomain)), lvl, t.label))
           }
+          __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
         }
         if (s.showValues == true && progress >= 1.0) {
           val fmt = (spec.yFormat ?: ::plain)
-          for (i in 0L until rects.length) {
+          var i = 0L
+          while (i < rects.length) {
             val r = rects[(i).toInt()]
             val v = printed(sIdx, i)
             if (!isFiniteValue(v)) {
+              i = pyreonAdd(i, 1L)
               continue
             }
             val labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labH) else labH)
+            i = pyreonAdd(i, 1L)
           }
         }
+        sIdx = pyreonAdd(sIdx, 1L)
         continue
       }
       if (s.kind == "bars") {
         val rects = barsLaid(spec, sIdx, plot, sDomain)
-        for (ri in 0L until rects.length) {
+        var ri = 0L
+        while (ri < rects.length) {
           val r = rects[(ri).toInt()]
           val grown = growRect(r, sDomain, zeroLine(sDomain))
           val fillV = stateFill(s, ri, s.color)
@@ -4332,29 +4407,36 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               out.add(c)
             }
           }
+          ri = pyreonAdd(ri, 1L)
         }
-        for (i in 0L until rects.length) {
-          val lvl = seriesEmphasisLevel(spec, s, i)
+        var __pyLoop2 = 0L
+        while (__pyLoop2 < rects.length) {
+          val lvl = seriesEmphasisLevel(spec, s, __pyLoop2)
           if (lvl > 0L) {
-            out.add(emphasisOutline(growRect(rects[(i).toInt()], sDomain, zeroLine(sDomain)), lvl, t.label))
+            out.add(emphasisOutline(growRect(rects[(__pyLoop2).toInt()], sDomain, zeroLine(sDomain)), lvl, t.label))
           }
+          __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
         }
         if (s.showValues == true && progress >= 1.0) {
           val fmt = (spec.yFormat ?: ::plain)
-          for (i in 0L until rects.length) {
+          var i = 0L
+          while (i < rects.length) {
             val r = rects[(i).toInt()]
             val v = printed(sIdx, i)
             if (!isFiniteValue(v)) {
+              i = pyreonAdd(i, 1L)
               continue
             }
             val labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labV) else labV)
+            i = pyreonAdd(i, 1L)
           }
         }
       } else {
         if (s.kind == "waterfall") {
           val steps = waterfallLaid(spec, s.values, plot, sDomain)
-          for (si in 0L until steps.length) {
+          var si = 0L
+          while (si < steps.length) {
             val st = steps[(si).toInt()]
             val fill = stateFill(s, st.datumIndex, if (st.value < 0.0) (s.negativeColor ?: withAlpha(s.color, 0.55)) else s.color)
             val startY = yPx(sDomain, plot, st.start)
@@ -4376,6 +4458,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               val labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
               out.add(if (st.datumIndex < rowKeys.length) keyedLabel(rowKeys[(st.datumIndex).toInt()], labW) else labW)
             }
+            si = pyreonAdd(si, 1L)
           }
         } else {
           if (s.kind == "line") {
@@ -4390,10 +4473,12 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               }
               val runKeys: MutableList<String> = mutableListOf()
               if (keyedLine) {
-                for (k in 0L until run.length) {
+                var k = 0L
+                while (k < run.length) {
                   if (pyreonAdd(runFrom, k) < rowKeys.length) {
                     runKeys.add(rowKeys[(pyreonAdd(runFrom, k)).toInt()])
                   }
+                  k = pyreonAdd(k, 1L)
                 }
               }
               runFrom = pyreonAdd(runFrom, run.length)
@@ -4406,12 +4491,15 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             val lineSymbol = (s.symbol ?: "circle")
             if (s.symbol != null && progress >= 1.0) {
               val dots = place(s.values)
-              for (i in 0L until dots.length) {
+              var i = 0L
+              while (i < dots.length) {
                 if (!isFiniteValue(s.values[(i).toInt()])) {
+                  i = pyreonAdd(i, 1L)
                   continue
                 }
                 val d = dots[(i).toInt()]
                 out.add(symbolCommand(PyreonChartRect(x = d.x - s.radius, y = d.y - s.radius, w = s.radius * 2.0, h = s.radius * 2.0), lineSymbol, s.color))
+                i = pyreonAdd(i, 1L)
               }
             }
           } else {
@@ -4419,17 +4507,21 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               val lows = (s.values2 ?: listOf())
               val paired: MutableList<Double> = mutableListOf()
               val loRun: MutableList<Double> = mutableListOf()
-              for (i in 0L until s.values.length) {
-                val lo = if (i < lows.length) lows[(i).toInt()] else Double.NaN
-                val valid = isFiniteValue(s.values[(i).toInt()]) && isFiniteValue(lo)
-                paired.add(if (valid) s.values[(i).toInt()] else Double.NaN)
+              var __pyLoop3 = 0L
+              while (__pyLoop3 < s.values.length) {
+                val lo = if (__pyLoop3 < lows.length) lows[(__pyLoop3).toInt()] else Double.NaN
+                val valid = isFiniteValue(s.values[(__pyLoop3).toInt()]) && isFiniteValue(lo)
+                paired.add(if (valid) s.values[(__pyLoop3).toInt()] else Double.NaN)
                 loRun.add(if (valid) lo else Double.NaN)
+                __pyLoop3 = pyreonAdd(__pyLoop3, 1L)
               }
               val upperRuns = splitRuns(paired, place)
               val lowerRuns = splitRuns(loRun, place)
-              for (r in 0L until upperRuns.length) {
+              var r = 0L
+              while (r < upperRuns.length) {
                 val upper = reveal(curveFn(upperRuns[(r).toInt()]))
                 if (upper.length < 2L) {
+                  r = pyreonAdd(r, 1L)
                   continue
                 }
                 val lower = reveal(curveFn(lowerRuns[(r).toInt()]))
@@ -4444,6 +4536,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
                 if (poly.length > 2L) {
                   out.add(polygonCmd(poly, bandFill, sGrad, s.pattern))
                 }
+                r = pyreonAdd(r, 1L)
               }
             } else {
               if (s.kind == "area") {
@@ -4463,8 +4556,10 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
               } else {
                 val pts = place(s.values)
                 val radii = (s.radii ?: listOf())
-                for (i in 0L until pts.length) {
+                var i = 0L
+                while (i < pts.length) {
                   if (!isFiniteValue(s.values[(i).toInt()])) {
+                    i = pyreonAdd(i, 1L)
                     continue
                   }
                   val fullR = if (radii.length > 0L) (radii.getOrNull((i).toInt()) ?: s.radius) else s.radius
@@ -4484,6 +4579,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
                   } else {
                     out.add(symbolCommand(PyreonChartRect(x = pts[(i).toInt()].x - r, y = pts[(i).toInt()].y - r, w = r * 2.0, h = r * 2.0), pointSymbol, fillP))
                   }
+                  i = pyreonAdd(i, 1L)
                 }
               }
             }
@@ -4493,22 +4589,27 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       if (s.showValues == true && progress >= 1.0 && (s.kind == "line" || s.kind == "area" || s.kind == "points" || s.kind == "band")) {
         val fmtP = (spec.yFormat ?: ::plain)
         val labelPts = place(s.values)
-        for (i in 0L until labelPts.length) {
+        var i = 0L
+        while (i < labelPts.length) {
           val v = printed(sIdx, i)
           if (!isFiniteValue(v)) {
+            i = pyreonAdd(i, 1L)
             continue
           }
           val labP = valueLabel(fmtP(v), PyreonChartPt(x = labelPts[(i).toInt()].x, y = labelPts[(i).toInt()].y - (s.radius + 5.0)), "middle", "bottom", t)
           out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labP) else labP)
+          i = pyreonAdd(i, 1L)
         }
       }
       if (hasEndLabel(spec, s) && progress >= 1.0) {
         val endPts = place(s.values)
         var last = -1L
-        for (i in 0L until endPts.length) {
+        var i = 0L
+        while (i < endPts.length) {
           if (isFiniteValue(s.values[(i).toInt()])) {
             last = i
           }
+          i = pyreonAdd(i, 1L)
         }
         if (last >= 0L) {
           endYs.add(endPts[(last).toInt()].y)
@@ -4544,11 +4645,14 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
           out.add(PyreonDrawCmd(kind = "line", from = PyreonChartPt(x = cx - cap, y = yHi), to = PyreonChartPt(x = cx + cap, y = yHi), stroke = t.text, width = 1.0))
         }
       }
+      sIdx = pyreonAdd(sIdx, 1L)
     }
     if (endYs.length > 0L) {
       val spread = spreadLabels(endYs, t.fontSize + 2.0, plot.y + t.fontSize / 2.0, plot.y + plot.h - t.fontSize / 2.0)
-      for (i in 0L until spread.length) {
+      var i = 0L
+      while (i < spread.length) {
         out.add(PyreonDrawCmd(kind = "text", fill = endColors[(i).toInt()], text = endTexts[(i).toInt()], at = PyreonChartPt(x = plot.x + plot.w + END_LABEL_GAP, y = spread[(i).toInt()]), size = t.fontSize, align = "start", baseline = "middle"))
+        i = pyreonAdd(i, 1L)
       }
     }
     val markers = (spec.markers ?: listOf())
@@ -4625,12 +4729,15 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         out.add(PyreonDrawCmd(kind = "text", fill = mColor, text = mLabel, at = PyreonChartPt(x = p.x, y = p.y - ((m.radius ?: 4.0)) - 4.0), size = t.fontSize, align = "middle", baseline = "bottom"))
       }
     }
-    for (ti in 0L until l.yTicks.length) {
+    var ti = 0L
+    while (ti < l.yTicks.length) {
       val tick = l.yTicks[(ti).toInt()]
       if (l.yLabelEvery > 1L && pyreonRem(ti, l.yLabelEvery) != 0L) {
+        ti = pyreonAdd(ti, 1L)
         continue
       }
       out.add(PyreonDrawCmd(kind = "text", fill = t.label, text = tick.label, at = PyreonChartPt(x = yAxisX - 6.0, y = tick.pos), size = t.fontSize, align = "end", baseline = "middle"))
+      ti = pyreonAdd(ti, 1L)
     }
     for (tick in l.y2Ticks) {
       out.add(PyreonDrawCmd(kind = "text", fill = t.label, text = tick.label, at = PyreonChartPt(x = plot.x + plot.w + 6.0, y = tick.pos), size = t.fontSize, align = "start", baseline = "middle"))
@@ -4677,7 +4784,8 @@ fun tickLines(ticks: List<Tick>, vertical: Boolean, plot: PyreonChartRect, strok
 fun minorLines(ticks: List<Tick>, n: Double, vertical: Boolean, plot: PyreonChartRect, stroke: String): List<PyreonDrawCmd> {
     val mid: MutableList<Tick> = mutableListOf()
     val parts = Math.floor(n)
-    for (i in 1L until ticks.length) {
+    var i = 1L
+    while (i < ticks.length) {
       val a = ticks[(pyreonSub(i, 1L)).toInt()]
       val b = ticks[(i).toInt()]
       var k = 1.0
@@ -4685,6 +4793,7 @@ fun minorLines(ticks: List<Tick>, n: Double, vertical: Boolean, plot: PyreonChar
         mid.add(Tick(value = 0.0, pos = a.pos + ((b.pos - a.pos) * k) / parts, label = ""))
         k = k + 1.0
       }
+      i = pyreonAdd(i, 1L)
     }
     return tickLines(mid, vertical, plot, stroke, 0.5)
   }
@@ -4707,7 +4816,8 @@ fun splitRuns(values: List<Double>, place: (List<Double>) -> List<PyreonChartPt>
     }
     val pts = place(filled)
     var runStart = -1L
-    for (i in 0L until pts.length) {
+    var i = 0L
+    while (i < pts.length) {
       if (isFiniteValue(values[(i).toInt()])) {
         if (runStart < 0L) {
           runStart = i
@@ -4715,18 +4825,23 @@ fun splitRuns(values: List<Double>, place: (List<Double>) -> List<PyreonChartPt>
       } else {
         if (runStart >= 0L) {
           val run: MutableList<PyreonChartPt> = mutableListOf()
-          for (j in runStart until i) {
+          var j = runStart
+          while (j < i) {
             run.add(pts[(j).toInt()])
+            j = pyreonAdd(j, 1L)
           }
           runs.add(run)
           runStart = -1L
         }
       }
+      i = pyreonAdd(i, 1L)
     }
     if (runStart >= 0L) {
       val run: MutableList<PyreonChartPt> = mutableListOf()
-      for (j in runStart until pts.length) {
+      var j = runStart
+      while (j < pts.length) {
         run.add(pts[(j).toInt()])
+        j = pyreonAdd(j, 1L)
       }
       runs.add(run)
     }
@@ -4766,8 +4881,10 @@ fun barsForIn(raw: ChartSpec, index: Long, plot: PyreonChartRect): List<PyreonCh
         }
       }
       val rects: MutableList<PyreonChartRect> = mutableListOf()
-      for (i in 0L until s.values.length) {
+      var i = 0L
+      while (i < s.values.length) {
         rects.add(PyreonChartRect(x = 0.0, y = 0.0, w = -1.0, h = -1.0))
+        i = pyreonAdd(i, 1L)
       }
       val segs = if (spec.horizontal == true) setLaidH(spec, s.kind, plot, resolveYDomain(spec)) else setLaid(spec, s.kind, plot, resolveYDomain(spec))
       for (seg in segs) {
@@ -4783,8 +4900,10 @@ fun barsForIn(raw: ChartSpec, index: Long, plot: PyreonChartRect): List<PyreonCh
     val dom = seriesDomain(s, spec, resolveYDomain(spec), resolveY2Domain(spec))
     if (s.kind == "waterfall") {
       val rects: MutableList<PyreonChartRect> = mutableListOf()
-      for (i in 0L until s.values.length) {
+      var i = 0L
+      while (i < s.values.length) {
         rects.add(PyreonChartRect(x = 0.0, y = 0.0, w = -1.0, h = -1.0))
+        i = pyreonAdd(i, 1L)
       }
       for (st in waterfallLaid(spec, s.values, plot, dom)) {
         rects[(st.datumIndex).toInt()] = st.rect
@@ -5184,11 +5303,13 @@ fun hitHeatCell(grid: HeatGrid, plot: PyreonChartRect, gap: Double, px: Double, 
       return -1L
     }
     var hit = -1L
-    for (i in 0L until grid.cells.length) {
+    var i = 0L
+    while (i < grid.cells.length) {
       val c = grid.cells[(i).toInt()]
       if (hit < 0L && c.col == col && c.row == row) {
         hit = i
       }
+      i = pyreonAdd(i, 1L)
     }
     return hit
   }
@@ -5439,14 +5560,17 @@ fun pieceContains(p: VisualPiece, v: Double): Boolean {
 fun visualInRange(s: VisualStrip, v: Double, range: Domain, selected: List<Boolean>): Boolean {
     if (s.piecewise) {
       var inAny = false
-      for (i in 0L until s.pieces.length) {
+      var i = 0L
+      while (i < s.pieces.length) {
         if (!pieceContains(s.pieces[(i).toInt()], v)) {
+          i = pyreonAdd(i, 1L)
           continue
         }
         inAny = true
         if (i >= selected.length || selected[(i).toInt()]) {
           return true
         }
+        i = pyreonAdd(i, 1L)
       }
       return !inAny
     }
@@ -5473,7 +5597,8 @@ fun renderVisualStrip(s: VisualStrip, at: PyreonChartPt, range: Domain, selected
     if (s.piecewise) {
       var x = at.x
       var y = at.y
-      for (i in 0L until s.pieces.length) {
+      var i = 0L
+      while (i < s.pieces.length) {
         val p = s.pieces[(i).toInt()]
         val on = i >= selected.length || selected[(i).toInt()]
         out.add(PyreonDrawCmd(kind = "rect", rect = PyreonChartRect(x = x, y = y, w = s.itemSize, h = s.itemSize), fill = if (on) p.color else s.outColor))
@@ -5483,6 +5608,7 @@ fun renderVisualStrip(s: VisualStrip, at: PyreonChartPt, range: Domain, selected
         } else {
           x = x + s.itemSize + STRIP_GAP + pieceTextWidth(s, p.label) + STRIP_GAP * 2.0
         }
+        i = pyreonAdd(i, 1L)
       }
       return out
     }
@@ -5786,8 +5912,10 @@ fun squarify(values: List<Double>, rect: PyreonChartRect): List<PyreonChartRect>
     for (v in values) {
       total = total + v
     }
-    for (i in 0L until values.length) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < values.length) {
       out.add(PyreonChartRect(x = rect.x, y = rect.y, w = 0.0, h = 0.0))
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     if (values.length == 0L || total <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0) {
       return out
@@ -5856,14 +5984,17 @@ fun squarify(values: List<Double>, rect: PyreonChartRect): List<PyreonChartRect>
 fun orderByValue(children: List<TreeNode>): List<Long> {
     val order: MutableList<Long> = mutableListOf()
     val vals: MutableList<Double> = mutableListOf()
-    for (i in 0L until children.length) {
-      order.add(i)
-      vals.add(nodeValue(children[(i).toInt()]))
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < children.length) {
+      order.add(__pyLoop0)
+      vals.add(nodeValue(children[(__pyLoop0).toInt()]))
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
-    for (i in 1L until order.length) {
-      val cur = order[(i).toInt()]
+    var __pyLoop1 = 1L
+    while (__pyLoop1 < order.length) {
+      val cur = order[(__pyLoop1).toInt()]
       val cv = vals[(cur).toInt()]
-      var j = pyreonSub(i, 1L)
+      var j = pyreonSub(__pyLoop1, 1L)
       while (j >= 0L) {
         if (vals[(order[(j).toInt()]).toInt()] >= cv) {
           break
@@ -5872,6 +6003,7 @@ fun orderByValue(children: List<TreeNode>): List<Long> {
         j = pyreonSub(j, 1L)
       }
       order[(pyreonAdd(j, 1L)).toInt()] = cur
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     return order
   }
@@ -5899,7 +6031,8 @@ fun layoutTreemap(nodes: List<TreeNode>, rect: PyreonChartRect, options: Treemap
       }
       val rects = squarify(values, frame.area)
       val pushed: MutableList<TreemapFrame> = mutableListOf()
-      for (k in 0L until order.length) {
+      var k = 0L
+      while (k < order.length) {
         val idx = order[(k).toInt()]
         val node = frame.children[(idx).toInt()]
         val r = rects[(k).toInt()]
@@ -5916,6 +6049,7 @@ fun layoutTreemap(nodes: List<TreeNode>, rect: PyreonChartRect, options: Treemap
           val innerH = r.h - padding * 2.0
           pushed.add(TreemapFrame(children = kids, area = PyreonChartRect(x = r.x + padding, y = r.y + padding, w = if (innerW < 0.0) 0.0 else innerW, h = if (innerH < 0.0) 0.0 else innerH), depth = pyreonAdd(frame.depth, 1L), path = cellPath, inherited = color, hasInherited = true))
         }
+        k = pyreonAdd(k, 1L)
       }
       var pk = pyreonSub(pushed.length, 1L)
       while (pk >= 0L) {
@@ -5950,7 +6084,8 @@ fun tintHex(hex: String, t: Double): String {
 
 fun approxTextWidth(text: String, fontSize: Double): Double {
     var units = 0.0
-    for (i in 0L until text.length.toLong()) {
+    var i = 0L
+    while (i < text.length.toLong()) {
       val c = text[(i).toInt()].code.toDouble()
       if (c >= 48.0 && c <= 57.0) {
         units = units + 0.9
@@ -5961,6 +6096,7 @@ fun approxTextWidth(text: String, fontSize: Double): Double {
           units = units + 1.0
         }
       }
+      i = pyreonAdd(i, 1L)
     }
     return units * fontSize * 0.52
   }
@@ -6076,8 +6212,10 @@ fun layoutSunburst(nodes: List<TreeNode>, innerR: Double, outerR: Double, option
           order.add(i)
         }
       } else {
-        for (i in 0L until frame.children.length) {
+        var i = 0L
+        while (i < frame.children.length) {
           order.add(i)
+          i = pyreonAdd(i, 1L)
         }
       }
       var total = 0.0
@@ -6401,7 +6539,8 @@ fun hitTreeIndex(layout: TreeLayout, px: Double, py: Double, symbolSize: Double?
     val r = ((symbolSize ?: 8.0)) / 2.0 + 4.0
     var bestIdx = -1L
     var bestD = r * r
-    for (i in 0L until layout.nodes.length) {
+    var i = 0L
+    while (i < layout.nodes.length) {
       val n = layout.nodes[(i).toInt()]
       val dx = px - n.at.x
       val dy = py - n.at.y
@@ -6410,6 +6549,7 @@ fun hitTreeIndex(layout: TreeLayout, px: Double, py: Double, symbolSize: Double?
         bestIdx = i
         bestD = d
       }
+      i = pyreonAdd(i, 1L)
     }
     return bestIdx
   }
@@ -6449,17 +6589,21 @@ fun layoutRiver(series: List<RiverSeries>, box: PyreonChartRect, options: RiverO
     val nF = (n).toDouble()
     val xs: MutableList<Double> = mutableListOf()
     var iF = 0.0
-    for (i in 0L until n) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < n) {
       xs.add(if (nF <= 1.0) plot.x + plot.w / 2.0 else plot.x + (plot.w * iF) / (nF - 1.0))
       iF = iF + 1.0
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val totals: MutableList<Double> = mutableListOf()
-    for (i in 0L until n) {
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < n) {
       var t = 0.0
       for (s in series) {
-        t = t + riverValue(s, i)
+        t = t + riverValue(s, __pyLoop1)
       }
       totals.add(t)
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     val zeroBase = options?.baseline == "zero"
     val base: MutableList<Double> = mutableListOf()
@@ -6469,9 +6613,10 @@ fun layoutRiver(series: List<RiverSeries>, box: PyreonChartRect, options: RiverO
     var lo = 0.0
     var hi = 1.0
     var seen = false
-    for (i in 0L until n) {
-      val b = base[(i).toInt()]
-      val top = b + totals[(i).toInt()]
+    var __pyLoop2 = 0L
+    while (__pyLoop2 < n) {
+      val b = base[(__pyLoop2).toInt()]
+      val top = b + totals[(__pyLoop2).toInt()]
       if (!seen || b < lo) {
         lo = b
       }
@@ -6479,6 +6624,7 @@ fun layoutRiver(series: List<RiverSeries>, box: PyreonChartRect, options: RiverO
         hi = top
       }
       seen = true
+      __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
     }
     if (hi <= lo) {
       hi = lo + 1.0
@@ -6488,13 +6634,15 @@ fun layoutRiver(series: List<RiverSeries>, box: PyreonChartRect, options: RiverO
     for (b in base) {
       cursor.add(b)
     }
-    for (si in 0L until series.length) {
+    var si = 0L
+    while (si < series.length) {
       val s = series[(si).toInt()]
       val top: MutableList<PyreonChartPt> = mutableListOf()
       val bottom: MutableList<PyreonChartPt> = mutableListOf()
       var widest = 0.0
       var widestAt = 0L
-      for (i in 0L until n) {
+      var i = 0L
+      while (i < n) {
         val v = riverValue(s, i)
         val b = cursor[(i).toInt()]
         bottom.add(PyreonChartPt(x = xs[(i).toInt()], y = plot.y + plot.h - ((b - lo) / (hi - lo)) * plot.h))
@@ -6504,12 +6652,14 @@ fun layoutRiver(series: List<RiverSeries>, box: PyreonChartRect, options: RiverO
           widestAt = i
         }
         cursor[(i).toInt()] = b + v
+        i = pyreonAdd(i, 1L)
       }
       val hasPts = n > 0L
       val midX = if (hasPts) xs[(widestAt).toInt()] else plot.x
       val midY = if (hasPts) top[(widestAt).toInt()].y / 2.0 + bottom[(widestAt).toInt()].y / 2.0 else plot.y
       val thickness = if (hasPts && widest > 0.0) bottom[(widestAt).toInt()].y - top[(widestAt).toInt()].y else 0.0
       layers.add(RiverLayer(series = si, name = s.name, color = (s.color ?: paletteAt(palette, si)), top = top, bottom = bottom, labelAt = PyreonChartPt(x = midX, y = midY), thickness = thickness))
+      si = pyreonAdd(si, 1L)
     }
     val ticks: MutableList<RiverTick> = mutableListOf()
     if (showAxis && n > 0L) {
@@ -6535,7 +6685,8 @@ fun smoothPoints(pts: List<PyreonChartPt>): List<PyreonChartPt> {
       return out
     }
     out.add(pts[0])
-    for (i in 0L until pyreonSub(pts.length, 1L)) {
+    var i = 0L
+    while (i < pyreonSub(pts.length, 1L)) {
       val p1 = pts[(i).toInt()]
       val p2 = pts[(pyreonAdd(i, 1L)).toInt()]
       val p0 = if (i > 0L) pts[(pyreonSub(i, 1L)).toInt()] else p1
@@ -6550,6 +6701,7 @@ fun smoothPoints(pts: List<PyreonChartPt>): List<PyreonChartPt> {
         out.add(PyreonChartPt(x = x, y = y))
         kf = kf + 1.0
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -6570,7 +6722,8 @@ fun layerPolygon(layer: RiverLayer, curve: String, progress: Double): List<Pyreo
     val topCut: MutableList<PyreonChartPt> = mutableListOf()
     val bottomCut: MutableList<PyreonChartPt> = mutableListOf()
     var iF = 0.0
-    for (i in 0L until layer.top.length) {
+    var i = 0L
+    while (i < layer.top.length) {
       if (iF >= countF) {
         break
       }
@@ -6579,6 +6732,7 @@ fun layerPolygon(layer: RiverLayer, curve: String, progress: Double): List<Pyreo
         bottomCut.add(layer.bottom[(i).toInt()])
       }
       iF = iF + 1.0
+      i = pyreonAdd(i, 1L)
     }
     val top = if (curve == "smooth") smoothPoints(topCut) else topCut
     val bottom = if (curve == "smooth") smoothPoints(bottomCut) else bottomCut
@@ -6693,8 +6847,10 @@ fun layoutChord(nodes: List<ChordNode>, links: List<ChordLink>, box: PyreonChart
       names.add(n.name)
     }
     val totals: MutableList<Double> = mutableListOf()
-    for (i in 0L until names.length) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < names.length) {
       totals.add(0.0)
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val valid: MutableList<ChordLink> = mutableListOf()
     for (l in links) {
@@ -6737,18 +6893,20 @@ fun layoutChord(nodes: List<ChordNode>, links: List<ChordLink>, box: PyreonChart
     var angle = -kotlin.math.PI / 2.0
     val starts: MutableList<Double> = mutableListOf()
     val cursors: MutableList<Double> = mutableListOf()
-    for (i in 0L until names.length) {
-      val span = (totals[(i).toInt()] / grand) * usable
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < names.length) {
+      val span = (totals[(__pyLoop1).toInt()] / grand) * usable
       val start = angle
       val end = angle + span
       val mid = (start + end) / 2.0
       val labelR = radius + 6.0
       val at = pointOnCircle(circle.center, labelR, mid)
       val cosMid = Math.cos(mid)
-      arcs.add(ChordArc(index = i, name = names[(i).toInt()], color = (nodes[(i).toInt()].color ?: paletteAt(palette, i)), start = start, end = end, total = totals[(i).toInt()], labelAt = at, labelAlign = if (cosMid >= 0.0) "start" else "end"))
+      arcs.add(ChordArc(index = __pyLoop1, name = names[(__pyLoop1).toInt()], color = (nodes[(__pyLoop1).toInt()].color ?: paletteAt(palette, __pyLoop1)), start = start, end = end, total = totals[(__pyLoop1).toInt()], labelAt = at, labelAlign = if (cosMid >= 0.0) "start" else "end"))
       starts.add(start)
       cursors.add(start)
       angle = end + padAngle
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     for (k in 0L until valid.length) {
       val l = valid[(k).toInt()]
@@ -6773,7 +6931,7 @@ fun ribbonPolygon(layout: ChordLayout, r: ChordRibbon, progress: Double): List<P
     val pts: MutableList<PyreonChartPt> = mutableListOf()
     val sSweep = r.sourceEnd - r.sourceStart
     val sSteps = Math.max((2L).toDouble(), Math.ceil((Math.abs(sSweep) / CHORD_TAU) * 64.0))
-    for (i in 0L..Math.floor(sSteps).toInt()) {
+    for (i in 0L..pyreonLastTurn(sSteps, inclusive = true)) {
       pts.add(pointOnCircle(c, inner, r.sourceStart + (sSweep * i) / sSteps))
     }
     val a = pointOnCircle(c, inner, r.sourceEnd)
@@ -6783,7 +6941,7 @@ fun ribbonPolygon(layout: ChordLayout, r: ChordRibbon, progress: Double): List<P
     }
     val tSweep = r.targetEnd - r.targetStart
     val tSteps = Math.max((2L).toDouble(), Math.ceil((Math.abs(tSweep) / CHORD_TAU) * 64.0))
-    for (i in 0L..Math.floor(tSteps).toInt()) {
+    for (i in 0L..pyreonLastTurn(tSteps, inclusive = true)) {
       pts.add(pointOnCircle(c, inner, r.targetStart + (tSweep * i) / tSteps))
     }
     val a2 = pointOnCircle(c, inner, r.targetEnd)
@@ -6920,12 +7078,14 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
     val dir = if (axes.clockwise == false) -1.0 else 1.0
     val barGap = (options?.barGap ?: 0.2)
     val columns: MutableList<String> = mutableListOf()
-    for (si in 0L until series.length) {
-      val s = series[(si).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < series.length) {
+      val s = series[(__pyLoop0).toInt()]
       if (s.kind != "bar") {
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
         continue
       }
-      val key = polarColumnKey(s, si)
+      val key = polarColumnKey(s, __pyLoop0)
       var known = false
       for (c in columns) {
         if (c == key) {
@@ -6935,6 +7095,7 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
       if (!known) {
         columns.add(key)
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val columnsF = (columns.length).toDouble()
     val stackTop: MutableList<Double> = mutableListOf()
@@ -6945,11 +7106,12 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
     }
     var lo = 0.0
     var hi = 0.0
-    for (si in 0L until series.length) {
-      val s = series[(si).toInt()]
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < series.length) {
+      val s = series[(__pyLoop1).toInt()]
       var col = -1L
       if (s.kind == "bar" && s.stack != null && categoryOn == "angle") {
-        val key = polarColumnKey(s, si)
+        val key = polarColumnKey(s, __pyLoop1)
         for (c in 0L until columns.length) {
           if (columns[(c).toInt()] == key) {
             col = c
@@ -6983,6 +7145,7 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
           }
         }
       }
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     val domainLo = (axes.valueDomain?.min ?: lo)
     val domainHi = (axes.valueDomain?.max ?: hi)
@@ -6997,12 +7160,14 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
     }
     if (categoryOn == "angle") {
       val slot = if (nF <= 0.0) 0.0 else POLAR_TAU / nF
-      for (si in 0L until series.length) {
-        val s = series[(si).toInt()]
+      var __pyLoop2 = 0L
+      while (__pyLoop2 < series.length) {
+        val s = series[(__pyLoop2).toInt()]
         if (s.kind != "bar") {
+          __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
           continue
         }
-        val key = polarColumnKey(s, si)
+        val key = polarColumnKey(s, __pyLoop2)
         var col = 0L
         var colF = 0.0
         for (c in 0L until columns.length) {
@@ -7011,7 +7176,7 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
             colF = (c).toDouble()
           }
         }
-        val color = (s.color ?: paletteAt(palette, si))
+        val color = (s.color ?: paletteAt(palette, __pyLoop2))
         var iF = 0.0
         for (i in 0L until n) {
           if (i < s.values.length) {
@@ -7024,18 +7189,21 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
               val at = pyreonAdd(pyreonMul(col, n), i)
               val base = running[(at).toInt()]
               running[(at).toInt()] = base + v
-              sectors.add(PolarSector(series = si, index = i, start = if (a0 < a1) a0 else a1, end = if (a0 < a1) a1 else a0, innerR = innerR + (outerR - innerR) * polarFrac(base, domainLo, domainHi), outerR = innerR + (outerR - innerR) * polarFrac(base + v, domainLo, domainHi), color = color, value = v))
+              sectors.add(PolarSector(series = __pyLoop2, index = i, start = if (a0 < a1) a0 else a1, end = if (a0 < a1) a1 else a0, innerR = innerR + (outerR - innerR) * polarFrac(base, domainLo, domainHi), outerR = innerR + (outerR - innerR) * polarFrac(base + v, domainLo, domainHi), color = color, value = v))
             }
           }
           iF = iF + 1.0
         }
+        __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
       }
-      for (si in 0L until series.length) {
-        val s = series[(si).toInt()]
+      var __pyLoop3 = 0L
+      while (__pyLoop3 < series.length) {
+        val s = series[(__pyLoop3).toInt()]
         if (s.kind != "line" && s.kind != "scatter") {
+          __pyLoop3 = pyreonAdd(__pyLoop3, 1L)
           continue
         }
-        val color = (s.color ?: paletteAt(palette, si))
+        val color = (s.color ?: paletteAt(palette, __pyLoop3))
         val points: MutableList<PolarPoint> = mutableListOf()
         var iF = 0.0
         for (i in 0L until n) {
@@ -7043,12 +7211,13 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
             val v = s.values[(i).toInt()]
             if (isFiniteNumber(v)) {
               val r = innerR + (outerR - innerR) * polarFrac(v, domainLo, domainHi)
-              points.add(PolarPoint(series = si, index = i, at = pointOnCircle(center, r, start + dir * slot * (iF + 0.5)), color = color, value = v))
+              points.add(PolarPoint(series = __pyLoop3, index = i, at = pointOnCircle(center, r, start + dir * slot * (iF + 0.5)), color = color, value = v))
             }
           }
           iF = iF + 1.0
         }
-        lines.add(PolarLine(series = si, color = color, points = points, scatter = s.kind == "scatter", radius = (s.radius ?: (if (s.kind == "scatter") 4.0 else 2.5))))
+        lines.add(PolarLine(series = __pyLoop3, color = color, points = points, scatter = s.kind == "scatter", radius = (s.radius ?: (if (s.kind == "scatter") 4.0 else 2.5))))
+        __pyLoop3 = pyreonAdd(__pyLoop3, 1L)
       }
       var iF = 0.0
       for (i in 0L until n) {
@@ -7060,19 +7229,21 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
       }
     } else {
       val ring = if (nF <= 0.0) 0.0 else (outerR - innerR) / nF
-      for (si in 0L until series.length) {
-        val s = series[(si).toInt()]
+      var __pyLoop4 = 0L
+      while (__pyLoop4 < series.length) {
+        val s = series[(__pyLoop4).toInt()]
         if (s.kind != "bar") {
+          __pyLoop4 = pyreonAdd(__pyLoop4, 1L)
           continue
         }
-        val key = polarColumnKey(s, si)
+        val key = polarColumnKey(s, __pyLoop4)
         var colF = 0.0
         for (c in 0L until columns.length) {
           if (columns[(c).toInt()] == key) {
             colF = (c).toDouble()
           }
         }
-        val color = (s.color ?: paletteAt(palette, si))
+        val color = (s.color ?: paletteAt(palette, __pyLoop4))
         var iF = 0.0
         for (i in 0L until n) {
           if (i < s.values.length) {
@@ -7083,30 +7254,34 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
               val sweep = dir * POLAR_TAU * polarFrac(v, domainLo, domainHi)
               val a0 = start
               val a1 = start + sweep
-              sectors.add(PolarSector(series = si, index = i, start = if (a0 < a1) a0 else a1, end = if (a0 < a1) a1 else a0, innerR = r0 + width * colF, outerR = r0 + width * (colF + 1.0), color = color, value = v))
+              sectors.add(PolarSector(series = __pyLoop4, index = i, start = if (a0 < a1) a0 else a1, end = if (a0 < a1) a1 else a0, innerR = r0 + width * colF, outerR = r0 + width * (colF + 1.0), color = color, value = v))
             }
           }
           iF = iF + 1.0
         }
+        __pyLoop4 = pyreonAdd(__pyLoop4, 1L)
       }
-      for (si in 0L until series.length) {
-        val s = series[(si).toInt()]
+      var __pyLoop5 = 0L
+      while (__pyLoop5 < series.length) {
+        val s = series[(__pyLoop5).toInt()]
         if (s.kind != "line" && s.kind != "scatter") {
+          __pyLoop5 = pyreonAdd(__pyLoop5, 1L)
           continue
         }
-        val color = (s.color ?: paletteAt(palette, si))
+        val color = (s.color ?: paletteAt(palette, __pyLoop5))
         val points: MutableList<PolarPoint> = mutableListOf()
         var iF = 0.0
         for (i in 0L until n) {
           if (i < s.values.length) {
             val v = s.values[(i).toInt()]
             if (isFiniteNumber(v)) {
-              points.add(PolarPoint(series = si, index = i, at = pointOnCircle(center, innerR + ring * (iF + 0.5), start + dir * POLAR_TAU * polarFrac(v, domainLo, domainHi)), color = color, value = v))
+              points.add(PolarPoint(series = __pyLoop5, index = i, at = pointOnCircle(center, innerR + ring * (iF + 0.5), start + dir * POLAR_TAU * polarFrac(v, domainLo, domainHi)), color = color, value = v))
             }
           }
           iF = iF + 1.0
         }
-        lines.add(PolarLine(series = si, color = color, points = points, scatter = s.kind == "scatter", radius = (s.radius ?: (if (s.kind == "scatter") 4.0 else 2.5))))
+        lines.add(PolarLine(series = __pyLoop5, color = color, points = points, scatter = s.kind == "scatter", radius = (s.radius ?: (if (s.kind == "scatter") 4.0 else 2.5))))
+        __pyLoop5 = pyreonAdd(__pyLoop5, 1L)
       }
       var iF = 0.0
       for (i in 0L until n) {
@@ -7124,11 +7299,13 @@ fun layoutPolar(axes: PolarAxes, series: List<PolarSeries>, box: PyreonChartRect
 fun ringPolyline(center: PyreonChartPt, r: Double): List<PyreonChartPt> {
     val full = arcPolygon(center, r, 0.0, 0.0, POLAR_TAU)
     val out: MutableList<PyreonChartPt> = mutableListOf()
-    for (i in 0L until full.length) {
+    var i = 0L
+    while (i < full.length) {
       if (i >= 65L) {
         break
       }
       out.add(full[(i).toInt()])
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -7182,12 +7359,14 @@ fun renderPolar(layout: PolarLayout, options: PolarOptions? = null): List<Pyreon
       }
       val pts: MutableList<PyreonChartPt> = mutableListOf()
       var iF = 0.0
-      for (i in 0L until l.points.length) {
+      var i = 0L
+      while (i < l.points.length) {
         if (iF >= countF) {
           break
         }
         pts.add(l.points[(i).toInt()].at)
         iF = iF + 1.0
+        i = pyreonAdd(i, 1L)
       }
       if (pts.length > 1L && !l.scatter) {
         out.add(PyreonDrawCmd(kind = "polyline", stroke = l.color, width = lineWidth, points = pts))
@@ -7210,12 +7389,15 @@ fun hitPolarIndex(layout: PolarLayout, px: Double, py: Double): PolarHitIndex {
     val dist = Math.sqrt(dx * dx + dy * dy)
     val ang = Math.atan2(dy, dx)
     var sectorIdx = -1L
-    for (i in 0L until layout.sectors.length) {
+    var i = 0L
+    while (i < layout.sectors.length) {
       if (sectorIdx >= 0L) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val s = layout.sectors[(i).toInt()]
       if (dist < s.innerR || dist > s.outerR) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       var t = ang
@@ -7228,6 +7410,7 @@ fun hitPolarIndex(layout: PolarLayout, px: Double, py: Double): PolarHitIndex {
       if (t <= s.end) {
         sectorIdx = i
       }
+      i = pyreonAdd(i, 1L)
     }
     if (sectorIdx >= 0L) {
       return PolarHitIndex(sector = sectorIdx, line = -1L, point = -1L)
@@ -7235,9 +7418,11 @@ fun hitPolarIndex(layout: PolarLayout, px: Double, py: Double): PolarHitIndex {
     var bestLine = -1L
     var bestPoint = -1L
     var bestD = 36.0
-    for (li in 0L until layout.lines.length) {
+    var li = 0L
+    while (li < layout.lines.length) {
       val l = layout.lines[(li).toInt()]
-      for (pi in 0L until l.points.length) {
+      var pi = 0L
+      while (pi < l.points.length) {
         val p = l.points[(pi).toInt()]
         val d = (px - p.at.x) * (px - p.at.x) + (py - p.at.y) * (py - p.at.y)
         if (d <= bestD) {
@@ -7245,7 +7430,9 @@ fun hitPolarIndex(layout: PolarLayout, px: Double, py: Double): PolarHitIndex {
           bestPoint = pi
           bestD = d
         }
+        pi = pyreonAdd(pi, 1L)
       }
+      li = pyreonAdd(li, 1L)
     }
     return PolarHitIndex(sector = -1L, line = bestLine, point = bestPoint)
   }
@@ -7371,11 +7558,12 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
     }
     var ky = 0.0
     var kySeen = false
-    for (d in 0L..maxDepth) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 <= maxDepth) {
       var total = 0.0
       var members = 0.0
       for (i in 0L until n) {
-        if (depth[(i).toInt()] != d) {
+        if (depth[(i).toInt()] != __pyLoop0) {
           continue
         }
         total = total + value[(i).toInt()]
@@ -7389,6 +7577,7 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
         }
         kySeen = true
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val maxDepthF = (maxDepth).toDouble()
     val y0: MutableList<Double> = mutableListOf()
@@ -7397,18 +7586,20 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
       y0.add(0.0)
       hgt.add(value[(i).toInt()] * ky)
     }
-    for (d in 0L..maxDepth) {
+    var __pyLoop1 = 0L
+    while (__pyLoop1 <= maxDepth) {
       var y = box.y
       for (i in 0L until n) {
-        if (depth[(i).toInt()] != d) {
+        if (depth[(i).toInt()] != __pyLoop1) {
           continue
         }
         y0[(i).toInt()] = y
         y = y + hgt[(i).toInt()] + padding
       }
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     var itF = 0.0
-    for (it in 0L until Math.ceil(iterations).toInt()) {
+    for (it in 0L..pyreonLastTurn(iterations, inclusive = false)) {
       val alpha = 0.99 - itF * (0.99 / (if (iterations > 1.0) iterations else 1.0))
       for (pass in 0L until 2L) {
         val forward = pass == 0L
@@ -7443,7 +7634,8 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
               col.add(i)
             }
           }
-          for (a in 1L until col.length) {
+          var a = 1L
+          while (a < col.length) {
             val cur = col[(a).toInt()]
             val cc = y0[(cur).toInt()] + hgt[(cur).toInt()] / 2.0
             var b = pyreonSub(a, 1L)
@@ -7456,6 +7648,7 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
               b = pyreonSub(b, 1L)
             }
             col[(pyreonAdd(b, 1L)).toInt()] = cur
+            a = pyreonAdd(a, 1L)
           }
           var y = box.y
           for (i in col) {
@@ -7500,10 +7693,11 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
     for (k in 0L until flowS.length) {
       orderOut.add(k)
     }
-    for (a in 1L until orderOut.length) {
-      val cur = orderOut[(a).toInt()]
+    var __pyLoop2 = 1L
+    while (__pyLoop2 < orderOut.length) {
+      val cur = orderOut[(__pyLoop2).toInt()]
       val ct = y0[(flowT[(cur).toInt()]).toInt()] + hgt[(flowT[(cur).toInt()]).toInt()] / 2.0
-      var b = pyreonSub(a, 1L)
+      var b = pyreonSub(__pyLoop2, 1L)
       while (b >= 0L) {
         val prev = orderOut[(b).toInt()]
         val pt = y0[(flowT[(prev).toInt()]).toInt()] + hgt[(flowT[(prev).toInt()]).toInt()] / 2.0
@@ -7514,6 +7708,7 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
         b = pyreonSub(b, 1L)
       }
       orderOut[(pyreonAdd(b, 1L)).toInt()] = cur
+      __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
     }
     for (k in orderOut) {
       linkY0[(k).toInt()] = outCursor[(flowS[(k).toInt()]).toInt()]
@@ -7523,10 +7718,11 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
     for (k in 0L until flowS.length) {
       orderIn.add(k)
     }
-    for (a in 1L until orderIn.length) {
-      val cur = orderIn[(a).toInt()]
+    var __pyLoop3 = 1L
+    while (__pyLoop3 < orderIn.length) {
+      val cur = orderIn[(__pyLoop3).toInt()]
       val cs = y0[(flowS[(cur).toInt()]).toInt()] + hgt[(flowS[(cur).toInt()]).toInt()] / 2.0
-      var b = pyreonSub(a, 1L)
+      var b = pyreonSub(__pyLoop3, 1L)
       while (b >= 0L) {
         val prev = orderIn[(b).toInt()]
         val ps = y0[(flowS[(prev).toInt()]).toInt()] + hgt[(flowS[(prev).toInt()]).toInt()] / 2.0
@@ -7537,6 +7733,7 @@ fun layoutSankey(nodes: List<SankeyNode>, links: List<SankeyLink>, box: PyreonCh
         b = pyreonSub(b, 1L)
       }
       orderIn[(pyreonAdd(b, 1L)).toInt()] = cur
+      __pyLoop3 = pyreonAdd(__pyLoop3, 1L)
     }
     for (k in orderIn) {
       linkY1[(k).toInt()] = inCursor[(flowT[(k).toInt()]).toInt()]
@@ -7632,27 +7829,33 @@ fun sankeyPointInPolygon(pts: List<PyreonChartPt>, px: Double, py: Double): Bool
 
 fun hitSankeyIndex(layout: SankeyLayout, px: Double, py: Double): SankeyHitIndex {
     var nodeIdx = -1L
-    for (i in 0L until layout.nodes.length) {
+    var i = 0L
+    while (i < layout.nodes.length) {
       if (nodeIdx >= 0L) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val r = layout.nodes[(i).toInt()].rect
       if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
         nodeIdx = i
       }
+      i = pyreonAdd(i, 1L)
     }
     if (nodeIdx >= 0L) {
       return SankeyHitIndex(node = nodeIdx, link = -1L)
     }
     var linkIdx = -1L
-    for (k in 0L until layout.links.length) {
+    var k = 0L
+    while (k < layout.links.length) {
       if (linkIdx >= 0L) {
+        k = pyreonAdd(k, 1L)
         continue
       }
       val l = layout.links[(k).toInt()]
       if (l.width > 0.0 && sankeyPointInPolygon(ribbonPoints(layout, l, 1.0), px, py)) {
         linkIdx = k
       }
+      k = pyreonAdd(k, 1L)
     }
     return SankeyHitIndex(node = -1L, link = linkIdx)
   }
@@ -7912,7 +8115,8 @@ fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions
 fun hitGraphIndex(layout: GraphLayout, px: Double, py: Double): Long {
     var best = -1L
     var bestD = 0.0
-    for (i in 0L until layout.nodes.length) {
+    var i = 0L
+    while (i < layout.nodes.length) {
       val nd = layout.nodes[(i).toInt()]
       val dx = px - nd.at.x
       val dy = py - nd.at.y
@@ -7922,6 +8126,7 @@ fun hitGraphIndex(layout: GraphLayout, px: Double, py: Double): Long {
         best = i
         bestD = d
       }
+      i = pyreonAdd(i, 1L)
     }
     return best
   }
@@ -8087,9 +8292,11 @@ fun layoutCalendar(start: String, end: String, box: PyreonChartRect, options: Ca
 fun calendarCellValues(layout: CalendarLayout, values: List<CalendarValue>): CalendarCellValues {
     val has: MutableList<Boolean> = mutableListOf()
     val value: MutableList<Double> = mutableListOf()
-    for (i in 0L until layout.cells.length) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < layout.cells.length) {
       has.add(false)
       value.add(0.0)
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val vDays: MutableList<Double> = mutableListOf()
     val vOk: MutableList<Boolean> = mutableListOf()
@@ -8099,16 +8306,21 @@ fun calendarCellValues(layout: CalendarLayout, values: List<CalendarValue>): Cal
       vOk.add(p.ok && isFiniteNumber(v.value))
     }
     var iF = 0.0
-    for (i in 0L until layout.cells.length) {
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < layout.cells.length) {
       val day = layout.startDay + iF
-      for (k in 0L until values.length) {
+      var k = 0L
+      while (k < values.length) {
         if (!vOk[(k).toInt()] || vDays[(k).toInt()] != day) {
+          k = pyreonAdd(k, 1L)
           continue
         }
-        has[(i).toInt()] = true
-        value[(i).toInt()] = values[(k).toInt()].value
+        has[(__pyLoop1).toInt()] = true
+        value[(__pyLoop1).toInt()] = values[(k).toInt()].value
+        k = pyreonAdd(k, 1L)
       }
       iF = iF + 1.0
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     return CalendarCellValues(has = has, value = value)
   }
@@ -8118,8 +8330,10 @@ fun calendarDomain(layout: CalendarLayout, values: List<CalendarValue>): Domain 
     var lo = 0.0
     var hi = 0.0
     var seen = false
-    for (i in 0L until cv.has.length) {
+    var i = 0L
+    while (i < cv.has.length) {
       if (!cv.has[(i).toInt()]) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val v = cv.value[(i).toInt()]
@@ -8130,6 +8344,7 @@ fun calendarDomain(layout: CalendarLayout, values: List<CalendarValue>): Domain 
         hi = v
       }
       seen = true
+      i = pyreonAdd(i, 1L)
     }
     return Domain(min = lo, max = hi)
   }
@@ -8152,9 +8367,11 @@ fun renderCalendar(layout: CalendarLayout, values: List<CalendarValue>, options:
     val fontSize = (options?.fontSize ?: 10.0)
     val labelColor = (options?.labelColor ?: "#64748b")
     val cv = calendarCellValues(layout, values)
-    for (i in 0L until layout.cells.length) {
+    var i = 0L
+    while (i < layout.cells.length) {
       val c = layout.cells[(i).toInt()]
       if (c.week >= shownWeeks) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val hasV = cv.has[(i).toInt()]
@@ -8162,6 +8379,7 @@ fun renderCalendar(layout: CalendarLayout, values: List<CalendarValue>, options:
       val t = if (raw < 0.0) 0.0 else if (raw > 1.0) 1.0 else raw
       val outside = hasV && visualOutside(cv.value[(i).toInt()], options?.inRange, options?.outBands)
       out.add(PyreonDrawCmd(kind = "rect", rect = c.rect, fill = if (!hasV) emptyColor else if (outside) (options?.outColor ?: "#cccccc") else rampColor(stops, t)))
+      i = pyreonAdd(i, 1L)
     }
     if (progress < 1.0) {
       return out
@@ -8177,14 +8395,17 @@ fun renderCalendar(layout: CalendarLayout, values: List<CalendarValue>, options:
 
 fun hitCalendarIndex(layout: CalendarLayout, px: Double, py: Double): Long {
     var hit = -1L
-    for (i in 0L until layout.cells.length) {
+    var i = 0L
+    while (i < layout.cells.length) {
       if (hit >= 0L) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val r = layout.cells[(i).toInt()].rect
       if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
         hit = i
       }
+      i = pyreonAdd(i, 1L)
     }
     return hit
   }
@@ -8325,8 +8546,9 @@ fun layoutGeoShapes(shapes: List<GeoShape>, box: PyreonChartRect, options: GeoOp
       var bseen = 0L
       var bestAt = -1L
       var bestArea = -1.0
-      for (ri in 0L until rings.length) {
-        val ring = rings[(ri).toInt()]
+      var __pyLoop1 = 0L
+      while (__pyLoop1 < rings.length) {
+        val ring = rings[(__pyLoop1).toInt()]
         for (p in ring) {
           if (bseen == 0L) {
             bx0 = p.x
@@ -8351,8 +8573,9 @@ fun layoutGeoShapes(shapes: List<GeoShape>, box: PyreonChartRect, options: GeoOp
         val a = Math.abs(ringArea(ring))
         if (a > bestArea) {
           bestArea = a
-          bestAt = ri
+          bestAt = __pyLoop1
         }
+        __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
       }
       val holes = ((r.holes ?: listOf())).map({ ring -> ring.map(toPx) })
       val bbox = if (bseen == 0L) PyreonChartRect(x = box.x, y = box.y, w = 0.0, h = 0.0) else PyreonChartRect(x = bx0, y = by0, w = bx1 - bx0, h = by1 - by0)
@@ -8427,7 +8650,8 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
         anyValue = true
       }
     }
-    for (i in 0L until layout.regions.length) {
+    var i = 0L
+    while (i < layout.regions.length) {
       val r = layout.regions[(i).toInt()]
       val v = if (i < aligned.length) aligned[(i).toInt()] else GEO_NA
       val has = isFiniteNumber(v) && progress > 0.0
@@ -8438,6 +8662,7 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
       for (ring in r.fills) {
         out.add(PyreonDrawCmd(kind = "polygon", fill = fill, pattern = hatch, points = ring))
       }
+      i = pyreonAdd(i, 1L)
     }
     for (r in layout.regions) {
       for (ring in r.rings) {
@@ -8459,10 +8684,12 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
     if (options?.showLabels == true && progress >= 1.0) {
       for (r in layout.regions) {
         var hostAt = -1L
-        for (hri in 0L until r.rings.length) {
+        var hri = 0L
+        while (hri < r.rings.length) {
           if (pointInRing(r.rings[(hri).toInt()], r.centroid.x, r.centroid.y)) {
             hostAt = hri
           }
+          hri = pyreonAdd(hri, 1L)
         }
         if (hostAt < 0L) {
           continue
@@ -8498,10 +8725,12 @@ fun bridgeHoles(outer: List<PyreonChartPt>, holes: List<List<PyreonChartPt>>): L
     }
     val sign = if (ringArea(outer) >= 0.0) 1.0 else -1.0
     var ring = outer
-    for (hi in 0L until holes.length) {
+    var hi = 0L
+    while (hi < holes.length) {
       val raw = holes[(hi).toInt()]
       val hole = if (ringArea(raw) * sign > 0.0) reversedRing(raw) else raw
       ring = bridgeOne(ring, hole, holes)
+      hi = pyreonAdd(hi, 1L)
     }
     return ring
   }
@@ -8524,7 +8753,8 @@ fun bridgeOne(ring: List<PyreonChartPt>, hole: List<PyreonChartPt>, all: List<Li
     val m = hole[(mi).toInt()]
     var prevD = -1.0
     var prevK = -1L
-    for (attempt in 0L until ring.length) {
+    var attempt = 0L
+    while (attempt < ring.length) {
       var best = -1L
       var bestD = 0.0
       for (k in 0L until ring.length) {
@@ -8541,18 +8771,25 @@ fun bridgeOne(ring: List<PyreonChartPt>, hole: List<PyreonChartPt>, all: List<Li
       prevD = bestD
       prevK = best
       if (!bridgeClear((listOf(ring) + all), m, ring[(best).toInt()])) {
+        attempt = pyreonAdd(attempt, 1L)
         continue
       }
       val out: MutableList<PyreonChartPt> = mutableListOf()
-      for (k in 0L..best) {
-        out.add(ring[(k).toInt()])
+      var __pyLoop0 = 0L
+      while (__pyLoop0 <= best) {
+        out.add(ring[(__pyLoop0).toInt()])
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
-      for (k in 0L until hole.length) {
-        out.add(hole[(pyreonRem((pyreonAdd(mi, k)), hole.length)).toInt()])
+      var __pyLoop1 = 0L
+      while (__pyLoop1 < hole.length) {
+        out.add(hole[(pyreonRem((pyreonAdd(mi, __pyLoop1)), hole.length)).toInt()])
+        __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
       }
       out.add(m)
-      for (k in best until ring.length) {
-        out.add(ring[(k).toInt()])
+      var __pyLoop2 = best
+      while (__pyLoop2 < ring.length) {
+        out.add(ring[(__pyLoop2).toInt()])
+        __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
       }
       return out
     }
@@ -8569,15 +8806,18 @@ fun bridgeClear(blockers: List<List<PyreonChartPt>>, m: PyreonChartPt, o: Pyreon
   }
 
 fun ringHitsBridge(ring: List<PyreonChartPt>, m: PyreonChartPt, o: PyreonChartPt): Boolean {
-    for (i in 0L until ring.length) {
+    var i = 0L
+    while (i < ring.length) {
       val a = ring[(i).toInt()]
       val b = ring[(if (i == pyreonSub(ring.length, 1L)) 0L else pyreonAdd(i, 1L)).toInt()]
       if (samePt(a, m) || samePt(b, m) || samePt(a, o) || samePt(b, o)) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       if (segmentsCross(m, o, a, b)) {
         return true
       }
+      i = pyreonAdd(i, 1L)
     }
     return false
   }
@@ -9183,7 +9423,8 @@ fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, opt
     val labelColor = (options?.labelColor ?: "#1e293b")
     val m = (measure ?: ::approxTextWidth)
     val radii = geoOverlayPointRadii(points, base)
-    for (i in 0L until points.length) {
+    var i = 0L
+    while (i < points.length) {
       val p = points[(i).toInt()]
       val at = geoProject(layout.transform, p.lon, p.lat)
       val r = radii[(i).toInt()] * progress
@@ -9197,6 +9438,7 @@ fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, opt
         val dx = nameOffset(m((p.name ?: ""), fontSize), at.x, r + 3.0, layout.box)
         out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = p.name, at = PyreonChartPt(x = at.x + dx, y = at.y), size = fontSize, align = if (dx < 0.0) "end" else "start", baseline = "middle"))
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -9232,7 +9474,8 @@ fun hitGeoOverlayPoint(layout: GeoLayout, points: List<GeoOverlayPoint>, px: Dou
     val radii = geoOverlayPointRadii(points, (base ?: 5.0))
     var best = -1L
     var bestD = 999999999999.0
-    for (i in 0L until points.length) {
+    var i = 0L
+    while (i < points.length) {
       val at = geoProject(layout.transform, points[(i).toInt()].lon, points[(i).toInt()].lat)
       val d = (px - at.x) * (px - at.x) + (py - at.y) * (py - at.y)
       val r = radii[(i).toInt()] + 3.0
@@ -9240,6 +9483,7 @@ fun hitGeoOverlayPoint(layout: GeoLayout, points: List<GeoOverlayPoint>, px: Dou
         best = i
         bestD = d
       }
+      i = pyreonAdd(i, 1L)
     }
     return best
   }
@@ -9550,23 +9794,25 @@ fun layoutGantt(tasks: List<GanttTask>, box: PyreonChartRect, options: GanttOpti
     var y = plot.y
     var laneGroup = ""
     val labelX = box.x + (if (groups.length > 0L) 14.0 else 4.0)
-    for (i in 0L until tasks.length) {
-      val task = tasks[(i).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < tasks.length) {
+      val task = tasks[(__pyLoop0).toInt()]
       val g = (task.group ?: "")
       if (g != "" && g != laneGroup) {
         lanes.add(GanttLane(text = g, at = PyreonChartPt(x = box.x + 4.0, y = y + rowHeight / 2.0), band = PyreonChartRect(x = box.x, y = y, w = box.w, h = rowHeight)))
         y = y + rowHeight
         laneGroup = g
       }
-      val x0 = plot.x + ((sDay[(i).toInt()] - lo) / span) * plot.w
-      val x1 = plot.x + ((eDay[(i).toInt()] - lo) / span) * plot.w
+      val x0 = plot.x + ((sDay[(__pyLoop0).toInt()] - lo) / span) * plot.w
+      val x1 = plot.x + ((eDay[(__pyLoop0).toInt()] - lo) / span) * plot.w
       val barRaw = rowHeight * 0.6
       val barH = if (barRaw < 4.0) 4.0 else barRaw
-      val isMilestone = task.milestone == true || eDay[(i).toInt()] == sDay[(i).toInt()]
+      val isMilestone = task.milestone == true || eDay[(__pyLoop0).toInt()] == sDay[(__pyLoop0).toInt()]
       val bw = if (x1 - x0 < 1.0) 1.0 else x1 - x0
       val rect = if (isMilestone) PyreonChartRect(x = x0 - barH / 2.0, y = y + (rowHeight - barH) / 2.0, w = barH, h = barH) else PyreonChartRect(x = x0, y = y + (rowHeight - barH) / 2.0, w = bw, h = barH)
-      rows.add(GanttRow(task = task, index = i, rect = rect, band = PyreonChartRect(x = box.x, y = y, w = box.w, h = rowHeight), startDay = sDay[(i).toInt()], endDay = eDay[(i).toInt()], color = (task.color ?: palette[(pyreonRem(i, palette.length)).toInt()]), label = task.name, shortLabel = names.names[(i).toInt()], labelAt = PyreonChartPt(x = labelX, y = y + rowHeight / 2.0)))
+      rows.add(GanttRow(task = task, index = __pyLoop0, rect = rect, band = PyreonChartRect(x = box.x, y = y, w = box.w, h = rowHeight), startDay = sDay[(__pyLoop0).toInt()], endDay = eDay[(__pyLoop0).toInt()], color = (task.color ?: palette[(pyreonRem(__pyLoop0, palette.length)).toInt()]), label = task.name, shortLabel = names.names[(__pyLoop0).toInt()], labelAt = PyreonChartPt(x = labelX, y = y + rowHeight / 2.0)))
       y = y + rowHeight
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val dependencies: MutableList<GanttDependency> = mutableListOf()
     for (row in rows) {
@@ -9672,26 +9918,32 @@ fun renderGantt(layout: GanttLayout, options: GanttOptions? = null): List<Pyreon
 
 fun hitGanttIndex(layout: GanttLayout, px: Double, py: Double): Long {
     var hit = -1L
-    for (i in 0L until layout.rows.length) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < layout.rows.length) {
       if (hit >= 0L) {
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
         continue
       }
-      val r = layout.rows[(i).toInt()].rect
+      val r = layout.rows[(__pyLoop0).toInt()].rect
       if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
-        hit = i
+        hit = __pyLoop0
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     if (hit >= 0L) {
       return hit
     }
-    for (i in 0L until layout.rows.length) {
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < layout.rows.length) {
       if (hit >= 0L) {
+        __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
         continue
       }
-      val b = layout.rows[(i).toInt()].band
+      val b = layout.rows[(__pyLoop1).toInt()].band
       if (px >= layout.plot.x && py >= b.y && py <= b.y + b.h) {
-        hit = i
+        hit = __pyLoop1
       }
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     return hit
   }
@@ -9780,9 +10032,11 @@ fun layoutParallel(axes: List<ParallelAxis>, rows: List<List<Double>>, box: Pyre
       val ticks: MutableList<ParallelTick> = mutableListOf()
       if (isCat) {
         var iF = 0.0
-        for (i in 0L until cats.length) {
+        var i = 0L
+        while (i < cats.length) {
           ticks.add(ParallelTick(y = parallelPlace(resolved, iF).y, label = cats[(i).toInt()]))
           iF = iF + 1.0
+          i = pyreonAdd(i, 1L)
         }
       } else {
         ticks.add(ParallelTick(y = if (inverse) top else bottom, label = formatNumber(lo, fmt)))
@@ -9794,8 +10048,9 @@ fun layoutParallel(axes: List<ParallelAxis>, rows: List<List<Double>>, box: Pyre
     val lines: MutableList<ParallelLine> = mutableListOf()
     val colors = (options?.lineColors ?: listOf())
     val fallback = (options?.lineColor ?: paletteAt((options?.palette ?: DEFAULT_PALETTE), 0L))
-    for (i in 0L until rows.length) {
-      val row = rows[(i).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < rows.length) {
+      val row = rows[(__pyLoop0).toInt()]
       val points: MutableList<PyreonChartPt> = mutableListOf()
       val present: MutableList<Boolean> = mutableListOf()
       for (a in 0L until n) {
@@ -9804,8 +10059,9 @@ fun layoutParallel(axes: List<ParallelAxis>, rows: List<List<Double>>, box: Pyre
         points.add(PyreonChartPt(x = outAxes[(a).toInt()].x, y = placed.y))
         present.add(placed.ok)
       }
-      val color = if (i < colors.length) colors[(i).toInt()] else fallback
-      lines.add(ParallelLine(index = i, points = points, present = present, color = color))
+      val color = if (__pyLoop0 < colors.length) colors[(__pyLoop0).toInt()] else fallback
+      lines.add(ParallelLine(index = __pyLoop0, points = points, present = present, color = color))
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     return ParallelLayout(axes = outAxes, lines = lines)
   }
@@ -9836,7 +10092,8 @@ fun renderParallel(layout: ParallelLayout, options: ParallelOptions? = null): Li
         val w = if (isHl) width + 1.0 else width
         var runStart = -1L
         var iF = 0.0
-        for (i in 0L until line.points.length) {
+        var i = 0L
+        while (i < line.points.length) {
           val visible = iF < shown && line.present[(i).toInt()]
           if (visible && runStart < 0L) {
             runStart = i
@@ -9844,19 +10101,24 @@ fun renderParallel(layout: ParallelLayout, options: ParallelOptions? = null): Li
           if (!visible && runStart >= 0L) {
             if (pyreonSub(i, runStart) >= 2L) {
               val run: MutableList<PyreonChartPt> = mutableListOf()
-              for (k in runStart until i) {
+              var k = runStart
+              while (k < i) {
                 run.add(line.points[(k).toInt()])
+                k = pyreonAdd(k, 1L)
               }
               out.add(PyreonDrawCmd(kind = "polyline", stroke = stroke, width = w, points = run))
             }
             runStart = -1L
           }
           iF = iF + 1.0
+          i = pyreonAdd(i, 1L)
         }
         if (runStart >= 0L && pyreonSub(line.points.length, runStart) >= 2L) {
           val run: MutableList<PyreonChartPt> = mutableListOf()
-          for (k in runStart until line.points.length) {
+          var k = runStart
+          while (k < line.points.length) {
             run.add(line.points[(k).toInt()])
+            k = pyreonAdd(k, 1L)
           }
           out.add(PyreonDrawCmd(kind = "polyline", stroke = stroke, width = w, points = run))
         }
@@ -9891,10 +10153,13 @@ fun hitParallelIndex(layout: ParallelLayout, px: Double, py: Double, tolerance: 
     val tol = (tolerance ?: 4.0)
     var best = -1L
     var bestD = tol
-    for (k in 0L until layout.lines.length) {
+    var k = 0L
+    while (k < layout.lines.length) {
       val line = layout.lines[(k).toInt()]
-      for (i in 1L until line.points.length) {
+      var i = 1L
+      while (i < line.points.length) {
         if (!line.present[(pyreonSub(i, 1L)).toInt()] || !line.present[(i).toInt()]) {
+          i = pyreonAdd(i, 1L)
           continue
         }
         val d = parallelSegmentDistance(px, py, line.points[(pyreonSub(i, 1L)).toInt()], line.points[(i).toInt()])
@@ -9902,7 +10167,9 @@ fun hitParallelIndex(layout: ParallelLayout, px: Double, py: Double, tolerance: 
           best = k
           bestD = d
         }
+        i = pyreonAdd(i, 1L)
       }
+      k = pyreonAdd(k, 1L)
     }
     return best
   }
@@ -9964,8 +10231,10 @@ fun layoutSingleAxis(axis: SingleAxisSpec, points: List<SingleAxisPoint>, box: P
     val ticks: MutableList<SingleAxisTick> = mutableListOf()
     if (isCat) {
       val cats = (axis.categories ?: listOf())
-      for (i in 0L until cats.length) {
+      var i = 0L
+      while (i < cats.length) {
         ticks.add(SingleAxisTick(x = px(i * 1.0), label = cats[(i).toInt()], index = i))
+        i = pyreonAdd(i, 1L)
       }
     } else {
       var index = 0L
@@ -9983,11 +10252,13 @@ fun layoutSingleAxis(axis: SingleAxisSpec, points: List<SingleAxisPoint>, box: P
     }
     val color = (options?.color ?: "#0f766e")
     val laid: MutableList<SingleAxisLayoutPoint> = mutableListOf()
-    for (i in 0L until points.length) {
-      val p = points[(i).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < points.length) {
+      val p = points[(__pyLoop0).toInt()]
       val pointSize = (p.size ?: 0.0)
       val hasSize = p.size != null
-      laid.add(SingleAxisLayoutPoint(index = i, at = PyreonChartPt(x = px(p.x), y = y), radius = if (!hasSize || maxSize <= 0.0) base else base * (0.6 + 1.4 * Math.sqrt(Math.max(0.0, pointSize) / maxSize)), color = (p.color ?: color), name = p.name))
+      laid.add(SingleAxisLayoutPoint(index = __pyLoop0, at = PyreonChartPt(x = px(p.x), y = y), radius = if (!hasSize || maxSize <= 0.0) base else base * (0.6 + 1.4 * Math.sqrt(Math.max(0.0, pointSize) / maxSize)), color = (p.color ?: color), name = p.name))
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     return SingleAxisLayout(axis = SingleAxisLayoutAxis(y = y, x0 = x0, x1 = x1, ticks = ticks, name = axis.name), points = laid)
   }
@@ -10309,15 +10580,20 @@ fun renderHeatChart(grid: HeatGrid, w: Double, h: Double, theme: ChartTheme, sto
       cmds.add(c)
     }
     var nrF = 0.0
-    for (i in 0L until grid.rows.length) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < grid.rows.length) {
       nrF += 1.0
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val rowStep = plot.h / Math.max(1.0, nrF)
-    for (i in 0L until grid.rows.length) {
-      if (pyreonRem(i, frame.everyRow) != 0L) {
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < grid.rows.length) {
+      if (pyreonRem(__pyLoop1, frame.everyRow) != 0L) {
+        __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
         continue
       }
-      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = frame.rowNames[(i).toInt()], at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * ((i).toDouble() + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
+      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = frame.rowNames[(__pyLoop1).toInt()], at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * ((__pyLoop1).toDouble() + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     val ticks = bandTicks(colNames.names, plot)
     for (c in labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme)) {
@@ -10331,15 +10607,18 @@ fun hitHeatChart(grid: HeatGrid, w: Double, h: Double, fontSize: Double, gap: Do
 fun plotHitBars(spec: ChartSpec, measure: (String, Double) -> Double, px: Double, py: Double): Long = plotHitBarsIn(spec, layoutChart(spec, measure), px, py)
 
 fun plotHitBarsIn(spec: ChartSpec, l: PlotLayout, px: Double, py: Double): Long {
-    for (i in 0L until spec.series.length) {
+    var i = 0L
+    while (i < spec.series.length) {
       val kind = spec.series[(i).toInt()].kind
       if (kind != "bars" && kind != "waterfall") {
+        i = pyreonAdd(i, 1L)
         continue
       }
       val idx = hitBar(barsForIn(spec, i, l.plot), px, py)
       if (idx >= 0L) {
         return idx
       }
+      i = pyreonAdd(i, 1L)
     }
     return stackedHitIn(spec, l.plot, px, py)
   }
@@ -10491,11 +10770,13 @@ fun renderLegend(entries: List<LegendEntry>, box: PyreonChartRect, opts: LegendO
     val page = if (overflow) Math.max(0.0, Math.min(pages - 1.0, Math.floor(rawPage))) else 0.0
     val firstRow = if (overflow) page * maxRows else 0.0
     val lastRow = if (overflow) Math.min(plan.rows, firstRow + maxRows) else plan.rows
-    for (i in 0L until entries.length) {
+    var i = 0L
+    while (i < entries.length) {
       val e = entries[(i).toInt()]
       val r = plan.row[(i).toInt()]
       if (r < firstRow || r >= lastRow) {
         boxes.add(PyreonChartRect(x = 0.0, y = 0.0, w = -1.0, h = -1.0))
+        i = pyreonAdd(i, 1L)
         continue
       }
       val x = plan.xs[(i).toInt()]
@@ -10505,6 +10786,7 @@ fun renderLegend(entries: List<LegendEntry>, box: PyreonChartRect, opts: LegendO
       boxes.add(PyreonChartRect(x = x, y = y, w = entryW - opts.gap, h = rowH - opts.gap))
       cmds.add(PyreonDrawCmd(kind = "rect", rect = PyreonChartRect(x = x, y = y + (rowH - opts.gap - opts.swatch) / 2.0, w = opts.swatch, h = opts.swatch), fill = if (e.muted == true) withAlpha(e.color, 0.25) else e.color))
       cmds.add(PyreonDrawCmd(kind = "text", fill = if (e.muted == true) withAlpha(opts.labelColor, 0.45) else opts.labelColor, text = e.label, at = PyreonChartPt(x = x + opts.swatch + 4.0, y = y + (rowH - opts.gap) / 2.0), size = opts.fontSize, align = "start", baseline = "middle"))
+      i = pyreonAdd(i, 1L)
     }
     val visibleRows = lastRow - firstRow
     val height = visibleRows * rowH
@@ -10786,10 +11068,12 @@ fun sankeyLegend(layout: SankeyLayout): List<LegendEntry> {
 
 fun polarLegend(series: List<PolarSeries>, palette: List<String>): List<LegendEntry> {
     val out: MutableList<LegendEntry> = mutableListOf()
-    for (i in 0L until series.length) {
+    var i = 0L
+    while (i < series.length) {
       val s = series[(i).toInt()]
       val e = LegendEntry(label = s.name, color = (s.color ?: paletteAt(palette, i)))
       out.add(e)
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -11145,27 +11429,31 @@ fun renderPresets(items: List<ZoomPreset>, total: Long, win: ZoomWindow, canvas:
     }
     val widths: MutableList<Double> = mutableListOf()
     var span = 0.0
-    for (i in 0L until items.length) {
-      val it = items[(i).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < items.length) {
+      val it = items[(__pyLoop0).toInt()]
       val tw = measure(it.label, opts.fontSize) + opts.padX * 2.0
       widths.add(tw)
       span = span + tw
-      if (i > 0L) {
+      if (__pyLoop0 > 0L) {
         span = span + opts.gap
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     var x = canvas.x + canvas.w - opts.inset - span
     val y = canvas.y + canvas.h - PRESET_STRIP_HEIGHT + opts.padY
     val h = PRESET_STRIP_HEIGHT - opts.padY * 2.0
-    for (i in 0L until items.length) {
-      val it = items[(i).toInt()]
-      val tw = widths[(i).toInt()]
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < items.length) {
+      val it = items[(__pyLoop1).toInt()]
+      val tw = widths[(__pyLoop1).toInt()]
       val b = PyreonChartRect(x = x, y = y, w = tw, h = h)
       boxes.add(b)
       val active = presetIsActive(it, total, win)
       cmds.add(PyreonDrawCmd(kind = "rect", rect = b, fill = if (active) opts.activeFill else opts.idleFill))
       cmds.add(PyreonDrawCmd(kind = "text", fill = if (active) opts.activeText else opts.idleText, text = it.label, at = PyreonChartPt(x = b.x + b.w / 2.0, y = b.y + b.h / 2.0), size = opts.fontSize, align = "middle", baseline = "middle"))
       x = x + tw + opts.gap
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     return PresetLayout(cmds = cmds, boxes = boxes, height = PRESET_STRIP_HEIGHT)
   }
@@ -11192,13 +11480,15 @@ fun isHiddenSeries(hidden: List<Long>, i: Long): Boolean {
 fun legendToggle(hidden: List<Long>, i: Long): List<Long> {
     val out: MutableList<Long> = mutableListOf()
     var found = false
-    for (k in 0L until hidden.length) {
+    var k = 0L
+    while (k < hidden.length) {
       val h = hidden[(k).toInt()]
       if (h == i) {
         found = true
       } else {
         out.add(h)
       }
+      k = pyreonAdd(k, 1L)
     }
     if (!found) {
       out.add(i)
@@ -11209,7 +11499,8 @@ fun legendToggle(hidden: List<Long>, i: Long): List<Long> {
 fun legendEntriesGrouped(labels: List<String>, colors: List<String>, hidden: List<Long>): List<LegendEntry> {
     val out: MutableList<LegendEntry> = mutableListOf()
     val seen: MutableList<String> = mutableListOf()
-    for (i in 0L until labels.length) {
+    var i = 0L
+    while (i < labels.length) {
       val label = labels[(i).toInt()]
       var known = false
       for (k in 0L until seen.length) {
@@ -11218,23 +11509,28 @@ fun legendEntriesGrouped(labels: List<String>, colors: List<String>, hidden: Lis
         }
       }
       if (known) {
+        i = pyreonAdd(i, 1L)
         continue
       }
       seen.add(label)
       var allHidden = true
-      for (j in 0L until labels.length) {
+      var j = 0L
+      while (j < labels.length) {
         if (labels[(j).toInt()] == label && !isHiddenSeries(hidden, j)) {
           allHidden = false
         }
+        j = pyreonAdd(j, 1L)
       }
       out.add(LegendEntry(label = label, color = if (i < colors.length) colors[(i).toInt()] else "#999999", muted = allHidden))
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
 
 fun legendToggleGroup(hidden: List<Long>, labels: List<String>, entry: Long): List<Long> {
     val seen: MutableList<String> = mutableListOf()
-    for (i in 0L until labels.length) {
+    var i = 0L
+    while (i < labels.length) {
       val label = labels[(i).toInt()]
       var known = false
       for (k in 0L until seen.length) {
@@ -11245,30 +11541,37 @@ fun legendToggleGroup(hidden: List<Long>, labels: List<String>, entry: Long): Li
       if (!known) {
         seen.add(label)
       }
+      i = pyreonAdd(i, 1L)
     }
     if (entry < 0L || entry >= seen.length) {
       return hidden
     }
     val target = seen[(entry).toInt()]
     var anyShown = false
-    for (j in 0L until labels.length) {
-      if (labels[(j).toInt()] == target && !isHiddenSeries(hidden, j)) {
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < labels.length) {
+      if (labels[(__pyLoop0).toInt()] == target && !isHiddenSeries(hidden, __pyLoop0)) {
         anyShown = true
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     val out: MutableList<Long> = mutableListOf()
-    for (k in 0L until hidden.length) {
-      val h = hidden[(k).toInt()]
+    var __pyLoop1 = 0L
+    while (__pyLoop1 < hidden.length) {
+      val h = hidden[(__pyLoop1).toInt()]
       val inGroup = h >= 0L && h < labels.length && labels[(h).toInt()] == target
       if (!inGroup) {
         out.add(h)
       }
+      __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
     }
     if (anyShown) {
-      for (j in 0L until labels.length) {
+      var j = 0L
+      while (j < labels.length) {
         if (labels[(j).toInt()] == target) {
           out.add(j)
         }
+        j = pyreonAdd(j, 1L)
       }
     }
     return out
@@ -11292,11 +11595,13 @@ fun pinSelection(selected: List<Long>, global: Long, multiple: Boolean): List<Lo
       return one
     }
     val out: MutableList<Long> = mutableListOf()
-    for (k in 0L until selected.length) {
-      val s = selected[(k).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < selected.length) {
+      val s = selected[(__pyLoop0).toInt()]
       if (s != global) {
         out.add(s)
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     if (!has) {
       out.add(global)
@@ -11309,19 +11614,23 @@ fun hideHiddenSeries(series: List<Series>, hidden: List<Long>): List<Series> {
       return series
     }
     val out: MutableList<Series> = mutableListOf()
-    for (i in 0L until series.length) {
+    var i = 0L
+    while (i < series.length) {
       val s = series[(i).toInt()]
       if (isHiddenSeries(hidden, i)) {
         val zeroed: MutableList<Double> = mutableListOf()
         if (s.kind == "stacked" || s.kind == "grouped") {
-          for (k in 0L until s.values.length) {
+          var k = 0L
+          while (k < s.values.length) {
             zeroed.add(0.0)
+            k = pyreonAdd(k, 1L)
           }
         }
         out.add(Series(kind = s.kind, values = zeroed, color = s.color, width = s.width, radius = s.radius, label = s.label, curve = s.curve, showValues = false, axis = s.axis, effect = s.effect, symbol = s.symbol, symbolRepeat = s.symbolRepeat))
       } else {
         out.add(s)
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -11357,8 +11666,9 @@ fun renderNavigator(values: List<Double>, color: String, win: ZoomWindow, canvas
       var lo = 0.0
       var hi = 0.0
       var seen = false
-      for (i in 0L until values.length) {
-        val v = values[(i).toInt()]
+      var __pyLoop0 = 0L
+      while (__pyLoop0 < values.length) {
+        val v = values[(__pyLoop0).toInt()]
         if (isFiniteNumber(v)) {
           if (!seen) {
             lo = v
@@ -11373,19 +11683,24 @@ fun renderNavigator(values: List<Double>, color: String, win: ZoomWindow, canvas
             }
           }
         }
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
       if (seen) {
         val safe: MutableList<Double> = mutableListOf()
-        for (i in 0L until values.length) {
-          val v = values[(i).toInt()]
+        var __pyLoop1 = 0L
+        while (__pyLoop1 < values.length) {
+          val v = values[(__pyLoop1).toInt()]
           safe.add(if (!isFiniteNumber(v)) lo else v)
+          __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
         }
         val pts = layoutSeriesPointsEdge(safe, strip, Domain(min = if (lo < 0.0) lo else 0.0, max = if (hi <= lo) lo + 1.0 else hi))
         val last = pts[(pyreonSub(pts.length, 1L)).toInt()]
         val first = pts[0]
         val poly: MutableList<PyreonChartPt> = mutableListOf()
-        for (i in 0L until pts.length) {
-          poly.add(pts[(i).toInt()])
+        var __pyLoop2 = 0L
+        while (__pyLoop2 < pts.length) {
+          poly.add(pts[(__pyLoop2).toInt()])
+          __pyLoop2 = pyreonAdd(__pyLoop2, 1L)
         }
         poly.add(PyreonChartPt(x = last.x, y = strip.y + strip.h))
         poly.add(PyreonChartPt(x = first.x, y = strip.y + strip.h))
@@ -11438,7 +11753,8 @@ fun sliderRect(box: SliderBox, plot: PyreonChartRect, width: Double, height: Dou
 
 fun cutRun(pts: List<PyreonChartPt>, x0: Double, x1: Double): List<PyreonChartPt> {
     val out: MutableList<PyreonChartPt> = mutableListOf()
-    for (i in 0L until pts.length) {
+    var i = 0L
+    while (i < pts.length) {
       val p = pts[(i).toInt()]
       if (i > 0L) {
         val q = pts[(pyreonSub(i, 1L)).toInt()]
@@ -11452,6 +11768,7 @@ fun cutRun(pts: List<PyreonChartPt>, x0: Double, x1: Double): List<PyreonChartPt
       if (p.x >= x0 && p.x <= x1) {
         out.add(p)
       }
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -11462,8 +11779,10 @@ fun shadowArea(run: List<PyreonChartPt>, base: Double, fill: String): List<Pyreo
       return out
     }
     val poly: MutableList<PyreonChartPt> = mutableListOf()
-    for (i in 0L until run.length) {
+    var i = 0L
+    while (i < run.length) {
       poly.add(run[(i).toInt()])
+      i = pyreonAdd(i, 1L)
     }
     poly.add(PyreonChartPt(x = run[(pyreonSub(run.length, 1L)).toInt()].x, y = base))
     poly.add(PyreonChartPt(x = run[0].x, y = base))
@@ -11479,8 +11798,9 @@ fun renderSliderZoom(values: List<Double>, win: ZoomWindow, strip: PyreonChartRe
     var lo = 0.0
     var hi = 0.0
     var seen = false
-    for (i in 0L until values.length) {
-      val v = values[(i).toInt()]
+    var __pyLoop0 = 0L
+    while (__pyLoop0 < values.length) {
+      val v = values[(__pyLoop0).toInt()]
       if (isFiniteNumber(v)) {
         if (!seen) {
           lo = v
@@ -11495,6 +11815,7 @@ fun renderSliderZoom(values: List<Double>, win: ZoomWindow, strip: PyreonChartRe
           }
         }
       }
+      __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
     }
     if (seen && values.length > 1L) {
       val span = hi - lo
@@ -11669,7 +11990,8 @@ fun pointInBrushArea(area: BrushArea, x: Double, y: Double): Boolean {
         n = pyreonAdd(n, 1L)
       }
       var j = pyreonSub(n, 1L)
-      for (i in 0L until n) {
+      var i = 0L
+      while (i < n) {
         val a = area.points[(i).toInt()]
         val b = area.points[(j).toInt()]
         val aAbove = a.y > y
@@ -11678,6 +12000,7 @@ fun pointInBrushArea(area: BrushArea, x: Double, y: Double): Boolean {
           inside = !inside
         }
         j = i
+        i = pyreonAdd(i, 1L)
       }
       return inside
     }
@@ -11710,9 +12033,11 @@ fun brushDatumPoints(raw: ChartSpec, l: PlotLayout, k: Long): List<PyreonChartPt
     }
     if (s.kind == "stacked" || s.kind == "grouped") {
       val kf = if (k > 0L) (k).toDouble() else 0.0
-      for (i in 0L until s.values.length) {
+      var i = 0L
+      while (i < s.values.length) {
         val at = markerAnchor(spec, kf, i, plot, yDomain)
         out.add(if (at.length > 0L) at[0] else PyreonChartPt(x = -1000000.0, y = -1000000.0))
+        i = pyreonAdd(i, 1L)
       }
       return out
     }
@@ -11730,14 +12055,17 @@ fun brushDatumPoints(raw: ChartSpec, l: PlotLayout, k: Long): List<PyreonChartPt
 fun brushSelection(spec: ChartSpec, l: PlotLayout, areas: List<BrushArea>): List<BrushSeriesSelection> {
     val out: MutableList<BrushSeriesSelection> = mutableListOf()
     var kf = 0.0
-    for (k in 0L until spec.series.length) {
+    var k = 0L
+    while (k < spec.series.length) {
       val idx: MutableList<Long> = mutableListOf()
       if (areas.length > 0L) {
         val pts = brushDatumPoints(spec, l, k)
         val values = spec.series[(k).toInt()].values
-        for (i in 0L until pts.length) {
+        var i = 0L
+        while (i < pts.length) {
           val v = if (i < values.length) values[(i).toInt()] else Double.NaN
           if (v != v) {
+            i = pyreonAdd(i, 1L)
             continue
           }
           val p = pts[(i).toInt()]
@@ -11750,10 +12078,12 @@ fun brushSelection(spec: ChartSpec, l: PlotLayout, areas: List<BrushArea>): List
           if (hit) {
             idx.add(i)
           }
+          i = pyreonAdd(i, 1L)
         }
       }
       out.add(BrushSeriesSelection(seriesIndex = kf, dataIndex = idx))
       kf = kf + 1.0
+      k = pyreonAdd(k, 1L)
     }
     return out
   }
@@ -12041,28 +12371,31 @@ fun describeChart(input: A11yInput): String {
       var first = 0.0
       var last = 0.0
       var seen = 0L
-      for (i in 0L until s.values.length) {
-        val v = s.values[(i).toInt()]
+      var __pyLoop0 = 0L
+      while (__pyLoop0 < s.values.length) {
+        val v = s.values[(__pyLoop0).toInt()]
         if (v != v) {
+          __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
           continue
         }
         if (seen == 0L) {
           lo = v
           hi = v
-          loAt = i
-          hiAt = i
+          loAt = __pyLoop0
+          hiAt = __pyLoop0
           first = v
         }
         if (v < lo) {
           lo = v
-          loAt = i
+          loAt = __pyLoop0
         }
         if (v > hi) {
           hi = v
-          hiAt = i
+          hiAt = __pyLoop0
         }
         last = v
         seen = pyreonAdd(seen, 1L)
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
       if (seen == 0L) {
         parts.add(fillMessage(emptyText, "label", s.label))
@@ -12298,14 +12631,18 @@ fun stdevValues(values: List<Double>, window: Long): List<Double> {
         continue
       }
       var mean = 0.0
-      for (k in pyreonAdd(pyreonSub(i, w), 1L)..i) {
-        mean = mean + values[(k).toInt()]
+      var __pyLoop0 = pyreonAdd(pyreonSub(i, w), 1L)
+      while (__pyLoop0 <= i) {
+        mean = mean + values[(__pyLoop0).toInt()]
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
       mean = mean / (w).toDouble()
       var acc = 0.0
-      for (k in pyreonAdd(pyreonSub(i, w), 1L)..i) {
-        val d = values[(k).toInt()] - mean
+      var __pyLoop1 = pyreonAdd(pyreonSub(i, w), 1L)
+      while (__pyLoop1 <= i) {
+        val d = values[(__pyLoop1).toInt()] - mean
         acc = acc + d * d
+        __pyLoop1 = pyreonAdd(__pyLoop1, 1L)
       }
       out.add(Math.sqrt(acc / (w).toDouble()))
     }
@@ -12348,10 +12685,12 @@ fun bollingerEdge(values: List<Double>, window: Long, k: Double, sign: Double): 
     val mid = smaValues(values, window)
     val sd = stdevValues(values, window)
     val out: MutableList<Double> = mutableListOf()
-    for (i in 0L until values.length) {
+    var i = 0L
+    while (i < values.length) {
       val m = mid[(i).toInt()]
       val s = sd[(i).toInt()]
       out.add(if (finite(m) && finite(s)) m + sign * k * s else GAP)
+      i = pyreonAdd(i, 1L)
     }
     return out
   }
@@ -12409,9 +12748,11 @@ fun lttbIndices(xs: List<Double>, ys: List<Double>, threshold: Long): List<Long>
       }
       var avgX = 0.0
       var avgY = 0.0
-      for (j in avgLo until avgHi) {
-        avgX = avgX + xOf(xs, j)
-        avgY = avgY + ys[(j).toInt()]
+      var __pyLoop0 = avgLo
+      while (__pyLoop0 < avgHi) {
+        avgX = avgX + xOf(xs, __pyLoop0)
+        avgY = avgY + ys[(__pyLoop0).toInt()]
+        __pyLoop0 = pyreonAdd(__pyLoop0, 1L)
       }
       avgX = avgX / (avgCount).toDouble()
       avgY = avgY / (avgCount).toDouble()
@@ -12453,7 +12794,8 @@ fun minMaxBuckets(values: List<Double>, buckets: Long): List<Double> {
       }
       var lo = values[(start).toInt()]
       var hi = values[(start).toInt()]
-      for (i in start until end) {
+      var i = start
+      while (i < end) {
         val v = values[(i).toInt()]
         if (v < lo) {
           lo = v
@@ -12461,6 +12803,7 @@ fun minMaxBuckets(values: List<Double>, buckets: Long): List<Double> {
         if (v > hi) {
           hi = v
         }
+        i = pyreonAdd(i, 1L)
       }
       out.add(lo)
       out.add(hi)

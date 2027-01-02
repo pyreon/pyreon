@@ -104,7 +104,7 @@ export function App() {
     expect(kt).toContain('break@outer')
   })
 
-  it('a labeled NON-loop statement warns by name', () => {
+  it('a label on something other than a loop stops the build, by name', () => {
     const src = `
 import { signal } from '@pyreon/reactivity'
 import { Stack, Button } from '@pyreon/primitives'
@@ -117,10 +117,7 @@ export function App() {
   }
   return <Stack gap="sm"><Button onPress={() => f()}>go</Button></Stack>
 }`
-    const out = transform(src, { target: 'swift' })
-    expect(
-      (out.warnings ?? []).some((w) => w.includes('labeled statement is only supported on a LOOP')),
-    ).toBe(true)
+    for (const target of ['swift', 'kotlin'] as const) expect(() => transform(src, { target })).toThrow(/a label \(`blk`\) on something other than a loop/)
   })
 })
 

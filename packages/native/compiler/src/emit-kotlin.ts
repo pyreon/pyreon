@@ -37,7 +37,6 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
-  breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -149,6 +148,7 @@ import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
 import { kotlinTruth, optionalTruthTest, truthTest, type TruthTest } from './truthiness'
 import {
+  asAssignment,
   buildComponentConstMap,
   chainHasOptional,
   buildJsonLiteralParts,
@@ -173,6 +173,7 @@ import {
   synthStructName,
   untypeableLiteralConsequence,
   untypeableTupleLabel,
+  exprReferencesIdent,
 } from './expr-utils'
 import { guardedName } from './guard-reach'
 import {
@@ -196,8 +197,19 @@ import {
   optionalMemberTernary,
   recordObservation,
   rewriteObjectMapCall,
+  OBJECT_IS_NUMBERS,
+  refusedPatternDefault,
+  pairRead,
+  rewriteObjectIs,
   rewriteObjectKeys,
   rewriteObjectValues,
+  walkedPairs,
+  walksNothing,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -212,7 +224,6 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -220,7 +231,9 @@ import {
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
+import { kotlinCountLoop } from './kotlin-range'
+import type { RangeBound } from './swift-range'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
   enumBranchesAsString,
@@ -255,6 +268,7 @@ import {
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { cutsAFraction, startsAtAFraction } from './whole-numbers'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -740,6 +754,27 @@ function kotlinIntArg(e: ExprIR, indent: number): string {
   const lit = intLiteralValue(e)
   if (lit !== undefined) return String(lit)
   return `(${emitKotlinExpr(e, indent)}).toInt()`
+}
+
+/** A bound of a count loop, or a length, for kotlin-range.ts. */
+const kotlinRangeBound = (expr: ExprIR, indent: number): RangeBound => {
+  const type = inferType(expr, _kotlinExprInferCtx)
+  const isFraction = (type.kind === 'number' && type.float === true) || (type.kind === 'typeRef' && (type.name === 'Double' || type.name === 'Float'))
+
+  return { expr, text: emitKotlinExpr(expr, indent), isFraction }
+}
+
+/** How many entries, or turns, a length stands for (`Array(n)`, `repeat(n)`): Kotlin throws for one below zero. */
+function kotlinLength(e: ExprIR, indent: number): string {
+  const written = intLiteralValue(e)
+  if (written !== undefined) return String(Math.max(0, written))
+  // A field that is called `length` or `size` can hold any number; the count of a list, a text, a map or a set cannot.
+  const isCount =
+    e.kind === 'member' &&
+    (e.property === 'length' || e.property === 'size') &&
+    ['array', 'string', 'map', 'set'].includes(unwrapOptionalType(inferType(e.object, _kotlinExprInferCtx)).kind)
+
+  return isCount ? kotlinIntArg(e, indent) : `pyreonLength(${emitKotlinExpr(e, indent)})`
 }
 
 /**
@@ -2790,6 +2825,14 @@ function kotlinExprIsAssignment(expr: string): boolean {
   return false
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
+/** The parameter types of a callback whose call reads a name of them outside it: they hold in its body only. */
+const _typesInCallback = new WeakMap<ExprIR, LocalNames>()
+
 /**
  * Run `fn` with the given names typed in the inference context, restoring
  * them after — see emit-swift's `withSwiftLocals`.
@@ -2803,13 +2846,16 @@ function withKotlinLocals<T>(
     had: _kotlinExprInferCtx.locals.has(name),
     prev: _kotlinExprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) if (t !== undefined) _kotlinExprInferCtx.locals.set(name, t)
+  for (const [name, t] of bindings) bindLocal(_kotlinExprInferCtx, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const sv of saved.reverse()) {
       if (sv.had) _kotlinExprInferCtx.locals.set(sv.name, sv.prev!)
       else _kotlinExprInferCtx.locals.delete(sv.name)
@@ -2981,12 +3027,13 @@ function emitKotlinStmtLines(
   stmts: readonly StatementIR[],
   indent: number,
   ctx: KotlinCtx,
+  names?: LocalNames,
 ): string[] {
   // A local declared in a NESTED list (a loop body, a switch case) is typed as
   // it is declared, scoped to the list — the callers seed only a body's
   // top-level locals. Mirror of the Swift side.
   const saved = _kotlinExprInferCtx.locals
-  _kotlinExprInferCtx.locals = new Map(saved)
+  enterList(stmts, _kotlinExprInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -3054,13 +3101,7 @@ function emitKotlinStmtLinesScoped(
       return out
     }
     out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`)
-    if (s.kind === 'let' && !_kotlinExprInferCtx.locals.has(s.name)) {
-      const t = inferType(s.expr, _kotlinExprInferCtx)
-      const typed = localBindingType(s, t, _kotlinExprInferCtx)
-      // Any known type, not only an optional one: every type-gated lowering of a nested local
-      // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-      if (typed.kind !== 'unknown') _kotlinExprInferCtx.locals.set(s.name, typed)
-    }
+    if (s.kind === 'let') bindLet(s, _kotlinExprInferCtx)
   }
 
   return out
@@ -3545,6 +3586,20 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // inference). Consumed by the first arrow emitted.
 let _typedLambdaLet = false
 
+/** What a `for (… in …)` walks over. Pairs are `Map.Entry` values (`walkedPairs`), in a list of their own: a loop may remove the entry it is at. */
+function kotlinWalked(iterable: ExprIR, indent: number): string {
+  const nothing = walksNothing(iterable, _kotlinExprInferCtx)
+  if (nothing !== undefined) throw thrownIn(iterable, new Error(`[Pyreon] ${nothing}`))
+  const pairs = walkedPairs(iterable, _kotlinExprInferCtx)
+  if (pairs === undefined) return emitKotlinExpr(iterable, indent)
+  const entry = 'java.util.AbstractMap.SimpleEntry'
+  if (pairs.from === 'fields') return `${emitKotlinExpr(pairs.keys, indent)}.zip(${emitKotlinExpr(pairs.values, indent)}) { k, v -> ${entry}(k, v) }`
+  const of = emitKotlinExpr(pairs.of, indent)
+  if (pairs.from === 'map') return `${of}.entries.toList()`
+
+  return pairs.from === 'list' ? `${of}.mapIndexed { i, x -> ${entry}(i.toLong(), x) }` : `pyreonRecordKeys(${of}).zip(pyreonRecordValues(${of})) { k, v -> ${entry}(k, v) }`
+}
+
 function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): string {
   switch (s.kind) {
     // Mirror of the Swift branch — `var`, since a later statement assigns it.
@@ -3674,6 +3729,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
+      const cut = cutsAFraction(s, inferType(s.target, _kotlinExprInferCtx), inferType(s.value, _kotlinExprInferCtx))
+      if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
@@ -3689,6 +3746,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // `xs = xs.concat(ys)` is a new array).
       const lists = assignedLets.get(s)
       if (s.op === '=' && lists !== undefined && lists.length > 0 && lists.every(kotlinLetIsMutableList)) return `${target} = (${coerced}).toMutableList()`
+      // Kotlin takes a whole number into a sum of fractions, and not as the value of one.
+      if (coerced === value && s.op === '=' && kotlinNumericKind(s.target) === 'double' && kotlinNumericKind(s.value) === 'int') return `${target} = (${value}).toDouble()`
       // `x += y` over two integers through the overflow-safe helper, as the binary operator is (Kotlin's wraps).
       if (coerced === value && s.op.length === 2 && kotlinNumericKind(s.target) === 'int' && kotlinNumericKind(s.value) === 'int') {
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
@@ -3724,6 +3783,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // `i -= 1` (uniform with Swift). The general `update` expr emit returns
       // the OLD value (value-position form) and mis-compiles as a statement.
       if (s.expr.kind === 'update') {
+        if (s.expr.value !== undefined) return emitKotlinStatement(asAssignment(s.expr), indent, ctx)
         const target = emitKotlinExpr(s.expr.argument, indent)
         if (kotlinNumericKind(s.expr.argument) === 'int') {
           return `${target} = ${s.expr.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${target}, 1L)`
@@ -3837,17 +3897,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'for-of': {
       const pad = ' '.repeat(indent)
-      const iter = emitKotlinExpr(s.iterable, indent)
+      const iter = kotlinWalked(s.iterable, indent)
       // The item carries the iterated array's element type in the body, so a
       // narrowing guard over `item.field` can see that it is optional. Mirror
       // of the Swift for-of.
-      const iterT = inferType(s.iterable, _kotlinExprInferCtx)
-      const hadItem = _kotlinExprInferCtx.locals.has(s.item)
-      const prevItem = _kotlinExprInferCtx.locals.get(s.item)
-      if (iterT.kind === 'array') _kotlinExprInferCtx.locals.set(s.item, iterT.element)
-      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
-      if (hadItem) _kotlinExprInferCtx.locals.set(s.item, prevItem!)
-      else _kotlinExprInferCtx.locals.delete(s.item)
+      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx, namesOfStatement(s, _kotlinExprInferCtx)).join('\n')
       const lbl2 = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
 
       return `${lbl2}for (${kotlinIdent(s.item)} in ${iter}) {\n${lines}\n${pad}}`
@@ -3861,79 +3915,32 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     case 'for-range': {
       // Canonical count-loop. Step 1 → `F until T` / `F..T` (inclusive);
       // a literal step > 1 appends `step K`. Ranges keep break/continue.
+      const fraction = startsAtAFraction(s, inferType(s.from, _kotlinExprInferCtx))
+      if (fraction !== undefined) throw thrownIn(s.from, fraction)
       const pad = ' '.repeat(indent)
-      const fromT = inferType(s.from, _kotlinExprInferCtx)
-      const fromRaw = emitKotlinExpr(s.from, indent)
-      const fromIsFloat =
-        (fromT.kind === 'number' && fromT.float === true) ||
-        (fromT.kind === 'typeRef' && (fromT.name === 'Double' || fromT.name === 'Float'))
-      // A float FROM bound cannot seed an IntRange — `Double downTo Int` does
-      // not resolve, and `0.5..n` is a ClosedFloatingPointRange with an
-      // ambiguous iterator. Int walk by contract (identity for
-      // integral-valued Doubles); descending starts at floor(f), ascending
-      // at ceil(f).
-      const from = fromIsFloat
-        ? s.down === true
-          ? `Math.floor(${fromRaw}).toInt()`
-          : `Math.ceil(${fromRaw}).toInt()`
-        : fromRaw
-      const toT = inferType(s.to, _kotlinExprInferCtx)
-      const toRaw = emitKotlinExpr(s.to, indent)
-      // A Double bound cannot form an IntRange. JS `i < n` trips ceil(n)
-      // times for fractional n (identity for integral); the INCLUSIVE
-      // `i <= n` trips floor(n)+1 — both wrap toInt on the right rounding.
-      const toIsFloat =
-        (toT.kind === 'number' && toT.float === true) ||
-        (toT.kind === 'typeRef' && (toT.name === 'Double' || toT.name === 'Float'))
-      // Descending mirror of the rounding: exclusive `i > n` bottoms out at
-      // floor(n)+1 (the `+ 1` is added in the range below), inclusive `i >= n`
-      // reaches down to ceil(n).
-      const to = toIsFloat
-        ? s.down === true
-          ? s.inclusive === true
-            ? `Math.ceil(${toRaw}).toInt()`
-            : `Math.floor(${toRaw}).toInt()`
-          : s.inclusive === true
-            ? `Math.floor(${toRaw}).toInt()`
-            : `Math.ceil(${toRaw}).toInt()`
-        : toRaw
+      // The counter is a whole number, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
+      const from = kotlinRangeBound(s.from, indent)
+      const to = kotlinRangeBound(s.to, indent)
       // The counter is an Int local in the body's scope — registering it
       // lets type-gated lowerings coerce (`Tick(value = i)` into a Double
       // field, `bh * i` against a Double). Mirror of the Swift count-loop.
-      const hadI = _kotlinExprInferCtx.locals.has(s.item)
-      const prevI = _kotlinExprInferCtx.locals.get(s.item)
-      _kotlinExprInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
-      if (hadI) _kotlinExprInferCtx.locals.set(s.item, prevI!)
-      else _kotlinExprInferCtx.locals.delete(s.item)
-      // Kotlin `downTo` is inclusive-only — an exclusive descending bound
-      // (`i > n`) shifts to `downTo (n + 1)`.
-      const range =
-        s.down === true
-          ? s.inclusive === true
-            ? `${from} downTo ${to}`
-            : `${from} downTo (${to} + 1)`
-          : s.inclusive === true
-            ? `${from}..${to}`
-            : `${from} until ${to}`
-      const stepPart = s.step !== undefined ? ` step ${emitKotlinExpr(s.step, indent)}` : ''
+      const lines = emitKotlinStmtLines(s.body, indent + 2, ctx, namesOfStatement(s, _kotlinExprInferCtx)).join('\n')
+      const step = s.step === undefined ? undefined : emitKotlinExpr(s.step, indent)
+      const range = kotlinCountLoop({ from, to, inclusive: s.inclusive === true, down: s.down === true, step })
 
-      return `for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
+
+      return `${rangeLabel}for (${kotlinIdent(s.item)} in ${range}) {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = kotlinCondition(s.cond, (x) => emitKotlinExpr(x, indent))
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
 
-      return `do {\n${lines}\n${pad}} while (${cond})`
+      return `${s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''}do {\n${lines}\n${pad}} while (${cond})`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
-      if (s.cases.some((c) => breaksSwitch(c.body))) {
-        _pushKotlinEmitWarning(
-          'A `break` inside an `if` in a `case` ends the `switch` on the web; Kotlin\'s `when` has no `break`, so on Android it ends the loop around the `switch`, or does not compile. Put what follows it in the case into an `else`.',
-        )
-      }
       const disc = emitKotlinExpr(s.discriminant, indent)
       const discT = inferType(s.discriminant, _kotlinExprInferCtx)
       const discEnumName =
@@ -3980,7 +3987,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const cancel = containsAwait(s.body)
           ? `${pad}  if (${binder} is kotlin.coroutines.cancellation.CancellationException) throw ${binder}\n`
           : ''
-        const catchLines = emitKotlinStmtLines(s.catchBody!, indent + 2, ctx).join('\n')
+        const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+        const catchLines = emitKotlinStmtLines(s.catchBody!, indent + 2, ctx, names).join('\n')
         out += ` catch (${binder}: Exception) {\n${cancel}${catchLines}\n${pad}}`
       }
       if (s.finallyBody !== undefined) {
@@ -4349,6 +4357,7 @@ function emitKotlinIndexedBody(
   indexName?: string,
 ): string {
   const bindIdx = indexName === undefined ? '' : `val ${indexName} = ${KOTLIN_INDEX_PARAM}.toLong()`
+  const typed = _typesInCallback.get(cb) ?? []
   if (cb.stmts !== undefined && cb.stmts.length > 0) {
     const stmtCtx: KotlinCtx = {
       synthesizedDataClasses: [],
@@ -4356,14 +4365,19 @@ function emitKotlinIndexedBody(
       lambdaLabel: label,
     }
     const pad = ' '.repeat(indent + 2)
-    const savedLocals = seedHandlerLocals(cb.stmts, _kotlinExprInferCtx)
-    const lines = emitKotlinStmtLines(cb.stmts, indent + 2, stmtCtx).join('\n')
-    _kotlinExprInferCtx.locals = savedLocals
+    const stmts = cb.stmts
+    const lines = withKotlinLocals(typed, () => {
+      const savedLocals = seedHandlerLocals(stmts, _kotlinExprInferCtx)
+      const written = emitKotlinStmtLines(stmts, indent + 2, stmtCtx).join('\n')
+      _kotlinExprInferCtx.locals = savedLocals
+
+      return written
+    })
 
     return `\n${bindIdx === '' ? '' : `${pad}${bindIdx}\n`}${lines}\n${' '.repeat(indent)}`
   }
 
-  return ` ${bindIdx === '' ? '' : `${bindIdx}; `}${emitKotlinExpr(cb.body, indent)} `
+  return ` ${bindIdx === '' ? '' : `${bindIdx}; `}${withKotlinLocals(typed, () => emitKotlinExpr(cb.body, indent))} `
 }
 
 /** The Kotlin lambda parameter an index callback receives (an `Int`), rebound
@@ -4626,21 +4640,16 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
   if (e.kind === 'call' && !_kotlinSeededCalls.has(e)) {
     const bindings = kotlinCallbackParamBindings(e)
     if (bindings.length > 0) {
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _kotlinExprInferCtx.locals.has(n),
-        prev: _kotlinExprInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) _kotlinExprInferCtx.locals.set(n, t)
+      const [callback, ...others] = e.args
+      const outside = e.callee.kind === 'member' ? [e.callee.object, ...others] : others
+      // `xs.slice(x + 1).map((x) => …)`: the `x` in front of the callback is another one.
+      const isReadOutside = bindings.some(([name]) => outside.some((part) => exprReferencesIdent(part, name)))
+      if (isReadOutside) _typesInCallback.set(callback!, bindings)
       _kotlinSeededCalls.add(e)
       try {
-        return emitKotlinExpr(e, indent)
+        return withKotlinLocals(isReadOutside ? [] : bindings, () => emitKotlinExpr(e, indent))
       } finally {
         _kotlinSeededCalls.delete(e)
-        for (const x of saved.reverse()) {
-          if (x.had) _kotlinExprInferCtx.locals.set(x.n, x.prev!)
-          else _kotlinExprInferCtx.locals.delete(x.n)
-        }
       }
     }
   }
@@ -4795,6 +4804,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // struct field names (statically known). Recurse into the rewritten
       // array literal so the array emit produces the `List<String>`.
       {
+        const same = rewriteObjectIs(e, _kotlinExprInferCtx)
+        if (same === 'numbers') throw new Error(`[Pyreon] ${OBJECT_IS_NUMBERS}`)
+        if (same !== null) return emitKotlinExpr(same, indent)
         const record = recordObservation(e, _kotlinExprInferCtx)
         if (record !== null) return `${record.fn}(${emitKotlinExpr(record.arg, indent)})`
         const rw = rewriteObjectMapCall(e, _kotlinExprInferCtx) ?? rewriteObjectKeys(e, _kotlinExprInferCtx)
@@ -5029,7 +5041,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             const prev = _kotlinExprInferCtx.locals.get(range.indexParam)
             _kotlinExprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0 until ${emitKotlinExpr(range.lenExpr, indent)}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinExpr(range.body, indent)} })`
+              const length = kotlinRangeBound(range.lenExpr, indent)
+
+              return `(${length.isFraction === true ? `0L until pyreonLength(${length.text})` : `0 until ${length.text}`}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinExpr(range.body, indent)} })`
             } finally {
               if (had) _kotlinExprInferCtx.locals.set(range.indexParam, prev!)
               else _kotlinExprInferCtx.locals.delete(range.indexParam)
@@ -5671,7 +5685,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             // single-char-pad restriction).
             const padArg = e.args[1]
             if (e.args.length === 1)
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)})`
+              return `${obj}${objDot}${prop}(${kotlinLength(e.args[0]!, indent)})`
             if (
               e.args.length >= 2 &&
               padArg !== undefined &&
@@ -5681,7 +5695,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               padArg.value !== "'" &&
               padArg.value !== '\\'
             ) {
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)}, '${padArg.value}')`
+              return `${obj}${objDot}${prop}(${kotlinLength(e.args[0]!, indent)}, '${padArg.value}')`
             }
             break
           }
@@ -5720,7 +5734,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
                 objExpr.callee.name === 'Array' &&
                 objExpr.args.length === 1
               ) {
-                const count = kotlinIntArg(objExpr.args[0]!, indent)
+                const count = kotlinLength(objExpr.args[0]!, indent)
                 return `List(${count}) { ${argExprs[0]!} }`
               }
 
@@ -5935,7 +5949,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           }
           case 'repeat':
             if (e.args.length === 1)
-              return `${obj}${objDot}repeat(${kotlinIntArg(e.args[0]!, indent)})`
+              return `${obj}${objDot}repeat(${kotlinLength(e.args[0]!, indent)})`
             break
           case 'substring':
             // Kotlin's `String.substring` throws for a bound past the end, a negative bound and `start > end`,
@@ -6008,6 +6022,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      const half = pairRead(e, _kotlinExprInferCtx)
+      if (half !== undefined) return emitKotlinExpr(half, indent)
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -6347,6 +6363,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // where JS's `??` binds looser: the whole is parenthesized, and so is an
       // operand whose own top-level operator is one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const refused = refusedPatternDefault(e, _kotlinExprInferCtx)
+        if (refused !== undefined) throw new Error(`[Pyreon] ${refused}`)
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
@@ -6487,6 +6505,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       //      call (should be id=1).
       //   2. Drops the side-effect entirely — `nextId` never
       //      incremented. Every new Todo got id=2 forever.
+      if (e.value !== undefined) return `run { ${emitKotlinStatement(asAssignment(e), indent, _activeKotlinCtx ?? { componentName: '', synthesizedDataClasses: [] })}; ${emitKotlinExpr(e.argument, indent)} }`
       if (kotlinNumericKind(e.argument) === 'int') {
         // A Long `++` wraps at `Long.MAX_VALUE`; the web's never does (`integer-arithmetic.ts`).
         const arg = emitKotlinExpr(e.argument, indent)
@@ -12086,18 +12105,20 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, 
   // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
   // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
   // conversion method").
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
   const paramCtx = _kotlinExprInferCtx
+  const typed = _typesInCallback.get(e) ?? []
+  const seeded = [...typed, ...paramsOf(e, new Set([..._namesGivenTypes, ...typed.map(([name]) => name)]))]
   const restore = seeded.map(([n]) => [n, paramCtx.locals.has(n), paramCtx.locals.get(n)] as const)
-  for (const [n, t] of seeded) paramCtx.locals.set(n, t)
+  for (const [n, t] of seeded) bindLocal(paramCtx, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] as const
   _returnsFromTypedFunctionKotlin = result !== undefined
   if (result !== undefined) _currentReturnTypeKotlin = result
   try {
     return emitKotlinArrowBody(e, indent)
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] = outer
     for (const [n, had, prev] of restore.reverse()) {
       if (had) paramCtx.locals.set(n, prev!)
@@ -12223,6 +12244,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
  */
 function resetKotlinEmitState(): void {
   _judged = false
+  _namesGivenTypes = NO_NAMES
   _hiddenNamesKt = new Set()
   _kotlinVarNames = new Set()
   _enumNames = new Set()

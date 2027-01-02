@@ -414,6 +414,7 @@ const WRAPS: Record<string, Wrap> = {
   'logical right': (h) => ({ kind: 'logical', op: '&&', left: lit(true), right: h }),
   unary: (h) => ({ kind: 'unary', op: '-', argument: h }),
   update: (h) => ({ kind: 'update', op: '++', argument: h }),
+  'update value': (h) => ({ kind: 'update', op: '+=', argument: id('n'), value: h }),
   'ternary cond': (h) => ({ kind: 'ternary', cond: h, then: lit(1), otherwise: lit(2) }),
   'ternary then': (h) => ({ kind: 'ternary', cond: lit(true), then: h, otherwise: lit(2) }),
   'ternary otherwise': (h) => ({ kind: 'ternary', cond: lit(true), then: lit(1), otherwise: h }),

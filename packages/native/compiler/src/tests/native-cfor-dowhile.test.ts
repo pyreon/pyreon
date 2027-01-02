@@ -7,9 +7,8 @@ import { transform } from './first-party-plugins'
 // wrong (post-loop reads saw initial values). The canonical count-loop
 // lowers to a native RANGE (Swift `0..<n` / stride, Kotlin `0 until n`
 // / step) — ranges keep break/continue semantics intact (a while-desugar
-// would skip the update on `continue`). Non-canonical shapes (decrement,
-// non-literal step, counter reassigned in the body — Swift's range
-// binding is immutable) warn by name.
+// would skip the update on `continue`). Every other `for` is a `while`
+// that takes care of that (`statement-forms.ts`).
 
 const CANONICAL = `
 import { signal } from '@pyreon/reactivity'
@@ -55,7 +54,8 @@ describe('canonical C-style count-loops lower to native ranges', () => {
     expect(out.code).toContain('for i in 0..<5 {')
     expect(out.code).toContain('for j in 1...3 {')
     expect(out.code).toContain('for k in stride(from: 0, to: 10, by: 2) {')
-    expect(out.code).toContain('for m in 0..<items.count {')
+    // Setting a signal can run code that changes `items`.
+    expect(out.code).toContain('while m < items.count {')
     expect(out.warnings ?? []).toEqual([])
   })
 
@@ -64,7 +64,7 @@ describe('canonical C-style count-loops lower to native ranges', () => {
     expect(out.code).toContain('for (i in 0L until 5L) {')
     expect(out.code).toContain('for (j in 1L..3L) {')
     expect(out.code).toContain('for (k in 0L until 10L step 2L) {')
-    expect(out.code).toContain('for (m in 0L until items.length) {')
+    expect(out.code).toContain('while (m < items.length) {')
     expect(out.warnings ?? []).toEqual([])
   })
 
@@ -72,8 +72,7 @@ describe('canonical C-style count-loops lower to native ranges', () => {
   // non-canonical and this spec asserted the warn. It now LOWERS (Swift
   // negative-step stride) — the invariant this spec protects is unchanged
   // ("nothing drops silently"), the assertion is updated to the corrected
-  // truth. The still-non-canonical MIXED direction keeps the warn coverage
-  // in native-descending-count-loop.test.ts.
+  // truth.
   it('a descending for (decrement) now LOWERS — nothing dropped, no warning', () => {
     const src = `
 import { signal } from '@pyreon/reactivity'
@@ -92,7 +91,7 @@ export function App() {
     expect(out.warnings ?? []).toEqual([])
   })
 
-  it('a counter REASSIGNED in the body bails (Swift range binding is immutable)', () => {
+  it('a counter REASSIGNED in the body makes the loop a while (a Swift range binding is immutable)', () => {
     const src = `
 import { signal } from '@pyreon/reactivity'
 import { Stack, Button } from '@pyreon/primitives'
@@ -108,9 +107,8 @@ export function App() {
 }`
     const out = transform(src, { target: 'swift' })
     expect(out.code).not.toContain('for i in')
-    expect(
-      (out.warnings ?? []).some((w) => w.includes('canonical count-loop')),
-    ).toBe(true)
+    expect(out.code).toContain('while i < 5')
+    expect(out.warnings).toEqual([])
   })
 })
 

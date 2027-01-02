@@ -39,8 +39,12 @@ enum class PyreonDropEdge { TOP, BOTTOM, LEFT, RIGHT }
  * read `isActive` / `isOver`.
  */
 class PyreonSortableState<T>(
-    val axis: PyreonSortAxis = PyreonSortAxis.VERTICAL,
+    /** Which way the list runs. Can change while the list is on the screen. */
+    var axis: PyreonSortAxis = PyreonSortAxis.VERTICAL,
 ) {
+    /** Whether the list refuses to be reordered now. */
+    var disabled: Boolean = false
+
     private var itemsProvider: () -> List<T> = { emptyList() }
     private var keyOf: (T) -> String = { "" }
     private var onReorderFn: (List<T>) -> Unit = {}
@@ -89,6 +93,7 @@ class PyreonSortableState<T>(
     // ── drag lifecycle ───────────────────────────────────────────────────────
     /** The long-press lifted `key`. */
     fun pickUp(key: String) {
+        if (disabled) return
         _activeKey.value = key
         dragAccum = 0f
         itemExtent = 0f
@@ -136,7 +141,7 @@ class PyreonSortableState<T>(
         val active = activeKey
         val slots = slotDelta()
         cancel()
-        if (active == null || slots == 0) return false
+        if (disabled || active == null || slots == 0) return false
         val current = itemsProvider()
         val from = current.indexOfFirst { keyOf(it) == active }
         if (from < 0) return false

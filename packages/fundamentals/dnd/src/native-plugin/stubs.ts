@@ -39,7 +39,8 @@ public final class PyreonSortableState<T> {
   public private(set) var activeKey: String?
   public private(set) var overKey: String?
   public private(set) var currentEdge: PyreonDropEdge?
-  public let axis: PyreonSortAxis = .vertical
+  public var axis: PyreonSortAxis = .vertical
+  public var disabled = false
 }
 extension View {
   public func pyreonSortableItem<T>(
@@ -102,8 +103,9 @@ export const DND_KOTLIN_STUBS = `// @pyreon/dnd — the PyreonSortableState engi
 enum class PyreonSortAxis { VERTICAL, HORIZONTAL }
 enum class PyreonDropEdge { TOP, BOTTOM, LEFT, RIGHT }
 class PyreonSortableState<T>(
-  val axis: PyreonSortAxis = PyreonSortAxis.VERTICAL,
+  var axis: PyreonSortAxis = PyreonSortAxis.VERTICAL,
 ) {
+  var disabled: Boolean = false
   fun bind(items: () -> List<T>, by: (T) -> String, onReorder: (List<T>) -> Unit) {}
   fun isActive(key: String): Boolean = false
   fun isOverKey(key: String): Boolean = false

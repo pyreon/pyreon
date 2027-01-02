@@ -334,6 +334,23 @@ function returnedTernary(t: Node, body: Node): boolean {
   return found
 }
 
+/** The names that the components of the file declare themselves, outside of their functions. */
+function namesInComponents(program: Node): ReadonlySet<string> {
+  const names = new Set<string>()
+  const nameOf = (at: unknown): string => String((at as { name?: unknown } | null | undefined)?.name ?? '')
+  for (const statement of (program.body as Node[] | undefined) ?? []) {
+    const declared = /^Export(?:Named|Default)Declaration$/.test(statement.type ?? '') ? ((statement.declaration as Node | null | undefined) ?? statement) : statement
+    const functions = declared.type === 'VariableDeclaration' ? (declared.declarations as Node[]).map((d) => [nameOf(d.id), d.init] as const) : [[nameOf(declared.id), declared] as const]
+    for (const [name, f] of functions) {
+      if (!/^[A-Z]/.test(name)) continue
+      const body = (bare(f as Node | null | undefined)?.body as Node | undefined)?.body
+      for (const inner of Array.isArray(body) ? (body as Node[]) : []) if (inner.type === 'VariableDeclaration') for (const d of inner.declarations as Node[]) names.add(nameOf(d.id))
+    }
+  }
+
+  return names
+}
+
 /**
  * Of the file's `Map` / `Set` bindings (`names`), those the file reads as a VALUE anywhere: bound to another name,
  * passed, stored, returned, spread or captured as a whole (#5340). On iOS each of those holds its own copy, so a write
@@ -342,6 +359,7 @@ function returnedTernary(t: Node, body: Node): boolean {
  */
 export function collectHandedOnCollections(program: Node, names: ReadonlySet<string>): ReadonlySet<string> {
   const out = new Set<string>()
+  const ofComponents = namesInComponents(program)
   const visit = (n: unknown, parent: Node | undefined, key: string): void => {
     if (Array.isArray(n)) {
       for (const x of n) visit(x, parent, key)
@@ -359,6 +377,9 @@ export function collectHandedOnCollections(program: Node, names: ReadonlySet<str
         parent?.type === 'ImportSpecifier' ||
         parent?.type === 'ExportSpecifier' ||
         (parent?.type === 'FunctionDeclaration' && key === 'id') ||
+        // A loop hands on what is in it, and not the collection. A change in a turn of it is judged there (`walk-changes.ts`).
+        // One that a component declares is another one on iOS each time it is read.
+        (parent?.type === 'ForOfStatement' && key === 'right' && !ofComponents.has(node.name)) ||
         key === 'typeName'
       if (!inPlace) out.add(node.name)
       return

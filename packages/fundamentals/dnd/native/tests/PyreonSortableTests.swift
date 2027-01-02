@@ -85,6 +85,17 @@ struct PyreonSortableTests {
         check(horizontal.edgeAt(CGPoint(x: 5, y: 20), in: box) == .left, "horizontal left half")
         check(horizontal.edgeAt(CGPoint(x: 95, y: 20), in: box) == .right, "horizontal right half")
 
+        // ── 6. axis and disabled can change while the list is shown ─────────
+        let (changing, order) = make(seed)
+        changing.axis = .horizontal
+        check(changing.edgeAt(CGPoint(x: 95, y: 5), in: CGSize(width: 100, height: 40)) == .right, "the edge follows the axis")
+        changing.disabled = true
+        changing.dragOver("b", edge: .left)
+        check(changing.overKey == nil, "a disabled list marks no target")
+        check(!changing.drop(source: "a", on: "c", edge: .right) && order() == seed, "a disabled list refuses the drop")
+        changing.disabled = false
+        check(changing.drop(source: "a", on: "c", edge: .right) && order() == ["b", "c", "a", "d"], "and takes it again")
+
         print("PyreonSortableTests: OK")
 
         // The drag/drop twin has no entry point of its own (one @main per test directory).
