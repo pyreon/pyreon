@@ -29,7 +29,7 @@ import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { refusedParameter } from './inner-arguments'
-import { writesTo } from './statement-tree'
+import { targetsOf, writesTo } from './statement-tree'
 import { caseBody } from './switch-case'
 import { forEachThatAssigns, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
@@ -5049,7 +5049,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
 }
 
 /** Try to extract a signal / computed / function declaration from a `const x = …`. */
-/** Whether `name` is assigned (`=`, `+=`, `++`, …) inside a function nested in `body` — a closure over it. */
+/** Whether `name` is assigned (`=`, `+=`, `++`, `[name] = …`, `for (name of …)`) inside a function nested in `body` — a closure over it. */
 function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
   const walk = (n: unknown, inFn: boolean): boolean => {
     if (Array.isArray(n)) return n.some((x) => walk(x, inFn))
@@ -5060,12 +5060,7 @@ function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
       node.type === 'ArrowFunctionExpression' ||
       node.type === 'FunctionExpression' ||
       node.type === 'FunctionDeclaration'
-    if (
-      fn &&
-      ((node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.left.name === name) ||
-        (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier' && node.argument.name === name))
-    )
-      return true
+    if (fn && targetsOf(node).some((target) => target.type === 'Identifier' && target.name === name)) return true
     for (const k of Object.keys(node)) {
       if (k === 'loc' || k === 'range' || k === 'start' || k === 'end') continue
       if (walk(node[k], fn)) return true
