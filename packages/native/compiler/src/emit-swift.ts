@@ -13848,6 +13848,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  */
 function resetSwiftEmitState(): void {
   _judged = false
+  _textRun = null
   _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()

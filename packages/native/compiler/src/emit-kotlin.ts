@@ -12272,6 +12272,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
  */
 function resetKotlinEmitState(): void {
   _judged = false
+  _inTextRuns = false
   _hiddenNamesKt = new Set()
   _kotlinVarNames = new Set()
   _enumNames = new Set()
