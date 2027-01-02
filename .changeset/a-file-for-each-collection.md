@@ -1,5 +1,6 @@
 ---
 "@pyreon/hooks": patch
+"@pyreon/native-compiler": patch
 ---
 
 On iOS and Android each collection of `useDatabase()` has a file of its own, whatever characters its name has.

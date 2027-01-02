@@ -161,7 +161,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
 
     /// The name of a collection. Two are equal when they have the same file, so that what is in memory and what is on
     /// the disk go together. As a `String`, "\u{E9}" is equal to "e\u{301}", and those two have a file each.
-    private struct Name: Hashable, CustomStringConvertible {
+    private struct CollectionName: Hashable, CustomStringConvertible {
         let description: String
         /// The name of its file, without `.json`. No other name has it, but the empty one has that of `_`.
         /// Mirrors Kotlin.
@@ -177,7 +177,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
             Self.escaped(description.unicodeScalars.map(\.value)) { String(format: "%%%02X", $0 & 0xFF) }
         }
 
-        static func == (one: Name, other: Name) -> Bool { one.file == other.file }
+        static func == (one: CollectionName, other: CollectionName) -> Bool { one.file == other.file }
 
         func hash(into hasher: inout Hasher) { hasher.combine(file) }
 
@@ -203,13 +203,13 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         /// Recursive, so `onError` may ask the database something.
         let lock = NSRecursiveLock()
         /// Read from the disk, or not there yet.
-        var loaded: Set<Name> = []
+        var loaded: Set<CollectionName> = []
         /// Those that have a file, as far as this app knows.
-        var saved: Set<Name> = []
-        var order: [Name: [String]] = [:]
-        var store: [Name: [String: PyreonRecord]] = [:]
+        var saved: Set<CollectionName> = []
+        var order: [CollectionName: [String]] = [:]
+        var store: [CollectionName: [String: PyreonRecord]] = [:]
         /// The ids whose last change is not in the file, in the order in which they came.
-        var waiting: [Name: [String]] = [:]
+        var waiting: [CollectionName: [String]] = [:]
 
         private static let sharedLock = NSLock()
         nonisolated(unsafe) private static var shared: [String: Known] = [:]
@@ -264,7 +264,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return base.appendingPathComponent("PyreonDatabase", isDirectory: true)
     }
 
-    private func fileURL(_ collection: Name) -> URL {
+    private func fileURL(_ collection: CollectionName) -> URL {
         let url = directory.appendingPathComponent(collection.file + ".json", isDirectory: false)
         // Two names could have one file before, so it goes to the one that asks first.
         let old = directory.appendingPathComponent(collection.oldFile + ".json", isDirectory: false)
@@ -281,7 +281,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// there is a file that cannot be read; then only what was inserted since the
     /// launch is known. Once the file can be read it counts, and what it does not
     /// have is added to it.
-    private func load(_ collection: Name) -> Bool {
+    private func load(_ collection: CollectionName) -> Bool {
         let isSaved = fileManager.fileExists(atPath: fileURL(collection).path)
         if isSaved != known.saved.contains(collection) {
             // The app has deleted the file, so nothing of the collection comes back.
@@ -312,7 +312,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// What the file holds, in its order. Nothing when there is none. `nil` when it is corrupt. Throws when it cannot be read.
-    private func read(_ collection: Name) throws -> (ids: [String], records: [String: PyreonRecord])? {
+    private func read(_ collection: CollectionName) throws -> (ids: [String], records: [String: PyreonRecord])? {
         var ids: [String] = []
         var records: [String: PyreonRecord] = [:]
         let url = fileURL(collection)
@@ -331,7 +331,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return (ids, records)
     }
 
-    private func forget(_ collection: Name) {
+    private func forget(_ collection: CollectionName) {
         known.loaded.remove(collection)
         known.saved.remove(collection)
         known.order[collection] = nil
@@ -340,7 +340,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// Save the last change, which is that of `id`, and all that waits. Returns whether that change is on the disk.
-    private func save(_ collection: Name, _ id: String) -> Bool {
+    private func save(_ collection: CollectionName, _ id: String) -> Bool {
         wait(collection, id)
         do {
             try write(collection, records(collection))
@@ -353,13 +353,15 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return !isWaiting(collection, id)
     }
 
-    private func isWaiting(_ collection: Name, _ id: String) -> Bool { known.waiting[collection]?.contains(id) == true }
+    private func isWaiting(_ collection: CollectionName, _ id: String) -> Bool {
+        known.waiting[collection]?.contains(id) == true
+    }
 
-    private func wait(_ collection: Name, _ id: String) {
+    private func wait(_ collection: CollectionName, _ id: String) {
         if !isWaiting(collection, id) { known.waiting[collection, default: []].append(id) }
     }
 
-    private func stopWaiting(_ collection: Name, _ ids: [String]) {
+    private func stopWaiting(_ collection: CollectionName, _ ids: [String]) {
         known.waiting[collection]?.removeAll { ids.contains($0) }
     }
 
@@ -367,7 +369,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// the file holds: a record that is deleted to make room is gone for good, also
     /// while a larger one still waits. What fits into the room it leaves goes along.
     /// Those that are saved wait no more.
-    private func saveAlone(_ collection: Name, _ id: String) throws {
+    private func saveAlone(_ collection: CollectionName, _ id: String) throws {
         let now = known.store[collection] ?? [:]
         // Corrupt: one change on top of it would be all that is left, and the rest is known here.
         guard var (ids, file) = try read(collection) else { return }
@@ -410,7 +412,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// Throws when they are not on the disk. Then the file is as it was.
-    private func write(_ collection: Name, _ records: [PyreonRecord]) throws {
+    private func write(_ collection: CollectionName, _ records: [PyreonRecord]) throws {
         let data = try encode(records)
         // The app may have deleted it.
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -418,7 +420,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         known.saved.insert(collection)
     }
 
-    private func records(_ collection: Name) -> [PyreonRecord] {
+    private func records(_ collection: CollectionName) -> [PyreonRecord] {
         guard let ids = known.order[collection], let records = known.store[collection] else { return [] }
         return ids.compactMap { records[$0] }
     }
@@ -427,7 +429,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let name = Name(collection)
+        let name = CollectionName(collection)
         let readable = load(name)
         if known.store[name]?[record.id] == nil {
             known.order[name, default: []].append(record.id)
@@ -440,7 +442,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     public func get(_ collection: String, id: String) -> PyreonRecord? {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let name = Name(collection)
+        let name = CollectionName(collection)
         _ = load(name)
         return known.store[name]?[id]
     }
@@ -448,7 +450,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     public func all(_ collection: String) -> [PyreonRecord] {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let name = Name(collection)
+        let name = CollectionName(collection)
         _ = load(name)
         return records(name)
     }
@@ -457,7 +459,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     public func delete(_ collection: String, id: String) -> Bool {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let name = Name(collection)
+        let name = CollectionName(collection)
         let readable = load(name)
         guard known.store[name]?.removeValue(forKey: id) != nil else { return false }
         known.order[name]?.removeAll { $0 == id }

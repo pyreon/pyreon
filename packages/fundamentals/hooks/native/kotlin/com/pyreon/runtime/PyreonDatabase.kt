@@ -301,14 +301,14 @@ public class FileDatabaseBackend private constructor(
 
     /** The name of a collection. Two are equal when they have the same file, so that what is in memory and what is on
      * the disk go together. Mirrors Swift. */
-    private class Name(private val name: String) {
+    private class CollectionName(private val name: String) {
         /** The name of its file, without `.json`. No other name has it, but the empty one has that of `_`. */
         val file: String = escaped { String.format("=%04X", it.code) }
 
         /** What [file] was before 0.64, with only the last two digits of a code. */
         val oldFile: String get() = escaped { String.format("%%%02X", it.code and 0xFF) }
 
-        override fun equals(other: Any?): Boolean = other is Name && other.file == file
+        override fun equals(other: Any?): Boolean = other is CollectionName && other.file == file
         override fun hashCode(): Int = file.hashCode()
         override fun toString(): String = name
 
@@ -326,13 +326,13 @@ public class FileDatabaseBackend private constructor(
      * lock: a background task may insert while a screen reads. */
     private class Known {
         /** Read from the disk, or not there yet. */
-        val loaded = mutableSetOf<Name>()
+        val loaded = mutableSetOf<CollectionName>()
         /** Those that have a file, as far as this app knows. */
-        val saved = mutableSetOf<Name>()
-        val order = mutableMapOf<Name, MutableList<String>>()
-        val store = mutableMapOf<Name, MutableMap<String, PyreonRecord>>()
+        val saved = mutableSetOf<CollectionName>()
+        val order = mutableMapOf<CollectionName, MutableList<String>>()
+        val store = mutableMapOf<CollectionName, MutableMap<String, PyreonRecord>>()
         /** The ids whose last change is not in the file, in the order in which they came. */
-        val waiting = mutableMapOf<Name, MutableSet<String>>()
+        val waiting = mutableMapOf<CollectionName, MutableSet<String>>()
     }
 
     /** The one place that writes a file. Private, and no `val`: the test puts a disk without room here. */
@@ -362,7 +362,7 @@ public class FileDatabaseBackend private constructor(
     /** Where this backend stores its collection files. */
     public val directoryFile: File get() = directory
 
-    private fun fileFor(collection: Name): File {
+    private fun fileFor(collection: CollectionName): File {
         val file = File(directory, collection.file + ".json")
         // Two names could have one file before, so it goes to the one that asks first.
         val old = File(directory, collection.oldFile + ".json")
@@ -373,14 +373,14 @@ public class FileDatabaseBackend private constructor(
     /** What a write of the collection goes into before it takes the place of the file. The app may have ended in the
      * middle of one, so it can lie there. Not longer than the name of the file, which can be as long as the disk allows.
      * Swift has none: `Data.write(options: .atomic)` makes its own. */
-    private fun temporaryFileFor(collection: Name): File =
+    private fun temporaryFileFor(collection: CollectionName): File =
         File(directory, fileFor(collection).nameWithoutExtension + ".tmp")
 
     /** Read the collection from the disk unless it is known. Returns false when
      * there is a file that cannot be read; then only what was inserted since the
      * launch is known. Once the file can be read it counts, and what it does not
      * have is added to it. */
-    private fun load(collection: Name): Boolean {
+    private fun load(collection: CollectionName): Boolean {
         val isSaved = fileFor(collection).exists()
         if (isSaved != (collection in known.saved)) {
             // The app has deleted the file, so nothing of the collection comes back.
@@ -408,7 +408,7 @@ public class FileDatabaseBackend private constructor(
     }
 
     /** What the file holds, in its order. Nothing when there is none. Null when it is corrupt. Throws when it cannot be read. */
-    private fun read(collection: Name): MutableMap<String, PyreonRecord>? {
+    private fun read(collection: CollectionName): MutableMap<String, PyreonRecord>? {
         val records = linkedMapOf<String, PyreonRecord>()
         val file = fileFor(collection)
         if (!file.exists()) return records
@@ -421,7 +421,7 @@ public class FileDatabaseBackend private constructor(
         return records
     }
 
-    private fun forget(collection: Name) {
+    private fun forget(collection: CollectionName) {
         known.loaded.remove(collection)
         known.saved.remove(collection)
         known.order.remove(collection)
@@ -430,7 +430,7 @@ public class FileDatabaseBackend private constructor(
     }
 
     /** Save the last change, which is that of [id], and all that waits. Returns whether that change is on the disk. */
-    private fun save(collection: Name, id: String): Boolean {
+    private fun save(collection: CollectionName, id: String): Boolean {
         val waiting = known.waiting.getOrPut(collection) { linkedSetOf() }
         waiting.add(id)
         try {
@@ -451,7 +451,7 @@ public class FileDatabaseBackend private constructor(
      * the file holds: a record that is deleted to make room is gone for good, also
      * while a larger one still waits. What fits into the room it leaves goes along.
      * Those that are saved leave [waiting]. */
-    private fun saveAlone(collection: Name, id: String, waiting: MutableSet<String>) {
+    private fun saveAlone(collection: CollectionName, id: String, waiting: MutableSet<String>) {
         val now = known.store[collection].orEmpty()
         // Corrupt: one change on top of it would be all that is left, and the rest is known here.
         val file = read(collection) ?: return
@@ -491,7 +491,7 @@ public class FileDatabaseBackend private constructor(
         if (record == null) 0 else PyreonRecordJson.encode(listOf(record)).toByteArray().size - 1
 
     /** Throws when they are not on the disk. Then the file is as it was. */
-    private fun write(collection: Name, records: List<PyreonRecord>) {
+    private fun write(collection: CollectionName, records: List<PyreonRecord>) {
         val target = fileFor(collection)
         val tmp = temporaryFileFor(collection)
         try {
@@ -511,14 +511,14 @@ public class FileDatabaseBackend private constructor(
         }
     }
 
-    private fun recordsOf(collection: Name): List<PyreonRecord> {
+    private fun recordsOf(collection: CollectionName): List<PyreonRecord> {
         val ids = known.order[collection] ?: return emptyList()
         val records = known.store[collection] ?: return emptyList()
         return ids.mapNotNull { records[it] }
     }
 
     override fun insert(collection: String, record: PyreonRecord): Boolean = synchronized(known) {
-        val name = Name(collection)
+        val name = CollectionName(collection)
         val readable = load(name)
         val records = known.store.getOrPut(name) { mutableMapOf() }
         if (record.id !in records) known.order.getOrPut(name) { mutableListOf() }.add(record.id)
@@ -528,19 +528,19 @@ public class FileDatabaseBackend private constructor(
     }
 
     override fun get(collection: String, id: String): PyreonRecord? = synchronized(known) {
-        val name = Name(collection)
+        val name = CollectionName(collection)
         load(name)
         known.store[name]?.get(id)
     }
 
     override fun all(collection: String): List<PyreonRecord> = synchronized(known) {
-        val name = Name(collection)
+        val name = CollectionName(collection)
         load(name)
         recordsOf(name)
     }
 
     override fun delete(collection: String, id: String): Boolean = synchronized(known) {
-        val name = Name(collection)
+        val name = CollectionName(collection)
         val readable = load(name)
         val removed = known.store[name]?.remove(id) != null
         known.order[name]?.remove(id)
