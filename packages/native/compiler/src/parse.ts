@@ -99,7 +99,8 @@ import type { Unknown } from './route-follow'
 import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
 import { exportWithRole, packageOf, valueOf } from './route-value'
 import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
-import { recordPartial, writtenValues } from './written-values'
+import { recordPartial } from './worked-out'
+import { writtenValues } from './written-values'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import { normalizeComponentForms } from './component-forms'
@@ -7150,7 +7151,7 @@ function tryFunctionDeclBody(
         params.push({
           name: paramName,
           type: { kind: 'union', branches: [base, { kind: 'undefined' }] } as TypeIR,
-          defaultValue: { kind: 'literal', value: null } as ExprIR,
+          defaultValue: { kind: 'literal', value: null, undefined: true },
         })
       } else {
         params.push({ name: paramName, type: base })

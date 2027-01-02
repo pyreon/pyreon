@@ -155,7 +155,7 @@ export { BOUND, type AppDeclaration, type Binding, type Meaning, bindingOf, boun
 export { inPlaceOf, madeName, namedTag, parsedBinding } from './parsed-binding'
 export { authorsNames } from './own-names'
 export { cloneIr } from './source-location'
-export { returnedValue } from './written-values'
+export { returnedValue } from './written-calls'
 export { forEachExpr } from './expr-walk'
 export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'
 export { accessorBody } from './block-accessor-lift'

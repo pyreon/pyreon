@@ -84,6 +84,11 @@ export function cell(target: Target, type: TypeIR | undefined, expr: string, ctx
     if (inner?.kind === 'string') return swift ? `.string(${expr})` : `PyreonCell.Str(${expr})`
     if (inner?.kind === 'number' && !isDate(inner)) return swift ? `.number(Double(${expr}))` : `PyreonCell.Num((${expr}).toDouble())`
 
+    // A value whose type is not known may be absent, and then the other one counts.
+    if (otherwise !== undefined && (inner === undefined || inner.kind === 'unknown')) {
+      return swift ? `{ (value: Any?) in value.map { PyreonCell.of($0) } ?? ${otherwise} }(${expr})` : `(${expr})?.let { PyreonCell.of(it) } ?: ${otherwise}`
+    }
+
     return presentCell(target, inner, expr, ctx)
   }
   const some = presentCell(target, inner, swift ? '$0' : 'it', ctx)

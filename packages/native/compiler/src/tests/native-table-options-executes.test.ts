@@ -594,6 +594,27 @@ const inner = (id: string, other?: { code: string }) => ({ id, accessor: (r: Ite
 const paged = (size?: number) => ({ pageSize: size ?? 2 })`,
     },
   ),
+  'an object of options, taken apart or not, `null`, and functions that are called': scenario(
+    `{ data: () => rows(), columns: [
+      ofObject({ id: 'a1' }), ofObject({ id: 'a2', same: 'x' }), apart({ id: 'b1' }), apart({ id: 'b2', same: 'x' }), deep({ id: 'c1' }), deep({ id: 'c2', more: { label: 'x' } }),
+      orNull('d1'), orNull('d2', null), orNull('d3', 'x'), upper('e1'), upper('e2', 'x'), shown('f1', (name) => name.toUpperCase()), shown('f2', () => 'x'),
+      asked('g1', (r) => { const code = r.code; return code + r.name }), asked('g2', byName), flagged('h1'), flagged('h2', true),
+      ...[{ id: 'i1' }, { id: 'i2', same: 'x' }].map((d, at) => ({ id: d.id, accessor: (r) => d.same ?? r.name + at })),
+    ] }`,
+    [['sort', 'a1'], ['sort', 'a2'], ['sort', 'b1'], ['sort', 'b2'], ['sort', 'c1'], ['sort', 'c2'], ['sort', 'd1'], ['sort', 'd2'], ['sort', 'd3'], ['sort', 'e1'], ['sort', 'e2'], ['sort', 'f1'], ['sort', 'f2'], ['sort', 'g1'], ['sort', 'g2'], ['sort', 'h1'], ['sort', 'h2'], ['sort', 'i1'], ['sort', 'i2'], ['filter', 'undefined'], ['filter', 'ADA'], ['filter', 'linus0']],
+    {
+      pre: `
+const ofObject = (o: { id: string; same?: string }) => ({ id: o.id, accessor: (r: Item) => o.same ?? r.code })
+const apart = ({ id, same }: { id: string; same?: string }) => ({ id, accessor: (r: Item) => (same === undefined ? r.score : same) })
+const deep = (o: { id: string; more?: { label?: string } }) => ({ id: o.id, accessor: (r: Item) => o.more?.label ?? r.name })
+const orNull = (id: string, same: string | null = null) => ({ id, accessor: (r: Item) => (same === null ? r.code : same) })
+const upper = (id: string, label?: string) => ({ id, accessor: (r: Item) => label?.trim().toUpperCase() ?? r.name })
+const shown = (id: string, show: (name: string) => string) => ({ id, accessor: (r: Item) => show(r.name) })
+const byName = (r: Item): string => r.code.toUpperCase()
+const asked = (id: string, show?: (r: Item) => string) => ({ id, accessor: (r: Item) => show?.(r) ?? 'none' })
+const flagged = (id: string, isBig?: boolean) => ({ id, accessor: (r: Item) => (!isBig && r.score > 9 ? r.name : String(isBig)) })`,
+    },
+  ),
   'a default that reads a constant, and one that reads the parameter before it': scenario(
     `{ data: () => rows(), columns: [{ id: 'name' }, { id: 'code' }], ...paged() }`,
     [['sort', 'name'], ['page', 1], ['sort', 'code'], ['page', 1], ['filter', 'a']],
