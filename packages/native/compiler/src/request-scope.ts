@@ -228,9 +228,9 @@ export function referencesOf(program: AnyNode, name: string): Reference[] {
  * Walk `root` and report each variable it uses and does not declare itself: what it reads from around it. `enter` sees
  * every node first, and leaves out the children of one it answers `false` for.
  */
-export function walkFree(root: AnyNode, free: (name: string) => void, enter?: (node: AnyNode) => boolean): void {
+export function walkFree(root: AnyNode, free: (name: string, at: AnyNode) => void, enter?: (node: AnyNode) => boolean): void {
   const reference: Walk['reference'] = (node, bound) => {
-    if (!bound) free(node.name as string)
+    if (!bound) free(node.name as string, node)
   }
   visit({ reference, ...(enter !== undefined ? { enter } : {}) }, root, { names: new Set(), depth: 1, parent: undefined })
 }
