@@ -15,6 +15,7 @@
 
 import {
   bindingOf,
+  inSourceOrder,
   madeIdentifier,
   kotlinStr,
   swiftStr,
@@ -368,20 +369,22 @@ function insertRecord(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitCont
   const fieldsField = lit.fields.find((f) => f.name === 'fields')
   const unknown = lit.fields.filter((f) => f.name !== 'id' && f.name !== 'fields')
   if (idField && unknown.length === 0) {
-    const parts = [swift ? `id: ${ctx.expr(idField.value)}` : ctx.expr(idField.value)]
+    const values = inSourceOrder(swift ? 'swift' : 'kotlin', lit.fields.map((f) => ({ key: f.name, value: f.value })))
+    const parts = [`${swift ? 'id: ' : ''}${values.of('id', ctx.expr(idField.value))}`]
     if (fieldsField) {
       if (fieldsField.value.kind === 'object') {
         const entries = fieldsField.value.fields
           .map((f) => (swift ? `${swiftStr(f.name)}: ${ctx.expr(f.value)}` : `${kotlinStr(f.name)} to ${ctx.expr(f.value)}`))
           .join(', ')
-        parts.push(swift ? `fields: [${entries === '' ? ':' : entries}]` : entries === '' ? 'emptyMap()' : `mapOf(${entries})`)
+        const map = swift ? `[${entries === '' ? ':' : entries}]` : entries === '' ? 'emptyMap()' : `mapOf(${entries})`
+        parts.push(`${swift ? 'fields: ' : ''}${values.of('fields', map)}`)
       } else {
         // A variable holding the dictionary — pass it through.
-        parts.push(swift ? `fields: ${ctx.expr(fieldsField.value)}` : ctx.expr(fieldsField.value))
+        parts.push(`${swift ? 'fields: ' : ''}${values.of('fields', ctx.expr(fieldsField.value))}`)
       }
     }
 
-    return `${ctx.ident(site.receiver.name)}.insert(${ctx.expr(args[0]!)}, PyreonRecord(${parts.join(', ')}))`
+    return `${ctx.ident(site.receiver.name)}.insert(${ctx.expr(args[0]!)}, ${values.call(`PyreonRecord(${parts.join(', ')})`)})`
   }
   warnInsertShape(ctx, site.receiver.name, lit.fields)
 

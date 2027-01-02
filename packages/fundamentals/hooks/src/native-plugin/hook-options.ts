@@ -20,6 +20,8 @@ import {
   type ExtDecl,
   type ExtDeclSpec,
   type ExtPayload,
+  inSourceOrder,
+  type OrderedValues,
   substituteIdentifier,
   type SwiftEmitContext,
   type TypeIR,
@@ -153,6 +155,13 @@ const MAP_SHAPES = {
   marker: { type: 'PyreonMapMarker', fields: { id: 'string', latitude: 'double', longitude: 'double', title: 'optional-string' } },
 } as const
 
+const argument = (name: string, value: string, ctx: EmitContext): string => (ctx.target === 'swift' ? `${name}: ${value}` : `${name} = ${value}`)
+
+/** One field of a camera or marker, marked as a value of the source: the runtime has its own order of the fields. */
+function fieldValue(values: OrderedValues, kind: string | undefined, field: { readonly name: string; readonly value: ExprIR }, ctx: EmitContext): string {
+  return kind === 'double' ? values.of(field.name, asDouble(field.value, ctx), 'Double') : values.of(field.name, ctx.expr(field.value))
+}
+
 /**
  * A camera or marker literal as the runtime's own type, field by field; `undefined` when it is not a literal of that shape
  * (`unknown` hears the fields the type does not have).
@@ -167,17 +176,16 @@ export function mapValue(shape: 'camera' | 'marker', lit: ExprIR, ctx: EmitConte
 
     return undefined
   }
+  const values = inSourceOrder(ctx.target, lit.fields.map((f) => ({ key: f.name, value: f.value })))
   const args = Object.entries(fields).flatMap(([name, kind]) => {
     const f = lit.fields.find((x) => x.name === name)
     if (f === undefined) return kind === 'optional-string' ? [] : [argument(name, kind === 'double' ? '0.0' : '""', ctx)]
 
-    return [argument(name, kind === 'double' ? asDouble(f.value, ctx) : ctx.expr(f.value), ctx)]
+    return [argument(name, fieldValue(values, kind, f, ctx), ctx)]
   })
 
-  return `${type}(${args.join(', ')})`
+  return values.call(`${type}(${args.join(', ')})`)
 }
-
-const argument = (name: string, value: string, ctx: EmitContext): string => (ctx.target === 'swift' ? `${name}: ${value}` : `${name} = ${value}`)
 
 /**
  * A copy of a camera or marker of the runtime with other values, `{ ...map.camera(), zoom: 3 }`; `undefined` when it is
@@ -190,17 +198,24 @@ export function mapCopy(shape: 'camera' | 'marker', copy: ExprIR, ctx: EmitConte
   // A field written before the spread is overwritten by it.
   const changed = copy.fields.filter((f) => (f.afterSpreads ?? 1) > 0)
   if (changed.some((f) => !Object.hasOwn(fields, f.name))) return undefined
+  const values = inSourceOrder(ctx.target, changed.map((f) => ({ key: f.name, value: f.value })))
   const valueOf = (name: string): string | undefined => {
     const field = changed.findLast((f) => f.name === name)
-    if (field === undefined) return undefined
 
-    return fields[name] === 'double' ? asDouble(field.value, ctx) : ctx.expr(field.value)
+    return field === undefined ? undefined : fieldValue(values, fields[name], field, ctx)
   }
   const source = ctx.expr(copy.spreads[0]!)
-  const values = Object.keys(fields).map((name) => [name, valueOf(name)] as const)
-  if (ctx.target === 'kotlin') return `${source}.copy(${values.flatMap(([name, value]) => (value === undefined ? [] : [argument(name, value, ctx)])).join(', ')})`
+  const written = Object.keys(fields).map((name) => [name, valueOf(name)] as const)
+  if (ctx.target === 'kotlin') {
+    const args = written.flatMap(([name, value]) => (value === undefined ? [] : [argument(name, value, ctx)])).join(', ')
+    const inPlace = `${source}.copy(`
+    const copied = values.call(`${inPlace}${args})`)
 
-  return `{ let pyreonCopied = ${source}; return ${type}(${values.map(([name, value]) => argument(name, value ?? `pyreonCopied.${name}`, ctx)).join(', ')}) }()`
+    // Values that are bound run before the call, and the copied one is read before them.
+    return copied.startsWith(inPlace) ? copied : `run { val pyreonCopied = ${source}; ${values.call(`pyreonCopied.copy(${args})`)} }`
+  }
+
+  return `{ let pyreonCopied = ${source}; return ${values.call(`${type}(${written.map(([name, value]) => argument(name, value ?? `pyreonCopied.${name}`, ctx)).join(', ')})`, type)} }()`
 }
 
 /** The text of one option's value; a value that cannot be written as the runtime's type stops the build. */

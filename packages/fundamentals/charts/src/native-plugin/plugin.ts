@@ -1,6 +1,6 @@
 import { CHARTS_PLUGIN_NAME, CHART_HANDLE_TYPE, chartHandleSeriesKey } from './names'
 import { CHART_ENGINE_DECLARED_NAMES, CHART_ENGINE_STRUCTS } from './engine-structs'
-import { forEachExpr, type CompilerModule, type CompilerPlugin, type DeclEmitter, type DeclIR, type ElementLowering, type EmitContext, type ExprIR, type ExtDecl, type MemberCallLowering, type MemberCallSite, type ParseRefinement, type ScopeProvider } from '@pyreon/native-compiler/plugin-api'
+import { forEachExpr, inSourceOrder, type CompilerModule, type CompilerPlugin, type DeclEmitter, type DeclIR, type ElementLowering, type EmitContext, type ExprIR, type ExtDecl, type MemberCallLowering, type MemberCallSite, type ParseRefinement, type ScopeProvider } from '@pyreon/native-compiler/plugin-api'
 import {
   ACCESSOR_CHART_HOSTS,
   GRAMMAR_CONFIG_TAGS,
@@ -79,6 +79,15 @@ const chartCalls = Object.freeze({
 const dispatchWarning = (handle: string): string =>
   `<${handle}.dispatch>: native needs an inline action object with a literal \`type\` ({ type: 'select', index: 2 }); the call is skipped.`
 
+/** The `ChartActionInput` of an action: its parts in the runtime's order, evaluated in the order the action writes them. */
+function actionInput(target: 'swift' | 'kotlin', action: ExprIR, parts: Readonly<Record<string, string>>): string {
+  const fields = action.kind === 'object' ? action.fields : []
+  const values = inSourceOrder(target, fields.map((f) => ({ key: f.name, value: f.value })))
+  const args = Object.entries(parts).map(([name, text]) => `${name}${target === 'swift' ? ':' : ' ='} ${values.of(name, text)}`)
+
+  return values.call(`ChartActionInput(${args.join(', ')})`)
+}
+
 /** `chart.dispatch({ type, … })` → the crossing reducer's full `ChartActionInput`. */
 const chartHandleDispatch: MemberCallLowering = Object.freeze({
   swift(call: MemberCallSite, ctx: EmitContext) {
@@ -90,7 +99,17 @@ const chartHandleDispatch: MemberCallLowering = Object.freeze({
     const int = (x: ExprIR | undefined): string => (x === undefined ? '-1' : `Int(${ctx.expr(x)})`)
     const dbl = (x: ExprIR | undefined, d: string): string => (x === undefined ? d : `Double(${ctx.expr(x)})`)
     const areas = f.areas === undefined ? '[]' : ctx.exprAs({ kind: 'array', element: { kind: 'typeRef', name: 'BrushArea', args: [] } }, f.areas)
-    return `${ctx.ident(call.receiver.name)}.dispatch(ChartActionInput(type: ${ctx.expr(f.type!)}, index: ${int(f.index)}, series: ${int(f.series)}, start: ${dbl(f.start, '0.0')}, end: ${dbl(f.end, '1.0')}, brushType: ${f.brushType === undefined ? '""' : ctx.expr(f.brushType)}, areas: ${areas}))`
+    const action = actionInput('swift', call.args[0]!, {
+      type: ctx.expr(f.type!),
+      index: int(f.index),
+      series: int(f.series),
+      start: dbl(f.start, '0.0'),
+      end: dbl(f.end, '1.0'),
+      brushType: f.brushType === undefined ? '""' : ctx.expr(f.brushType),
+      areas,
+    })
+
+    return `${ctx.ident(call.receiver.name)}.dispatch(${action})`
   },
   kotlin(call: MemberCallSite, ctx: EmitContext) {
     const f = chartActionFields(call.args[0])
@@ -112,7 +131,17 @@ const chartHandleDispatch: MemberCallLowering = Object.freeze({
     const dbl = (x: ExprIR | undefined, d: string): string =>
       x === undefined ? d : kind(x) === 'double' ? ctx.expr(x) : `(${ctx.expr(x)}).toDouble()`
     const areas = f.areas === undefined ? 'listOf()' : ctx.exprAs({ kind: 'array', element: { kind: 'typeRef', name: 'BrushArea', args: [] } }, f.areas)
-    return `${ctx.ident(call.receiver.name)}.dispatch(ChartActionInput(type = ${ctx.expr(f.type!)}, index = ${int(f.index)}, series = ${int(f.series)}, start = ${dbl(f.start, '0.0')}, end = ${dbl(f.end, '1.0')}, brushType = ${f.brushType === undefined ? '""' : ctx.expr(f.brushType)}, areas = ${areas}))`
+    const action = actionInput('kotlin', call.args[0]!, {
+      type: ctx.expr(f.type!),
+      index: int(f.index),
+      series: int(f.series),
+      start: dbl(f.start, '0.0'),
+      end: dbl(f.end, '1.0'),
+      brushType: f.brushType === undefined ? '""' : ctx.expr(f.brushType),
+      areas,
+    })
+
+    return `${ctx.ident(call.receiver.name)}.dispatch(${action})`
   },
 })
 

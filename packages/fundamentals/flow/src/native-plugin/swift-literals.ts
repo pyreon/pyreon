@@ -2,9 +2,10 @@
  * Literal helpers for the Swift flow lowering: node / edge / marker / handle / position
  * literals and the path-helper calls, moved verbatim from the compiler's Swift emitter.
  */
-import { type ExprIR, isNumericLiteralOrNegation, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { type ExprIR, inSourceOrder, isNumericLiteralOrNegation, type OrderedValues, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { DOUBLE_FIELDS, edgeValues, fieldValues, inDeclaredOrder, type ObjectField } from './call-values'
 import { isFlowHandlePosition, type StaticFlowHandle } from './collect'
-import { HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, SWIFT_FLOW_STATE_INIT_LABELS, addEdgeDropWarnings, droppedFlowFieldsWarning } from './lowering'
+import { HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, FLOW_LAYOUT_OPTION_KEYS, SWIFT_FLOW_STATE_INIT_LABELS, addEdgeDropWarnings, droppedFlowFieldsWarning } from './lowering'
 import { host } from './swift-facade'
 
 export const SWIFT_FLOW_INIT_RANK: ReadonlyMap<string, number> = new Map(SWIFT_FLOW_STATE_INIT_LABELS.map((label, i) => [label, i]))
@@ -32,9 +33,10 @@ export function swiftFlowMarkerLiteral(expr: ExprIR): string | null {
   const type = field('type')
   const typeName = type?.kind === 'literal' && typeof type.value === 'string' ? type.value.toLowerCase() : type?.kind === 'member' ? type.property.toLowerCase() : null
   if (typeName !== 'arrow' && typeName !== 'arrowclosed') return null
-  const args = [`type: ${swiftStr(typeName)}`]
-  for (const name of ['color', 'width', 'height', 'strokeWidth'] as const) { const value = field(name); if (value) args.push(`${name}: ${host.expr(value, 0)}`) }
-  return `PyreonFlowMarker(${args.join(', ')})`
+  const values = inSourceOrder('swift', fieldValues(expr))
+  const args = [`type: ${swiftStr(typeName)}`, ...['color', 'width', 'height', 'strokeWidth'].flatMap((name) => swiftFlowArgument(values, field(name), name))]
+
+  return values.call(`PyreonFlowMarker(${args.join(', ')})`)
 }
 
 export function swiftFlowHandlesLiteral(arg: ExprIR): string | null {
@@ -109,47 +111,50 @@ export function swiftFlowNodeLiteral(arg: ExprIR, flowName: string): string | nu
   if (arg.kind !== 'object') return null
   warnDroppedFlowFields(`createFlow binding \`${flowName}\` addNode(...)`, 'node', arg)
   const field = (n: string): ExprIR | undefined => arg.fields.find((f) => f.name === n)?.value
-  const idExpr = field('id')
   const posExpr = field('position')
-  const dataExpr = field('data')
-  if (!idExpr || !posExpr || posExpr.kind !== 'object' || !dataExpr) return null
-  const posX = posExpr.fields.find((f) => f.name === 'x')?.value
-  const posY = posExpr.fields.find((f) => f.name === 'y')?.value
-  if (!posX || !posY) return null
-  const typeExpr = field('type')
-  const widthExpr = field('width')
-  const heightExpr = field('height')
-  const sourceHandlesExpr = field('sourceHandles')
-  const targetHandlesExpr = field('targetHandles')
+  const position = posExpr === undefined ? null : swiftFlowPositionLiteral(posExpr)
+  if (!field('id') || position === null || !field('data')) return null
   const extentExpr = field('extent')
   const extent = extentExpr ? swiftFlowNodeExtentArgs(extentExpr) : null
   if (extentExpr && !extent) host.warn(`createFlow binding \`${flowName}\` addNode(...): node field \`extent\` must be \`'parent'\` or a static [[minX, minY], [maxX, maxY]] tuple on native targets.`)
-  const beforeExtentFields = ['draggable', 'selectable', 'connectable', 'focusable', 'ariaLabel', 'hidden', 'deletable'] as const
-  const afterExtentFields = ['expandParent', 'group'] as const
+  const values = inSourceOrder('swift', fieldValues(arg))
+  const argument = (name: string, label = name, text?: (value: ExprIR) => string): string[] => swiftFlowArgument(values, field(name), name, label, text)
+  const handles = (value: ExprIR): string => swiftFlowHandlesLiteral(value) ?? host.expr(value, 0)
   const parts = [
-    `id: ${host.expr(idExpr, 0)}`,
-    ...(typeExpr ? [`type: ${host.expr(typeExpr, 0)}`] : []),
-    `position: PyreonXYPosition(x: ${swiftFlowCoord(posX)}, y: ${swiftFlowCoord(posY)})`,
-    `data: ${host.expr(dataExpr, 0)}`,
-    ...(widthExpr ? [`width: ${host.expr(widthExpr, 0)}`] : []),
-    ...(heightExpr ? [`height: ${host.expr(heightExpr, 0)}`] : []),
-    ...beforeExtentFields.flatMap((name) => {
-      const value = field(name)
-      return value ? [`${name}: ${host.expr(value, 0)}`] : []
-    }),
-    ...(field('class') ? [`className: ${host.expr(field('class')!, 0)}`] : []),
-    ...(field('style') ? [`style: ${host.expr(field('style')!, 0)}`] : []),
-    ...(field('parentId') ? [`parentId: ${host.expr(field('parentId')!, 0)}`] : []),
+    ...['id', 'type'].flatMap((name) => argument(name)),
+    ...argument('position', 'position', () => position),
+    ...['data', 'width', 'height', 'draggable', 'selectable', 'connectable', 'focusable', 'ariaLabel', 'hidden', 'deletable'].flatMap((name) => argument(name)),
+    ...argument('class', 'className'),
+    ...['style', 'parentId'].flatMap((name) => argument(name)),
     ...(extent ? extent : []),
-    ...afterExtentFields.flatMap((name) => {
-      const value = field(name)
-      return value ? [`${name}: ${host.expr(value, 0)}`] : []
-    }),
-    ...(sourceHandlesExpr ? [`sourceHandles: ${swiftFlowHandlesLiteral(sourceHandlesExpr) ?? host.expr(sourceHandlesExpr, 0)}`] : []),
-    ...(targetHandlesExpr ? [`targetHandles: ${swiftFlowHandlesLiteral(targetHandlesExpr) ?? host.expr(targetHandlesExpr, 0)}`] : []),
-    ...(field('zIndex') ? [`zIndex: Double(${host.expr(field('zIndex')!, 0)})`] : []),
+    ...['expandParent', 'group'].flatMap((name) => argument(name)),
+    ...argument('sourceHandles', 'sourceHandles', handles),
+    ...argument('targetHandles', 'targetHandles', handles),
+    ...argument('zIndex', 'zIndex', (value) => `Double(${host.expr(value, 0)})`),
   ]
-  return `PyreonFlowNode(${parts.join(', ')})`
+
+  return values.call(`PyreonFlowNode(${parts.join(', ')})`)
+}
+
+/** Whether the value of `e` may be `null` or `undefined`. */
+function mayBeMissing(e: ExprIR): boolean {
+  const type = host.inferType(e)
+
+  return (type.kind === 'union' ? type.branches : [type]).some((t) => t.kind === 'null' || t.kind === 'undefined')
+}
+
+/** The type of a field's value, where Swift cannot tell it from the value alone. */
+function swiftFieldType(name: string, value: ExprIR): string | undefined {
+  if (!DOUBLE_FIELDS.has(name)) return undefined
+
+  return mayBeMissing(value) ? 'Double?' : 'Double'
+}
+
+/** `label: value` for a field the literal has, its value marked for the call's evaluation order. */
+function swiftFlowArgument(values: OrderedValues, value: ExprIR | undefined, key: string, label = key, text = (v: ExprIR): string => host.expr(v, 0)): string[] {
+  if (value === undefined) return []
+
+  return [`${label}: ${values.of(key, text(value), swiftFieldType(key.slice(key.lastIndexOf('.') + 1), value))}`]
 }
 
 export function swiftFlowNodeExtentArgs(expr: ExprIR): string[] | null {
@@ -167,48 +172,40 @@ export function swiftFlowEdgeLiteral(arg: ExprIR, flowName: string): string | nu
   if (arg.kind !== 'object') return null
   warnDroppedFlowFields(`createFlow binding \`${flowName}\` addEdge(...)`, 'edge', arg)
   const field = (n: string): ExprIR | undefined => arg.fields.find((f) => f.name === n)?.value
-  const sourceExpr = field('source')
-  const targetExpr = field('target')
-  if (!sourceExpr || !targetExpr) return null
-  const idExpr = field('id')
-  const typeExpr = field('type')
-  const labelExpr = field('label')
-  const animatedExpr = field('animated')
+  if (!field('source') || !field('target')) return null
   const pathOptionsExpr = field('pathOptions')
   const markerStartExpr = field('markerStart')
   const markerEndExpr = field('markerEnd')
-  const waypointsExpr = field('waypoints')
   const dataExpr = field('data')
   for (const w of addEdgeDropWarnings(flowName, { pathOptions: pathOptionsExpr, markerStart: markerStartExpr, markerEnd: markerEndExpr }, (m) => swiftFlowMarkerLiteral(m) !== null)) host.warn(w)
   const portableData = dataExpr ? swiftFlowData(dataExpr) : null
   if (dataExpr && portableData === null) host.warn(`createFlow binding \`${flowName}\` addEdge(...): edge \`data\` must be a static JSON-compatible object to lower natively.`)
-  const leadingFields = ['sourceHandle', 'targetHandle'] as const
-  const interactionFields = ['focusable', 'ariaLabel', 'hidden', 'deletable', 'reconnectable', 'interactionWidth'] as const
+  const values = inSourceOrder('swift', edgeValues(arg))
+  const argument = (name: string, label = name, text?: (value: ExprIR) => string): string[] => swiftFlowArgument(values, field(name), name, label, text)
+  const ends = ['source', 'target', 'sourceHandle', 'targetHandle'].flatMap((name) => argument(name))
+  const animated = argument('animated')
+  const markerStart = markerStartExpr ? swiftFlowMarkerLiteral(markerStartExpr) : null
+  const markerEnd = markerEndExpr ? swiftFlowMarkerLiteral(markerEndExpr) : null
   const parts = [
-    `id: ${idExpr ? host.expr(idExpr, 0) : `pyreonFlowEdgeId(source: ${host.expr(sourceExpr, 0)}, target: ${host.expr(targetExpr, 0)}${field('sourceHandle') ? `, sourceHandle: ${host.expr(field('sourceHandle')!, 0)}` : ''}${field('targetHandle') ? `, targetHandle: ${host.expr(field('targetHandle')!, 0)}` : ''})`}`,
-    `source: ${host.expr(sourceExpr, 0)}`,
-    `target: ${host.expr(targetExpr, 0)}`,
-    ...leadingFields.flatMap((name) => { const value = field(name); return value ? [`${name}: ${host.expr(value, 0)}`] : [] }),
-    ...(typeExpr ? [`type: ${host.expr(typeExpr, 0)}`] : []),
-    ...(labelExpr ? [`label: ${host.expr(labelExpr, 0)}`] : []),
-    ...(animatedExpr ? [`animated: ${host.expr(animatedExpr, 0)}`, 'animatedSpecified: true'] : []),
-    ...interactionFields.flatMap((name) => { const value = field(name); return value ? [`${name}: ${host.expr(value, 0)}`] : [] }),
-    ...(field('class') ? [`className: ${host.expr(field('class')!, 0)}`] : []),
-    ...(field('style') ? [`style: ${host.expr(field('style')!, 0)}`] : []),
+    ...(field('id') ? argument('id') : [`id: pyreonFlowEdgeId(${ends.join(', ')})`]),
+    ...ends,
+    ...['type', 'label'].flatMap((name) => argument(name)),
+    ...animated,
+    ...(animated.length > 0 ? ['animatedSpecified: true'] : []),
+    ...['focusable', 'ariaLabel', 'hidden', 'deletable', 'reconnectable', 'interactionWidth'].flatMap((name) => argument(name)),
+    ...argument('class', 'className'),
+    ...argument('style'),
     ...(portableData ? [`data: ${portableData}`] : []),
-    ...(pathOptionsExpr?.kind === 'object' ? pathOptionsExpr.fields.flatMap(({ name, value }) => {
-      const nativeName = name === 'offset' ? 'pathOffset' : name
-      return ['curvature', 'borderRadius', 'pathOffset'].includes(nativeName) ? [`${nativeName}: ${host.expr(value, 0)}`] : []
-    }) : []),
-    ...(markerStartExpr ? (() => { const marker = swiftFlowMarkerLiteral(markerStartExpr); return marker && marker !== 'nil' ? [`markerStart: ${marker}`] : [] })() : []),
-    ...(markerEndExpr ? (() => { const marker = swiftFlowMarkerLiteral(markerEndExpr); return marker ? [`markerEnd: ${marker}`, 'markerEndSpecified: true'] : [] })() : []),
-    ...(waypointsExpr ? (() => {
-      const value = swiftFlowPositionsLiteral(waypointsExpr)
-      return [`waypoints: ${value ?? host.expr(waypointsExpr, 0)}`]
-    })() : []),
-    ...(field('zIndex') ? [`zIndex: Double(${host.expr(field('zIndex')!, 0)})`] : []),
+    ...(pathOptionsExpr?.kind === 'object'
+      ? inDeclaredOrder(pathOptionsExpr.fields, ['curvature', 'borderRadius', 'offset']).flatMap(({ name, value }) => swiftFlowArgument(values, value, `pathOptions.${name}`, name === 'offset' ? 'pathOffset' : name))
+      : []),
+    ...(markerStart !== null && markerStart !== 'nil' ? argument('markerStart', 'markerStart', () => markerStart) : []),
+    ...(markerEnd !== null ? [...argument('markerEnd', 'markerEnd', () => markerEnd), 'markerEndSpecified: true'] : []),
+    ...argument('waypoints', 'waypoints', (value) => swiftFlowPositionsLiteral(value) ?? host.expr(value, 0)),
+    ...argument('zIndex', 'zIndex', (value) => `Double(${host.expr(value, 0)})`),
   ]
-  return `PyreonFlowEdge(${parts.join(', ')})`
+
+  return values.call(`PyreonFlowEdge(${parts.join(', ')})`)
 }
 
 export function swiftFlowNodeListLiteral(arg: ExprIR, flowName: string): string | null {
@@ -234,38 +231,29 @@ export function swiftFlowPositionsLiteral(arg: ExprIR): string | null {
   return `[${values.join(', ')}]`
 }
 
-export function swiftFlowReconnectLiteral(arg: ExprIR): string | null {
-  if (arg.kind !== 'object') return null
-  const allowed = new Set(['source', 'target', 'sourceHandle', 'targetHandle'])
-  if (arg.fields.some((field) => !allowed.has(field.name))) return null
-  return arg.fields.map((field) => `, ${field.name}: ${host.expr(field.value, 0)}`).join('')
+/**
+ * The fields of argument `at` as labelled arguments in `declared` order, their values marked (`argumentValues` names
+ * them); `null` for anything but a literal of those fields.
+ */
+export function swiftFlowOptionArgs(values: OrderedValues, arg: ExprIR, at: number, declared: readonly string[]): string[] | null {
+  if (arg.kind !== 'object' || arg.fields.some((field) => !declared.includes(field.name))) return null
+
+  return inDeclaredOrder(arg.fields, declared).flatMap(({ name, value }) => swiftFlowArgument(values, value, `${at}.${name}`, name))
 }
 
 export function swiftFlowConnectionLiteral(arg: ExprIR): string | null {
   if (arg.kind !== 'object') return null
   const field = (name: string): ExprIR | undefined => arg.fields.find((f) => f.name === name)?.value
-  const source = field('source'), target = field('target')
-  if (source === undefined || target === undefined) return null
-  const sourceHandle = field('sourceHandle'), targetHandle = field('targetHandle')
-  return `PyreonFlowConnection(source: ${host.expr(source, 0)}, target: ${host.expr(target, 0)}${sourceHandle ? `, sourceHandle: ${host.expr(sourceHandle, 0)}` : ''}${targetHandle ? `, targetHandle: ${host.expr(targetHandle, 0)}` : ''})`
+  if (field('source') === undefined || field('target') === undefined) return null
+  const values = inSourceOrder('swift', fieldValues(arg))
+  const parts = ['source', 'target', 'sourceHandle', 'targetHandle'].flatMap((name) => swiftFlowArgument(values, field(name), name))
+
+  return values.call(`PyreonFlowConnection(${parts.join(', ')})`)
 }
 
 export const FLOW_VIEWPORT_KEYS: readonly string[] = ['x', 'y', 'zoom', 'duration']
 
 export const FLOW_SET_CENTER_KEYS: readonly string[] = ['zoom', 'duration']
-
-/**
- * `setViewport` takes `{ x, y, zoom, duration }`; `setCenter(x, y, opts)` takes
- * only `{ zoom, duration }` (its position is the first two arguments, and the
- * native init has no `x`/`y` labels there), so the accepted keys are the
- * caller's.
- */
-export function swiftFlowViewportLiteral(arg: ExprIR, keys: readonly string[] = FLOW_VIEWPORT_KEYS): string | null {
-  if (arg.kind !== 'object') return null
-  const allowed = new Set(keys)
-  if (arg.fields.some((field) => !allowed.has(field.name))) return null
-  return arg.fields.map((field) => `${field.name}: ${host.expr(field.value, 0)}`).join(', ')
-}
 
 export function resolveSwiftStaticFlowValue(arg: ExprIR): ExprIR {
   let value = host.inlineConsts(arg)
@@ -290,11 +278,15 @@ export function swiftFlowDurationOption(arg: ExprIR | undefined): string | null 
 export function swiftFlowLayoutOptions(arg: ExprIR | undefined, indent: number): string | null | undefined {
   if (arg === undefined) return undefined
   if (arg.kind !== 'object' || (arg.spreads?.length ?? 0) > 0) return null
-  const supported = new Set(['direction', 'nodeSpacing', 'layerSpacing', 'animate', 'animationDuration'])
-  if (arg.fields.some((field) => !supported.has(field.name))) return null
-  const fields = arg.fields.map(({ name, value }) => `${name}: ${host.expr(value, indent)}`)
-  return `PyreonFlowLayoutOptions(${fields.join(', ')})`
+  if (arg.fields.some((field) => !FLOW_LAYOUT_OPTION_KEYS.includes(field.name))) return null
+  const values = inSourceOrder('swift', fieldValues(arg))
+  const fields = inDeclaredOrder(arg.fields, FLOW_LAYOUT_OPTION_KEYS).flatMap(({ name, value }) => swiftFlowArgument(values, value, name, name, (v) => host.expr(v, indent)))
+
+  return values.call(`PyreonFlowLayoutOptions(${fields.join(', ')})`)
 }
+
+/** What every path helper of the Swift runtime returns. */
+export const PATH_RESULT = 'PyreonFlowPathResult'
 
 export const FLOW_PATH_HELPERS = new Set(['getBezierPath', 'getSmoothStepPath', 'getStepPath', 'getStraightPath', 'getWaypointPath'])
 
@@ -307,9 +299,24 @@ export function swiftFlowPositionExpr(value: ExprIR): string | null {
 
 export function swiftFlowGeometryLiteral(arg: ExprIR, fields: readonly string[], typeName: string, indent: number): string | null {
   if (arg.kind !== 'object' || (arg.spreads?.length ?? 0) > 0 || arg.fields.length !== fields.length) return null
-  const values = new Map(arg.fields.map((field) => [field.name, field.value]))
-  if (fields.some((field) => !values.has(field))) return null
-  return `${typeName}(${fields.map((field) => `${field}: ${host.expr(values.get(field)!, indent)}`).join(', ')})`
+  if (fields.some((name) => !arg.fields.some((field) => field.name === name))) return null
+  const values = inSourceOrder('swift', fieldValues(arg))
+  const parts = inDeclaredOrder(arg.fields, fields).flatMap(({ name, value }) => swiftFlowArgument(values, value, name, name, (v) => host.expr(v, indent)))
+
+  return values.call(`${typeName}(${parts.join(', ')})`)
+}
+
+/** `typeName(names…)` from the fields, a missing one read from `rest` (the value the literal spreads); else `null`. */
+export function swiftFlowRecord(typeName: string, names: readonly string[], fields: ObjectField[], indent: number, rest?: string): string | null {
+  const values = inSourceOrder('swift', fieldValues({ kind: 'object', fields }))
+  const parts = names.map((name) => {
+    const field = fields.find((f) => f.name === name)
+    if (field !== undefined) return `${name}: ${values.of(name, host.expr(field.value, indent), 'Double')}`
+
+    return rest === undefined ? null : `${name}: ${rest}.${name}`
+  })
+
+  return parts.includes(null) ? null : values.call(`${typeName}(${parts.join(', ')})`)
 }
 
 export function swiftFlowPathHelper(name: string, arg: ExprIR | undefined, indent: number): string | null {
@@ -323,36 +330,33 @@ export function swiftFlowPathHelper(name: string, arg: ExprIR | undefined, inden
     : ['sourcePosition', 'targetPosition', 'offset']
   const allowed = new Set([...commonFields, ...optionalFields])
   if (arg.fields.some((field) => !allowed.has(field.name))) return null
-  const required = (key: string): string | null => fields.has(key) ? host.expr(fields.get(key)!, indent) : null
+  const values = inSourceOrder('swift', fieldValues(arg))
+  const required = (key: string): string | null => (fields.has(key) ? values.of(key, host.expr(fields.get(key)!, indent), 'Double') : null)
   const sx = required('sourceX'), sy = required('sourceY'), tx = required('targetX'), ty = required('targetY')
   if (sx === null || sy === null || tx === null || ty === null) return null
   const position = (key: string, fallback: string): string | null => {
     const value = fields.get(key)
     if (value === undefined) return fallback
-    return swiftFlowPositionExpr(value)
+    const text = swiftFlowPositionExpr(value)
+
+    return text === null ? null : values.of(key, text)
   }
-  if (name === 'getStraightPath') return `pyreonStraightPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty})`
+  if (name === 'getStraightPath') return values.call(`pyreonStraightPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty})`, PATH_RESULT)
   if (name === 'getWaypointPath') {
     const waypoints = fields.get('waypoints')
     if (waypoints?.kind !== 'array') return null
-    const points = waypoints.elements.map((point) => {
-      if (point.kind !== 'object') return null
-      const x = point.fields.find((field) => field.name === 'x')?.value
-      const y = point.fields.find((field) => field.name === 'y')?.value
-      return x && y ? `PyreonXYPosition(x: ${swiftFlowCoord(x, indent)}, y: ${swiftFlowCoord(y, indent)})` : null
-    })
+    const points = waypoints.elements.map((point) => swiftFlowPositionLiteral(point, indent))
     if (points.some((point) => point === null)) return null
-    return `pyreonWaypointPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty}, waypoints: [${points.join(', ')}])`
+    return values.call(`pyreonWaypointPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty}, waypoints: ${values.of('waypoints', `[${points.join(', ')}]`)})`, PATH_RESULT)
   }
   const sourcePosition = position('sourcePosition', '.bottom'), targetPosition = position('targetPosition', '.top')
   if (sourcePosition === null || targetPosition === null) return null
   const common = `sourceX: ${sx}, sourceY: ${sy}, sourcePosition: ${sourcePosition}, targetX: ${tx}, targetY: ${ty}, targetPosition: ${targetPosition}`
-  if (name === 'getBezierPath') return `pyreonBezierPath(${common}${fields.has('curvature') ? `, curvature: ${host.expr(fields.get('curvature')!, indent)}` : ''})`
-  const extra = [
-    ...(name === 'getSmoothStepPath' && fields.has('borderRadius') ? [`borderRadius: ${host.expr(fields.get('borderRadius')!, indent)}`] : []),
-    ...(fields.has('offset') ? [`offset: ${host.expr(fields.get('offset')!, indent)}`] : []),
-  ]
-  return `${name === 'getStepPath' ? 'pyreonStepPath' : 'pyreonSmoothStepPath'}(${common}${extra.length ? `, ${extra.join(', ')}` : ''})`
+  // The keys the helper accepts besides these are refused above (`allowed`).
+  const extra = ['curvature', 'borderRadius', 'offset'].flatMap((key) => swiftFlowArgument(values, fields.get(key), key, key, (v) => host.expr(v, indent)))
+  const helper = name === 'getBezierPath' ? 'pyreonBezierPath' : name === 'getStepPath' ? 'pyreonStepPath' : 'pyreonSmoothStepPath'
+
+  return values.call(`${helper}(${[common, ...extra].join(', ')})`, PATH_RESULT)
 }
 
 export function swiftFlowExtentLiteral(arg: ExprIR): string | null {
@@ -363,12 +367,14 @@ export function swiftFlowExtentLiteral(arg: ExprIR): string | null {
 }
 
 /** `updateNodePosition(id, {x, y})` — the `PyreonXYPosition` twin. */
-export function swiftFlowPositionLiteral(arg: ExprIR): string | null {
+export function swiftFlowPositionLiteral(arg: ExprIR, indent = 0): string | null {
   if (arg.kind !== 'object') return null
   const x = arg.fields.find((f) => f.name === 'x')?.value
   const y = arg.fields.find((f) => f.name === 'y')?.value
   if (!x || !y) return null
-  return `PyreonXYPosition(x: ${swiftFlowCoord(x)}, y: ${swiftFlowCoord(y)})`
+  const values = inSourceOrder('swift', fieldValues(arg))
+
+  return values.call(`PyreonXYPosition(x: ${values.of('x', swiftFlowCoord(x, indent))}, y: ${values.of('y', swiftFlowCoord(y, indent))})`, 'PyreonXYPosition')
 }
 
 /**

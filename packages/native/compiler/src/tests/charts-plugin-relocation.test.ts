@@ -53,6 +53,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'hasDynamicKey',
       'headerValueProblem',
       'inPlaceOf',
+      'inSourceOrder',
       'interpolandAbsentSpelling',
       'isCanonicalPrimitive',
       'isNullishLiteral',

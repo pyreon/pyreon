@@ -3,11 +3,12 @@
  * (`getBezierPath`, `computeLayout`, …), calls and member reads rooted at a flow binding,
  * and `MarkerType.*`. Moved verbatim from the compiler's Swift expression emitter.
  */
-import { madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, substituteIdentifier, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { inSourceOrder, madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, substituteIdentifier, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
 import { FLOW_LAYOUT_OPTION_KEYS, FLOW_MARKER_LITERAL_SHAPE, HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, LOWERED_FLOW_CONFIG_PROPERTIES, LOWERED_FLOW_METHODS, LOWERED_FLOW_PROPERTY_READS, droppedFlowEdgePatchWarning, flowLayoutOptionsDroppedWarning, flowRectLiteralFields, flowSignalWriteWarning, unloweredFlowLiteralWarning, unloweredFlowMemberWarning, unsupportedFlowOptionsWarning } from './lowering'
+import { argumentValues, fieldValues } from './call-values'
 import { host } from './swift-facade'
 import { isFlowHandlePosition } from './collect'
-import { FLOW_PATH_HELPERS, FLOW_SET_CENTER_KEYS, isNilArg, resolveSwiftStaticFlowValue, swiftFlowConnectionLiteral, swiftFlowData, swiftFlowDurationOption, swiftFlowEdgeListLiteral, swiftFlowEdgeLiteral, swiftFlowExtentLiteral, swiftFlowGeometryLiteral, swiftFlowHandlesLiteral, swiftFlowLayoutOptions, swiftFlowMarkerLiteral, swiftFlowNodeExtentArgs, swiftFlowNodeListLiteral, swiftFlowNodeLiteral, swiftFlowPathHelper, swiftFlowPositionExpr, swiftFlowPositionLiteral, swiftFlowPositionsLiteral, swiftFlowReconnectLiteral, swiftFlowViewportLiteral, warnDroppedFlowFields } from './swift-literals'
+import { FLOW_PATH_HELPERS, FLOW_SET_CENTER_KEYS, FLOW_VIEWPORT_KEYS, PATH_RESULT, isNilArg, resolveSwiftStaticFlowValue, swiftFlowConnectionLiteral, swiftFlowData, swiftFlowDurationOption, swiftFlowEdgeListLiteral, swiftFlowEdgeLiteral, swiftFlowExtentLiteral, swiftFlowGeometryLiteral, swiftFlowHandlesLiteral, swiftFlowLayoutOptions, swiftFlowMarkerLiteral, swiftFlowNodeExtentArgs, swiftFlowNodeListLiteral, swiftFlowNodeLiteral, swiftFlowOptionArgs, swiftFlowPathHelper, swiftFlowPositionExpr, swiftFlowPositionLiteral, swiftFlowPositionsLiteral, swiftFlowRecord, warnDroppedFlowFields } from './swift-literals'
 
 const SWIFT_FUNCTION_ARMS: Record<string, (e: CallExprIR, indent: number) => string | undefined> = {}
 const defineSwiftFunction = (names: readonly string[], arm: (e: CallExprIR, indent: number) => string | undefined): void => {
@@ -88,8 +89,20 @@ defineSwiftFunction(["getEdgePath"], (e: CallExprIR, indent: number): string | u
             const options = e.args[7]
             const allowed = new Set(['borderRadius', 'offset', 'curvature'])
             if (sourcePosition !== null && targetPosition !== null && (options === undefined || (options.kind === 'object' && (options.spreads?.length ?? 0) === 0 && options.fields.every((field) => allowed.has(field.name))))) {
-              const extras = options?.kind === 'object' ? options.fields.map((field) => `${field.name}: ${host.expr(field.value, indent)}`) : []
-              return `pyreonEdgePath(type: ${host.expr(e.args[0]!, indent)}, sourceX: ${host.expr(e.args[1]!, indent)}, sourceY: ${host.expr(e.args[2]!, indent)}, sourcePosition: ${sourcePosition}, targetX: ${host.expr(e.args[4]!, indent)}, targetY: ${host.expr(e.args[5]!, indent)}, targetPosition: ${targetPosition}${extras.length ? `, ${extras.join(', ')}` : ''})`
+              const values = inSourceOrder('swift', argumentValues(e.args))
+              const number = (at: number): string => values.of(`${at}`, host.expr(e.args[at]!, indent), 'Double')
+              const parts = [
+                `type: ${values.of('0', host.expr(e.args[0]!, indent))}`,
+                `sourceX: ${number(1)}`,
+                `sourceY: ${number(2)}`,
+                `sourcePosition: ${values.of('3', sourcePosition)}`,
+                `targetX: ${number(4)}`,
+                `targetY: ${number(5)}`,
+                `targetPosition: ${values.of('6', targetPosition)}`,
+                ...(options === undefined ? [] : swiftFlowOptionArgs(values, options, 7, ['curvature', 'borderRadius', 'offset'])!),
+              ]
+
+              return values.call(`pyreonEdgePath(${parts.join(', ')})`, PATH_RESULT)
             }
             host.warn('getEdgePath requires literal Position values and a supported object-literal options parameter to lower natively.')
           }
@@ -333,7 +346,10 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
             const rect = flowRectLiteralFields(arg)
             if (!rect) return host.expr(arg, indent)
             const labels = ['x', 'y', 'width', 'height']
-            return `PyreonFlowRect(${rect.map((v, i) => `${labels[i]}: ${v.kind === 'literal' ? host.expr(v, indent) : `Double(${host.expr(v, indent)})`}`).join(', ')})`
+            const values = inSourceOrder('swift', arg.kind === 'object' ? fieldValues(arg) : [])
+            const sides = rect.map((v, i) => `${labels[i]}: ${values.of(labels[i]!, v.kind === 'literal' ? host.expr(v, indent) : `Double(${host.expr(v, indent)})`)}`)
+
+            return values.call(`PyreonFlowRect(${sides.join(', ')})`)
           }
           const rest = member === 'isNodeIntersecting' ? [target(e.args[0]!), target(e.args[1]!)] : [target(e.args[0]!)]
           const flag = e.args[member === 'isNodeIntersecting' ? 2 : 1]
@@ -365,8 +381,9 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
           if (e.args[2]!.kind === 'object') host.warn(unloweredFlowLiteralWarning(flowName, `\`${member}(...)\` argument 3`, 'a `{ x, y }` literal with both coordinates', 'emitted'))
         }
         if (member === 'reconnectEdge' && e.args.length === 2) {
-          const args = swiftFlowReconnectLiteral(e.args[1]!)
-          if (args !== null) return `${swiftIdent(flowName)}.reconnectEdge(${host.expr(e.args[0]!, indent)}${args})`
+          const values = inSourceOrder('swift', argumentValues(e.args))
+          const args = swiftFlowOptionArgs(values, e.args[1]!, 1, ['source', 'target', 'sourceHandle', 'targetHandle'])
+          if (args !== null) return values.call(`${swiftIdent(flowName)}.reconnectEdge(${[values.of('0', host.expr(e.args[0]!, indent)), ...args].join(', ')})`)
           host.warn(unsupportedFlowOptionsWarning(flowName, 'reconnectEdge', ['source', 'target', 'sourceHandle', 'targetHandle'], e.args[1]!))
         }
         if (member === 'isValidConnection' && e.args.length === 1) {
@@ -383,15 +400,26 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
           if (edges !== null) return `${swiftIdent(flowName)}.${member}(${edges})`
         }
         if (member === 'setViewport' && e.args.length >= 1) {
-          const args = swiftFlowViewportLiteral(resolveSwiftStaticFlowValue(e.args[0]!))
+          const viewport = resolveSwiftStaticFlowValue(e.args[0]!)
+          const values = inSourceOrder('swift', argumentValues([viewport, ...e.args.slice(1)]))
+          const args = swiftFlowOptionArgs(values, viewport, 0, FLOW_VIEWPORT_KEYS)
           const duration = swiftFlowDurationOption(e.args[1])
-          if (args !== null && duration !== null) return `${swiftIdent(flowName)}.setViewport(${args}${duration ? `${args ? ', ' : ''}duration: ${duration}` : ''})`
-          if (args === null) host.warn(unsupportedFlowOptionsWarning(flowName, 'setViewport', ['x', 'y', 'zoom', 'duration'], resolveSwiftStaticFlowValue(e.args[0]!)))
+          if (args !== null && duration !== null) {
+            if (duration) args.push(`duration: ${values.of('1.duration', duration, 'Double')}`)
+
+            return values.call(`${swiftIdent(flowName)}.setViewport(${args.join(', ')})`)
+          }
+          if (args === null) host.warn(unsupportedFlowOptionsWarning(flowName, 'setViewport', ['x', 'y', 'zoom', 'duration'], viewport))
           if (duration === null) host.warn(unsupportedFlowOptionsWarning(flowName, 'setViewport', ['duration'], e.args[1]!))
         }
         if (member === 'animateViewport' && e.args.length >= 1) {
-          const args = swiftFlowViewportLiteral(e.args[0]!)
-          if (args !== null) return `${swiftIdent(flowName)}.animateViewport(${args}${e.args[1] ? `, duration: ${host.expr(e.args[1]!, indent)}` : ''})`
+          const values = inSourceOrder('swift', argumentValues(e.args))
+          const args = swiftFlowOptionArgs(values, e.args[0]!, 0, FLOW_VIEWPORT_KEYS)
+          if (args !== null) {
+            if (e.args[1]) args.push(`duration: ${values.of('1', host.expr(e.args[1], indent), 'Double')}`)
+
+            return values.call(`${swiftIdent(flowName)}.animateViewport(${args.join(', ')})`)
+          }
           host.warn(unsupportedFlowOptionsWarning(flowName, 'animateViewport', ['x', 'y', 'zoom'], e.args[0]!))
         }
         if (member === 'layout') {
@@ -400,20 +428,22 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
           if (e.args.length === 1) return `${swiftIdent(flowName)}.layout(${algorithm})`
           const options = e.args[1]!
           if (options.kind === 'object' && (!options.spreads || options.spreads.length === 0)) {
-            const dropped: string[] = []
-            const fields = options.fields.flatMap(({ name, value }) => {
-              if (name === 'direction' || name === 'nodeSpacing' || name === 'layerSpacing' || name === 'animate' || name === 'animationDuration') return [`${name}: ${host.expr(value, indent)}`]
-              dropped.push(name)
-              return []
-            })
+            const dropped = options.fields.map((field) => field.name).filter((name) => !FLOW_LAYOUT_OPTION_KEYS.includes(name))
             if (dropped.length > 0) host.warn(flowLayoutOptionsDroppedWarning(flowName, dropped))
-            return `${swiftIdent(flowName)}.layout(${algorithm}, options: PyreonFlowLayoutOptions(${fields.join(', ')}))`
+            const carried = { ...options, fields: options.fields.filter((field) => FLOW_LAYOUT_OPTION_KEYS.includes(field.name)) }
+
+            return `${swiftIdent(flowName)}.layout(${algorithm}, options: ${swiftFlowLayoutOptions(carried, indent)})`
           }
           host.warn(unsupportedFlowOptionsWarning(flowName, 'layout', FLOW_LAYOUT_OPTION_KEYS, options))
         }
         if (member === 'setCenter' && e.args.length >= 2) {
-          const options = e.args[2] ? swiftFlowViewportLiteral(e.args[2]!, FLOW_SET_CENTER_KEYS) : ''
-          if (options !== null) return `${swiftIdent(flowName)}.setCenter(${host.expr(e.args[0]!, indent)}, ${host.expr(e.args[1]!, indent)}${options ? `, ${options}` : ''})`
+          const values = inSourceOrder('swift', argumentValues(e.args))
+          const options = e.args[2] ? swiftFlowOptionArgs(values, e.args[2], 2, FLOW_SET_CENTER_KEYS) : []
+          if (options !== null) {
+            const point = [0, 1].map((at) => values.of(`${at}`, host.expr(e.args[at]!, indent), 'Double'))
+
+            return values.call(`${swiftIdent(flowName)}.setCenter(${[...point, ...options].join(', ')})`)
+          }
           host.warn(unsupportedFlowOptionsWarning(flowName, 'setCenter', FLOW_SET_CENTER_KEYS, e.args[2]!))
         }
         if (member === 'setNodeExtent' && e.args.length === 1) {
@@ -478,16 +508,14 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
           const names = property === 'viewport' ? ['x', 'y', 'zoom'] : ['width', 'height']
           const arg = resolveSwiftStaticFlowValue(e.args[0]!)
           if (e.callee.property === 'set' && arg.kind === 'object' && (arg.spreads?.length ?? 0) === 0) {
-            const values = new Map(arg.fields.map((field) => [field.name, field.value]))
-            if (names.every((name) => values.has(name))) {
-              return `${swiftIdent(flowName)}.${method}(${typeName}(${names.map((name) => `${name}: ${host.expr(values.get(name)!, indent)}`).join(', ')}))`
-            }
+            const record = swiftFlowRecord(typeName, names, arg.fields, indent)
+            if (record !== null) return `${swiftIdent(flowName)}.${method}(${record})`
           }
           const body = arg.kind === 'arrow' ? (arg.body.kind === 'paren' ? arg.body.inner : arg.body) : undefined
           if (e.callee.property === 'update' && arg.kind === 'arrow' && arg.params.length === 1 && body?.kind === 'object' && (body.spreads ?? []).every((spread) => spread.kind === 'identifier' && spread.name === arg.params[0])) {
-            const values = new Map(body.fields.map((field) => [field.name, field.value]))
             const param = swiftIdent(arg.params[0]!)
-            if (names.every((name) => values.has(name) || (body.spreads?.length ?? 0) > 0)) return `${swiftIdent(flowName)}.${method} { ${param} in ${typeName}(${names.map((name) => `${name}: ${values.has(name) ? host.expr(values.get(name)!, indent) : `${param}.${name}`}`).join(', ')}) }`
+            const record = swiftFlowRecord(typeName, names, body.fields, indent, (body.spreads?.length ?? 0) > 0 ? param : undefined)
+            if (record !== null) return `${swiftIdent(flowName)}.${method} { ${param} in ${record} }`
           }
         }
         if (property === 'measurements' && e.args.length === 1) {

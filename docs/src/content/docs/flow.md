@@ -1327,6 +1327,12 @@ Keyboard:
 
 Animation frames (`animateViewport`, `fitView`, an animated `layout`) reach your listeners on the main thread on both platforms. On Android the flow view arranges this the first time it renders. Hand-written Kotlin that animates a `PyreonFlowState` before any flow view exists should call `pyreonFlowUseMainThreadFrames()` first.
 
+Since 0.64, the values of an options object run in the order you write them, each once, as on the web: `flow.addEdge({ target: next(), source: next() })`. Three differences remain:
+
+- A `let` that another value of the same object changes is read where the native call takes it, which can be after the change. In ``flow.addNode({ data: { label: `Node ${n}` }, id: `n${n++}`, position })`` the label has the new number. Take the number first: `const number = n++`.
+- The numbers in the `extent` of a node do not keep their place among the other values. Where a number comes from a call that changes something, read it into a `const` first.
+- The values you give to `updateNode`, `updateNodeData` and `updateEdge` run only when the node or edge exists.
+
 ### What does not cross, and what to use instead
 
 A few parts of the web package are tied to the DOM, and the compiler names
