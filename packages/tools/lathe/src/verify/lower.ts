@@ -484,10 +484,8 @@ const MENTIONS_ANY = /\bAny\b/
  * The emitted source is read WITHOUT backtracking regular expressions: it can
  * be megabytes and carries spec-controlled identifiers and comments, so every
  * step below is a linear scan (`indexOf`, `split` on one character class,
- * anchored single-token tests). Each declaration is read from its own start to
- * where it closes, so the whole is linear while declarations close and nest only
- * a few deep. One that never closes is read to the end of the source, and the
- * scan cannot stop there: a later declaration may close, and its fields count.
+ * anchored single-token tests). A declaration that never closes does not end the
+ * scan: a later one may close, and its fields count.
  */
 
 /** Words of `text`, split on whitespace runs. */
