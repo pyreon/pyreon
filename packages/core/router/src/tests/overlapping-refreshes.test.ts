@@ -33,6 +33,7 @@ const LOADER: Record<string, (nth: number) => unknown> = {
     throw new Error('down')
   },
 }
+
 const SERVER: Record<string, (nth: number) => Response> = {
   data: (nth) => Response.json({ data: { 0: `data ${nth}` } }),
   'not found': () => Response.json({ notFound: true }),
