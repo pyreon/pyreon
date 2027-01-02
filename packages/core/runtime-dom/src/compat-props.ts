@@ -43,6 +43,8 @@ export class Holes {
   private given: unknown = null
   /** Tells the ref that has it that it is gone. */
   private take: (() => void) | null = null
+  /** A ref gets it at the end of this pass. */
+  private due = false
   /** The component got a ref when it was set up. */
   hasRef = false
   /** The props a setup read. A callback reads anew the next time. */
@@ -65,23 +67,35 @@ export class Holes {
     return !_t.e && isPlain(key, value) ? (this.calls[key] ??= newest(s, key, value)) : value
   }
 
-  /** The `ref` for the component, which asks for it once: that of the last render gets what it gives. The same kind as `first`. */
-  ref(s: Shown, first: unknown): unknown {
+  /**
+   * The `ref` for the component, which asks for it once: that of the last render gets what it gives. The same kind as `first`.
+   * `later` runs a function once the DOM of the pass is in place.
+   */
+  ref(s: Shown, first: unknown, later: (fn: () => void) => void): unknown {
     this.hasRef = true
     const give = (given: unknown): void => {
       this.given = given
-      this.moveRef(s.w?.ref)
+      this.moveRef(s, later)
     }
 
     return typeof first === 'function' ? give : Object.defineProperty({}, 'current', { get: () => this.given, set: give })
   }
 
-  /** What the component gave is for this `ref` now. */
-  moveRef(to: unknown): void {
-    const { given, take } = this
+  /**
+   * What the component gave is for the `ref` of the last render. The one that has it loses it now and the other gets it at the
+   * end, as with an element: a ref that goes from one place to another in a render has to be empty before it gets the new one.
+   */
+  moveRef(s: Shown, later: (fn: () => void) => void): void {
+    const { take } = this
     this.take = null
     take?.()
-    if (given != null && to) this.take = giveRef(to as Ref, given)
+    if (this.due) return
+    this.due = true
+    later(() => {
+      this.due = false
+      const to = s.w?.ref
+      if (this.given != null && to) this.take = giveRef(to as Ref, this.given)
+    })
   }
 
   /** Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one. */

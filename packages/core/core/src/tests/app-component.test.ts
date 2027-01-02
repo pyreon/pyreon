@@ -63,6 +63,14 @@ describe('_renderAppComponent', () => {
     expect(out.type).toBe(wrapped)
     expect(out.props).toBe(props)
   })
+
+  it('gives an element of our own component with a layer: the body that asks runs for every render', () => {
+    _setAppComponent('test', wrap)
+    const body = vi.fn(() => null)
+    const Ours = nativeCompat(body)
+    expect((_renderAppComponent(Ours, {}) as VNode).type).toBe(Ours)
+    expect(body).not.toHaveBeenCalled()
+  })
 })
 
 describe('_childInLayer', () => {

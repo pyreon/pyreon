@@ -175,10 +175,11 @@ export const _layerName = (): string => layer
 /**
  * The output of a component of the app, for code that calls it in its own body
  * to save an instance (`attrs`, a table cell). A layer's wrapper cannot be
- * called like that: it is mounted.
+ * called like that: it is mounted. So is a component of ours in an app with a
+ * layer, which runs the body of the caller for every render.
  */
 export function _renderAppComponent<P extends Props>(component: ComponentFn<P>, props: P): VNodeChild {
   const own = _appComponent(component)
 
-  return own === component ? component(props) : h(own, props)
+  return adapt ? h(own, props) : component(props)
 }
