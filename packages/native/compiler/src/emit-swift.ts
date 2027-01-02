@@ -759,7 +759,7 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
  * (`swiftIntoEnum`). An enum value under a `string` annotation is its raw value.
  */
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
+  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : d.type && choiceTypeAt(d.type, d.expr)
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
 
   return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`

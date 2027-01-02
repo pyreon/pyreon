@@ -635,7 +635,7 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : (recordBindingType(d.type, lit) ?? inferType(d.expr, ctx)))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1596,11 +1596,34 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
   return (nilLocalWrites.get(s) ?? []).some((v) => isNilLiteral(v) || typeIsOptional(inferType(v, ctx)))
 }
 
+/** Whether `type` is a `Record`, or a list of them. */
+export function holdsRecords(type: TypeIR): boolean {
+  const held = unwrapOptionalType(type)
+
+  return held.kind === 'map' || (held.kind === 'array' && holdsRecords(held.element))
+}
+
+/** Whether `value` is made of literals, which the emitters write as what the annotation says. */
+function isMadeOfLiterals(value: ExprIR): boolean {
+  if (value.kind === 'paren') return isMadeOfLiterals(value.inner)
+
+  return value.kind === 'object' || value.kind === 'array' || (value.kind === 'ternary' && (isMadeOfLiterals(value.then) || isMadeOfLiterals(value.otherwise)))
+}
+
+/**
+ * The type of a binding that is declared as a `Record` (or a list of them) and written as literals. `{ count: 5 }` can have
+ * the fields of a `Tally` of the file, and is a `Record` all the same.
+ */
+function recordBindingType(declared: TypeIR | undefined, value: ExprIR): TypeIR | undefined {
+  return declared !== undefined && holdsRecords(declared) && isMadeOfLiterals(value) ? unwrapOptionalType(declared) : undefined
+}
+
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
+  if (keepsWrittenOptional(s, initial, ctx)) return annotatedBindingType(s.declaredType, ctx.enums)
 
-  return initial.kind === 'unknown' || keepsWrittenOptional(s, initial, ctx) ? annotatedBindingType(s.declaredType, ctx.enums) : initial
+  return recordBindingType(s.declaredType, s.expr) ?? (initial.kind === 'unknown' ? annotatedBindingType(s.declaredType, ctx.enums) : initial)
 }
 
 export function seedHandlerLocals(
@@ -1701,7 +1724,7 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   }
   const bind = (s: StatementIR): void => {
     if (s.kind === 'let') {
-      const t = inferType(s.expr, ctx)
+      const t = recordBindingType(s.declaredType, s.expr) ?? inferType(s.expr, ctx)
       ctx.locals.set(s.name, keepsWrittenOptional(s, t, ctx) || t.kind === 'unknown' ? (s.declaredType ?? t) : t)
     } else if (s.kind === 'declare') {
       ctx.locals.set(s.name, s.declaredType)

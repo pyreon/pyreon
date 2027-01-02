@@ -2545,7 +2545,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     const steer =
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
-        : undefined
+        : d.type && choiceTypeAt(d.type, d.expr)
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`

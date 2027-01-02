@@ -7,6 +7,7 @@ import { forEachExpr } from './expr-walk'
 import { type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
 import { placeOf } from './parsed-binding'
 import { staticPropKey, unwrapTypeLayers } from './plugin-ast'
+import { sameType } from './type-unify'
 import type { ExprIR, JsxElementIR, TypeIR } from './types'
 import { chainRoot } from './write-sites'
 
@@ -338,7 +339,8 @@ function isUntyped(read: IndexRead, ctx: InferenceCtx): boolean {
   const root = chainRoot(read.object)
   const outer = outerTypes.get(root)
 
-  return outer !== undefined && root.kind === 'identifier' && (ctx.locals.get(root.name) ?? 'none') === outer
+  // Not the same object each time: the emitter types the rest of a block again after an `if` that leaves it.
+  return outer !== undefined && root.kind === 'identifier' && sameType(ctx.locals.get(root.name) ?? 'none', outer)
 }
 
 /** `node` becomes `next` and stays the same object: what the parser noted about it still holds. */

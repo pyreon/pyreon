@@ -1,6 +1,6 @@
 // An object literal where a `Record` stands, and the empty literal, which only its place can type.
 
-import { type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
+import { holdsRecords, type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
 
 /** `{}` with nothing around it that says what it is: Swift and Kotlin have no value for it. */
@@ -15,9 +15,12 @@ export function literalTypeAt(place: TypeIR, value: ExprIR): TypeIR | undefined 
   return type.kind === 'map' || (type.kind === 'typeRef' && value.fields.length === 0) ? type : undefined
 }
 
-/** The same for a choice: `const counts: Record<string, number> = ok ? { a: 1 } : {}`. */
+/** The same for a choice: `const counts: Record<string, number> = ok ? { a: 1 } : {}`, and one between lists of them. */
 export function choiceTypeAt(place: TypeIR, value: ExprIR): TypeIR | undefined {
-  return value.kind === 'ternary' && [value.then, value.otherwise].some((one) => literalTypeAt(place, one) !== undefined) ? place : undefined
+  if (value.kind === 'paren') return choiceTypeAt(place, value.inner)
+  const takes = (one: ExprIR): boolean => literalTypeAt(place, one) !== undefined || (one.kind === 'array' && holdsRecords(place)) || choiceTypeAt(place, one) !== undefined
+
+  return value.kind === 'ternary' && (takes(value.then) || takes(value.otherwise)) ? place : undefined
 }
 
 /** Notes for the emitter what a `{}` is that goes into a list: `counts.push({})`. */

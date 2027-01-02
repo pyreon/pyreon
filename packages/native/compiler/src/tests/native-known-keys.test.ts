@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { canRunKotlinLite, canRunSwift, caseNames, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
-import { transform } from './first-party-plugins'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const TARGETS = ['swift', 'kotlin'] as const
 const REQUIRED = process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1'
@@ -85,7 +85,21 @@ function orEmpty(q?: Record<string, number>): number { const r = q ?? {}; return
 export function c_a_default_record(): string { const q: Record<string, number> = { a: 1 }; return String(orEmpty()) + String(orEmpty(q)) }
 `
 
-// One name for a value with fields and for a `Record` inside. `count` in Swift and `size` in Kotlin are members of a record too.
+// `count` in Swift and `size` in Kotlin are members of a record too. Here the literal of a `Record` has the fields of a `Both`.
+const TWINS = `
+interface Both { count: number; size: number }
+type Counts = Record<string, number>
+const both: Both = { count: 8, size: 9 }
+const TOP: Counts = { count: 5, size: 6 }
+export function c_a_constant(): string { const d: Counts = { count: 5, size: 6 }; return String(d['count'] ?? 9) + String(d['size']) + String(d['no'] ?? 0) + String(both['count']) + String(TOP['count'] ?? 0) + String(TOP['size'] ?? 0) }
+export function c_a_variable(): string { let d: Record<string, number> = { count: 5, size: 6 }; d['count'] = 7; d['x'] = 1; const was = String(d['count'] ?? 9) + String(d['x'] ?? 0); d = { count: 1, size: 2 }; return was + String(d['size'] ?? 9) }
+export function c_a_list(): string { const ds: Counts[] = [{ count: 5, size: 6 }]; let out = String(ds[0]!['count'] ?? 9) + ds.map((d) => String(d['size'] ?? 9)).join(); for (const d of ds) out += String(d['count'] ?? 9); return out }
+export function c_a_list_of_lists(): string { const all: Counts[][] = [[{ count: 5, size: 6 }], []]; return all.map((ds) => ds.map((d) => String(d['count'] ?? 9)).join()).join('|') }
+export function c_a_choice(): string { const n = TOP['x'] ?? 1; const d: Counts = n > 0 ? { count: 5, size: 6 } : { count: 7, size: 8 }; const e: Counts = n > 1 ? { count: 5, size: 6 } : n > 0 ? { count: 1, size: 2 } : {}; const ds: Counts[] = n > 0 ? [{ count: 3, size: 4 }] : []; return String(d['count'] ?? 9) + String(e['size'] ?? 9) + String(ds[0]!['size'] ?? 9) }
+export function c_in_an_object(): string { const held: { d: Counts; ds: Counts[] } = { d: { count: 5, size: 6 }, ds: [{ count: 7, size: 8 }] }; const d = held.d; return String(held.d['count'] ?? 9) + String(d['size'] ?? 9) + String(held.ds[0]!['count'] ?? 9) }
+`
+
+// One name for a value with fields and for a `Record` inside.
 const NAMES = `
 type Tally = { count: number; size: number; keys: string }
 type Counts = Record<string, number>
@@ -103,10 +117,11 @@ export function c_a_sum(): string { const r = tally(7); const n = tally(1); retu
 export function c_a_map_from_a_list(): string { const r = tally(7); const all = new Map(['a', 'b'].map((r) => [r, r.length])); const more = new Map([counts(4)].map((r) => ['n' + String(r['count'] ?? 0), r['x'] ?? 0])); return String(all.get('b') ?? 0) + String(more.get('n4') ?? 0) + r['keys'] }
 export function c_a_row_and_its_list(): string { const all = [tally(1), tally(2)]; const r = all[0]!; const run = (f: (r: Counts) => string): string => f(counts(3)); return all.map((r) => r['keys'] + run((r) => String(r['count'] ?? 0))).join() + String(r['count']) }
 export function c_rows_of_rows(): string { const r = counts(8); return [[tally(1)], [tally(2), tally(3)]].map((r) => r.map((r) => r['keys'] + String(r['count'])).join('+')).join() + String(r['count'] ?? 0) }
+export function c_twice_and_a_written_type(): string { const r = tally(7); let out = ''; if (r['count'] > 0) { const r = tally(1); out += r['keys'] } const show = (r: Counts): string => { if (r['x'] === undefined) return 'no'; return String(r['count'] ?? 0) + String(r['size'] ?? 5) }; return out + show(counts(3)) + String(r['count']) }
 export function c_a_variable_of_the_callback(): string { const r = tally(7); return [counts(3)].map((one) => { const r = one; return String(r['count'] ?? 0) + String(one['x'] ?? 0) }).join() + r['keys'] }
 `
 
-const CORPORA = { KEYS, NAMES, LITERALS, EMPTY }
+const CORPORA = { KEYS, TWINS, NAMES, LITERALS, EMPTY }
 const swift = canRunSwift()
 const kotlin = canRunKotlinLite()
 
@@ -125,6 +140,22 @@ describe.each(Object.entries(CORPORA))('the web and native agree: %s', (_name, s
   it.runIf(kotlin || REQUIRED)('Kotlin', () => {
     expect(mismatches(names, web, runKotlinLite(source))).toEqual([])
   }, 300_000)
+})
+
+// Kotlin has no form of such a callback when its types are not written, and says so.
+it('a name that a function has twice, and a callback that ends early: the brackets stay in Swift', () => {
+  const { code, warnings } = transform(`type Tally = { count: number; keys: string }
+type Counts = Record<string, number>
+const run = (f: (r: Counts) => string): string => f({ count: 3 })
+export function f(tally: Tally): string {
+  const r = tally
+  let out = ''
+  for (const r of [tally]) out += r['keys']
+  return out + r['keys'] + run((r) => { if (r['x'] === undefined) return 'no'; return String(r['count'] ?? 0) })
+}`, { target: 'swift' })
+  expect(warnings).toEqual([])
+  expect(code.match(/r\["(?:x|count)"\]/g)).toHaveLength(2)
+  expect(code.match(/r\.(?:keys|count)/g)).toEqual(['r.keys', 'r.keys'])
 })
 
 describe.each(TARGETS)('a key and an empty object: %s', (target) => {
@@ -163,6 +194,23 @@ export function App(props: { rows: Row[] }) {
 }`)
     expect(warnings).toEqual([])
     expect(code).not.toContain('["')
+  })
+
+  it('a `Record` of a component whose literal has the fields of a type of the file', () => {
+    const { code, warnings } = emit(`import { Stack, Text } from '@pyreon/primitives'
+interface Tally { count: number }
+type Counts = Record<string, number>
+export function App(props: { on: boolean; tally: Tally }) {
+  const one: Counts = { count: 5 }
+  const rows: Counts[] = [{ count: 5 }]
+  const chosen: Counts = props.on ? { count: 5 } : {}
+  return <Stack><Text>{one['count'] ?? 9}</Text><Text>{rows[0]!['count'] ?? 9}</Text><Text>{chosen['count'] ?? 9}</Text><Text>{props.tally['count']}</Text></Stack>
+}`)
+    expect(warnings).toEqual([])
+    expect(code.match(/\["count"\]/g)).toHaveLength(3)
+    expect(code.match(/tally\.count/g)).toHaveLength(1)
+    const result = target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)
+    expect(result.ok, result.error).toBe(true)
   })
 
   // The code of `r['name']` is the code of `r.name`, also where the compiler reads more than the value.
