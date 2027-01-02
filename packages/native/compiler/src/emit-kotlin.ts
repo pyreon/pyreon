@@ -431,7 +431,7 @@ function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep =
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
  */
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
-  refuseElementsAsText(expr, expr, (x) => inferType(x, _kotlinExprInferCtx))
+  refuseElementsAsText(expr, expr, _kotlinExprInferCtx)
   // `${m ?? 'none'}` over an optional enum: its raw-value form (`kotlinEnumRaw`), never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return fallback
@@ -7472,7 +7472,7 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
-  refuseElementsAsText(expr, e, (x) => inferType(x, _kotlinExprInferCtx))
+  refuseElementsAsText(expr, e, _kotlinExprInferCtx)
   // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return `\${${fallback}}`

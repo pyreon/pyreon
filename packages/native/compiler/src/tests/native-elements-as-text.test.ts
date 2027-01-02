@@ -55,11 +55,17 @@ describe('a list of elements', () => {
     ['in a button', '<Button onPress={() => {}}>{words().map((word) => <Text>{word}</Text>)}</Button>', FOR_ITEMS('words()', 'word', 'word')],
     ['from a function of the file', '{items().map((item) => inFile(item))}', FOR_ITEMS('items()', 'item')],
     ['from a function of the file, by its name', '{items().map(inFile)}', FOR_ITEMS('items()', 'item')],
+    ['rows that take their item apart', '{items().map(({ name }) => <Text>{name}</Text>)}', FOR_ITEMS('items()', 'item')],
   ])('%s: the build stops and names the <For>', (_, child, advice) => {
     const message = stopped(child)
     expect(message).toMatch(/gives a list of elements, which iOS and Android would show as a text that describes a view\./)
     expect(message).toContain(advice)
     expect(message).toContain('/app/App.tsx:13:')
+  })
+
+  it('of objects without an `id`: the message leaves the key open', () => {
+    const message = stopped('{notes().map((note) => <Text>{note.text}</Text>)}', 'const notes = signal<{ text: string }[]>([])')
+    expect(message).toContain('`<For each={notes()} by={(note) => …}>{(note) => …}</For>`, with something in `by` that is different for each row.')
   })
 })
 
@@ -71,6 +77,9 @@ describe('an element in another expression', () => {
     ['a computed that holds a list', '{rows()}', 'const rows = computed(() => items().map((item) => <Text>{item.name}</Text>))', '`rows` gives elements'],
     ['a `const` of a `const`', '{two}', 'const one = [<Text>a</Text>]; const two = one', '`two` gives elements'],
     ['a `const` in a text', '<Text>{one}</Text>', 'const one = <Text>a</Text>', '`one` gives elements'],
+    ['a function that holds its list first', '{rows()}', 'function rows() { const all = [<Text>a</Text>]; return all }', '`rows` gives elements'],
+    ['a computed with its list in a branch', '{rows()}', 'const rows = computed(() => { if (open()) { return [<Text>a</Text>] } return [] })', '`rows` gives elements'],
+    ['a function that reads what stands below it', '{all()}', 'function all() { return rows }; const rows = [<Text>a</Text>]', '`all` gives elements'],
     ['an array', '{[<Text>a</Text>, <Text>b</Text>]}', '', 'An element stands inside a text or an expression here'],
     ['a template', '{`a ${<Text>b</Text>}`}', '', 'An element stands inside a text or an expression here'],
     ['an argument', '{String(<Text>b</Text>)}', '', 'An element stands inside a text or an expression here'],
@@ -80,6 +89,11 @@ describe('an element in another expression', () => {
   ])('%s: the build stops', (_, child, before, message) => {
     expect(stopped(child, before)).toContain(`${message}, which iOS and Android would show as a text that describes a view.`)
   })
+
+  it('a function that uses its value: the message says so', () => {
+    const child = '<Show when={items()[0]}>{(item) => <Text>{item.name}</Text>}</Show>'
+    expect(stopped(child)).toContain('Leave the function out, and read the value of `item` from where it comes: `{open() && <Text>…</Text>}`')
+  })
 })
 
 describe('what is a view, or a value, builds as before', () => {
@@ -87,9 +101,30 @@ describe('what is a view, or a value, builds as before', () => {
     ['an element in a condition', '{open() ? <Text>a</Text> : null}{open() && <Text>b</Text>}', ''],
     ['<For> and <Show>', '<Show when={open()}><For each={items()} by={(item) => item.id}>{(item) => <Row item={item} />}</For></Show>', ''],
     ['a list of values', "{words().map((word) => word.toUpperCase()).join(', ')}", ''],
+    ['how long a list of elements is', '{items().map((item) => <Text>{item.name}</Text>).length}', ''],
     ['the same name in the row of a list', '<For each={words()} by={(one) => one}>{(one) => <Text>{one}</Text>}</For>', 'const one = <Text>a</Text>'],
   ])('%s', (_, child, before) => {
     for (const target of TARGETS) expect(compile(child, before, target).warnings).toEqual([])
+  })
+
+  // `inFile` is a view function of the file, `head` is one of the component. Each has the name of something else here.
+  it.each(
+    ['inFile', 'head'].flatMap((name) => [
+      [`a parameter \`${name}\``, name, 'function label(own: string) { return `n ${own}` }', "label('a')"],
+      [`a parameter \`${name}\` of an arrow`, name, 'const label = (own: string) => `n ${own}`', "label('a')"],
+      [`a local \`${name}\``, name, "function label() { const own = 'x'; return `n ${own}` }", 'label()'],
+      [`a local \`${name}\` that is returned`, name, "function label() { const own = 'x'; return own }", 'label()'],
+      [`a local \`${name}\` of a block`, name, "function label() { if (open()) { const own = 'x'; return own } return 'y' }", 'label()'],
+      [`a local \`${name}\` of a computed`, name, "const label = computed(() => { const own = 'x'; return own })", 'label()'],
+    ]),
+  )('%s, beside the view function', (_, name, label, read) => {
+    const before = (own: string): string => `const head = (text: string) => <Text>{text}</Text>; ${label.replaceAll('own', own)}`
+    const child = `<Text>{${read}}</Text>{head('b')}<For each={items()} by={(item) => item.id}>{(item) => inFile(item)}</For>`
+    for (const target of TARGETS) {
+      const { code, warnings } = compile(child, before(name), target)
+      expect(code).toBe(compile(child, before('own'), target).code.replaceAll(/\bown\b/g, name))
+      expect(warnings).toEqual([])
+    }
   })
 
   it('a list for the web alone', () => {

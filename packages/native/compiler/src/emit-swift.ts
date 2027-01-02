@@ -3500,7 +3500,7 @@ function swiftAbsentAs(expr: ExprIR, emitted: string): string {
 }
 
 function swiftTemplatePart(expr: ExprIR, indent: number): string {
-  refuseElementsAsText(expr, expr, (x) => inferType(x, _activeInferCtx))
+  refuseElementsAsText(expr, expr, _activeInferCtx)
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _activeInferCtx))
@@ -8887,7 +8887,7 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // arrow's type is a function (never optional), so the nil-render path below
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
-  refuseElementsAsText(expr, e, (x) => inferType(x, _activeInferCtx))
+  refuseElementsAsText(expr, e, _activeInferCtx)
   const emitted = emitSwiftExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `()` printed `()`).
