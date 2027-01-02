@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PyreonRuntime
 
 // PyreonOidcAuth — the native half of `useOidc` (@pyreon/auth): a reactive OIDC session.
 //
@@ -438,16 +439,19 @@ public final class PyreonOidcAuth {
     /// provider ends too: an answer that comes later is refused (`unknown_flow`). Then revoke the session's tokens at the
     /// provider when it advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession`
     /// also end the session AT THE PROVIDER (RP-initiated logout) — otherwise the next sign-in
-    /// completes without a prompt.
+    /// completes without a prompt. What was started for the user ends too (`PyreonUser`).
     public func signOut(endProviderSession: Bool = false) {
         let held = beginSignOut()
+        PyreonUser.signedOut()
         guard !held.access.isEmpty || !held.refresh.isEmpty || endProviderSession else { return }
         _Concurrency.Task { await finishSignOut(held, endProviderSession: endProviderSession) }
     }
 
     /// `signOut`, awaiting the provider work (tests).
     public func signOutNow(endProviderSession: Bool = false) async {
-        await finishSignOut(beginSignOut(), endProviderSession: endProviderSession)
+        let held = beginSignOut()
+        PyreonUser.signedOut()
+        await finishSignOut(held, endProviderSession: endProviderSession)
     }
 
     /// Sign out here and in every other live instance over this stored session, collecting EVERY

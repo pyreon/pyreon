@@ -9,6 +9,7 @@
  * runs before component inference, when a prop or a signal still reads as `unknown`, so a type check there would
  * refuse `` `Bearer ${props.token}` `` — correct code — along with the genuinely wrong shapes.
  */
+import { bindingOf } from './binding'
 import type { AstNode } from './call-lowering'
 import type { ExprIR, TypeIR } from './types'
 
@@ -140,6 +141,14 @@ export function nativeHttpMethod(method: string | undefined, ctx: Reports, where
 /** The marker calls `@pyreon/http`'s resolver wraps a streamed body in (`ResolvedRequest.upload`). */
 const MULTIPART_MARKER = '__pyreonMultipart'
 const RAW_BODY_MARKER = '__pyreonRawBody'
+
+/** Whether `e` is a streamed body: a part of the request around it, which has no value of its own. */
+export const isStreamedBody = (e: ExprIR): boolean =>
+  e.kind === 'call' && e.callee.kind === 'identifier' && (e.callee.name === MULTIPART_MARKER || e.callee.name === RAW_BODY_MARKER)
+
+/** Whether `e` spells its arguments as part of a URL (`PyreonURL.encodePathParam(id)`): the same whenever it runs. */
+export const isUrlPart = (e: ExprIR): boolean =>
+  e.kind === 'call' && e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && e.callee.object.name === 'PyreonURL' && bindingOf(e.callee.object)?.kind === 'made'
 
 /** Whether `t` is the upload-file type `fileFromUri` produces. */
 const isUploadFile = (t: TypeIR): boolean =>

@@ -20,6 +20,9 @@ import { lowerDateNode } from './date-lowering'
 import { refineParamFloatsFromCallSites } from './call-site-param-floats'
 import { applyDestructureAbsence, applyDestructureAbsenceToLets, foldAbsenceDefaults } from './destructure-absence'
 import { splitAbsenceGuards } from './optional-narrowing'
+import { promiseLaterCalls } from './later-calls'
+import { returnMissingNils, returnNilOnEveryPath } from './missing-return'
+import { asyncCallee, effectArrow, emptyBody, lowerAsyncFunctions, makesPromise, NATIVE_ERROR, newPromise, runtimeCall, settledType, spreadPromiseAll, startedCallback, typeReturnedPromises } from './promise-lowering'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
@@ -1005,6 +1008,11 @@ function parsePyreonClassic(
   recordScanState(result, ctx.pluginState)
   recordParsedText(result, ctx.source)
   recordDecodeEvidence(result, decodeTypes.evidence)
+  // Last: every pass above reads the body of an async function as its own statements.
+  const functionLists = { helperFns: result.helperFns, members: moduleItems.flatMap((item) => pluginItemScopes(item).flatMap((scope) => scope.declarations)), components }
+  returnMissingNils(functionLists)
+  promiseLaterCalls(functionLists)
+  lowerAsyncFunctions(functionLists)
 
   return result
 }
@@ -3161,14 +3169,14 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   // A helper takes value parameters. A no-param arrow is not routed: it stays a module closure, which compiles and
   // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
   // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
-  if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
+  if (arrow.async !== true && ((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
   const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
   // NOT a helper. If ANY top-level return in the body resolves to JSX, leave it.
   const topLevelReturns = decl.body.filter(
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
-  if (topLevelReturns.length === 0) return false // void body — not a clear helper
+  if (topLevelReturns.length === 0 && arrow.async !== true) return false // void body — not a clear helper
   if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
   // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
   // natively, so it is not emitted, and named; its calls render nothing with their own warning.
@@ -3977,6 +3985,12 @@ function isTimerStart(e: ExprIR): boolean {
   )
 }
 
+/** Whether nobody reads what the first argument of `callee`, a function, gives: `xs.forEach(…)`, `setTimeout(…)`. */
+const ignoresResult = (callee: ExprIR): boolean =>
+  callee.kind === 'member'
+    ? callee.property === 'forEach'
+    : callee.kind === 'identifier' && (callee.name === 'setTimeout' || callee.name === 'setInterval') && bindingOf(callee)?.kind === 'free'
+
 /** Does `n` start a timer when it is EVALUATED — a timer call outside every closure (an arrow runs later, if ever)? */
 function containsRenderTimeTimer(n: unknown): boolean {
   if (Array.isArray(n)) return n.some(containsRenderTimeTimer)
@@ -3994,7 +4008,7 @@ function renderTimeTimerWarning(component: string, binding: string): string {
 
 /** The statements of a callback; an arrow with an expression returns it. */
 const callbackStatements = (cb: AnyNode, ctx: ParseCtx): StatementIR[] =>
-  cb.body?.type === 'BlockStatement' ? parseStatementBlock(cb.body, ctx) : [{ kind: 'return', expr: parseExpr(cb.body, ctx) }]
+  startedCallback(cb.body?.type === 'BlockStatement' ? parseStatementBlock(cb.body, ctx) : [{ kind: 'return', expr: parseExpr(cb.body, ctx) }])
 
 function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[], propsParamName: string | undefined, ctx: ParseCtx, receiver?: string): CleanupScope {
   const items = [...ctx.importedItems, ...ctx.moduleItems]
@@ -4299,24 +4313,6 @@ function nilReturnKinds(body: StatementIR[]): ReadonlySet<'null' | 'undefined'> 
   if (valued.length < returns.length || !alwaysReturns(body)) kinds.add('undefined')
 
   return kinds
-}
-
-/**
- * A nil-only helper's body as its native function needs it: every bare `return` returns `undefined`, and so does a
- * path that falls off the end (natively a function with a result must return one on every path).
- */
-function returnNilOnEveryPath(body: StatementIR[]): void {
-  const undef = (): ExprIR => ({ kind: 'literal', value: null, undefined: true })
-  const walk = (node: unknown): void => {
-    if (Array.isArray(node)) return node.forEach(walk)
-    if (node === null || typeof node !== 'object') return
-    const n = node as { kind?: string; expr?: unknown }
-    if (n.kind === 'arrow') return
-    if (n.kind === 'return' && n.expr === undefined) n.expr = undef()
-    for (const v of Object.values(node)) walk(v)
-  }
-  walk(body)
-  if (!alwaysReturns(body)) body.push({ kind: 'return', expr: undef() })
 }
 
 /** The kind of a `null` / `undefined` literal (see {@link isNilValue}). */
@@ -6715,9 +6711,9 @@ const NO_LOCALS: ReadonlyMap<string, object> = new Map()
 
 /** What a guard cannot run although it lowers: a `JSON.parse` no position gave a type, and anything that waits. */
 function lostToAGuard(node: object): string | undefined {
-  if ((node as { kind?: unknown }).kind !== 'await') return untypedJsonParse(node)
+  const what = (node as { kind?: unknown }).kind === 'await' ? 'It waits (`await`)' : makesPromise(node) ? 'It gives a promise' : undefined
 
-  return 'It waits (`await`), and a native guard answers synchronously. Load the state first, and read it here.'
+  return what === undefined ? untypedJsonParse(node) : `${what}, and a native guard answers synchronously. Load the state first, and read it here.`
 }
 
 /**
@@ -7165,9 +7161,9 @@ function tryFunctionDeclBody(
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
   const returnTypeNode = arrow.returnType?.typeAnnotation as AnyNode | undefined
-  const returnType: TypeIR = returnTypeNode
-    ? parseTypeAnnotation(returnTypeNode, ctx)
-    : { kind: 'unknown' }
+  const annotated: TypeIR = returnTypeNode ? parseTypeAnnotation(returnTypeNode, ctx) : { kind: 'unknown' }
+  // What the body of an async function returns is the value of its promise.
+  const returnType = arrow.async === true ? settledType(annotated) : annotated
 
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
@@ -7182,6 +7178,7 @@ function tryFunctionDeclBody(
   }
 
   typeNilLocalsFromReturn(stmts, returnType)
+  typeReturnedPromises(stmts, annotated)
 
   // Prepend the destructure prelude (`let a = __pN.a`) so the body's
   // references to the destructured locals resolve.
@@ -7426,6 +7423,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       if (parsed.kind === 'let' && typeof stmt.start === 'number') statementOffsets.set(parsed, stmt.start as number)
     }
   }
+  spreadPromiseAll(out)
   splitAbsenceGuards(out)
   foldAbsenceDefaults(out)
   markReassignedLocalsMutable(out)
@@ -7984,7 +7982,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         }
       }
 
-      return { kind: 'expr', expr: parseExpr(node.expression, ctx) }
+      return { kind: 'expr', expr: parseExpr(withoutVoid(node.expression), ctx) }
     }
     case 'WhileStatement': {
       return {
@@ -8236,6 +8234,48 @@ function parseThrow(arg: AnyNode | undefined, ctx: ParseCtx): StatementIR | null
     // `throw 'plain'` throws the string itself, which describes itself without the `Error: ` prefix.
     ...(msgNode === arg ? { raw: true } : {}),
   }
+}
+
+/** Whether argument `at` of `call` is a function that takes an error: `p.catch(f)`, `p.then(done, f)`. */
+const takesError = (call: AnyNode, at: number): boolean => {
+  const method = call.callee?.type === 'MemberExpression' && call.callee.computed !== true ? call.callee.property?.name : undefined
+
+  return (method === 'catch' && at === 0) || (method === 'then' && at === 1)
+}
+
+/** `run` with the error that `handler` takes known, so that `throw e` in it throws that again. */
+function withCaught<T>(handler: AnyNode, run: () => T): T {
+  const error = (handler.params as AnyNode[] | undefined)?.[0]
+  if (error?.type !== 'Identifier') return run()
+  _catchParams.push(error.name as string)
+  try {
+    return run()
+  } finally {
+    _catchParams.splice(_catchParams.lastIndexOf(error.name as string), 1)
+  }
+}
+
+/** `new Promise((resolve, reject) => { … })`, and `new Error(m)` where its value is read (promise-lowering.ts). */
+function newPromiseOrError(node: AnyNode, ctx: ParseCtx): ExprIR | undefined {
+  if (errorConstructionMessage(node) !== undefined) {
+    const thrown = parseThrow(node, ctx)
+
+    return thrown?.kind === 'throw' && thrown.message !== undefined ? runtimeCall(NATIVE_ERROR, thrown.message) : undefined
+  }
+  const [start] = node.arguments as AnyNode[]
+  if (node.callee?.type !== 'Identifier' || node.callee.name !== 'Promise' || start === undefined) return undefined
+  const fn = parseExpr(start, ctx)
+  const stated = ((node.typeArguments?.params ?? []) as AnyNode[])[0]
+
+  return fn.kind === 'arrow' ? newPromise(fn, stated && parseTypeAnnotation(stated, ctx)) : undefined
+}
+
+/** `void f()`: a call whose promise nobody waits for. Where no value is read it is the call. */
+const withoutVoid = (node: AnyNode): AnyNode => {
+  let e = node
+  while (e.type === 'ParenthesizedExpression') e = e.expression as AnyNode
+
+  return e.type === 'UnaryExpression' && e.operator === 'void' ? (e.argument as AnyNode) : node
 }
 
 /** `try { … } catch (e) { … } finally { … }` — see `throw-lowering.ts` for the per-target model. */
@@ -9157,9 +9197,9 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           : parsedCallee0
       const irName =
         parsedCallee.kind === 'identifier' ? functionIrName(parsedCallee.name) : undefined
-      const callee =
-        irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee))
-      const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
+      const callee = asyncCallee(irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee)))
+      const args = (node.arguments as AnyNode[]).map((a, at) => (takesError(node, at) ? withCaught(a, () => parseExpr(a, ctx)) : parseExpr(a, ctx)))
+      if (args[0] !== undefined && ignoresResult(callee)) args[0] = effectArrow(args[0])
       const [each] = args
       if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {
         args[0] = { ...each, stmts: withoutReturnedValues(each.stmts) }
@@ -9456,7 +9496,9 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
               ? (body.expression as AnyNode)
               : body.type === 'SequenceExpression'
                 ? body
-                : undefined
+                : withoutVoid(body) === body
+                  ? undefined
+                  : { type: 'SequenceExpression', expressions: [withoutVoid(body)] }
           if (seqBody !== undefined) {
             const stmts: StatementIR[] = ((seqBody.expressions as AnyNode[]) ?? []).map((x) => ({
               kind: 'expr',
@@ -9495,7 +9537,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             params,
             paramTypes,
             returnAnnot,
-            body: { kind: 'literal', value: '' },
+            body: emptyBody(),
           }
         }
         // An ASSIGNMENT is a statement in the IR, not an expression, so
@@ -9514,7 +9556,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           (stmts[0]!.type === 'ExpressionStatement' || stmts[0]!.type === 'ReturnStatement')
         ) {
           const only = stmts[0]!
-          const inner = only.type === 'ReturnStatement' ? only.argument : only.expression
+          const inner = only.type === 'ReturnStatement' ? only.argument : withoutVoid(only.expression)
           if (!inner)
             return {
               kind: 'arrow',
@@ -9522,7 +9564,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
               params,
               paramTypes,
               returnAnnot,
-              body: { kind: 'literal', value: '' },
+              body: emptyBody(),
             }
 
           const collapsed = parseExpr(inner, ctx)
@@ -9798,6 +9840,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       // A construction a plugin claims by the callee it recorded when it scanned the file (`CompilerPlugin.callExprs`).
       const constructed = tryPluginCallExpr(node, ctx)
       if (constructed !== undefined) return constructed
+      const promiseOrError = newPromiseOrError(node, ctx)
+      if (promiseOrError !== undefined) return promiseOrError
       // `new Date(…)` — a date is its epoch milliseconds natively (date-lowering.ts).
       {
         const date = lowerDateNode(node, (n) => parseExpr(n, ctx), dateIsShadowed(ctx))

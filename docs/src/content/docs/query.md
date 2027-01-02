@@ -1913,6 +1913,8 @@ const add = useMutation<User>({ ...saveUser.mutation(), invalidates: [['users', 
 
 Since 0.62. In 0.61 the native build reports `clear()` as not supported.
 
+Since 0.64, `qc.clear()` also ends the mutations of pages that are no longer there. Such a mutation has no callback any more, unless it says `perUser: false`. One whose page is there settles as usual.
+
 Errors and empty answers read as they do on the web: `q.error()?.message` is `@pyreon/http`'s `HttpError` message (`[Pyreon] GET https://api.example.com/users/1 — HTTP 404`, the URL without its query string) for an endpoint query, and a `204` on an endpoint query fails it with TanStack's own error, `["GET","/users/:id",{"params":{"id":"1"}}] data is undefined`. A `204` on a `useMutation` over an endpoint is a success with no data, so read its `onSuccess` value with `?.`.
 
 ## WebSocket Subscriptions — `useSubscription()`

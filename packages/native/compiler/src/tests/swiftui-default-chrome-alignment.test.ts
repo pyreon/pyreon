@@ -237,7 +237,7 @@ describe('routed screens start at the top (#4482)', () => {
     const out = transform(routed, { target: 'swift' }).code
     expect(out).toContain(`Home()${FRAME}`)
     expect(out).toMatch(
-      /\.navigationDestination\(for: String\.self\) \{ __pyreonPath in\n\s*Group \{\n[\s\S]*?\n\s*\}\.frame\(minWidth: 0, maxWidth: \.infinity, minHeight: 0, maxHeight: \.infinity, alignment: \.topLeading\)\n/,
+      /\.navigationDestination\(for: String\.self\) \{ __pyreonPath in\n\s*Group \{\n[\s\S]*?\n\s*\}\.frame\(minWidth: 0, maxWidth: \.infinity, minHeight: 0, maxHeight: \.infinity, alignment: \.topLeading\)\.pyreonPage\(__pyreonPath, in: \{ router\.path \}\)\n/,
     )
   })
 

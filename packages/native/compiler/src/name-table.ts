@@ -25,7 +25,7 @@ export type Declaration = {
   /** By an import: `name` is the exported name, `default`, or `*` for the whole module. */
   | { readonly kind: 'import'; readonly module: string; readonly name: string }
   /** At the top level of the file. `by` is what declares it: a function, a class, a type, or one declarator of a `const`. */
-  | { readonly kind: 'top'; readonly by: Node; readonly isConst: boolean }
+  | { readonly kind: 'top'; readonly by: Node; readonly isConst: boolean; /** `declare const`, `declare function`: only declared here. */ readonly isDeclared: boolean }
   /** Inside the file: a parameter, a variable of a function or a block, a type parameter. */
   | { readonly kind: 'local' }
 )
@@ -144,7 +144,8 @@ class TableBuilder {
 
   // ─── Declarations ──────────────────────────────────────────────────────────
 
-  private declare(id: Node, scope: Scope, spaces: readonly Space[], by: Node, isConst = false): void {
+  /** `statement` is the whole declaration, where `by` is one variable of it. */
+  private declare(id: Node, scope: Scope, spaces: readonly Space[], by: Node, statement: Node = by): void {
     if (id?.type !== 'Identifier') return
     const only = by.type === 'TSEnumMember' ? 'key' : spaces.includes('value') ? undefined : 'type'
     for (const space of spaces) {
@@ -152,7 +153,7 @@ class TableBuilder {
       const first = names.get(id.name)
       // A function beside a namespace of its name, or an overload: the first declaration stands for all.
       if (first !== undefined) this.declarations.get(first)?.push(id)
-      else this.add(names, id, scope === this.root ? { kind: 'top', id, as: id.name, only, by, isConst } : { kind: 'local', id, as: id.name, only })
+      else this.add(names, id, scope === this.root ? { kind: 'top', id, as: id.name, only, by, isConst: statement.kind === 'const', isDeclared: statement.declare === true } : { kind: 'local', id, as: id.name, only })
     }
   }
 
@@ -162,21 +163,21 @@ class TableBuilder {
   }
 
   /** Every name the pattern `node` binds (`a` and `b` in `{ a, x: [b] }`). */
-  private declarePattern(node: Node, scope: Scope, by: Node, isConst = false): void {
+  private declarePattern(node: Node, scope: Scope, by: Node, statement: Node = by): void {
     switch (node?.type) {
       case 'Identifier':
-        return this.declare(node, scope, ['value'], by, isConst)
+        return this.declare(node, scope, ['value'], by, statement)
       case 'RestElement':
-        return this.declarePattern(node.argument, scope, by, isConst)
+        return this.declarePattern(node.argument, scope, by, statement)
       case 'AssignmentPattern':
-        return this.declarePattern(node.left, scope, by, isConst)
+        return this.declarePattern(node.left, scope, by, statement)
       case 'TSParameterProperty':
-        return this.declarePattern(node.parameter, scope, by, isConst)
+        return this.declarePattern(node.parameter, scope, by, statement)
       case 'ArrayPattern':
-        for (const element of node.elements) this.declarePattern(element, scope, by, isConst)
+        for (const element of node.elements) this.declarePattern(element, scope, by, statement)
         return
       case 'ObjectPattern':
-        for (const property of node.properties) this.declarePattern(property.type === 'RestElement' ? property : property.value, scope, by, isConst)
+        for (const property of node.properties) this.declarePattern(property.type === 'RestElement' ? property : property.value, scope, by, statement)
     }
   }
 
@@ -184,7 +185,7 @@ class TableBuilder {
     const node = statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration' ? statement.declaration : statement
     switch (node?.type) {
       case 'VariableDeclaration':
-        if (node.kind !== 'var') for (const declarator of node.declarations) this.declarePattern(declarator.id, scope, declarator, node.kind === 'const')
+        if (node.kind !== 'var') for (const declarator of node.declarations) this.declarePattern(declarator.id, scope, declarator, node)
         return
       case 'FunctionDeclaration':
       case 'TSDeclareFunction':

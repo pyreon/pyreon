@@ -306,9 +306,10 @@ export function uncaughtThrowWarning(what: string): string {
  * The native error value. `raw` marks a thrown STRING (`throw 'plain'`): JavaScript stringifies that as the string
  * itself, and an `Error` as `Error: <message>`, so `String(e)` and `` `${e}` `` describe the two differently.
  */
-export const SWIFT_THROWN_PREAMBLE = `private struct PyreonThrown: Error, CustomStringConvertible {
+export const SWIFT_THROWN_PREAMBLE = `private struct PyreonThrown: LocalizedError, CustomStringConvertible {
     let message: String
     var raw: Bool = false
+    var errorDescription: String? { message }
     var description: String { raw ? message : "Error: \\(message)" }
 }
 private func ${ERROR_MESSAGE_FN}(_ e: Error) -> String {

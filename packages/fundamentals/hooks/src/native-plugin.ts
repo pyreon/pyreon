@@ -266,6 +266,8 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonBiometrics({id}Ctx) }',
       ],
+      methodReturns: { authenticate: bool },
+      asyncMethods: ['authenticate'],
     },
     // M3.4 — photo picker. `pick()` is async. Android delivers the asset through
     // an ActivityResult callback whose launcher MUST be registered at composition
@@ -283,6 +285,7 @@ const nativePlugin = {
         '  ) { uri -> {id}.onResult(uri?.toString()) }',
       ],
       methodReturns: { pick: OPTIONAL_URI },
+      asyncMethods: ['pick'],
     },
     // M3.8 — document picker over the SAF `OpenDocument` contract; same
     // composition-time registration rule as the image picker.
@@ -296,6 +299,7 @@ const nativePlugin = {
         '  ) { uri -> {id}.onResult(uri?.toString()) }',
       ],
       methodReturns: { pick: OPTIONAL_URI },
+      asyncMethods: ['pick'],
     },
     // Camera capture. UIImagePickerController presents from the key window, so
     // iOS only needs the presenter; Android assigns the launcher from the
@@ -309,6 +313,7 @@ const nativePlugin = {
         '{id}.launch = rememberCameraLauncher { uri -> {id}.onResult(uri) }',
       ],
       methodReturns: { capture: OPTIONAL_URI },
+      asyncMethods: ['capture'],
     },
     // ── Containers with satellite behaviour (see the vocabulary above) ─────────
 
@@ -321,6 +326,7 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonBluetooth(AndroidBluetoothScanner({id}Ctx)) }',
       ],
+      finishedMethods: ['stopScan'],
       accessorReads: ['scanning', 'devices', 'error'],
       kotlinState: ['scanning', 'devices', 'error'],
     },
@@ -333,6 +339,7 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonWakeLock(AndroidScreenKeeper({id}Ctx)) }',
       ],
+      finishedMethods: ['request', 'release'],
       accessorReads: ['active', 'supported'],
       kotlinState: ['active'],
     },
@@ -379,6 +386,7 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonDeviceMotion(AndroidMotionSource({id}Ctx)) }',
       ],
+      finishedMethods: ['stop'],
       accessorReads: ['active', 'supported', 'acceleration', 'rotation'],
       kotlinState: ['active', 'acceleration', 'rotation'],
     },
@@ -391,6 +399,7 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonSpeech(AndroidSpeechSynth({id}Ctx)) }',
       ],
+      finishedMethods: ['stop'],
       accessorReads: ['speaking', 'supported'],
       kotlinState: ['speaking'],
     },
@@ -403,6 +412,8 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonAudioRecorder(AndroidRecordingEngine({id}Ctx)) }',
       ],
+      // Not `start`: on iOS the first one asks for the microphone and returns before the answer.
+      finishedMethods: ['stop'],
       accessorReads: ['recording', 'error', 'supported'],
       kotlinState: ['recording', 'error'],
     },

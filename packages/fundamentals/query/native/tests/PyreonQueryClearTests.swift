@@ -2,6 +2,7 @@
 // ../swift/*.swift and run from PyreonQueryTests' `@main` chain.
 
 import Foundation
+import PyreonRuntime
 
 private func check(_ cond: Bool, _ message: String) {
     if !cond { fatalError("PyreonQueryClearTests: \(message)") }
@@ -189,6 +190,14 @@ private func anOptimisticWriteFromBeforeIsNotRolledBack() async {
     await q.run { calls.next(20) }
     patch?.rollback()
     check(q.data == 20 && cache.lookup("todo:1", as: Int.self)?.value == 20, "what was loaded after the clear stays")
+
+    // After a sign-out a rollback does not run: what was loaded since stays, and is asked for again.
+    let undo = cache.setQueryData("todo:1", as: Int.self) { _ in 21 }
+    PyreonUser.signedOut()
+    cache.write("todo:1", 30)
+    undo?.rollback()
+    let kept = cache.lookup("todo:1", as: Int.self)
+    check(kept?.value == 30 && kept?.ageSeconds == .infinity, "a sign-out takes the rollback away")
 
     // A mutation that succeeds after the clear invalidates what is live by then.
     let asked = calls.count

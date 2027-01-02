@@ -225,11 +225,9 @@ export function conditionalKotlinImports(emitted: string): string {
   }
   if (emitted.includes('withContext(')) imports.push('import kotlinx.coroutines.withContext')
   if (emitted.includes('Dispatchers.')) imports.push('import kotlinx.coroutines.Dispatchers')
-  // M4.5: an `async () => { await … }` event handler emits
-  // `pyreonAsyncScope.launch { … }` (the coroutine scope hoisted from
-  // `rememberCoroutineScope()`, which IS covered by the star-imported
-  // androidx.compose.runtime.*). `launch` is a kotlinx.coroutines extension on
-  // CoroutineScope, outside any star-import — same class as withContext.
+  // A clipboard or a query launches on the composition's scope (`rememberCoroutineScope()`, which IS covered by the
+  // star-imported androidx.compose.runtime.*). `launch` is a kotlinx.coroutines extension on CoroutineScope, outside
+  // any star-import — same class as withContext. (An async handler's `pyreonAsyncScope.launch` is the runtime's own.)
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
   // An enum entry 0.55 stored under a mangled name still reads it (`@JsonNames`, emitKotlinEnum): -json artifact, opt-in.

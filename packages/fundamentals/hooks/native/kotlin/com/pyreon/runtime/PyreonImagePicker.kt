@@ -29,7 +29,7 @@
 // sources into each app, so a new dep here would be a dep for all of them).
 //
 // Threading: `pending` is touched from `pick()` (a coroutine started by
-// `rememberCoroutineScope()`, whose context is Main) and from `onResult` (an
+// `pyreonAsyncScope`, which runs on Main) and from `onResult` (an
 // ActivityResult callback, also Main), so both touches are main-thread-confined
 // and need no synchronisation.
 

@@ -148,12 +148,14 @@ const streamDecl: DeclEmitter = {
 }
 
 /**
- * `const m = useMutation<T>(ep.mutation())` → a `PyreonMutation<T>` container. It has NO lifecycle harness: nothing runs
- * at mount. Each `m.mutate(…)` / `m.mutateAsync(…)` call site builds and sends its own request (see `mutation.ts`).
+ * `const m = useMutation<T>(ep.mutation())` → a `PyreonMutation<T>` container. Nothing runs at mount: each
+ * `m.mutate(…)` / `m.mutateAsync(…)` call site builds and sends its own request (see `mutation.ts`). A call goes on when
+ * the page has left, and has to know that it has: Compose tells the container it remembers, SwiftUI by a modifier.
  */
 export const mutationDecl: DeclEmitter = {
   swift: mutationDeclSwift,
   kotlin: mutationDeclKotlin,
+  lifecycle: { stableHost: true, tailOrder: 40, swift: (d, ctx) => [`.pyreonShows(${ctx.ident(d.name)})`] },
   typing: {
     callRead: (d, property) => mutationFieldType(d, property, true),
     member: (d, property) => mutationFieldType(d, property, false),

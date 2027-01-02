@@ -11,6 +11,7 @@ import { unparenExpr } from './render-slots'
 import { recordSourceLocation } from './source-location'
 import { isFunctionNode } from './request-scope'
 import { plainValue, readName, resultsOf, returnedBy, type AnyNode, type RouteSource } from './route-source'
+import { containsAwait } from './throw-lowering'
 import type { DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 export type Gives = 'cleanup' | 'nothing' | 'unknown'
@@ -239,7 +240,7 @@ export function runDecls(run: PendingRun, index: number, scope: CleanupScope, lo
   if (last?.kind === 'return' && last.expr === undefined) body.pop()
   const returns = returnsIn(body)
   const hasCleanup = returns.some((st) => st.expr !== undefined)
-  if (!run.tracked && !hasCleanup) return [{ kind: 'on-mount', body }]
+  if (!run.tracked && !hasCleanup) return [{ kind: 'on-mount', body, ...(run.isAsync && containsAwait(body) ? { async: true } : {}) }]
   if (run.closure !== undefined && returns.length === 1 && body.at(-1) === returns[0]) {
     return [{ kind: 'on-mount', body: body.slice(0, -1), cleanup: withoutReturnedValues(run.closure) }]
   }

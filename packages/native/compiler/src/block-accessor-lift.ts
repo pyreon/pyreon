@@ -102,6 +102,8 @@ export function alwaysReturns(stmts: readonly StatementIR[]): boolean {
   if (last === undefined) return false
   if (last.kind === 'return' || (last.kind as string) === 'throw') return true
   if (last.kind === 'if') return last.elseBody !== undefined && alwaysReturns(last.then) && alwaysReturns(last.elseBody)
+  if (last.kind === 'switch') return last.cases.some((c) => c.tests.length === 0) && last.cases.every((c) => alwaysReturns(c.body))
+  if (last.kind === 'try') return alwaysReturns(last.finallyBody ?? []) || (alwaysReturns(last.body) && (last.catchBody === undefined || alwaysReturns(last.catchBody)))
 
   return false
 }

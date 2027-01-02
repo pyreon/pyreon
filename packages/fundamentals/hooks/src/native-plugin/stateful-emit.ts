@@ -163,7 +163,7 @@ export const rateDecl: DeclEmitter = {
     const parameter = payload.fn.params[0]
     const cls = payload.mode === 'debounce' ? 'PyreonDebounced' : 'PyreonThrottled'
     const hasReturn = JSON.stringify(payload.fn.body).includes('"kind":"return"')
-    const body = ctx.statements(payload.fn.body, 4, new Map(payload.fn.params.map(p => [p.name, p.type])), hasReturn ? { kotlin: { returnLabel: '__pyreonRateAction', discardReturnValue: true } } : undefined).join('; ')
+    const body = ctx.statements(payload.fn.body, 4, new Map(payload.fn.params.map(p => [p.name, p.type])), { kotlin: { discardReturnValue: true, ...(hasReturn ? { returnLabel: '__pyreonRateAction' } : {}) } }).join('; ')
 
     return `val ${ctx.ident(decl.name)} = remember { ${cls}<${parameter === undefined ? 'Unit' : ctx.typeText(parameter.type)}>(${payload.delayMs}L, PyreonTaskScheduler()) ${hasReturn ? '__pyreonRateAction@ ' : ''}{ ${parameter === undefined ? '_' : ctx.ident(parameter.name)} -> ${body} } }`
   },

@@ -16,6 +16,7 @@
  */
 import { madeIdentifier } from './binding'
 import { typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { awaitedType, effectArrow, isNoValue, isPromiseType } from './promise-lowering'
 import { unparenExpr } from './render-slots'
 import { walkScoped } from './scope-resolve'
 import type { DeclIR, ExprIR, PropIR, StatementIR, TypeIR } from './types'
@@ -208,6 +209,26 @@ function parameterNames(handler: ExprIR, count: number, base: string): string[] 
 const chosenFromState = (state: string): string =>
   `An event handler is chosen by an expression that reads \`${state}()\`. On iOS and Android the choice is made at every press or change; on the web it is made once, when the component is created. ` +
   `Choose inside the handler, so every target does it when the event happens: \`onPress={() => (${state}() ? add() : remove())}\`.`
+
+/** `value` where a value of type `expected` is written. In a function that gives nothing an async arrow is started, and what a named async function gives is dropped. */
+export function againstVoid(expected: TypeIR | undefined, value: ExprIR, scope: HandlerScope): ExprIR {
+  const slot = expected === undefined ? undefined : unwrapOptionalType(expected)
+  if (slot?.kind !== 'function' || !(slot.returnType.kind === 'unknown' || isNoValue(slot.returnType))) return value
+  const fn = plain(value)
+  if (fn.kind !== 'identifier' && fn.kind !== 'member') return effectArrow(value)
+  if (awaitedType(scope.infer({ kind: 'call', callee: fn, args: [] })) === undefined) return value
+  const types = slot.params.map((p) => p.type)
+  const called = calledHandler(fn, types, scope)
+
+  return called.kind === 'arrow' ? called : { kind: 'arrow', params: parameterNames(fn, types.length, VALUE_PARAM), body: { kind: 'call', callee: called, args: [] } }
+}
+
+/** Whether a component may wait for what `handler`, an async callback, gives: the type of the prop says so. */
+export function takesPromise(type: TypeIR | undefined, handler: ExprIR): boolean {
+  const fn = type === undefined ? undefined : unwrapOptionalType(type)
+
+  return fn?.kind === 'function' && isPromiseType(fn.returnType) && plain(handler).kind === 'arrow'
+}
 
 /** Whether a component reads what its callback gives. It does unless the type of the prop says the callback gives nothing. */
 export function readsResult(type: TypeIR | undefined): boolean {

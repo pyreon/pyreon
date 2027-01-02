@@ -252,6 +252,37 @@ function readCallbacks(
   return out
 }
 
+/** The request that a `mutationFn` names, or nothing after a report. */
+function sourceOfFunction(node: AnyNode, ctx: ParseContext, report: (message: string) => void): MutationSource | undefined {
+  const fn = unwrapTypeLayers(node) as AnyNode
+  if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') {
+    report('`mutationFn` must be an inline function calling a same-file `@pyreon/http` endpoint — `(vars) => ep({ json: vars })` — to lower to native.')
+
+    return undefined
+  }
+  const params = (fn.params as AnyNode[] | undefined) ?? []
+  if (params.length > 1 || (params[0] !== undefined && params[0].type !== 'Identifier')) {
+    report('`mutationFn` takes one plain parameter (the variables) natively — `(vars) => …`.')
+
+    return undefined
+  }
+  const call = endpointCall(returnedExpr(fn), ctx)
+  if (call === undefined) {
+    report(
+      '`mutationFn` must return a call of a same-file `@pyreon/http` endpoint — `(vars) => ep({ json: vars })`, declared with `const ep = api.endpoint(\'POST /path\')` — because that is where the native request is read from. A `fetch(…)` body, a multi-statement function or an imported endpoint does not lower; declare the endpoint in this file.',
+    )
+
+    return undefined
+  }
+  const param = params[0]?.name as string | undefined
+  const callArg = unwrapTypeLayers(call.arg) as AnyNode
+  // `(vars) => ep(vars)` passes the variables through as the endpoint's call arguments: the endpoint form.
+  if (param !== undefined && callArg?.type === 'Identifier' && callArg.name === param) return { kind: 'endpoint', endpoint: call.name }
+
+  // A parameter-less mutationFn ignores its variables; the NUL name can never occur in source.
+  return { kind: 'fn', endpoint: call.name, param: param ?? '\0none', argNode: call.arg }
+}
+
 /** `const m = useMutation<T>(…)` — read the mutationFn's endpoint and the options-level callbacks. */
 export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSpec | null {
   const name = ctx.declName
@@ -264,6 +295,12 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
   let invalidates: string[] = []
   // `useMutation({ invalidates: [key, …] })`: web query keys, invalidated on success before the author's `onSuccess`.
   let optionInvalidates: readonly StatementIR[] = []
+  let perUser = true
+  const readPerUser = (value: AnyNode): void => {
+    const written = unwrapTypeLayers(value) as AnyNode
+    if (written?.type === 'Literal' && typeof written.value === 'boolean') perUser = written.value
+    else report('`perUser` must be `true` or `false`, written here, to be read natively. This mutation is ended by `signOut()` or `client.clear()`.')
+  }
   const endpointOptions = (opts: AnyNode | undefined): void => {
     for (const prop of (opts?.type === 'ObjectExpression' ? (opts.properties as AnyNode[]) : []) ?? []) {
       const key = prop.type === 'SpreadElement' ? undefined : propName(prop)
@@ -271,6 +308,10 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
         const roots = invalidationRoots(prop.value as AnyNode, ctx)
         if (typeof roots === 'string') report(`\`.mutation({ invalidates })\` is IGNORED on iOS and Android: ${roots}`)
         else invalidates = roots
+        continue
+      }
+      if (key === 'perUser') {
+        readPerUser(prop.value as AnyNode)
         continue
       }
       if (key !== undefined) report(`\`.mutation({ ${key} })\` is IGNORED on iOS and Android (${UNLOWERED_OPTIONS.get(key) ?? 'it has no native counterpart'}).`)
@@ -294,34 +335,13 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
       }
       const key = propName(prop)
       if (key === undefined || key === 'onSuccess' || key === 'onError' || key === 'onSettled') continue
+      if (key === 'perUser') {
+        readPerUser(prop.value as AnyNode)
+        continue
+      }
       if (key === 'mutationFn') {
-        const fn = unwrapTypeLayers(prop.value as AnyNode) as AnyNode
-        if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') {
-          report('`mutationFn` must be an inline function calling a same-file `@pyreon/http` endpoint — `(vars) => ep({ json: vars })` — to lower to native.')
-          return null
-        }
-        const params = (fn.params as AnyNode[] | undefined) ?? []
-        if (params.length > 1 || (params[0] !== undefined && params[0].type !== 'Identifier')) {
-          report('`mutationFn` takes one plain parameter (the variables) natively — `(vars) => …`.')
-          return null
-        }
-        const call = endpointCall(returnedExpr(fn), ctx)
-        if (call === undefined) {
-          report(
-            '`mutationFn` must return a call of a same-file `@pyreon/http` endpoint — `(vars) => ep({ json: vars })`, declared with `const ep = api.endpoint(\'POST /path\')` — because that is where the native request is read from. A `fetch(…)` body, a multi-statement function or an imported endpoint does not lower; declare the endpoint in this file.',
-          )
-
-          return null
-        }
-        const param = params[0]?.name as string | undefined
-        const callArg = unwrapTypeLayers(call.arg) as AnyNode
-        // `(vars) => ep(vars)` passes the variables through as the endpoint's call arguments: the endpoint form.
-        if (param !== undefined && callArg?.type === 'Identifier' && callArg.name === param) {
-          source = { kind: 'endpoint', endpoint: call.name }
-        } else {
-          // A parameter-less mutationFn ignores its variables; the NUL name can never occur in source.
-          source = { kind: 'fn', endpoint: call.name, param: param ?? '\0none', argNode: call.arg }
-        }
+        source = sourceOfFunction(prop.value as AnyNode, ctx, report)
+        if (source === undefined) return null
         continue
       }
       if (key === 'invalidates') {
@@ -354,7 +374,7 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
   const type: TypeIR = !admitsUndefined ? declared : kept.length === 1 ? (kept[0] as TypeIR) : { kind: 'union', branches: kept }
   mutationFacts(ctx).bindings.set(name, { type, source, options, invalidates, admitsUndefined })
 
-  return { type: MUTATION_TYPE, payload: { type } as never }
+  return { type: MUTATION_TYPE, payload: { type, ...(perUser ? {} : { perUser }) } as never }
 }
 
 /**
@@ -881,8 +901,8 @@ function kotlinEmit(e: ExtExprIR, ctx: KotlinEmitContext, awaited: boolean): str
   // Awaited inside an async handler's coroutine: a plain suspend call that returns the data or throws.
   if (awaited) return `${m}.runAsync${suffix}(${input}, ${op}${tail})`
   // Fire and forget from any callback: build the request and BEGIN on the calling thread (the web flips to pending
-  // before its first await), then settle on the composable's scope — cancelled, with nothing written, if it leaves.
-  return `${input}.let { __request -> ${m}.begin().let { __mine -> ${ctx.coroutineScope()}.launch { ${m}.run${suffix}(__mine, __request, ${op}${tail}) } } }`
+  // before its first await), then settle on a scope that goes on when the page has left, as on the web.
+  return `${input}.let { __request -> ${m}.begin().let { __mine -> ${ctx.lastingScope()}.launch { ${m}.run${suffix}(__mine, __request, ${op}${tail}) } } }`
 }
 
 export const mutateExpr: ExprEmitter = {
@@ -906,15 +926,22 @@ export const mutateAsyncExpr: ExprEmitter = {
   },
 }
 
+/** What a `useMutation` declaration (or a hook that is one) emits its container from. */
+interface MutationDeclPayload {
+  readonly type: TypeIR
+  /** `perUser: false`: `signOut()` and `client.clear()` leave it alone. */
+  readonly perUser?: false
+}
+
 /** The `@State` / `remember` container a `useMutation` declaration emits. */
 export function mutationDeclSwift(d: ExtDecl, ctx: EmitContext): string {
-  const type = (d.payload as unknown as { type: TypeIR }).type
-  return `@State private var ${ctx.ident(d.name)} = PyreonMutation<${isVoid(type) ? 'Void' : ctx.typeText(type)}>()`
+  const { type, perUser } = d.payload as unknown as MutationDeclPayload
+  return `@State private var ${ctx.ident(d.name)} = PyreonMutation<${isVoid(type) ? 'Void' : ctx.typeText(type)}>(${perUser === false ? 'perUser: false' : ''})`
 }
 
 export function mutationDeclKotlin(d: ExtDecl, ctx: EmitContext): string {
-  const type = (d.payload as unknown as { type: TypeIR }).type
-  return `val ${ctx.ident(d.name)} = remember { PyreonMutation<${isVoid(type) ? 'Unit' : ctx.typeText(type)}>() }`
+  const { type, perUser } = d.payload as unknown as MutationDeclPayload
+  return `val ${ctx.ident(d.name)} = remember { PyreonMutation<${isVoid(type) ? 'Unit' : ctx.typeText(type)}>(${perUser === false ? 'perUser = false' : ''}) }`
 }
 
 /** The fields a mutation container exposes as plain reads (the web reads them as signals). */

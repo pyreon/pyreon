@@ -77,7 +77,7 @@ public final class PyreonMutation<T> {
   public var isPending: Bool { false }
   public var isSuccess: Bool { false }
   public var isError: Bool { false }
-  public init() {}
+  public init(perUser: Bool = true) {}
   public func reset() {}
   public func mutate<R>(_ input: R, _ operation: @escaping (R) async throws -> T, options: PyreonMutationCallbacks<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacks<T> = PyreonMutationCallbacks()) {}
   @discardableResult
@@ -85,6 +85,9 @@ public final class PyreonMutation<T> {
   public func mutate<R>(_ input: R, orEmpty operation: @escaping (R) async throws -> T?, options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty(), call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty()) {}
   @discardableResult
   public func mutateAsync<R>(_ input: R, orEmpty operation: @escaping (R) async throws -> T?, options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty(), call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty()) async throws -> T? { nil }
+}
+extension View {
+  public func pyreonShows<T>(_ mutation: PyreonMutation<T>) -> some View { self }
 }
 `
 
@@ -193,7 +196,8 @@ export const MUTATION_KOTLIN_STUBS = `// PyreonMutation — mirror of @pyreon/qu
 // and the suspend \`run\` / \`runAsync\` the call site launches.
 class PyreonMutationCallbacks<T>(val onSuccess: ((T) -> Unit)? = null, val onError: ((Throwable) -> Unit)? = null, val onSettled: ((T?, Throwable?) -> Unit)? = null)
 typealias PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks<T?>
-class PyreonMutation<T> {
+class PyreonMutationFlight
+class PyreonMutation<T>(perUser: Boolean = true) {
   val data: MutableState<T?> = mutableStateOf(null)
   val error: MutableState<Throwable?> = mutableStateOf(null)
   val status: MutableState<String> = mutableStateOf("idle")
@@ -202,10 +206,10 @@ class PyreonMutation<T> {
   val isSuccess: MutableState<Boolean> = mutableStateOf(false)
   val isError: MutableState<Boolean> = mutableStateOf(false)
   fun reset() {}
-  fun begin(): Int = 0
-  suspend fun <R> run(mine: Int, input: R, operation: suspend (R) -> T, options: PyreonMutationCallbacks<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacks<T> = PyreonMutationCallbacks()) {}
+  fun begin(): PyreonMutationFlight = PyreonMutationFlight()
+  suspend fun <R> run(mine: PyreonMutationFlight, input: R, operation: suspend (R) -> T, options: PyreonMutationCallbacks<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacks<T> = PyreonMutationCallbacks()) {}
   suspend fun <R> runAsync(input: R, operation: suspend (R) -> T, options: PyreonMutationCallbacks<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacks<T> = PyreonMutationCallbacks()): T = operation(input)
-  suspend fun <R> runOrEmpty(mine: Int, input: R, operation: suspend (R) -> T?, options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks()) {}
+  suspend fun <R> runOrEmpty(mine: PyreonMutationFlight, input: R, operation: suspend (R) -> T?, options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks()) {}
   suspend fun <R> runAsyncOrEmpty(input: R, operation: suspend (R) -> T?, options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks(), call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacks()): T? = operation(input)
 }
 

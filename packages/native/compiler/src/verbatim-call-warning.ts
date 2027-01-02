@@ -252,7 +252,7 @@ const PLATFORM_GLOBAL_ADVICE: Readonly<Record<string, string>> = {
   queueMicrotask: 'do the work in `onMount` or a handler',
   structuredClone: 'copy with a spread (`{ ...x }`, `[...xs]`), which lowers',
   fetch: 'fetch through the framework\'s data-fetching hook, which lowers to the native HTTP client',
-  Promise: 'await the calls one after another — `Promise` combinators have no native lowering',
+  Promise: '`Promise.all`, `Promise.race`, `Promise.resolve`, `Promise.reject` and `new Promise(…)` lower',
   crypto: 'only `crypto.randomUUID()` lowers',
   window: 'browser state has no native counterpart; keep it behind a `<Web>` escape hatch',
   document: 'the DOM has no native counterpart; keep it behind a `<Web>` escape hatch',

@@ -134,10 +134,13 @@
       "kotlinServices": {
         "PyreonQuery": [
           "PyreonQuery.kt",
-          "PyreonInfiniteQuery.kt"
+          "PyreonInfiniteQuery.kt",
+          "@base/PyreonUser.kt"
         ],
         "PyreonMutation": [
-          "PyreonMutation.kt"
+          "PyreonMutation.kt",
+          "PyreonQuery.kt",
+          "@base/PyreonUser.kt"
         ]
       },
       "plugin": "./lib/native-plugin.js",

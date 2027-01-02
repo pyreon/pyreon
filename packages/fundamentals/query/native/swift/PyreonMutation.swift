@@ -22,8 +22,7 @@
 // as an argument, so every runtime value (a typed email, a token) is read at
 // the moment the web reads it, before the handler moves on — and passes it in
 // as `input`, with the send + decode as `operation`. That keeps this file free
-// of the base runtime's HTTP types (a co-located package cannot see them
-// without `import PyreonRuntime`), unit-testable with a stub operation, and
+// of the base runtime's HTTP types, unit-testable with a stub operation, and
 // one-for-one with the Kotlin twin.
 //
 // ## Semantics (TanStack Query's MutationObserver, which the web wraps)
@@ -35,16 +34,21 @@
 // - Callback order: the `useMutation` options' `onSuccess` / `onError`, then
 //   their `onSettled`, THEN the state update, then the call's own `onSuccess`
 //   / `onError` and `onSettled` (latest call only).
-// - Disposal: the container is captured WEAKLY by the task. When the view that
-//   owns it goes away, nothing is written and no callback runs. The request
-//   itself is NOT cancelled — a write the server may already have committed
-//   must not be torn mid-flight — matching the web, where unmounting never
-//   aborts a mutation. (The web does still run the options-level callbacks
-//   after unmount; natively they are skipped, because they would act on the
-//   state of a view that no longer exists.)
+// - When the page leaves, the request goes on, and so do the options' callbacks:
+//   a save says that it was saved, wherever the user is by then. The state is not
+//   written any more, and what one `mutate(…)` call was given does not run, also
+//   when another page covers this one, which is still there and shows the answer
+//   when it comes back. The
+//   page says that it has gone (`.pyreonShows(m)`): a weak reference could not,
+//   because a callback that reads the page holds it, and the mutation with it.
+// - `signOut()` ends every mutation in flight: it is idle, no callback runs, and
+//   an awaited `mutateAsync` throws. `client.clear()` ends those of pages that are
+//   no longer there. `perUser: false` keeps a mutation out of both.
 
 import Foundation
 import Observation
+import PyreonRuntime
+import SwiftUI
 
 /// The callbacks one layer (the `useMutation` options, or one `mutate` call) contributes.
 public struct PyreonMutationCallbacks<T> {
@@ -95,6 +99,65 @@ extension PyreonMutationCallbacks {
     }
 }
 
+/// What an awaited `mutateAsync` throws when its mutation was ended before the answer came.
+public struct PyreonMutationEnded: Error, CustomStringConvertible {
+    public let description = "This mutation was ended by `signOut()` or `client.clear()`. One that must go on says `perUser: false`."
+}
+
+/// One call on its way, from `begin` until it has settled. The task holds it and the callbacks, and nothing else does.
+@available(iOS 17.0, macOS 14.0, *)
+private final class PyreonMutationFlight<T> {
+    private weak var mutation: PyreonMutation<T>?
+    private let perUser: Bool
+    private let generation: Int
+    private let round = PyreonQueryCache.shared.currentRound
+    private var settled: () -> Void = {}
+
+    /// Nothing of it runs any more.
+    private(set) var hasEnded = false
+
+    init(_ mutation: PyreonMutation<T>, _ generation: Int, perUser: Bool) {
+        self.mutation = mutation
+        self.generation = generation
+        self.perUser = perUser
+        if perUser { settled = PyreonUser.untilSignOut { [weak self] in self?.end() } }
+    }
+
+    /// The mutation, while its page is there and shows this call.
+    private var shown: PyreonMutation<T>? {
+        guard !hasEnded, let mutation, !mutation.pageHasLeft, mutation.generation == generation else { return nil }
+        return mutation
+    }
+
+    private func end() {
+        hasEnded = true
+        if let mutation, mutation.generation == generation { mutation.reset() }
+    }
+
+    /// The answer is there. Any callback may end the mutation: what comes after it asks again.
+    func land(_ answer: Result<T?, Error>, options: PyreonMutationCallbacksOrEmpty<T>, call: PyreonMutationCallbacksOrEmpty<T>) {
+        defer { settled() }
+        if perUser, mutation?.pageHasLeft ?? true, round != PyreonQueryCache.shared.currentRound { end() }
+        tell(answer, options)
+        guard let shown else { return }
+        shown.show(answer)
+        // A page that another one covers shows the answer when it comes back. The call was made on it, so nobody waits any more.
+        if shown.isOnTop() { tell(answer, call) }
+    }
+
+    private func tell(_ answer: Result<T?, Error>, _ callbacks: PyreonMutationCallbacksOrEmpty<T>) {
+        guard !hasEnded else { return }
+        switch answer {
+        case .success(let value):
+            callbacks.onSuccess?(value)
+            if !hasEnded { callbacks.onSettled?(value, nil) }
+        case .failure(let failure):
+            callbacks.onError?(failure)
+            if !hasEnded { callbacks.onSettled?(nil, failure) }
+        }
+    }
+}
+
 /// Observable mutation container — the SwiftUI half of `useMutation`.
 @available(iOS 17.0, macOS 14.0, *)
 @Observable
@@ -112,9 +175,15 @@ public final class PyreonMutation<T> {
     public var isError: Bool { status == "error" }
 
     /// Which call owns the state; bumped by every `mutate` and by `reset`.
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored fileprivate private(set) var generation = 0
+    @ObservationIgnored var pageHasLeft = false
+    /// Whether no other page covers the one of this mutation.
+    @ObservationIgnored var isOnTop: () -> Bool = { true }
+    @ObservationIgnored private let perUser: Bool
 
-    public init() {}
+    public init(perUser: Bool = true) {
+        self.perUser = perUser
+    }
 
     /// Back to idle. A call still in flight settles without writing anything.
     public func reset() {
@@ -143,21 +212,17 @@ public final class PyreonMutation<T> {
         options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty(),
         call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty()
     ) {
-        let mine = begin()
+        let flight = begin()
         // Spelled through its module: an app's own `Task` model shares this module and would shadow it.
-        _Concurrency.Task { @MainActor [weak self] in
-            do {
-                let value = try await operation(input)
-                self?.succeed(value, mine, options: options, call: call)
-            } catch let failure {
-                self?.fail(failure, mine, options: options, call: call)
-            }
+        _Concurrency.Task { @MainActor in
+            flight.land(await outcome(of: operation, for: input), options: options, call: call)
         }
     }
 
     /// The web's `mutateAsync(vars, callbacks)`: the same state machine, with
     /// the result returned and a failure thrown to the awaiting caller.
     @discardableResult
+    @MainActor
     public func mutateAsync<R>(
         _ input: R,
         _ operation: @escaping (R) async throws -> T,
@@ -171,54 +236,81 @@ public final class PyreonMutation<T> {
     /// `mutateAsync` for an operation that may answer with no content: resolves
     /// `nil` for it (the web's `await mutateAsync(v)` is `undefined`).
     @discardableResult
+    @MainActor
     public func mutateAsync<R>(
         _ input: R,
         orEmpty operation: @escaping (R) async throws -> T?,
         options: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty(),
         call: PyreonMutationCallbacksOrEmpty<T> = PyreonMutationCallbacksOrEmpty()
     ) async throws -> T? {
-        let mine = begin()
-        do {
-            let value = try await operation(input)
-            succeed(value, mine, options: options, call: call)
-            return value
-        } catch let failure {
-            fail(failure, mine, options: options, call: call)
-            throw failure
-        }
+        let flight = begin()
+        let answer = await outcome(of: operation, for: input)
+        flight.land(answer, options: options, call: call)
+        if flight.hasEnded { throw PyreonMutationEnded() }
+
+        return try answer.get()
     }
 
     // MARK: - State machine
 
     // TanStack's reducer clears `data` on `pending` and on `error`: a new
     // mutation's state never carries the previous one's result.
-    private func begin() -> Int {
+    private func begin() -> PyreonMutationFlight<T> {
         generation += 1
         data = nil
         error = nil
         status = "pending"
-        return generation
+
+        return PyreonMutationFlight(self, generation, perUser: perUser)
     }
 
-    private func succeed(_ value: T?, _ mine: Int, options: PyreonMutationCallbacksOrEmpty<T>, call: PyreonMutationCallbacksOrEmpty<T>) {
-        options.onSuccess?(value)
-        options.onSettled?(value, nil)
-        guard mine == generation else { return }
-        data = value
-        error = nil
-        status = "success"
-        call.onSuccess?(value)
-        call.onSettled?(value, nil)
+    fileprivate func show(_ answer: Result<T?, Error>) {
+        switch answer {
+        case .success(let value):
+            data = value
+            error = nil
+            status = "success"
+        case .failure(let failure):
+            data = nil
+            error = failure
+            status = "error"
+        }
     }
+}
 
-    private func fail(_ failure: Error, _ mine: Int, options: PyreonMutationCallbacksOrEmpty<T>, call: PyreonMutationCallbacksOrEmpty<T>) {
-        options.onError?(failure)
-        options.onSettled?(nil, failure)
-        guard mine == generation else { return }
-        data = nil
-        error = failure
-        status = "error"
-        call.onError?(failure)
-        call.onSettled?(nil, failure)
+private func outcome<R, T>(of operation: (R) async throws -> T?, for input: R) async -> Result<T?, Error> {
+    do {
+        return .success(try await operation(input))
+    } catch let failure {
+        return .failure(failure)
+    }
+}
+
+/// Tells a mutation that its page has gone. SwiftUI lets go of this state with the page. One that another page covers is
+/// still there, and is not on top.
+@available(iOS 17.0, macOS 14.0, *)
+private struct PyreonMutationPage<T>: ViewModifier {
+    private final class Shown {
+        var mutation: PyreonMutation<T>?
+
+        deinit { mutation?.pageHasLeft = true }
+    }
+    let mutation: PyreonMutation<T>
+    @State private var shown = Shown()
+    @Environment(\.pyreonPage) private var page
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            shown.mutation = mutation
+            mutation.isOnTop = { [page] in page?.isOnTop ?? true }
+        }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, *)
+extension View {
+    /// The page that shows `mutation`, which is told when the page has gone.
+    public func pyreonShows<T>(_ mutation: PyreonMutation<T>) -> some View {
+        modifier(PyreonMutationPage(mutation: mutation))
     }
 }

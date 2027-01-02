@@ -329,6 +329,8 @@ The app decides, not a library: a library build keeps the code, and the app that
 
 `resetScope`, `registerReset` and `resetSignal` run on the web. In an app compiled to iOS or Android a call of `resetScope` is a compiler warning, so keep it behind [`<Web>`](/docs/multiplatform). `<UserScope>` compiles to its children, and `perUser: false` on `useStorage` or a store changes nothing there.
 
+A mutation in flight ends when its user signs out, as on the web. Natively that is `auth.signOut()`, of `useAuth()` or `useOidc()`, and a mutation with `perUser: false` goes on. Since 0.64.
+
 ## In tests
 
 `resetScope('test')` clears the same places between tests, `perUser: false` included. The `@pyreon/testing/vitest` setup file runs it after each one: see [Testing](/docs/guides/testing#nothing-is-left-for-the-next-test).

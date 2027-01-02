@@ -23,6 +23,7 @@
 import type { EmitContext, KotlinEmitContext } from './emit-context'
 import type { ExtExprSpec } from './module-items'
 import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
+import type { AsyncMethods } from './services'
 import type { ExprIR, ExtDecl, ExtPayload, StatementIR, TypeIR } from './types'
 
 /** The call a recognizer is asked about. */
@@ -394,6 +395,13 @@ export interface DeclEmitter {
   readonly swiftInit?: DeclSwiftInit | undefined
   /** How expressions over this declaration's container are typed. */
   readonly typing?: DeclTyping | undefined
+  /** The methods of the container that the platform answers later (`async` in Swift): `await` waits for these and for no other. */
+  readonly asyncMethods?: AsyncMethods | undefined
+  /**
+   * The methods of the container that have finished when they return, in both runtimes: `await router.replace('/login')` is
+   * right there. The build names an `await` of any other one that gives nothing, because that one starts something and goes on.
+   */
+  readonly finishedMethods?: readonly string[] | undefined
   /**
    * Marks the declaration as an ASYNC SOURCE: a component's `<Suspense>` shows its fallback
    * while ANY source is pending, and `<ErrorBoundary>` while ANY has failed. Read in declaration

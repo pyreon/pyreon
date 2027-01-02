@@ -110,7 +110,7 @@ describe('useQuery() — signal key + direct-value queryFn', () => {
     expect(r.warnings).toEqual([])
     expect(r.code).toContain('LaunchedEffect("k:${id}") {')
     expect(r.code).toContain('q.setKey("k:${id}")')
-    expect(r.code).toMatch(/q\.run\(launch = \{ __refetch -> pyreonAsyncScope\.launch \{ __refetch\(\) \} \}\) \{\s*id\s*\}/)
+    expect(r.code).toMatch(/q\.run\(launch = \{ __refetch -> pyreonPageScope\.launch \{ __refetch\(\) \} \}\) \{\s*id\s*\}/)
     expect(r.code).not.toContain('java.net.URL')
   })
 

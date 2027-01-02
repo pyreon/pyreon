@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import nativePlugin from '../native-plugin'
 
 // `@pyreon/hooks` owns its native lowering as data, registered through its plugin.
@@ -7,6 +9,13 @@ import nativePlugin from '../native-plugin'
 // the hook named instead of surfacing as a broken emit on a device.
 
 const entries = Object.entries(nativePlugin.services)
+
+/** The methods of `className` that a caller has to wait for, as its source declares them. */
+const waitedFor = (className: string, file: (name: string) => string, method: RegExp): string[] => {
+  const path = join(import.meta.dirname, '../../native', file(className))
+
+  return existsSync(path) ? [...readFileSync(path, 'utf8').matchAll(method)].map((m) => m[1]!) : []
+}
 
 describe('@pyreon/hooks native plugin', () => {
   it('identifies itself as the API 2 owner for @pyreon/hooks', () => {
@@ -30,6 +39,16 @@ describe('@pyreon/hooks native plugin', () => {
     // `{id}` is replaced with the component's own binding name; a declaration
     // that never mentions it would define nothing the emitted code can read.
     expect(spec.kotlin.some((line) => line.includes('{id}'))).toBe(true)
+  })
+
+  it.each(entries)('%s: names the methods that answer later, and no other', (_hook, spec) => {
+    // What the compiler waits for on iOS and Android. A method that is missing here would run without its `await`.
+    const className = spec.swift.slice(0, spec.swift.indexOf('('))
+    const stated = 'asyncMethods' in spec ? spec.asyncMethods : []
+
+    expect(stated).toEqual(waitedFor(className, (name) => `swift/${name}.swift`, /^    public func (\w+)\([^{]*\) async\b/gm))
+    // The class itself: an interface in the same file has the platform's half of it.
+    expect(stated).toEqual(waitedFor(className, (name) => `kotlin/com/pyreon/runtime/${name}.kt`, /^    (?:public )?suspend fun (\w+)\([^{\n]*\{$/gm))
   })
 
   it('keeps hook names unique and legacyKinds unique per hook', () => {

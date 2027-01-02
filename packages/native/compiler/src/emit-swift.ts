@@ -45,7 +45,11 @@ import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { againstVoid, callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult, takesPromise } from './handler-call'
+import { asBranches, bodyInBranches, readFirst, staysTheSame, withoutNothing } from './async-start'
+import { type AsyncBodyBackend, effectBody, promiseBody, promiseOfBody, startedArrow } from './async-body'
+import { answersLater, emitAwait, emitPromiseCall, hasFinished, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
+import { arrowStatements, isNoValue, isPromiseType, isUntyped, NO_VALUE, settledType, startedCallback } from './promise-lowering'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
@@ -92,6 +96,8 @@ import {
   pluginDeclIsSnapshot,
   pluginDeclUsesRouter,
   pluginNeedsStableHost,
+  asyncMethodsOf,
+  finishedMethodsOf,
   serviceFor,
   serviceLifecycle,
   isPluginElement,
@@ -157,23 +163,24 @@ import {
   propertyWrittenLocals,
 } from './expr-utils'
 import {
-  asyncValueReturnWarning,
-  bodyAwaits,
+  type AsyncBlock,
   functionResultWarning,
   returnsFunction,
   bodyAwaitsFallible,
   bodyReturns,
-  bodyReturnsValue,
   branchesIntoVoidHelperCall,
+  isAsyncBlock,
   isVoidHelperCall,
   indentLines,
+  mountHandler,
   SWIFT_TASK,
   SWIFT_UNHANDLED_ASYNC,
 } from './async-function'
-import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
+import { withoutLastReturn, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
   computeThrowingFunctions,
+  containsAwait,
   ERROR_MESSAGE_FN,
   ERROR_STRING_FN,
   exprCallsThrowing,
@@ -774,7 +781,8 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
  * already the enum), a String value is looked up by its raw value (`enumFromRawValue`); otherwise the value is emitted
  * against `expected` as every typed position is, so a case literal is the case.
  */
-function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
+function emitSwiftAgainst(expected: TypeIR | undefined, given: ExprIR, indent: number): string {
+  const value = againstVoid(expected, given, swiftHandlerScope())
   const text = swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
   // An always-absent value (`Never?`) where a typed optional is expected takes that type (nil-only.ts).
   if (expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined) return swiftAbsentAs(value, text)
@@ -1068,6 +1076,8 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
   return swiftIdent(ref.name)
 }
 
+/** The variables (`let n = 0`) of the file. */
+let _moduleVariables: ReadonlySet<string> = new Set()
 /** File-scope helper name → return type, assigned onto each component's infer
  * ctx so a computed over a helper call infers its return type (not `Any`). */
 let _helperReturns: Map<string, TypeIR> = new Map()
@@ -1914,6 +1924,7 @@ export function emitSwift(
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleVariables = new Set(moduleDecls.filter((d) => d.mutable).map((d) => d.name))
   _activeInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -3023,6 +3034,10 @@ function emitSwiftComponent(c: ComponentIR): string {
   _needsSwiftSameReads ||= rings.length > 0
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
+    if (d.async === true) {
+      lines.push(`      .onAppear ${emitSwiftAction(mountHandler(d.body), 6)}`)
+      continue
+    }
     const savedLocals = seedHandlerLocals(d.body, _exprInferCtx)
     const savedLocalsAct1 = seedHandlerLocals(d.body, _activeInferCtx)
     const bodyLines = emitSwiftStmtLines(d.body, 8).join('\n')
@@ -4433,10 +4448,11 @@ function swiftFunctionParams(d: Extract<DeclIR, { kind: 'function' }>): string {
 }
 
 function emitSwiftFunctionIn(
-  d: Extract<DeclIR, { kind: 'function' }>,
+  given: Extract<DeclIR, { kind: 'function' }>,
   visibility: 'private' | 'internal',
   inferCtx: ReturnType<typeof buildInferenceCtx> | undefined,
 ): string {
+  const d = withoutNothing(startedSwiftFunction(given), swiftPromises.infer)
   // A function whose whole body returns a view is a VIEW function — see
   // render-slots.ts. Emitted as a plain `func` it returned Void, and every
   // call to it interpolated a View into a string.
@@ -4455,20 +4471,19 @@ function emitSwiftFunctionIn(
   // result — a real-build error when the call is used as a value). Inference
   // returns `unknown` when unsure → still no annotation (current behavior).
   let returnType = d.returnType
-  if (returnType.kind === 'unknown' && inferCtx !== undefined) {
-    returnType = inferReturnType(d.params, d.body, inferCtx)
+  if (isUntyped(returnType) && inferCtx !== undefined) {
+    returnType = inferReturnType(given.params, given.body, inferCtx)
   }
-  // An `async` function is fire-and-forget (`Task { … }`), so it has no result to type.
+  if (promiseOfBody(given.body) !== undefined && isUntyped(returnType)) _pushSwiftEmitWarning(untypedPromiseWarning(d.name))
+  // An `async` function that nobody waits for is a `Task { … }` and has no result to type.
   const isAsync = d.async === true
-  const isWrite = (e: ExprIR): boolean => isSignalWrite(e, (name) => _activeInferCtx.signals.has(name))
-  if (isAsync && bodyReturnsValue(withoutReturnedValues(d.body, isWrite))) _pushSwiftEmitWarning(asyncValueReturnWarning(d.name))
   const isFunction = (value: ExprIR, isOwn: (name: string) => boolean): boolean => exprIsFunctionValued(value, (ref) => !isOwn(ref.name) && isFunctionInScope(ref.name, ref), _exprInferCtx)
   if (!isAsync && returnType.kind === 'unknown' && returnsFunction(d, isFunction)) _pushSwiftEmitWarning(functionResultWarning(d.name, 'iOS'))
   if (isAsync) returnType = { kind: 'unknown' } as typeof returnType
   const throwsKw = !isAsync && _swiftThrowingFns.has(d.name) ? ' throws' : ''
   const retType = `${throwsKw}${returnType.kind === 'unknown' ? '' : ` -> ${swiftType(returnType)}`}`
   // A helper that returns only nils is mostly called for its effects (`maybe(1)` as a statement): no unused-result warning.
-  const discardable = nilOnlyKind(returnType) !== undefined ? '@discardableResult ' : ''
+  const discardable = nilOnlyKind(returnType) !== undefined || isPromiseType(returnType) ? '@discardableResult ' : ''
   // An async function's body runs inside a `do`/`catch` when it can fail (see below); a sync one throws only when its
   // signature says so.
   const asyncMayThrow = isAsync && statementsThrowUncaught(d.body, _swiftThrowingFns)
@@ -4521,7 +4536,7 @@ function emitSwiftFunctionIn(
         _currentReturnType !== undefined && nilOnlyKind(_currentReturnType) === undefined ? swiftAbsentAs(conciseExpr, conciseRaw) : conciseRaw
       const vis = visibility === 'private' ? 'private ' : ''
       if (isAsync) {
-        const body = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
+        const body = bodyAwaitsFallible(d.body, swiftWaitCanFail) || asyncMayThrow
           ? `do { ${concise} } ${SWIFT_UNHANDLED_ASYNC}`
           : concise
 
@@ -4550,7 +4565,7 @@ function emitSwiftFunctionIn(
     _activeInferCtx.locals = savedActive
     const vis2 = visibility === 'private' ? 'private ' : ''
     if (isAsync) {
-      const task = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
+      const task = bodyAwaitsFallible(d.body, swiftWaitCanFail) || asyncMayThrow
         ? `    ${SWIFT_TASK} {\n      do {\n${indentLines(bodyLines, 2)}\n      } ${SWIFT_UNHANDLED_ASYNC}\n    }`
         : `    ${SWIFT_TASK} {\n${bodyLines}\n    }`
 
@@ -4569,6 +4584,162 @@ function emitSwiftFunctionIn(
       else _exprInferCtx.locals.delete(s.name)
     }
   }
+}
+
+const swiftWaitCanFail = (e: ExprIR): boolean => waitCanFail(e, swiftPromises)
+
+/** What stands in the plain part of an async function on iOS (async-body.ts). */
+const swiftAsyncBodies: AsyncBodyBackend = {
+  infer: (e) => inferType(e, _activeInferCtx),
+  isNativeCall: (e) => isNativeCall(e, swiftAsyncBodies.infer, (name) => _pluginScope.declByName(name) !== undefined || _serviceBindings.has(name)),
+  answersLater: (e) =>
+    answersLater(e, {
+      methods: (name) => _serviceBindings.get(name)?.asyncMethods ?? asyncMethodsOf(_pluginScope.declByName(name)),
+      isKnown: (callee) => _helperDecls.has(callee.name) || swiftAsyncBodies.infer(callee).kind !== 'unknown',
+    }),
+  hasFinished: (e) => hasFinished(e, (name) => _serviceBindings.get(name)?.finishedMethods ?? finishedMethodsOf(_pluginScope.declByName(name))),
+  isVariable: (e) => !staysTheSame(e, _activeInferCtx, (name) => _moduleVariables.has(name)),
+  throws: (stmts) => statementsThrowUncaught(stmts, _swiftThrowingFns),
+  typed: (stmts, params, f) =>
+    withSwiftLocals(
+      params.map((p) => [p.name, p.type]),
+      () => {
+        const saved = [seedHandlerLocals([...stmts], _exprInferCtx), seedHandlerLocals([...stmts], _activeInferCtx)] as const
+        try {
+          return f()
+        } finally {
+          _activeInferCtx.locals = saved[1]
+          _exprInferCtx.locals = saved[0]
+        }
+      },
+    ),
+  warn: (message) => void (_emitWarnings.includes(message) || _pushSwiftEmitWarning(message)),
+}
+
+/** What a promise is written with on iOS (emit-promise.ts). */
+const swiftPromises: PromiseBackend = {
+  target: 'swift',
+  infer: swiftAsyncBodies.infer,
+  result: (params, stmts) => inferReturnType(params, stmts, _activeInferCtx),
+  type: (t) => swiftType(t, _activeSynth),
+  ident: swiftIdent,
+  expr: emitSwiftExpr,
+  lines: (stmts, indent, { value, params }) => {
+    const outer = [_currentReturnType, _returnsFromTypedFunction] as const
+    _currentReturnType = isUntyped(value) || isNoValue(value) ? undefined : value
+    _returnsFromTypedFunction = true
+    const body = inlineValueConstsInStmts(stmts)
+    try {
+      return withSwiftThrowCtx('throws', () => swiftAsyncBodies.typed(body, params, () => emitSwiftStmtLines(body, indent).join('\n')))
+    } finally {
+      ;[_currentReturnType, _returnsFromTypedFunction] = outer
+    }
+  },
+  within: (params, f) => withSwiftLocals(params.map((p) => [p.name, p.type]), f),
+  typed: swiftAsyncBodies.typed,
+  isNativeCall: swiftAsyncBodies.isNativeCall,
+  answersLater: swiftAsyncBodies.answersLater,
+  hasFinished: swiftAsyncBodies.hasFinished,
+  isSignal: (name) => _activeInferCtx.signals.has(name) && !_activeInferCtx.locals.has(name),
+  canFail: (e) => isThrowingPluginExpr(unparenExpr(e)),
+  called: (fn, given) => calledHandler(fn, given, swiftHandlerScope()),
+  started: (block) => promiseBody(block, [], swiftAsyncBodies),
+  nativeError: (message, isText) => {
+    _needsSwiftThrown = true
+
+    return `PyreonThrown(message: ${message}${isText ? ', raw: true' : ''})`
+  },
+  warn: swiftAsyncBodies.warn,
+}
+
+/** `a ?? (await b())`: the right side of a Swift operator is a closure that cannot wait, so the choice is written out. */
+function emitSwiftWaitingLogical(e: Extract<ExprIR, { kind: 'logical' }>, indent: number): string {
+  const [left, right] = [inferType(e.left, _activeInferCtx), inferType(e.right, _activeInferCtx)]
+  if (e.op !== '??' && logicalOrValueKind(left, right) === null) {
+    const [then, otherwise] = e.op === '&&' ? [e.right, { kind: 'literal', value: false } as const] : [{ kind: 'literal', value: true } as const, e.right]
+
+    return `(${emitSwiftExpr({ kind: 'ternary', cond: e.left, then, otherwise }, indent)})`
+  }
+  const type = inferType(e, _activeInferCtx)
+  const chosen = e.op === '??' ? 'if let __pyLeft { return __pyLeft }' : `if ${left.kind === 'string' ? '!__pyLeft.isEmpty' : '__pyLeft != 0'} { return __pyLeft }`
+
+  return `(try await { () async throws${type.kind === 'unknown' ? '' : ` -> ${swiftType(type)}`} in let __pyLeft = ${emitSwiftExpr(e.left, indent)}; ${chosen}; return ${emitSwiftExpr(e.right, indent)} }())`
+}
+
+/** `code` without line breaks, which a Swift text cannot hold in its `\(…)`: a statement ends with a `;` there. */
+const onOneLine = (code: string): string =>
+  code
+    .split('\n')
+    .map((line) => line.trim())
+    .reduce((out, line) => `${out}${/(?:[{([,:]| in)$/.test(out) || /^[})\].]/.test(line) ? ' ' : '; '}${line}`)
+
+/**
+ * `v === undefined ? await f() : v`, and `v ? v.name : await f()`. In an expression a test for a missing value is written
+ * with `??` or `map`, and neither can wait, so such a choice is an `if` with two `return`s. Undefined for any other choice.
+ */
+function emitSwiftWaitingChoice(e: Extract<ExprIR, { kind: 'ternary' }>, indent: number): string | undefined {
+  if (!containsAwait([e.then, e.otherwise])) return undefined
+  if (narrowingFor(e.cond, _exprInferCtx, _activePropsParamName) === null) {
+    // `find(id) === undefined ? await load() : find(id)`: a call is no name to unwrap, and is asked once, as without the wait.
+    const kept = nilCoalesceTernary(e, _exprInferCtx)
+
+    return kept === null ? undefined : emitSwiftWaitingLogical({ kind: 'logical', op: '??', left: kept.opt, right: kept.fallback }, indent)
+  }
+  const type = inferType(e, _activeInferCtx)
+  const stmts: StatementIR[] = [{ kind: 'if', cond: e.cond, then: [{ kind: 'return', expr: e.then }] }, { kind: 'return', expr: e.otherwise }]
+  const lines = swiftPromises.lines(stmts, indent + 2, { value: type, label: '', params: [] })
+
+  return `(try await { () async throws${type.kind === 'unknown' ? '' : ` -> ${swiftPromises.type(type)}`} in\n${lines}\n${' '.repeat(indent)}}())`
+}
+
+/** An async function with what it does at the call in its own body. */
+function startedSwiftFunction(d: Extract<DeclIR, { kind: 'function' }>): Extract<DeclIR, { kind: 'function' }> {
+  if (d.async === true) {
+    const body = effectBody(d.body, d.params, swiftAsyncBodies)
+
+    return body === undefined ? d : { ...d, async: undefined, returnType: NO_VALUE, body }
+  }
+  const promise = promiseOfBody(d.body)
+
+  return promise === undefined ? d : { ...d, body: promiseBody(promise, d.params, swiftAsyncBodies) }
+}
+
+const typedParams = (e: Extract<ExprIR, { kind: 'arrow' }>): { name: string; type: TypeIR }[] =>
+  e.params.map((name, i) => ({ name, type: e.paramTypes?.[i] ?? _activeInferCtx.locals.get(name) ?? { kind: 'unknown' } }))
+
+function startedSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>): Extract<ExprIR, { kind: 'arrow' }> {
+  if (e.async === true) return startedArrow(e, swiftAsyncBodies)
+  const only = e.stmts?.length === 1 ? e.stmts[0]! : undefined
+  const body = only?.kind === 'expr' && isAsyncBlock(only.expr) && only.expr.callee.started !== true ? effectBody(arrowStatements(only.expr.callee), typedParams(e), swiftAsyncBodies) : undefined
+
+  return body === undefined ? e : { ...e, stmts: body }
+}
+
+/** An async handler as a plain one that starts it, where something of it runs at the press. */
+function startedSwiftHandler(handler: ExprIR): ExprIR {
+  if (handler.kind !== 'arrow' || handler.async !== true) return handler
+  const stmts = effectBody(arrowStatements(handler), typedParams(handler), swiftAsyncBodies)
+
+  return stmts === undefined ? handler : { ...handler, async: false, body: { kind: 'literal', value: '' }, stmts }
+}
+
+/** `(async () => { … })()` as a statement: the task that nobody waits for, after what runs at once. */
+function emitSwiftStartedTask(block: AsyncBlock, indent: number): string {
+  const pad = ' '.repeat(indent)
+  const stmts = arrowStatements(block.callee)
+  const now = block.callee.started === true ? undefined : effectBody(stmts, [], swiftAsyncBodies)
+  if (now !== undefined) {
+    // A `return` in it ends the async function alone, and its names are its own.
+    const [head, end] = bodyReturns(now) ? ['let _: Void = { () -> Void in', '}()'] : ['do {', '}']
+    if (head === 'do {' && !now.some((st) => st.kind === 'let' || st.kind === 'declare')) return emitSwiftStmtLines(now, indent).join('\n').slice(indent)
+
+    return `${head}\n${emitSwiftStmtLines(now, indent + 2).join('\n')}\n${pad}${end}`
+  }
+  const canFail = bodyAwaitsFallible(stmts, swiftWaitCanFail) || statementsThrowUncaught(stmts, _swiftThrowingFns)
+  const body = swiftPromises.lines(withoutLastReturn(withoutReturnedValues(stmts)), indent + (canFail ? 4 : 2), { value: NO_VALUE, label: '', params: [] })
+  if (!canFail) return `${SWIFT_TASK} {\n${body}\n${pad}}`
+
+  return `${SWIFT_TASK} {\n${pad}  do {\n${body}\n${pad}  } ${SWIFT_UNHANDLED_ASYNC}\n${pad}}`
 }
 
 /**
@@ -4720,6 +4891,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
     }
     case 'assign': {
+      const spelledOut = readFirst(s)
+      if (spelledOut !== s) return emitSwiftStatement(spelledOut, indent)
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
       const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
@@ -4761,7 +4934,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
       return `return ${withEnumReturnCtx(() => withExpectedType(unparenExpr(ex).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
     }
-    case 'expr':
+    case 'expr': {
+      if (isAsyncBlock(s.expr)) return emitSwiftStartedTask(s.expr, indent)
+      const branches = asBranches(s, isPromise(swiftPromises))
+      if (branches !== s) return emitSwiftStatement(branches, indent)
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
       // `i -= 1`. The general `update` expr emit is a value-position IIFE
       // (returns the OLD value), correct in value position but mis-compiles
@@ -4796,6 +4972,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
 
       return emitSwiftExpr(s.expr, indent)
+    }
     case 'if': {
       const pad = ' '.repeat(indent)
       // JS truthiness on a bare-identifier OPTIONAL local must BOTH nil-test
@@ -5415,16 +5592,12 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
     case 'union':
       return swiftUnionType(t.branches, synth, declName)
     case 'typeRef': {
-      // `Foo` → `Foo`; `Array<T>` → `[T]`; `Promise<T>` → emit a
-      // sentinel that compiles in Swift (the actual async lowering
-      // happens in PR 5e). Other typeRefs pass through verbatim.
+      // `Foo` → `Foo`; `Array<T>` → `[T]`; `Promise<T>` → the runtime's promise. Other typeRefs pass through verbatim.
       if (t.name === 'Array' && t.args.length === 1) {
         return `[${swiftType(t.args[0]!, synth, declName)}]`
       }
       if (t.name === 'Promise' && t.args.length === 1) {
-        // Promise<T> → Task<T, Error> on Swift. For Phase 0 we emit
-        // `Task<T, Error>` and document the limitation; PR 5e refines.
-        return `Task<${swiftType(t.args[0]!, synth, declName)}, Error>`
+        return promiseTypeText(settledType(t), (value) => swiftType(value, synth, declName), 'swift')
       }
       // `SseEvent<T>` (`@pyreon/http/stream`) is the native stream runtime's
       // `PyreonSseEvent<T>` — same three fields, same meaning.
@@ -5654,7 +5827,7 @@ function swiftTimerCall(e: Extract<ExprIR, { kind: 'call' }>, indent: number): s
   }
   const closure =
     cb.kind === 'arrow'
-      ? emitSwiftExpr(withoutResult(cb), indent)
+      ? emitSwiftExpr(bodyInBranches(withoutResult(cb), isPromise(swiftPromises)), indent)
       : cb.kind === 'identifier'
         ? `{ ${swiftIdent(cb.name)}() }`
         : `{ ${emitSwiftExpr(cb, indent)}() }`
@@ -5781,13 +5954,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return swiftModuleCallableRef(e)
     }
     case 'await':
-      // M4.5: `await x.method()` — emit the `await` keyword before the awaited
-      // expression. Only reachable inside an `async` arrow, whose action
-      // emitter wraps the body in a `Task { … }` async scope.
-      // A FALLIBLE plugin expression (a request) is `try await`: the enclosing Task body is
-      // wrapped in a `do`/`catch` for it (see `swiftTaskBody`), so a failure ends the handler.
-      if (isThrowingPluginExpr(e.expr)) return `try await ${emitSwiftExpr(e.expr, indent)}`
-      return `await ${emitSwiftExpr(e.expr, indent)}`
+      // Only reachable inside an async scope: a promise's work or a `Task { … }`. What can fail is `try await`, and the
+      // scope or a `do` / `catch` in it takes the error.
+      return emitAwait(e.expr, indent, swiftPromises)
     case 'ext-expr': {
       const lowered = lowerPluginExpr(e, 'swift', () => swiftEmitContext(indent))
       // A synchronous throwing plugin call (`Pet.parse(x)`) takes the same `try` / `try!` a throwing helper does.
@@ -5818,6 +5987,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(try! ${decode})`
     }
     case 'call': {
+      const promise = emitPromiseCall(e, indent, swiftPromises)
+      if (promise !== undefined) return promise
       if (isTypedArrow(e.callee)) return emitSwiftCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       // `xs.map(s => { if (!s) throw new Error('bad'); return s.length })` inside a `throws` helper or a `do` body:
       // the error propagates out of the call, as it does on the web and in Kotlin. Before this, the closure was its
@@ -7639,7 +7810,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       let s = '"'
       for (let i = 0; i < e.quasis.length; i++) {
         s += escapeSwiftStringSegment(e.quasis[i] ?? '')
-        if (i < e.exprs.length) s += `\\(${swiftTemplatePart(e.exprs[i]!, indent)})`
+        if (i < e.exprs.length) s += `\\(${onOneLine(swiftTemplatePart(e.exprs[i]!, indent))})`
       }
 
       return s + '"'
@@ -7774,6 +7945,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `${e.op}${emitSwiftExpr(e.argument, indent)}`
     }
     case 'logical':
+      if (containsAwait(e.right)) return emitSwiftWaitingLogical(e, indent)
+      warnOfMixedChoice(e, swiftPromises)
       // Parser-C: short-circuit logical. Swift `&&` / `||` semantics
       // match JS for the value types Pyreon signals carry. `??` is
       // Swift's own nil-coalescing, which binds TIGHTER than comparison,
@@ -7833,6 +8006,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
       return `${emitSwiftExpr(e.left, indent)} ${e.op} ${emitSwiftExpr(e.right, indent)}`
     case 'ternary': {
+      warnOfMixedChoice(e, swiftPromises)
+      const waiting = emitSwiftWaitingChoice(e, indent)
+      if (waiting !== undefined) return waiting
       {
         // `a !== undefined && b !== undefined ? a > b : false`: one nested ternary per test, each narrowing what follows (#5078).
         const nested = narrowingTernary(e, _activeInferCtx, _activePropsParamName)
@@ -8454,7 +8630,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       observableIdent: swiftObservableIdent,
       functionDeclaration: (decl) => emitSwiftFunction(decl, 'internal', _activeInferCtx),
       statements: (given, at, locals, options) => {
-        const stmts = options?.callback === true ? withoutReturnedValues(given) : given
+        const stmts = options?.callback === true ? startedCallback(withoutReturnedValues(given)) : given
         // The parameter is typed for inference, and the body's own `let`s are seeded on top; the
         // restore below drops both layers.
         const savedA = _exprInferCtx.locals
@@ -8467,9 +8643,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
         }
         try {
           if (options?.callback === true && bodyReturns(stmts)) {
-            const [effect, wait] = bodyAwaits(stmts) ? ['async ', 'await '] : ['', '']
-
-            return [`let pyreonCallback = { () ${effect}-> Void in\n${emitSwiftStmtLines(stmts, at + 2).join('\n')}\n${' '.repeat(at)}}`, `${wait}pyreonCallback()`]
+            return [`let pyreonCallback = { () -> Void in\n${emitSwiftStmtLines(stmts, at + 2).join('\n')}\n${' '.repeat(at)}}`, 'pyreonCallback()']
           }
 
           return emitSwiftStmtLines(stmts, at).map((l) => l.slice(at))
@@ -9334,7 +9508,8 @@ function emitSwiftAction(handler: ExprIR, indent: number, isRead = false): strin
 
 function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): string {
   // An arrow, or the name of a function that takes no argument here (handler-call.ts).
-  const handler = withoutResult(calledHandler(given, NO_ARGUMENTS, swiftHandlerScope()), isRead)
+  const called = withoutResult(calledHandler(given, NO_ARGUMENTS, swiftHandlerScope()), isRead)
+  const handler = startedSwiftHandler(isRead ? called : bodyInBranches(called, isPromise(swiftPromises)))
   // Strip outer arrow if present — Button takes a closure body directly.
   if (handler.kind === 'arrow') {
     // Multi-statement block body (`() => { a.set(1); b.set(2) }`) — emit
@@ -9367,7 +9542,7 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       _exprInferCtx.locals = savedLocals
       _activeInferCtx.locals = savedLocalsAct6
       if (isAsync) {
-        if (bodyAwaitsFallible(inlinedStmts, isThrowingPluginExpr) || asyncMayThrow) {
+        if (bodyAwaitsFallible(inlinedStmts, swiftWaitCanFail) || asyncMayThrow) {
           return `{\n${pad}${SWIFT_TASK} {\n${pad}  do {\n${indentLines(lines, 4)}\n${pad}  } ${SWIFT_UNHANDLED_ASYNC}\n${pad}}\n${' '.repeat(indent)}}`
         }
 
@@ -9390,7 +9565,7 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
     if (handler.async === true) {
       const asyncMayThrow = exprCallsThrowing(handler.body, _swiftThrowingFns)
       const inner = withSwiftThrowCtx(asyncMayThrow ? 'do' : 'none', () => emitSwiftExpr(handler.body, indent))
-      if (bodyAwaitsFallible(handler.body, isThrowingPluginExpr) || asyncMayThrow) {
+      if (bodyAwaitsFallible(handler.body, swiftWaitCanFail) || asyncMayThrow) {
         return `{ ${SWIFT_TASK} { do { ${inner} } ${SWIFT_UNHANDLED_ASYNC} } }`
       }
 
@@ -11812,8 +11987,14 @@ function emitSwiftTabStack(
     rootView = swiftJudgedRoot(ctx.routes, ctx.routerExpr, tab, rootView, indent + 2)
   }
 
-  return `PyreonTabStack(router: ${ctx.routerExpr}, tab: ${swiftStr(tab.name)}) {\n${pad}${rootView}${SWIFT_SCREEN_FRAME}${emitSwiftNavigationDestination(ctx.routes, indent + 4, swiftBackButton(ctx.routerName, ctx.routerExpr))}\n${' '.repeat(indent)}}`
+  const stack = `${ctx.routerExpr}.tabPath(${swiftStr(tab.name)})`
+  const destinations = emitSwiftNavigationDestination(ctx.routes, indent + 4, `${swiftBackButton(ctx.routerName, ctx.routerExpr)}${swiftPageMark(stack, ROUTE_PATH)}`)
+
+  return `PyreonTabStack(router: ${ctx.routerExpr}, tab: ${swiftStr(tab.name)}) {\n${pad}${rootView}${SWIFT_SCREEN_FRAME}${swiftPageMark(stack)}${destinations}\n${' '.repeat(indent)}}`
 }
+
+/** Tells a page of the router which entry of `stack` it is (none: the one the stack stands on), so it knows whether another covers it. */
+const swiftPageMark = (stack: string, path?: string): string => `.pyreonPage(${path === undefined ? '' : `${path}, `}in: { ${stack} })`
 
 /** Over a refused root page there is nothing to go back to, so a screen pushed there shows no back button. */
 function swiftBackButton(routerName: string, routerExpr: string): string {
@@ -12634,11 +12815,11 @@ function emitSwiftRouterProvider(
   let routesBlock = ''
   let routes: RoutePlan | undefined
   const routerName = routerAttr.value.kind === 'identifier' ? routerAttr.value.name : ''
-  const backButton = swiftBackButton(routerName, routerExpr)
+  const pageModifiers = `${swiftBackButton(routerName, routerExpr)}${swiftPageMark(`${routerExpr}.path`, ROUTE_PATH)}`
   if (routerAttr.value.kind === 'identifier') {
     routes = _routerRoutes.get(routerAttr.value.name)
     if (routes !== undefined && routes.routes.length > 0) {
-      routesBlock = emitSwiftNavigationDestination(routes, indent + 4, backButton)
+      routesBlock = emitSwiftNavigationDestination(routes, indent + 4, pageModifiers)
     }
   }
 
@@ -12679,7 +12860,7 @@ function emitSwiftRouterProvider(
     let home = homeAt === undefined ? undefined : swiftStackRoot(routes, homeAt, indent + 2)
     if (home !== undefined) {
       if (_guardedRouters.has(routerName)) home = swiftJudgedRoot(routes, routerExpr, undefined, home, indent + 2)
-      _activeHomeRouteSwift = `${home}${SWIFT_SCREEN_FRAME}`
+      _activeHomeRouteSwift = `${home}${SWIFT_SCREEN_FRAME}${swiftPageMark(`${routerExpr}.path`)}`
     }
   }
 
@@ -12702,7 +12883,7 @@ function emitSwiftRouterProvider(
     const table = routes
     const prevSlot = _activeRouterSlotSwift
     _activeRouterSlotSwift = (at) =>
-      `RouterProvider(router: ${routerExpr}) {\n${' '.repeat(at + 2)}${home}${emitSwiftNavigationDestination(table, at + 4, backButton)}\n${' '.repeat(at)}}`
+      `RouterProvider(router: ${routerExpr}) {\n${' '.repeat(at + 2)}${home}${emitSwiftNavigationDestination(table, at + 4, pageModifiers)}\n${' '.repeat(at)}}`
     try {
       const body =
         meaningful.length === 1
@@ -13163,7 +13344,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       const raw = swiftAtStringPosition(
         expected,
         a.value,
-        swiftIntoEnum(expected, a.value, indent) ?? withExpectedType(enumAnnotation(expected) ?? mapAnnotation(expected), () => emitSwiftExpr(a.value, indent)),
+        swiftIntoEnum(expected, a.value, indent) ?? withExpectedType(enumAnnotation(expected) ?? mapAnnotation(expected), () => emitSwiftExpr(againstVoid(expected, a.value, swiftHandlerScope()), indent)),
       )
       // An always-absent value (\`Never?\`) into an optional prop takes the prop's type, as every typed position does.
       const value = expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined ? swiftAbsentAs(a.value, raw) : raw
@@ -13179,7 +13360,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       const { name: propName, type } = callbackProp(a.name, _componentPropsMap.get(e.tag) ?? [])
       argEntries.push({
         name: propName,
-        part: `${swiftArgLabel(propName)}: ${emitSwiftCallbackArg(calledCallback(a.handler, type, swiftHandlerScope()), indent, readsResult(type))}`,
+        part: `${swiftArgLabel(propName)}: ${takesPromise(type, a.handler) ? emitSwiftExpr(a.handler, indent) : emitSwiftCallbackArg(calledCallback(a.handler, type, swiftHandlerScope()), indent, readsResult(type))}`,
       })
     } else if (a.kind === 'spread' && isUserComponent) {
       argEntries.push(...expandSwiftSpread(a.argument, e.tag, explicitNames, indent))
@@ -13661,7 +13842,8 @@ function swiftSpreadResolver(indent: number): SpreadResolver {
 
 /** The closure emit of an arrow (its parameter types already seeded by the caller). */
 /** `result`: the type its `return`s are written for, when it is the type of the closure itself. */
-function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+function emitSwiftArrow(given: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  const e = startedSwiftArrow(given)
   // An ANNOTATED parameter's type is in scope for the body's inference, in both contexts (the narrowing guard reads the
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
@@ -13828,6 +14010,7 @@ function resetSwiftEmitState(): void {
   _componentScopes = undefined
   _activeMemberPropNames = new Set()
   _swiftModuleAliases = new Set()
+  _moduleVariables = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConstTypes = new Map()

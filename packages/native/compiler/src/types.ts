@@ -198,10 +198,9 @@ export type DeclIR =
       returnType: TypeIR
       body: StatementIR[]
       /**
-       * `async () => { await … }` / `async function f()`. The body's `await` is only legal inside an async scope, so the
-       * emitters wrap the body in `Task { … }` (Swift) / `pyreonAsyncScope.launch { … }` (Kotlin) — fire-and-forget, the
-       * same lowering an inline `async` handler gets. A function that RETURNS a value (a Promise a caller may await) has
-       * no such lowering and warns instead.
+       * An async function of a component that nobody waits for: the emitters start its body in `Task { … }` (Swift) /
+       * `pyreonAsyncScope.launch { … }` (Kotlin), as they do for an inline `async` handler. Every other async function
+       * gives a promise and is an ordinary function here (`promise-lowering.ts`).
        */
       async?: boolean | undefined
     }
@@ -269,8 +268,8 @@ export type DeclIR =
    * v1 (named warning). Pre-fix the whole call was a SILENT drop — the
    * component-body walker only handled declarations + return.
    */
-  /** `onMount(fn)`. `cleanup` is the body of a returned teardown function, run when the view goes away. */
-  | { kind: 'on-mount'; body: StatementIR[]; cleanup?: StatementIR[] | undefined }
+  /** `onMount(fn)`. `cleanup` is the body of a returned teardown function, run when the view goes away; `async` awaits. */
+  | { kind: 'on-mount'; body: StatementIR[]; cleanup?: StatementIR[] | undefined; async?: boolean | undefined }
   /**
    * `effect(fn)` in a component body. `fn` is the component-scope function the parser lifted the body into
    * (`__pyEffectN`, a sibling `function` decl); `cleanup` says it returns the web effect's cleanup closure (or
@@ -893,6 +892,8 @@ export type ExprIR =
       body: ExprIR
       stmts?: StatementIR[]
       async?: boolean
+      /** What stands before the first `await` ran at the call already (async-start.ts). */
+      started?: true
     }
   | JsxElementIR
   | { kind: 'jsx-fragment'; children: ChildIR[] }

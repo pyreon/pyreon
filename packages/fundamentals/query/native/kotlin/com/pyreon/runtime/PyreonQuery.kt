@@ -222,6 +222,7 @@ public object PyreonQueryCache {
     @PublishedApi
     @Suppress("UNCHECKED_CAST")
     internal fun <T> setQueryDataOf(key: String, isT: (Any?) -> Boolean, update: (T) -> T): PyreonQueryRollback? {
+        val user = PyreonUser.signOuts
         val (previous, holders, began) = synchronized(lock) {
             Triple(store[key], live.entries.filter { it.value == key }.map { it.key as PyreonQuery<T> }, round)
         }
@@ -239,7 +240,11 @@ public object PyreonQueryCache {
         return PyreonQueryRollback {
             val stillThere = synchronized(lock) {
                 if (began != round) false
-                else {
+                else if (user != PyreonUser.signOuts) {
+                    // After a sign-out the older value is not put back. The next one who asks loads it.
+                    store[key]?.invalidated = true
+                    false
+                } else {
                     if (previous != null) store[key] = previous else store.remove(key)
                     true
                 }
@@ -251,9 +256,8 @@ public object PyreonQueryCache {
     /**
      * A mutation's request, settled the way the web's `onSuccess` / `onError`
      * settle the queries: success invalidates every query under [invalidating];
-     * a failure rolls the optimistic write back and invalidates nothing. A
-     * CANCELLED request (its composable left mid-flight) rolls back AND
-     * invalidates — whether the server applied the write is unknown, so the
+     * a failure rolls the optimistic write back and invalidates nothing, with
+     * its page or without it. A CANCELLED request rolls back AND invalidates — whether the server applied the write is unknown, so the
      * queries ask it.
      */
     public suspend fun <T> settleMutation(

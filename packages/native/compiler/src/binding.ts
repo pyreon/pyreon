@@ -49,6 +49,8 @@ export type Meaning =
       readonly is: AppDeclaration
       /** The path in the import; a declaration of this file has none. */
       readonly from?: string | undefined
+      /** The file only declares it (`declare function ring(): void`): the native project has it, under this name. */
+      readonly native?: true | undefined
     }
   /** The compiler made the node, and vouches for `name` in what it writes. */
   | { readonly kind: 'made'; readonly name: string }

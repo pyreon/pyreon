@@ -517,6 +517,7 @@ function retryFields(
 
 /** Swift `[PyreonHttpMiddleware]` / Kotlin `List<PyreonHttpMiddleware>` — the runtime surface in PyreonHttp.{swift,kt}. */
 export const middlewareExprEmitter: ExprEmitter = {
+  readsLater: true,
   swift: (e, ctx) => {
     const p = payloadOf(e)
     let token = 0

@@ -102,10 +102,10 @@ describe('swiftType — typeRef', () => {
       swiftType({ kind: 'typeRef', name: 'Array', args: [{ kind: 'string' }] }),
     ).toBe('[String]')
   })
-  it('Promise<T> → Task<T, Error>', () => {
+  it('Promise<T> → the PyreonPromise of the runtime', () => {
     expect(
       swiftType({ kind: 'typeRef', name: 'Promise', args: [{ kind: 'string' }] }),
-    ).toBe('Task<String, Error>')
+    ).toBe('PyreonPromise<String>')
   })
   it('user-defined generic ref → Name<T> verbatim', () => {
     expect(
@@ -180,10 +180,10 @@ describe('kotlinType — typeRef', () => {
       kotlinType({ kind: 'typeRef', name: 'Array', args: [{ kind: 'string' }] }),
     ).toBe('List<String>')
   })
-  it('Promise<T> → Deferred<T>', () => {
+  it('Promise<T> → the PyreonPromise of the runtime', () => {
     expect(
       kotlinType({ kind: 'typeRef', name: 'Promise', args: [{ kind: 'string' }] }),
-    ).toBe('Deferred<String>')
+    ).toBe('PyreonPromise<String>')
   })
   it('user-defined generic ref → Name<T> verbatim', () => {
     expect(

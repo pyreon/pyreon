@@ -152,6 +152,19 @@ export function App() {
     expect(of('gone')).toEqual({ kind: 'app', file: undefined, name: 'gone', is: 'unknown', from: './gone', written: 'gone' })
   })
 
+  it('a function or a value that the app only declares is of the native project, also in the file that imports it', () => {
+    const { of } = bindings({
+      'App.tsx': `${UI}import { ring } from './platform'
+declare const vendor: { name: string }
+function first(x: unknown) { return 1 }
+export function App() { return <Stack><Text>{first(ring)}</Text><Text>{first(vendor)}</Text><Text>{first(first)}</Text></Stack> }`,
+      'platform.ts': `export declare function ring(): void\n`,
+    })
+    expect(of('ring')).toMatchObject({ kind: 'app', is: 'function', from: './platform', native: true })
+    expect(of('vendor')).toMatchObject({ kind: 'app', is: 'value', native: true })
+    expect(of('first')).not.toHaveProperty('native')
+  })
+
   it('a class, an enum and a type', () => {
     const { dir, of } = bindings({
       'App.tsx': `${UI}import { Money, Status, type Item } from './lib'

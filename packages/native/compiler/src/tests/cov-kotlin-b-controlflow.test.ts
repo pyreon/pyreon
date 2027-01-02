@@ -185,7 +185,7 @@ export function App() {
     <Text>x</Text>
   </Stack>)
 }`)
-    expect(r.code).toContain('Button(onClick = { x -> pyreonAsyncScope.launch { save(x) } })')
+    expect(r.code).toContain('Button(onClick = { x -> pyreonAsyncScope.launch { try { save(x).await() }')
   })
 
   it('a MULTI-STATEMENT arrow with a parameter opens the lambda with `param ->`, not the bare `{`', () => {

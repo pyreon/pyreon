@@ -30,22 +30,22 @@ public enum PyreonTimers {
     private static let table = Table()
 
     @discardableResult
-    public static func setTimeout(_ ms: Double, _ fn: @escaping () -> Void) -> Int {
+    public static func setTimeout(_ ms: Double, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int {
         schedule(ms, repeats: false, fn)
     }
 
     @discardableResult
-    public static func setTimeout(_ ms: Int, _ fn: @escaping () -> Void) -> Int {
+    public static func setTimeout(_ ms: Int, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int {
         schedule(Double(ms), repeats: false, fn)
     }
 
     @discardableResult
-    public static func setInterval(_ ms: Double, _ fn: @escaping () -> Void) -> Int {
+    public static func setInterval(_ ms: Double, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int {
         schedule(ms, repeats: true, fn)
     }
 
     @discardableResult
-    public static func setInterval(_ ms: Int, _ fn: @escaping () -> Void) -> Int {
+    public static func setInterval(_ ms: Int, @_implicitSelfCapture _ fn: @escaping () -> Void) -> Int {
         schedule(Double(ms), repeats: true, fn)
     }
 

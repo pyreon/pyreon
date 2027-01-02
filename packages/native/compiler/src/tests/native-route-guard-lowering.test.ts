@@ -332,7 +332,8 @@ describe('what a guard runs is lowered completely, or the compile stops', () => 
   it.each(TARGETS)('a browser global, and a value whose type is not known (%s)', (target) => {
     const refused: Record<string, [string, RegExp]> = {
       "() => window.location.pathname === '/'": ['', /a route guard cannot be lowered to iOS\/Android: window is a JavaScript\/browser global/],
-      '() => ok()': ['function ok(): boolean { return Promise.resolve(authed()) as any }', /a route guard cannot be lowered to iOS\/Android: Promise is a JavaScript\/browser global/],
+      '() => ok()': ['function ok(): boolean { return Promise.resolve(authed()) as any }', /`ok`, which it runs, does not lower completely\. It gives a promise, and a native guard answers synchronously/],
+      '() => later()': ['async function later() { return true }', /`later`, which it runs, does not lower completely\. It gives a promise/],
       '() => stored()': ["function stored(): boolean { const x = JSON.parse('true'); return x }", /`stored`, which it runs, does not lower completely\. `JSON\.parse/],
     }
     for (const [guard, [pre, why]] of Object.entries(refused)) expect(() => transform(guarded(`beforeEnter: ${guard}`, pre), { target }), guard).toThrow(why)

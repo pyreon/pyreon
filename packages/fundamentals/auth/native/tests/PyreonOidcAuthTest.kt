@@ -790,8 +790,11 @@ fun testSignOutRevokesTokens() {
     p.revocationStatus = 200
     val auth = make(p, MemStore(), FakeBrowser(p))
     auth.signIn()
+    var ended = 0
+    PyreonUser.untilSignOut { ended += 1 }
     auth.signOut()
     check(auth.status.value == PyreonOidcStatus.SIGNED_OUT && auth.accessToken.value == null) { "signed out locally" }
+    check(ended == 1 && PyreonUser.runningCount == 0) { "what was started for the user ends with them: $ended" }
     check(p.revoked == listOf(
         mapOf("token" to "rt-0", "client_id" to "app", "token_type_hint" to "refresh_token"),
         mapOf("token" to "at-0", "client_id" to "app", "token_type_hint" to "access_token"),
@@ -802,7 +805,9 @@ fun testSignOutRevokesTokens() {
     refused.revocationStatus = 400
     val r = make(refused, MemStore(), FakeBrowser(refused))
     r.signIn()
+    PyreonUser.untilSignOut { ended += 1 }
     r.signOutNow()
+    check(ended == 2) { "`signOutNow()` ends it as well: $ended" }
     check(r.status.value == PyreonOidcStatus.SIGNED_OUT && refused.revoked.size == 2) { "a refused revocation still signs out" }
     val plain = FakeProvider()
     val n = make(plain, MemStore(), FakeBrowser(plain))

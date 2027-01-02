@@ -76,6 +76,7 @@
 
 import Foundation
 import Observation
+import PyreonRuntime
 
 /// Process-global query cache. Not `@Observable` — instances observe their
 /// own fields; the cache is plumbing.
@@ -313,6 +314,7 @@ public final class PyreonQueryCache: @unchecked Sendable {
     public func setQueryData<T>(_ key: String, as _: T.Type, _ update: (T) -> T) -> PyreonQueryRollback? {
         lock.lock()
         let began = round
+        let user = PyreonUser.signOuts
         let previous = store[key]
         let holders = liveLocked { $0 == key }.compactMap { $0 as? PyreonQuery<T> }
         lock.unlock()
@@ -330,6 +332,12 @@ public final class PyreonQueryCache: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             guard began == self.round else {
+                self.lock.unlock()
+                return
+            }
+            // After a sign-out the older value is not put back. The next one who asks loads it.
+            guard user == PyreonUser.signOuts else {
+                self.store[key]?.invalidated = true
                 self.lock.unlock()
                 return
             }

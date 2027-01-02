@@ -89,6 +89,8 @@ export interface FunctionLowering {
    * Declare it as a `typeRef` naming the runtime's own type.
    */
   readonly returns?: TypeIR | undefined
+  /** The platform answers later (`async` in Swift, `suspend` in Kotlin): `await` waits for the call, and for no other function. */
+  readonly answersLater?: boolean | undefined
   swift?(site: FunctionSite, ctx: SwiftEmitContext): string | undefined
   kotlin?(site: FunctionSite, ctx: KotlinEmitContext): string | undefined
 }

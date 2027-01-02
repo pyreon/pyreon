@@ -1087,9 +1087,8 @@ class CounterInstrumentedTest {
     // { const ok = await bio.authenticate('Unlock'); lockStatus.set(ok ?
     // 'unlocked' : 'denied') }`; PMTC wraps it in `Button(onClick = {
     // pyreonAsyncScope.launch { val ok = bio.authenticate("Unlock"); lockStatus
-    // = … } })` + a composable-top `val pyreonAsyncScope =
-    // rememberCoroutineScope()`. A Kotlin suspend call carries no `await`
-    // keyword — the coroutine provides the context.
+    // = … } })`. A Kotlin suspend call carries no `await` keyword — the
+    // coroutine provides the context.
     //
     // DETERMINISTIC: the emulator has no enrolled biometric, so the real
     // BiometricManager check reports it unavailable and `authenticate` resolves

@@ -467,17 +467,20 @@ public class PyreonOidcAuth(
      * provider ends too: an answer that comes later is refused (`unknown_flow`). Then, in the background,
      * revoke the session's tokens at the provider when it advertises a `revocation_endpoint` (RFC 7009), and
      * with [endProviderSession] also end the session AT THE PROVIDER (RP-initiated logout) —
-     * otherwise the next sign-in completes without a prompt.
+     * otherwise the next sign-in completes without a prompt. What was started for the user ends too ([PyreonUser]).
      */
     public fun signOut(endProviderSession: Boolean = false) {
         val held = beginSignOut()
+        PyreonUser.signedOut()
         if (held.isEmpty && !endProviderSession) return
         executor.execute { finishSignOut(held, endProviderSession) }
     }
 
     /** [signOut], blocking until the provider work is done (tests). */
     public fun signOutNow(endProviderSession: Boolean = false) {
-        finishSignOut(beginSignOut(), endProviderSession)
+        val held = beginSignOut()
+        PyreonUser.signedOut()
+        finishSignOut(held, endProviderSession)
     }
 
     private class HeldTokens(val access: List<String>, val refresh: List<String>, val idToken: String?) {

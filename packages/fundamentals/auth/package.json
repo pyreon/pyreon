@@ -86,7 +86,8 @@
           "PyreonOidcJose.kt",
           "PyreonOidcClient.kt",
           "PyreonOidcAuth.kt",
-          "@pyreon/storage/PyreonSecureStorage.kt"
+          "@pyreon/storage/PyreonSecureStorage.kt",
+          "@base/PyreonUser.kt"
         ]
       },
       "kotlinSdkOnly": [

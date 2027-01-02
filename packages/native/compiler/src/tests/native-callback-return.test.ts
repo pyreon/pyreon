@@ -129,12 +129,13 @@ export function App() {
     expect(loop).toContain('return')
   })
 
-  it('a tick that waits is awaited', () => {
+  it('a tick that waits is started, and the next one does not wait for it, as on the web', () => {
     const body = `await refresh(); if (busy()) return; n.set(1)`
     const { code, warnings } = transform(app(`const refresh = async () => { n.set(2) }; useInterval(async () => { ${body} }, 1000)`), { target: 'swift' })
     expect(warnings).toEqual([])
-    expect(code).toContain('let pyreonCallback = { () async -> Void in')
-    expect(code).toContain('await pyreonCallback()')
+    expect(code).not.toContain('await pyreonCallback()')
+    expect(code).toContain('let __first1 = refresh()')
+    expect(code).toContain('(try await __first1.wait())')
     expect(validateSwiftWithStubs(code).error ?? '').toBe('')
   }, 120_000)
 

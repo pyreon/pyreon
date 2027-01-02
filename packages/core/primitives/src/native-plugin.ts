@@ -71,6 +71,8 @@ export const primitivesPlugin: CompilerPlugin = {
   decls: {
     'native-module': {
       legacyKind: 'native-module',
+      // The class is the app's own: any of its methods may be `async`.
+      asyncMethods: 'all',
       swift: (decl, ctx) =>
         `@State private var ${ctx.ident(decl.name)} = ${decl.payload.moduleName}()`,
       kotlin: (decl, ctx) => {

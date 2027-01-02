@@ -209,6 +209,7 @@ const machineDecl: DeclEmitter = {
   // The declaration was a closed `machine` compiler kind before it moved here; the struct names the
   // compiler derives from a declaration's shape hash it under that name, so emitted names did not move.
   legacyKind: MACHINE_TYPE,
+  finishedMethods: ['send'],
   swift(decl, ctx) {
     const { initial, transitions } = payloadOf(decl)
     const lit = ctx.stringLiteral

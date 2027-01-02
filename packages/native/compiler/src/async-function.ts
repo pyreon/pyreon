@@ -1,14 +1,14 @@
-// Lowering of a component-local `async` function (`const shoot = async () => { await … }`).
-//
-// `await` is only legal inside an async scope on both targets, and a plain `func`/`fun` has none: Swift rejects `await`
-// in a non-async function, Kotlin rejects a suspend call outside a coroutine. An inline `async` HANDLER already gets
-// `Task { … }` / `pyreonAsyncScope.launch { … }`; the named function gets the same wrap, so a handler that calls it
-// stays an ordinary synchronous callback. That is fire-and-forget — which is all a function used as an event handler
-// needs, and all a Promise-returning one cannot offer: a function that RETURNS A VALUE is a Promise the caller may
-// `await`, and there is no equivalent here, so it is named in a warning instead of being silently mis-lowered.
+// What the emitters ask about the body of an `async` function, and the text both write around one that nobody waits for:
+// `Task { … }` / `pyreonAsyncScope.launch { … }`. A function that gives a promise is lowered in promise-lowering.ts.
 
 import { nilOnlyKind } from './nil-only'
 import type { ExprIR, StatementIR, TypeIR } from './types'
+
+/** `(async (): Promise<T> => { … })()`: a promise of the work in it. */
+export type AsyncBlock = Extract<ExprIR, { kind: 'call' }> & { callee: Extract<ExprIR, { kind: 'arrow' }> & { stmts: StatementIR[] } }
+
+export const isAsyncBlock = (e: ExprIR | undefined): e is AsyncBlock =>
+  e?.kind === 'call' && e.callee.kind === 'arrow' && e.callee.async === true && e.callee.params.length === 0 && e.callee.stmts !== undefined
 
 /**
  * Whether `body` contains a `return <value>` belonging to THIS function. A `return` inside a nested arrow belongs to
@@ -39,12 +39,9 @@ export function bodyReturns(body: readonly StatementIR[]): boolean {
   return walk(body)
 }
 
-/** Whether `body` awaits anything itself — not in a nested arrow. */
-export const bodyAwaits = (body: readonly StatementIR[]): boolean => bodyAwaitsFallible(body, () => true)
-
 /**
  * Whether `body` awaits a FALLIBLE expression belonging to THIS function (`isFallible` says which awaited expressions
- * can fail — a plugin request). Like {@link bodyReturnsValue} the walk stops at a nested arrow: an `await` inside one
+ * can fail — a plugin request, a promise of the app). Like {@link bodyReturnsValue} the walk stops at a nested arrow: an `await` inside one
  * belongs to that arrow's own async scope, which gets its own wrap.
  *
  * Why it matters: on the web a rejected `await` ends the async function there and is reported as an unhandled
@@ -55,9 +52,11 @@ export function bodyAwaitsFallible(body: unknown, isFallible: (e: ExprIR) => boo
   const walk = (node: unknown): boolean => {
     if (Array.isArray(node)) return node.some(walk)
     if (node === null || typeof node !== 'object') return false
-    const n = node as { kind?: string; expr?: ExprIR }
+    const n = node as { kind?: string; expr?: ExprIR; catchBody?: unknown; finallyBody?: unknown }
     if (n.kind === 'arrow') return false
     if (n.kind === 'await' && n.expr !== undefined && isFallible(n.expr)) return true
+    // What fails in a `try` with a `catch` ends there.
+    if (n.kind === 'try' && n.catchBody !== undefined) return walk(n.catchBody) || walk(n.finallyBody)
     return Object.values(node).some(walk)
   }
   return walk(body)
@@ -66,7 +65,7 @@ export function bodyAwaitsFallible(body: unknown, isFallible: (e: ExprIR) => boo
 /**
  * What an unhandled failure in an async handler does natively: report it the way the web reports an unhandled
  * rejection, and stop. Swift prints to the device log; Kotlin prints to `System.err` (logcat `W/System.err`),
- * re-throwing a cancellation so a disposed composition's coroutine still unwinds as cancelled.
+ * re-throwing a cancellation, which is no error.
  */
 /**
  * The Swift concurrency `Task`, spelled through its module. An app's own model named `Task` — the first type a to-do
@@ -89,14 +88,14 @@ export function indentLines(text: string, by: number): string {
     .join('\n')
 }
 
-/** The warning for an async function the fire-and-forget wrap cannot represent. */
-export function asyncValueReturnWarning(name: string): string {
-  return (
-    `async function \`${name}\` returns a value — a Promise a caller may await — and native has no equivalent: the ` +
-    `fire-and-forget \`Task\` / coroutine launch it would need drops the result. Have it write its result to a ` +
-    `signal (\`result.set(value)\`) and read that, or keep the function behind a \`<Web>\` escape hatch.`
-  )
-}
+/** An `onMount(async () => { await … })` as the handler it is: it starts with the page and goes on without it. */
+export const mountHandler = (body: readonly StatementIR[]): ExprIR => ({
+  kind: 'arrow',
+  params: [],
+  body: { kind: 'literal', value: '' },
+  stmts: [...body],
+  async: true,
+})
 
 /**
  * Whether a function returns a function in one of its ways out. `isFunction` judges a returned value; a name the function
