@@ -22,7 +22,6 @@ Swift compares whole visible characters, the web compares code units. `'e\u0301'
 **Both**
 
 - `replace` and `replaceAll` read `$$`, `$&`, `` $` `` and `$'` in the replacement as the web does.
-- A value in a message of a chart that holds `$&` or `$$` is read as on the web.
 
 `===` between two texts is unchanged.
 
