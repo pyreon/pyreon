@@ -139,6 +139,26 @@ describe('RouteAnnouncer / useRouteAnnouncer', () => {
     expect(spoken.slice(said ? 1 : 0)).toEqual(['About', 'Slow'])
   })
 
+  it('a first page that was refused is announced when it shows after that', async () => {
+    let isOpen = false
+    const router = createRouter({ url: '/orders', routes: [{ path: '/orders', component: noop, beforeEnter: () => isOpen, meta: { title: 'Orders' } }] })
+    active = mount(
+      (
+        <RouterProvider router={router}>
+          <RouteAnnouncer />
+          <RouterView announceRouteChanges={false} />
+        </RouterProvider>
+      ),
+      document.createElement('div'),
+    )
+    await new Promise((r) => setTimeout(r, 10))
+    expect(region()).toBeNull()
+    isOpen = true
+    expect(await router.push('/orders')).toBe('committed')
+    await nextFrame()
+    expect(region()?.textContent).toBe('Orders')
+  })
+
   it('announces the initial route when announceInitial is set', async () => {
     const { dispose } = mountAnnouncer('/about', { announceInitial: true })
     active = dispose

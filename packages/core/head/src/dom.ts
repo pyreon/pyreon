@@ -1,5 +1,6 @@
-import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
+import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadEntry, type HeadTag } from './context'
 import { _serverParts } from '@pyreon/core/internal'
+import { effect, effectScope, untrack } from '@pyreon/reactivity'
 import { _holds } from '@pyreon/reactivity/internal'
 import { headAttrs } from './attr-guard'
 import { applyTitleTemplate } from './title'
@@ -111,6 +112,17 @@ export function syncDom(ctx: HeadContextValue): void {
   if (typeof document === 'undefined') return
 
   enter(ctx)
+  ctx.follows?.dispose()
+  ctx.follows = undefined
+  if (typeof ctx.resolveTitleTemplate() !== 'function') return writeHead(ctx)
+  // A template can read a signal, and only the write calls it. Who says the template, the title or anything else leaves in
+  // any order, so the effect belongs to none of them: each write ends the one before, and the last one starts none.
+  const scope = (ctx.follows = effectScope())
+  untrack(() => scope.runInScope(() => effect(() => writeHead(ctx))))
+}
+
+function writeHead(ctx: HeadContextValue): void {
+  if (typeof document === 'undefined') return
   readTags(document.head)
   const asking = [...heads].filter((head) => !head.waits)
   const tags = new Map<string, HeadTag>()
@@ -121,7 +133,7 @@ export function syncDom(ctx: HeadContextValue): void {
       if (tag.tag !== 'title') tags.set(tag.key as string, tag)
       else {
         // Each head calls its own `titleTemplate` only: one that throws does not stop the others.
-        if (head === ctx) head.title = applyTitleTemplate(tag.children ?? '', head.resolveTitleTemplate())
+        if (head === ctx) head.title = applyTitleTemplate(tag.children ?? '', head.resolveTitleTemplate(), tag.route)
         title = head.title
         titled.by = head
       }
@@ -159,6 +171,22 @@ export function syncDom(ctx: HeadContextValue): void {
   syncElementAttrs(document.documentElement, asking.map((head) => head.resolveHtmlAttrs()), ctx)
   syncElementAttrs(document.body, asking.map((head) => head.resolveBodyAttrs()), ctx)
   if (process.env.NODE_ENV !== 'production') first = document.head.firstElementChild
+}
+
+/**
+ * The view of a route says its title, before it shows its page: that is every click in an app, so it does nothing that the
+ * title does not need. It is called where the view renders, and lets that depend on nothing.
+ */
+export function syncTitle(ctx: HeadContextValue, id: symbol, entry: HeadEntry): void {
+  const { title, titleTemplate } = ctx.titleNow!(id, entry)
+  // One that waits does not write yet, another head can have a title that counts more, and a template that is a function is
+  // followed.
+  if (ctx.waits || heads.add(ctx).size > 1 || typeof titleTemplate === 'function') return untrack(() => syncDom(ctx))
+  if (!title) return
+  ctx.title = applyTitleTemplate(title.children ?? '', titleTemplate, title.route)
+  titled.by = ctx
+  asked.set('', ctx.title)
+  if (document.title !== ctx.title) document.title = ctx.title
 }
 
 /**

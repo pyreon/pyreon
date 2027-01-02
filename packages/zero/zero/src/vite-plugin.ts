@@ -81,6 +81,7 @@ import {
 	warnIsrAuthRisk,
 	generateRouteModuleFromRoutes,
 	routesDeclareLoadersSync,
+	routesDeclareTitlesSync,
 	scanRouteFiles,
 	scanRouteFilesWithExports,
 	invalidateRouteScanCache,
@@ -949,27 +950,26 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 			// the SAME values so `publicEnv()` is hydration-consistent.
 			const publicEnvVars = await loadPublicEnvVars(envMode, envDir)
 
-			// Router loader flag (production builds only). `false` compiles the
-			// router's loader engine out of the bundle (about 3.2 KB gz); `true` folds
-			// the router's own guard away. Defining it EITHER way is the point:
+			// Router flags (production builds only). `false` compiles a part of the
+			// router out of the bundle: the loader engine (about 3.2 KB gz), or what
+			// hands the title of a route to the head (about 0.45 KB gz); `true` folds
+			// the router's own guard away. Defining them EITHER way is the point:
 			// left undefined, the guard stays as a runtime check. Dev never sets
-			// it, so adding a loader mid-session needs no restart. A value the
+			// them, so adding a loader mid-session needs no restart. A value the
 			// user defined themselves always wins — it is the escape hatch for
 			// routes that live outside src/routes, which createApp checks for.
-			const userDefine = viteUserConfig.define ?? {}
-			const routerLoadersDefine: Record<string, string> =
-				configEnv?.command === "build" &&
-				!("globalThis.__PYREON_ROUTER_LOADERS__" in userDefine)
-					? {
-							"globalThis.__PYREON_ROUTER_LOADERS__": String(
-								routesDeclareLoadersSync(
-									join(folder, "src", "routes"),
-									{ existsSync, readdirSync, readFileSync, statSync },
-									hasServer(config),
-								),
-							),
-						}
-					: {};
+			const routerDefines: Record<string, string> = {}
+			if (configEnv?.command === "build") {
+				const routesFolder = join(folder, "src", "routes")
+				const fs = { existsSync, readdirSync, readFileSync, statSync }
+				const flags = {
+					"globalThis.__PYREON_ROUTER_LOADERS__": () => routesDeclareLoadersSync(routesFolder, fs, hasServer(config)),
+					"globalThis.__PYREON_ROUTER_TITLES__": () => routesDeclareTitlesSync(routesFolder, fs),
+				}
+				for (const [flag, isNeeded] of Object.entries(flags)) {
+					if (!(flag in (viteUserConfig.define ?? {}))) routerDefines[flag] = String(isNeeded())
+				}
+			}
 
 			// Build-time gate: if the app declared `zero({ env })`, validate the
 			// PUBLIC env NOW — a missing/invalid declared var FAILS the build (warns
@@ -1038,7 +1038,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 					// so without it `mode: 'isr'`, `base`, `ssr.mode` and
 					// `routeRules` never reached the runtime.
 					__ZERO_SERVER_CONFIG__: JSON.stringify(serializeServerConfig(config).value),
-					...routerLoadersDefine,
+					...routerDefines,
 				},
 			};
 		},

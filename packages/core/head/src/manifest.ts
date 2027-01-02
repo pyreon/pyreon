@@ -68,7 +68,7 @@ const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
       kind: 'hook',
       signature: 'useHead(input: UseHeadInput | (() => UseHeadInput)): void',
       summary:
-        'Register head tags from any component in the tree. Pass a static `UseHeadInput` object for one-shot registration, or a `() => UseHeadInput` thunk for reactive re-registration when signal reads inside the thunk change. In the browser it needs a `RouterProvider` or a `HeadProvider` above it; on the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else the call does nothing and does not throw. The entries go with the component; the tab keeps the last title until another one is set, except that `resetScope(\'user\')` empties a title whose page is gone.',
+        'Register head tags from any component in the tree. Pass a static `UseHeadInput` object for one-shot registration, or a `() => UseHeadInput` thunk for reactive re-registration when signal reads inside the thunk change. In the browser it needs a `RouterProvider` or a `HeadProvider` above it; on the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else the call does nothing and does not throw. The entries go with the component; the tab keeps the last title until another one is set, except that `resetScope(\'user\')` empties a title whose page is gone. The `meta.title` of a route counts as the first `useHead({ title })` of its component, so a `titleTemplate` applies to it, and a title that the page says itself counts more.',
       example: `// Static:
 useHead({ title: "My Page", meta: [{ name: "description", content: "..." }] })
 

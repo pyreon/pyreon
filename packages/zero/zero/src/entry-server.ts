@@ -246,6 +246,24 @@ const NO_PAGES: PagePurges = {
   revalidateAll: async () => {},
 }
 
+/** Does this record, its not-found page or a descendant have a title? */
+function declaresTitle({ meta, notFoundMeta, children }: RouteRecord): boolean {
+  return !!(meta?.title || notFoundMeta?.title || children?.some(declaresTitle))
+}
+
+/**
+ * A production build leaves the titles of routes out when no file in
+ * src/routes has one. Say so when a route that the scan did not see has one.
+ */
+function warnTitlesCompiledOut(routes: RouteRecord[]): void {
+  if ((globalThis as { __PYREON_ROUTER_TITLES__?: boolean }).__PYREON_ROUTER_TITLES__ !== false || !routes.some(declaresTitle)) return
+  console.warn(
+    '[Pyreon] A route declares a title, but this build compiled route titles out: ' +
+      "zero's scan of src/routes found none, and a route defined elsewhere is not visible to it. " +
+      "Add `define: { 'globalThis.__PYREON_ROUTER_TITLES__': 'true' }` to your Vite config.",
+  )
+}
+
 /**
  * Create the SSR request handler for production. It has ONE page cache, for
  * `mode: 'isr'` and for every page with `renderMode = 'isr'`, set with
@@ -311,6 +329,7 @@ export function createServer(options: CreateServerOptions): ZeroServer {
     // hydration doesn't mismatch.
     ...(config.base && config.base !== '/' ? { base: config.base } : {}),
   })
+  warnTitlesCompiledOut(options.routes)
 
   const { resolvedTemplate, resolvedClientEntry, clientFiles } = resolveServerTemplate(options)
 

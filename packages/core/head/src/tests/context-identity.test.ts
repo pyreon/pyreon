@@ -21,16 +21,18 @@
  * the build tool now creates SHARED CHUNKS across sub-entries, so the
  * shared `context.ts` gets hoisted into a single chunk (`lib/context.js`)
  * that every other sub-entry imports via relative-path `./context.js`.
- * `createContext(null)` runs exactly once at runtime; `HeadContext` is
- * one Symbol across every sub-entry's bundle. No per-package
- * externalization / self-package-import workaround needed.
+ * `HeadContext` is one Symbol across every sub-entry's bundle. No
+ * per-package externalization / self-package-import workaround needed.
+ *
+ * The context itself is made in `@pyreon/core/internal` (`_HeadContext`),
+ * where the router finds it too: this package calls `createContext` nowhere.
  *
  * Structural assertions (the BUG-CLASS-LOCK — same intent, cleaner shape):
- *   1. `lib/context.js` is the ONLY bundle that calls `createContext(`.
- *   2. EVERY other published JS file under `lib/` (including
- *      `lib/_chunks/*.js` shared chunks the tool emits) has ZERO
- *      `createContext` references — they all import `HeadContext` from
+ *   1. `lib/context.js` is the ONLY bundle that takes `_HeadContext` from
+ *      `@pyreon/core/internal`; every other one imports `HeadContext` from
  *      `./context.js`, sharing the single Symbol identity.
+ *   2. EVERY published JS file under `lib/` (including `lib/_chunks/*.js`
+ *      shared chunks the tool emits) has ZERO `createContext` references.
  *
  * Together these invariants make the bug class structurally impossible
  * to re-introduce silently — any future regression (e.g. downgrade of
@@ -77,31 +79,25 @@ function publishedJsFiles(): string[] {
 describe.skipIf(!libExists)(
   '@pyreon/head bundle-level HeadContext identity (regression for the SSG-Meta-dropped bug)',
   () => {
-    // ── Invariant 1: ONE createContext call across all bundles ───────
+    // ── Invariant 1: ONE bundle takes the context from core ──────────
     //
     // `lib/context.js` is the canonical single chunk. Every other
-    // sub-bundle / shared chunk should import `HeadContext` from it,
-    // NOT inline a fresh `createContext(null)` call.
+    // sub-bundle / shared chunk should import `HeadContext` from it.
 
-    it('lib/context.js is the SINGLE bundle that calls createContext()', () => {
-      const src = read('context.js')
-      // 2 occurrences = the `import { createContext }` line + the actual
-      // `createContext(null)` call at module init. This is the SOURCE OF
-      // TRUTH for HeadContext's Symbol identity.
-      expect(src.match(/createContext/g)?.length ?? 0).toBe(2)
-      expect(src).toContain('createContext(null)')
+    it('lib/context.js is the SINGLE bundle that takes the context from @pyreon/core/internal', () => {
+      expect(read('context.js')).toMatch(/import \{[^}]*\b_HeadContext\b[^}]*\} from "@pyreon\/core\/internal"/)
+      expect(publishedJsFiles().filter((rel) => read(rel).includes('_HeadContext'))).toEqual(['context.js'])
     })
 
-    // ── Invariant 2: ZERO createContext references in EVERY other JS ──
+    // ── Invariant 2: ZERO createContext references in EVERY JS ───────
     //
     // Covers both the top-level sub-entries AND the `_chunks/*.js` files
     // the build tool now emits — any file that contains `createContext`
     // would be running it at module-init and minting its own Symbol.
 
-    it('NO other lib/*.js (or lib/_chunks/*.js) calls createContext()', () => {
+    it('NO lib/*.js (or lib/_chunks/*.js) calls createContext()', () => {
       const offenders: Array<{ file: string; count: number }> = []
       for (const rel of publishedJsFiles()) {
-        if (rel === 'context.js') continue
         const count = read(rel).match(/createContext/g)?.length ?? 0
         if (count > 0) offenders.push({ file: rel, count })
       }

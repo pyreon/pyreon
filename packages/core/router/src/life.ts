@@ -94,3 +94,6 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   // Another not-found page than the server's: the guards of the browser chose it.
   return isSame && isAlive() && path.peek() === at && router._guardNotFound === served
 }
+
+/** Whether the page that shows has replaced an error: its first load was refused, or failed. Asked in an `afterEach`. */
+export const _isAfterError = (router: Router): boolean => (router as RouterInstance)._isAfterError === true

@@ -118,7 +118,7 @@ An index key is per `useHead` call: two components' first inline scripts are bot
 
 1. **`props.context`** — explicit context (for isolation / custom SSR pipelines)
 2. **An outer `HeadContext` already in scope** — inherited transparently
-3. **A fresh `HeadContext`** — root-level fallback (pure CSR)
+3. **A fresh `HeadContext`** — root-level fallback (pure CSR). Below a router it is the head of the whole app: a `useHead()` outside of the provider finds it too
 
 This means `renderWithHead(<HeadProvider><App /></HeadProvider>)` composes correctly without manual plumbing — the outer ctx that `renderWithHead` pushed is inherited by the inner provider. A nested `<HeadProvider>` (e.g. inside another `<HeadProvider>`, or inside a meta-framework's `App` that mounts one unconditionally) **inherits, not isolates**. Pass `context={createHeadContext()}` explicitly when you genuinely want isolation (iframe / micro-frontend boundary).
 

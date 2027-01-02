@@ -844,6 +844,14 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
     expect(b?.cause).toContain('with a refusal')
   })
 
+  it('explains a template around a meta.title that has it already', () => {
+    const d = diagnoseError(
+      '[Pyreon] The titleTemplate "%s | Acme" goes around the title of the route "/pricing", and its meta.title "Pricing | Acme" has "| Acme" already. Write only the name of the page in meta.title.',
+    )
+    expect(d?.cause).toContain('The `meta.title` of /pricing is "Pricing | Acme"')
+    expect(d?.fix).toContain('Write only the name of the page')
+  })
+
   it('explains a failed Link navigation without onError', () => {
     const d = diagnoseError('[Pyreon Router] The navigation to "/dash" failed. Pass `onError` to createRouter to report it.')
     expect(d?.cause).toContain('/dash')

@@ -94,4 +94,5 @@ export {
   _runsInBrowser,
 } from './unique-id'
 export { _missingLocale } from './missing-locale'
+export { _HeadContext, _HiddenPart, _RouteTitles, type _TitleEntry, type _TitleHead } from './page-head'
 export { _logFailure, _noteReported } from './reported-errors'

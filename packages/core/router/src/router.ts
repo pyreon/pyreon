@@ -930,6 +930,8 @@ const resetRouter: Holder<RouterInstance> = (kit, router) => kit.router(router)
 // The check is written out at each use site instead of being read into a
 // local: esbuild and Bun do not fold a define through a local alias, so an
 // aliased flag would silently keep the engine in their bundles.
+//
+// `globalThis.__PYREON_ROUTER_TITLES__` is the same for the titles of routes (titles.ts, about 0.45 KB gz).
 
 export function createRouter<TNames extends string = string>(
   options: RouterOptions | RouteRecord[],
@@ -2567,9 +2569,9 @@ export function createRouter<TNames extends string = string>(
     }
   }
 
-  /** The title belongs to the page, not to a memory router in it. */
+  /** The title belongs to the page, not to a memory router in it. Where a head writes it, the view of the route says it there (`sayTitle`). */
   function titleDocument({ meta }: ResolvedRoute): void {
-    if (ownsPage && meta.title) document.title = meta.title
+    if (ownsPage && meta.title && !router._titles?.isWritten()) document.title = meta.title
   }
 
   async function commitNavigation(
@@ -2603,6 +2605,7 @@ export function createRouter<TNames extends string = string>(
       isTold = !router._isHeld
       // Unless a view says more: a layout that stays can show an error.
       router._shows ||= 'page'
+      router._isAfterError = initialError.peek() !== null
       // The `from` a later data request for this route sends (see
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
@@ -2657,7 +2660,7 @@ export function createRouter<TNames extends string = string>(
       else syncBrowserUrl(path, replace)
       memShown = memIdx
 
-      titleDocument(to)
+      titleDocument(to._loaderNotFound ? pageOf(to, true) : to)
 
       // Drop loader data for routes no longer matched — EXCEPT
       // `staleWhileRevalidate` ones, whose whole contract is "on return, serve the

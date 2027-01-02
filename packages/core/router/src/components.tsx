@@ -15,6 +15,7 @@ import { hasLoader } from './loader-data-store'
 import { _setDefaultChromeLayout, sameParams, staysMounted } from './match'
 import { isLazy, RouterContext, setActiveRouter } from './router'
 import { ViewScopeContext, viewScopeOf } from './tab-context'
+import { offerTitles, sayTitle } from './titles'
 import type { LazyComponent, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 
 // ─── RouterProvider ───────────────────────────────────────────────────────────
@@ -48,6 +49,7 @@ export function provideRouter(router: Router): void {
   // Push router into the context stack — isolated per request in SSR via ALS,
   // isolated per component tree in CSR.
   provide(RouterContext, instance)
+  if ((globalThis as { __PYREON_ROUTER_TITLES__?: boolean }).__PYREON_ROUTER_TITLES__ !== false) offerTitles(instance)
   instance._providers++
   // For an app that reads the route without a view, when a navigation was refused before this. Else it has been asked for.
   queueMicrotask(() => void instance._startInitialNavigation?.().catch(() => {}))
@@ -272,7 +274,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
       return router.afterEach((to) => {
         // Each tab has its own root view; only the active tab's announces.
         if (tab !== null && router.activeTab() !== tab) return
-        if (to.path === prevPath) return // same-path (query/hash) — not a page change
+        if (to.path === prevPath && !router._isAfterError) return // same-path (query/hash) — not a page change
         prevPath = to.path
         if (props.announceRouteChanges !== false) announceRouteChange(to.path)
       })
@@ -358,8 +360,12 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
     },
   )
 
+  // Before what the component of the route says.
+  const title = (globalThis as { __PYREON_ROUTER_TITLES__?: boolean }).__PYREON_ROUTER_TITLES__ !== false ? sayTitle(router, () => depthEntry().rec) : undefined
+
   const child = (): VNodeChild => {
     const { rec, comp, route } = depthEntry()
+    title?.say?.(rec)
     shown?.cell.read.dispose()
     shown = null
     if (!rec) {

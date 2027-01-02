@@ -1942,29 +1942,56 @@ function walkRouteFilesSync(routesDir: string, fs: SyncRouteFs): string[] | null
 }
 
 /**
+ * Does `needs` hold for a file in the routes directory? What is asked decides
+ * whether a production build leaves a part of the router out, so every doubt
+ * answers `true`: a missing or unreadable directory, and any file that cannot
+ * be read. A wrong `true` costs bytes; a wrong `false` would break a page.
+ * Synchronous for the same reason as `resolveAutoModeSync` — the plugin's
+ * `config()` hook is.
+ */
+function someRouteFileSync(
+  routesDir: string,
+  fs: SyncRouteFs,
+  needs: (file: string, exports: () => RouteFileExports) => boolean,
+): boolean {
+  const files = walkRouteFilesSync(routesDir, fs)
+  if (!files) return true
+  try {
+    return files.some((f) => needs(f, () => detectRouteExports(fs.readFileSync(`${routesDir}/${f}`, 'utf-8'))))
+  } catch {
+    return true
+  }
+}
+
+/**
  * Does any file route declare loader data — a `loader` export or a
  * `.server.ts` server-loader sibling — or, with a server (`asksServer`),
  * `middleware`, which a click asks for through the same engine? Drives the
- * production build's `globalThis.__PYREON_ROUTER_LOADERS__` define, where `false` compiles the
- * router's loader engine out, so every doubt answers `true`: a missing or
- * unreadable routes directory, and any file that cannot be read. A wrong
- * `true` costs bytes; a wrong `false` would break a page. Synchronous for the
- * same reason as `resolveAutoModeSync` — the plugin's `config()` hook is.
+ * production build's `globalThis.__PYREON_ROUTER_LOADERS__` define, where
+ * `false` compiles the router's loader engine out.
  */
 export function routesDeclareLoadersSync(routesDir: string, fs: SyncRouteFs, asksServer = false): boolean {
-  const files = walkRouteFilesSync(routesDir, fs)
-  if (!files) return true
-  for (const f of files) {
-    if (SERVER_LOADER_FILE.test(f)) return true
-    try {
-      const found = detectRouteExports(fs.readFileSync(`${routesDir}/${f}`, 'utf-8'))
-      if (found.hasLoader || (asksServer && found.hasMiddleware)) return true
-    } catch {
-      return true
-    }
-  }
+  return someRouteFileSync(routesDir, fs, (file, exports) => {
+    if (SERVER_LOADER_FILE.test(file)) return true
+    const { hasLoader, hasMiddleware } = exports()
 
-  return false
+    return hasLoader || (asksServer && hasMiddleware)
+  })
+}
+
+/**
+ * Does any file route have a title in its `meta`? Drives the production
+ * build's `globalThis.__PYREON_ROUTER_TITLES__` define, where `false` leaves
+ * out what hands the title of a route to the head. A `meta` that is not a
+ * plain literal can have one, and so can a literal with an escape in it.
+ */
+export function routesDeclareTitlesSync(routesDir: string, fs: SyncRouteFs): boolean {
+  return someRouteFileSync(routesDir, fs, (file, exports) => {
+    if (SERVER_LOADER_FILE.test(file)) return false
+    const { hasMeta, metaLiteral = 'title' } = exports()
+
+    return hasMeta && /title|\\/.test(metaLiteral)
+  })
 }
 
 /**

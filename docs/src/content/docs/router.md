@@ -602,7 +602,17 @@ const routes = [
 // (title from child overrides parent, requiresAuth is inherited)
 ```
 
-The router sets `document.title` to the `meta.title` of every page that it shows, since 0.64 of the first one too.
+The router sets `document.title` to the `meta.title` of every page that a `<RouterView>` shows. Since 0.64 that includes the first page, and the server writes the title into the HTML.
+
+In an app that uses [`@pyreon/head`](/docs/head), `meta.title` counts as if the component of the route said `useHead({ title })` first. So the order is the same on the server, on the first page and after a click, and the last one counts:
+
+1. What the layouts say: the `meta.title` of their own route, then their `useHead()`.
+2. The `meta.title` of the page's own route.
+3. What the page itself says with `useHead()`.
+
+A `titleTemplate` applies to `meta.title` too. With `titleTemplate: '%s | Acme'` in the layout, write only `meta: { title: 'Pricing' }`. A page whose title stands alone says `useHead({ titleTemplate: '%s' })`. The template has to come from below the `<RouterProvider>` or from a `<HeadProvider>` around it.
+
+With [tabs](#tab-stacks), only the tab that shows gives the title.
 
 **Extending `RouteMeta` via module augmentation:**
 
@@ -2145,6 +2155,8 @@ A chain with a `hasServerMiddleware` record and no server loader makes the same 
 ### Compiling loaders out
 
 Defining `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time removes the loader engine (cache, in-flight dedup, stale-while-revalidate, server-loader single-fetch) and the loader render path (pending components, link prefetch) from the bundle, about 3.2 KB gz. Leave it undefined and nothing changes. [@pyreon/zero](/docs/zero#router-loaders-are-compiled-out-when-unused) sets it automatically in production builds; any other Vite app can set it in `define` when none of its routes has a loader. With the flag `false`, loaders are skipped — define it only when you have none.
+
+`globalThis.__PYREON_ROUTER_TITLES__` as `false` does the same for what hands a `meta.title` to the head (about 0.45 KB gz), for an app whose routes have no titles.
 
 ### redirect() — control-flow from inside a loader
 

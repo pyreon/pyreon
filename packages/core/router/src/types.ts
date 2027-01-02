@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { _TitleHead } from '@pyreon/core/internal'
 import type { AddressCode, DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
@@ -49,7 +50,11 @@ export type ExtractParams<T extends string> = T extends `${string}:${infer Param
  * }
  */
 export interface RouteMeta {
-  /** The title of the document while the page shows: since 0.64 also for the first page. */
+  /**
+   * The title of the document while the page shows, since 0.64 also for the first page. With `@pyreon/head` it counts as
+   * if the component of the route said `useHead({ title })` first: a `titleTemplate` applies to it, and a title that the
+   * page says itself counts more.
+   */
   title?: string
   /** Page description (for meta tags) */
   description?: string
@@ -1141,6 +1146,26 @@ export interface Router<TNames extends string = string> {
 import type { Computed, Signal } from '@pyreon/reactivity'
 import type { SizedMap } from '@pyreon/sized-map'
 
+/** The view of a route, and the title that it says (`titles.ts`). */
+export interface ViewTitle {
+  /** The head that stands around it. */
+  own: _TitleHead | null
+  /** There is a head: it hears the title now, and from `say` the one of every page that comes. */
+  start(head: _TitleHead): void
+  /** Another page shows. Only there when there is a head. */
+  say?: (route: RouteRecord | null) => void
+}
+
+/** What the views in the page say about its title (`titles.ts`). */
+export interface ViewTitles {
+  /** The inner view last. */
+  views: Set<ViewTitle>
+  /** The head of the document, for the views without one of their own. */
+  head?: _TitleHead | undefined
+  /** Whether a head writes the title of the page now. If not, the router does. */
+  isWritten: () => boolean
+}
+
 export interface RouterInstance extends Router {
   routes: RouteRecord[]
   /** Normalized base path (e.g. "/app"), empty string if none */
@@ -1276,6 +1301,10 @@ export interface RouterInstance extends Router {
    * (`_beforeHydration`). Empty, or not set: no page has been shown, by a view that is there, or because there is none.
    */
   _shows?: 'page' | 'drawn' | '' | RouteRecord | undefined
+  /** `null`: no route has a title. Not set: nobody has asked yet. */
+  _titles?: ViewTitles | null
+  /** The page that a navigation has brought last stands where an error was (`_initialError`). */
+  _isAfterError?: boolean
   /** The app is not mounted yet (`_beforeHydration`): a page that comes meanwhile is told to `afterEach` when a view shows it. */
   _isHeld?: boolean
   /** The page on the screen was stored for another query, and the one of the address is on its way (`_hydrateStored`). */

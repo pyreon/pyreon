@@ -246,6 +246,8 @@ export default defineConfig({
 })
 ```
 
+Since 0.64 it is the same for the titles of routes. When no route in `src/routes` has a `title` in its `meta`, a production build defines `globalThis.__PYREON_ROUTER_TITLES__` as `false` and leaves out what hands them to the [head](/docs/router#route-metadata) (about 0.45 KB gz). If a route that you pass by hand is the only one with a `meta.title`, set the value to `'true'` yourself. An app with a server says so when it starts.
+
 ## File-System Routing
 
 Routes live in `src/routes/`. The file path maps directly to the URL:

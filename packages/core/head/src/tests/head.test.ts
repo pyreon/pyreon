@@ -496,6 +496,23 @@ describe('useHead — CSR', () => {
     expect(document.title).toBe('CSR Page - App')
   })
 
+  test('titleTemplate function follows the signals it reads, and nothing calls it after its component has left', () => {
+    const count = signal(1)
+    const template = vi.fn((t: string) => `(${count()}) ${t}`)
+    function Page() {
+      useHead({ title: 'Inbox', titleTemplate: template })
+      return h('span', null)
+    }
+    const unmount = mount(h(HeadProvider, { context: ctx, children: h(Page, null) }), container)
+    expect(document.title).toBe('(1) Inbox')
+    count.set(2)
+    expect(document.title).toBe('(2) Inbox')
+    unmount()
+    template.mockClear()
+    count.set(3)
+    expect(template).not.toHaveBeenCalled()
+  })
+
   test('removes stale elements when tags change', () => {
     const show = signal(true)
     function Page() {

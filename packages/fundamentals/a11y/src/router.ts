@@ -18,6 +18,7 @@ import { nativeCompat, onMount } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'
 import { _lastingWith } from '@pyreon/reactivity/internal'
 import { type ResolvedRoute, useRouter } from '@pyreon/router'
+import { _isAfterError } from '@pyreon/router/internal'
 import { announce, type A11yPoliteness, type AnnounceOptions } from './announce'
 
 export interface RouteAnnouncerOptions {
@@ -107,10 +108,11 @@ function announceRoutes(options: RouteAnnouncerOptions): void {
       warnIfRouterAlsoAnnounces()
     }
     if (options.announceInitial) fire(router.currentRoute(), null)
-    // The page that the app starts with, when it shows after this: a screen reader reads that by itself.
+    // The page that the app starts with, when it shows after this: a screen reader reads that by itself. Not one that was
+    // refused first: the screen reader has read the error.
     let start: string | null = router.currentRoute().path
     return router.afterEach((to: ResolvedRoute, from: ResolvedRoute) => {
-      const isStart = from.matched.length === 0 && to.path === start
+      const isStart = from.matched.length === 0 && to.path === start && !_isAfterError(router)
       start = null
       if (!isStart) fire(to, from)
     })

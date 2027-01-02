@@ -1,10 +1,11 @@
 import { onMount, useContext } from '@pyreon/core'
-import { _countServerPart, _islandAlone } from '@pyreon/core/internal'
-import { effect, getContextOwner, isClient, onScopeDispose } from '@pyreon/reactivity'
-import { _address, _currentScope, _lasting } from '@pyreon/reactivity/internal'
+import { _countServerPart, _HiddenPart } from '@pyreon/core/internal'
+import { effect, isClient, onScopeDispose } from '@pyreon/reactivity'
+import { _currentScope, _lasting } from '@pyreon/reactivity/internal'
+import { headOfApp } from './app-head'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
-import { createHeadContext, documentAttrValue, HeadContext } from './context'
-import { enter, syncDom } from './dom'
+import { documentAttrValue, HeadContext } from './context'
+import { enter, syncDom, syncTitle } from './dom'
 
 /**
  * Cast a strict tag interface to the internal props format, without the
@@ -31,7 +32,7 @@ function explicitKey(tag: string, key: string | undefined): string | undefined {
   return key ? `key:${tag}:${key}` : undefined
 }
 
-function buildEntry(o: UseHeadInput): HeadEntry {
+function buildEntry(o: UseHeadInput, isOut: (() => boolean) | undefined): HeadEntry {
   const tags: HeadTag[] = []
   if (o.title != null) tags.push({ tag: 'title', key: 'title', children: o.title })
   // Every derived key names its tag kind (`meta:`, `script:` for a `src`,
@@ -157,31 +158,22 @@ function buildEntry(o: UseHeadInput): HeadEntry {
     titleTemplate: o.titleTemplate,
     htmlAttrs: o.htmlAttrs,
     bodyAttrs: o.bodyAttrs,
+    isOut,
   }
 }
 
-/**
- * The head of an app with a router, for a call in the browser with no `<HeadProvider>` above it. The first call puts it
- * on the root of the app, where every later one finds it, and a `<HeadProvider>` too. An island on a static page has no
- * router: the tags of its page stay as they are.
- */
+/** For the first call of an app with a router that has no `<HeadProvider>` above it. */
 function appHead(): HeadContextValue | undefined {
-  let app = getContextOwner()
-  if (!isClient || !app || !_address.peek()?.()) return
-  while (app._parent) app = app._parent
-  const root = app
-  const ctx = createHeadContext()
-  // An island can bring a router of its own.
-  ctx.island = _islandAlone()
-  root.provideContext(HeadContext.id, ctx)
+  const made = headOfApp()
+  if (!made) return
+  const { ctx, root } = made
   // A page mounts in one go. Before all of it has registered, a tag of the server that belongs to a later component
   // looks stale: it would be removed and written again, and an inline script would run twice.
   ctx.waits = true
   _countServerPart(1)
   queueMicrotask(() => {
     ctx.waits = undefined
-    // An effect: a `titleTemplate` may read a signal, and only the write calls it.
-    if (root._isLive()) root.runInScope(() => effect(() => syncDom(ctx)))
+    if (root._isLive()) syncDom(ctx)
     _countServerPart(-1)
   })
 
@@ -208,30 +200,30 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   const scoped = isClient && _currentScope()
   const id = Symbol()
   const place = _lasting(useHead, input, () => ({}))
+  const isOut = useContext(_HiddenPart) ?? undefined
 
-  if (typeof input === 'function') {
-    if (isClient) {
-      // CSR: reactive — re-register whenever signals change
-      effect(() => {
-        ctx.add(id, buildEntry(input()), place)
-        syncDom(ctx)
-      })
-    } else {
-      // SSR: evaluate once synchronously (no effects on server)
-      ctx.add(id, buildEntry(input()), place)
-    }
-  } else {
-    ctx.add(id, buildEntry(input), place)
-    // The mount hook of an async component never runs: whoever ends the wait has to know that there is something to write.
-    if (ctx.waits) syncDom(ctx)
-    onMount(() => {
+  const say = (): void => ctx.add(id, buildEntry(typeof input === 'function' ? input() : input, isOut), place)
+
+  if (isClient && (typeof input === 'function' || isOut)) {
+    effect(() => {
+      // Another tab is selected: what the head has worked out is old.
+      isOut?.()
+      say()
       syncDom(ctx)
     })
+  } else {
+    // SSR: evaluate once synchronously (no effects on server)
+    say()
+    // The mount hook of an async component never runs: whoever ends the wait has to know that there is something to write.
+    if (ctx.waits) syncDom(ctx)
+    onMount(() => syncDom(ctx))
   }
 
   if (scoped) {
     // Not at the write: below a component that says something too, a nested head writes first.
     enter(ctx)
+    ctx.sync ??= () => syncDom(ctx)
+    if (ctx.titleNow) ctx.retitle ??= syncTitle.bind(null, ctx)
     // Not `onUnmount`, which a component whose setup throws after this call never reaches.
     onScopeDispose(() => {
       ctx.remove(id, place)

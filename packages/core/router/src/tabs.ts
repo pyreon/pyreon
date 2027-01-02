@@ -1,5 +1,6 @@
-import { h, provide } from '@pyreon/core'
+import { h, provide, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
+import { _HiddenPart } from '@pyreon/core/internal'
 import { computed, signal, untrack } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { _readAddress, resolvePage } from './match'
@@ -264,6 +265,8 @@ const RouterTabScope = (props: {
   // inside every tab, recursively.
   const { router, tab } = props
   provide(ViewScopeContext, { ...viewScopeOf(router), tab })
+  const isOut = useContext(_HiddenPart)
+  provide(_HiddenPart, () => router.activeTab() !== tab || !!isOut?.())
 
   return props.render()
 }
