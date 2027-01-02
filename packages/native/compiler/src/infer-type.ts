@@ -1668,6 +1668,8 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
+  // `const r: Record<string, number> = { a: 1 }` is a record, also when a type of the app has these fields.
+  if (s.declaredType.kind === 'map' && s.expr.kind === 'object') return s.declaredType
 
   return initial.kind === 'unknown' || keepsWrittenOptional(s, initial, ctx) ? annotatedBindingType(s.declaredType, ctx.enums) : initial
 }
@@ -3567,10 +3569,23 @@ export function pairRead(e: Extract<ExprIR, { kind: 'index' }>, ctx: InferenceCt
   return { kind: 'member', object: e.object, property: t.fields[e.index.value]!.name }
 }
 
+/** Why `xs.entries()` has no form yet: a list, a `Map` and a `Set` have one each, and nothing says which of them `xs` is. */
+function entriesOfUnknown(iterable: ExprIR, ctx: InferenceCtx): string | undefined {
+  if (iterable.kind !== 'call' || iterable.callee.kind !== 'member' || iterable.callee.property !== 'entries' || iterable.args.length > 0) return undefined
+  const of = iterable.callee.object
+  if (of.kind !== 'identifier' || inferType(of, ctx).kind !== 'unknown') return undefined
+
+  return (
+    `a loop over \`${of.name}.entries()\` has to know what \`${of.name}\` is on iOS and Android, and nothing says so here. ` +
+    `Give it its type: \`const ${of.name}: Row[] = …\`, or \`Map<string, Row>\`.`
+  )
+}
+
 /** Why a loop over `iterable` has nothing to walk over: `Object.keys(x)` of something whose names nobody knows here. */
 export function walksNothing(iterable: ExprIR, ctx: InferenceCtx): string | undefined {
   const called = objectCallOf(iterable, ctx)
-  if (called === undefined || walkedPairs(iterable, ctx) !== undefined) return undefined
+  if (walkedPairs(iterable, ctx) !== undefined) return undefined
+  if (called === undefined) return entriesOfUnknown(iterable, ctx)
   if ((rewriteObjectMapCall(iterable, ctx) ?? rewriteObjectKeys(iterable, ctx) ?? rewriteObjectValues(iterable, ctx)) !== null) return undefined
 
   return (

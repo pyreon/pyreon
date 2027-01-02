@@ -6,12 +6,21 @@ import { transform } from './first-party-plugins'
 
 const TARGETS = ['swift', 'kotlin'] as const
 
+const TYPES = `interface Box { m?: number; k?: number; label: string }
+interface Size { h?: number; d: number }
+interface Tile { w?: number; size: Size }
+interface Place { x: number }
+interface Item { id: number; tag?: string; at: Place }
+function halves(sizes: Size[]): number { let sum = 0; for (const { d } of sizes) { sum += d / 2 } return sum }
+`
+
 /** The body of a function that returns text, and what the web returns. */
 const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   // for (;;)
   forCount: ["let s = ''; for (let i = 0; i < 3; i++) { s += String(i) } return s", '012'],
   forNoStart: ['let i = 0; let s = 0; for (; ++i < 5; ) { s += i } return String(s)', '10'],
   forStepIsAName: ['const step = 0.25; let k = 0; for (let x = 0; x < 1; x += step) { k += 1 } return String(k)', '4'],
+  aSumOfFractionsInAFunctionOfTheFile: ['const sizes: Size[] = [{ d: 3 }, { d: 2 }]; return String(halves(sizes) + 1)', '3.5'],
   forStepIsAFraction: ['let k = 0; for (let x = 0.5; x < 3; x += 0.5) { k += 1 } return String(k)', '5'],
   forTwoCounters: ["let s = ''; for (let i = 0, j = 5; i < j; i++, j--) { s += String(i) + String(j) } return s", '051423'],
   forDoubles: ['let s = 0; for (let i = 1; i < 100; i *= 2) { s += i } return String(s)', '127'],
@@ -63,7 +72,7 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   ofNestedPattern: ["const xs = [{ at: { x: 1 }, tag: 'p' }]; let s = ''; for (const { at: { x }, tag } of xs) { s += tag + String(x) } return s", 'p1'],
   ofPairs: ['const xs = [[1, 2], [3, 4]]; let s = 0; for (const [a, b] of xs) { s = s * 10 + a * b } return String(s)', '32'],
   ofEntries: ["const xs = ['a', 'b']; let s = ''; for (const [i, x] of xs.entries()) { s += String(i + 1) + x } return s", '1a2b'],
-  ofEntriesNested: ["const xs = [{ n: 'a' }, { n: 'b' }]; let s = ''; for (const [i, { n }] of xs.entries()) { s += String(i) + n } return s", '0a1b'],
+  ofEntriesNested: ["const xs: { n: string }[] = [{ n: 'a' }, { n: 'b' }]; let s = ''; for (const [i, { n }] of xs.entries()) { s += String(i) + n } return s", '0a1b'],
   ofMap: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); let s = ''; for (const [k, v] of m) { s += k + String(v + 1) } return s", 'x2y3'],
   ofMapEntries: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); let s = ''; for (const [k, v] of m.entries()) { s += k + String(v) } return s", 'x1y2'],
   ofMapValuesOnly: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); let s = 0; for (const [, v] of m) { s += v } return String(s)", '3'],
@@ -77,9 +86,9 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   ofVariableOutside: ['let last = 0; for (last of [1, 2, 3]) { if (last === 2) break } return String(last)', '2'],
   ofLabel: ["let s = ''; outer: for (const [i, x] of ['a', 'b', 'c'].entries()) { for (const y of ['a', 'b']) { if (i === 1) continue outer; s += x + y } } return s", 'aaabcacb'],
   inRecord: ["const r: Record<string, number> = { b: 1, a: 2 }; let s = ''; for (const k in r) { s += k + String(r[k]) } return s", 'b1a2'],
+  inRecordWithTheFieldsOfAType: ["const r: Record<string, number> = { h: 1, d: 2 }; let s = ''; for (const k in r) { s += k + String(r[k]) } for (const [k, v] of Object.entries(r)) { s += k + String(v) } return s", 'h1d2h1d2'],
   inObject: ["const p = { x: 1, y: 2 }; let s = ''; for (const k in p) { s += k } return s", 'xy'],
   // functions and blocks
-  innerTypes: ['type Count = number; interface Box { n: Count } const box: Box = { n: 4 }; return String(box.n)', '4'],
   innerFunction: ['function twice(x: number): number { return x * 2 } return String(twice(4))', '8'],
   innerFunctionFirst: ['const r = twice(4); function twice(x: number): number { return x * 2 } return String(r)', '8'],
   innerFunctionsInOrder: ['const r = four(1); function four(x: number): number { return two(two(x)) } function two(x: number): number { return x * 2 } return String(r)', '4'],
@@ -105,13 +114,13 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   assignPattern: ['let x = 0; let y = 0; const p = { x: 3, y: 4 }; ({ x, y } = p); return String(x * 10 + y)', '34'],
   // patterns
   patternNested: ['const o = { a: { b: 1 }, c: [2, 3] }; const { a: { b }, c: [d, e] } = o; return String(b) + String(d) + String(e)', '123'],
-  patternDefault: ["interface Box { a?: number; b?: number; c: string } const o: Box = { b: 5, c: 'x' }; const { a = 3, b = 4, c: text } = o; return String(a) + String(b) + text", '35x'],
-  patternDefaultOfADefault: ['interface Box { a?: number; b?: number; c: number } const o: Box = { c: 1 }; const { a = 3, b = a + 1 } = o; return String(a) + String(b)', '34'],
-  patternDefaultInside: ['interface Size { w?: number; d: number } interface Box { size: Size } const o: Box = { size: { d: 1 } }; const { size: { w = 7 } } = o; return String(w)', '7'],
+  patternDefault: ["const o: Box = { k: 5, label: 'x' }; const { m = 3, k = 4, label: text } = o; return String(m) + String(k) + text", '35x'],
+  patternDefaultOfADefault: ["const o: Box = { label: 'x' }; const { m = 3, k = m + 1 } = o; return String(m) + String(k)", '34'],
+  patternDefaultInside: ['const o: Tile = { size: { d: 1 } }; const { size: { h = 7 } } = o; return String(h)', '7'],
   patternDefaultOfAList: ['const xs = [1]; const [a = 5, b = 6] = xs; return String(a) + String(b)', '16'],
-  patternDefaultRunsOnce: ['interface Box { a?: number; b?: number } let runs = 0; const next = (): number => { runs += 1; return runs }; const o: Box = { a: 9 }; const { a = next(), b = next() } = o; return String(a) + String(b) + String(b) + String(runs)', '9111'],
-  patternInAParameter: ['interface Size { h?: number; d: number } interface Box { w?: number; size: Size } const area = ({ w = 2, size: { h = 3 } }: Box): number => w * h; return String(area({ size: { d: 1 } })) + String(area({ w: 5, size: { h: 1, d: 1 } }))', '65'],
-  patternInACallback: ["interface Place { x: number } interface Item { id: number; tag?: string; at: Place } const rows: Item[] = [{ id: 1, at: { x: 4 } }, { id: 2, tag: 'b', at: { x: 5 } }]; return rows.map(({ id, tag = '-', at: { x } }) => String(id) + tag + String(x)).join()", '1-4,2b5'],
+  patternDefaultRunsOnce: ["let runs = 0; const next = (): number => { runs += 1; return runs }; const o: Box = { m: 9, label: 'x' }; const { m = next(), k = next() } = o; return String(m) + String(k) + String(k) + String(runs)", '9111'],
+  patternInAParameter: ['const area = ({ w = 2, size: { h = 3 } }: Tile): number => w * h; const small: Tile = { size: { d: 1 } }; const wide: Tile = { w: 5, size: { h: 1, d: 1 } }; return String(area(small)) + String(area(wide))', '65'],
+  patternInACallback: ["const rows: Item[] = [{ id: 1, at: { x: 4 } }, { id: 2, tag: 'b', at: { x: 5 } }]; return rows.map(({ id, tag = '-', at: { x } }) => String(id) + tag + String(x)).join()", '1-4,2b5'],
   patternRestOfList: ['const [first, ...others] = [1, 2, 3]; return String(first) + others.join()', '12,3'],
   // Object.is
   isText: ["const a = 'x'; return String(Object.is(a, 'x')) + String(Object.is(a, 'y'))", 'truefalse'],
@@ -119,7 +128,7 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   isNumber: ['const a = 2; return String(Object.is(a, 2)) + String(Object.is(a, -2))', 'truefalse'],
 }
 
-const CORPUS = Object.entries(CASES).map(([name, [body]]) => `export function c_${name}(): string { ${body} }`).join('\n')
+const CORPUS = TYPES + Object.entries(CASES).map(([name, [body]]) => `export function c_${name}(): string { ${body} }`).join('\n')
 
 describe('every statement gives the web result', () => {
   const names = caseNames(CORPUS)
@@ -143,6 +152,7 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a list whose next entry is written while it is walked', 'for (const [i, x] of xs.entries()) { xs[i + 1] = x }', /changes `xs` while it walks over it/],
     ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { if (pair[0] > 1) xs.pop() }', /changes `xs` while it walks over it/],
     ['a record that grows while for…in walks it', "const r: Record<string, number> = { a: 1 }; for (const k in r) { r[k + '!'] = 1 }", /changes entries of `r`/],
+    ['the entries of something without a known type', "const ys = [{ n: 'a' }]; for (const [i, { n }] of ys.entries()) { xs.push(i + n.length) }", /`ys\.entries\(\)` has to know what `ys` is.*`const ys: Row\[\] = …`/],
     ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`.*`map\.delete\(key\)`/],
     ['for await', 'const g = async (): Promise<void> => { for await (const x of xs) { xs.at(x) } }; g()', /Wait for the whole list first/],
     ['for…in of a list', 'let s = 0; for (const i in xs) { s += 1 }', /for \(const \[i, x\] of list\.entries\(\)\)/],

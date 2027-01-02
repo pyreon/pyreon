@@ -1,5 +1,5 @@
 import { forEachExpr } from './expr-walk'
-import { bindLocal, inferReturnType, inferType, walkedItemType, type InferenceCtx } from './infer-type'
+import { bindLocal, inferReturnType, inferType, walkedItemType, widenFloatLocals, type InferenceCtx } from './infer-type'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -73,6 +73,7 @@ export function refineParamFloatsFromCallSites(
         base.locals = saved
       }
     }
+    for (const fn of helperFns) if (widenLocals(fn, moduleCtx)) changed = true
     for (const fn of helperFns) scanFunction(fn, moduleCtx, moduleFns)
     for (const c of components) {
       const ctx = componentCtx(c)
@@ -112,11 +113,23 @@ function widenedBy(param: TypeIR, arg: TypeIR): TypeIR | undefined {
   return element === undefined ? undefined : { ...param, element }
 }
 
-/** A widened parameter can turn a `number` return fractional (`return n * 2`); re-infer it from the body. */
-function widenNumberReturn(fn: FunctionDecl, ctx: InferenceCtx): void {
-  if (fn.returnType.kind !== 'number' || fn.returnType.float === true) return
+/** A widened parameter can turn a `number` return fractional (`return n * 2`); re-infer it from the body. True when it did. */
+function widenNumberReturn(fn: FunctionDecl, ctx: InferenceCtx): boolean {
+  if (fn.returnType.kind !== 'number' || fn.returnType.float === true) return false
   const inferred = inferReturnType(fn.params, fn.body, ctx)
-  if (inferred.kind === 'number' && inferred.float === true) fn.returnType = inferred
+  if (inferred.kind !== 'number' || inferred.float !== true) return false
+  fn.returnType = inferred
+
+  return true
+}
+
+/** `let x = 0` in a function of the file is a Double when the function adds a fraction to it, as it is in one of a component. */
+function widenLocals(fn: FunctionDecl, ctx: InferenceCtx): boolean {
+  const own: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
+  for (const p of fn.params) own.locals.set(p.name, p.type)
+  widenFloatLocals(fn.body, own)
+
+  return widenNumberReturn(fn, ctx)
 }
 
 /**
