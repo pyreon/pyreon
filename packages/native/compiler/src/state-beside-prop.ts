@@ -87,10 +87,11 @@ function namesIn(pattern: Node): Node[] {
   }
 }
 
-/** Whether a constant holds a plain value: no function, and nothing that a hook or a function of the framework gives. */
+/** Whether a constant holds a plain value: no function, no collection, and nothing that a hook or a function of the framework gives. */
 function isPlainValue(init: Node, names: ParsedNames, isKnown: (name: string) => boolean): boolean {
   if (init === undefined || init === null) return true
-  if (FUNCTIONS.has(init.type)) return false
+  // A `new Set(…)` or `new Map(…)` can be changed, and the component keeps it then.
+  if (FUNCTIONS.has(init.type) || init.type === 'NewExpression') return false
   if (init.type !== 'CallExpression') return true
   const { callee } = init
   if (callee.type === 'MemberExpression') return !HOOK.test(callee.property.name ?? '')

@@ -102,6 +102,13 @@ function HandedOn(props: { value: string }) {
 }
 export function CaseHandedOn() { return <HandedOn value="p" /> }
 
+function Kept(props: { seen: string[] }) {
+  const seen = new Set<string>(props.seen)
+  const has = (word: string): boolean => seen.has(word)
+  return <Stack><Text>{has('a') ? 'seen' : 'new'}</Text><Text>{has('z') ? 'seen' : 'new'}</Text><Text>{String(props.seen.length)}</Text></Stack>
+}
+export function CaseKept() { return <Kept seen={['a', 'b']} /> }
+
 function Plain(props: { value: string }) {
   const value = 'own'
   return <Stack><Text>{value}</Text><Text>{props.value}</Text></Stack>
@@ -127,6 +134,7 @@ describe('what a component declares beside a prop of its name', () => {
       CaseTaken: ['p1|pqw'],
       CaseRows: ['own|a|b', 'own|more|a|b'],
       CaseHandedOn: ['p1|p'],
+      CaseKept: ['seen|new|2'],
       CasePlain: ['own|p'],
     })
   })
