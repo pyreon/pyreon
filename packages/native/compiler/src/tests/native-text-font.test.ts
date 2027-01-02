@@ -179,6 +179,7 @@ describe('the platforms take it', () => {
       ['a size and no weight in a bold one', { size: 'lg' }, '.fontWeight(.bold)', { size: 20, weight: 'bold' }],
       ['nothing of its own in a bold one', {}, '.fontWeight(.bold)', { weight: 'bold' }],
       ['a weight of a text that is cut', { weight: 'bold', truncate: true }, '', { weight: 'bold' }],
+      ['a size and a weight of a text that is cut', { size: 'lg', weight: 'bold', truncate: true }, '', { size: 20, weight: 'bold' }],
     ]
     const program = `import SwiftUI
 @MainActor func drawn<V: View>(_ view: V) -> Data { ImageRenderer(content: view.fixedSize()).cgImage!.dataProvider!.data! as Data }
