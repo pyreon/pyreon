@@ -1,14 +1,10 @@
-import remarkDirective from 'remark-directive'
-import remarkFrontmatter from 'remark-frontmatter'
-import remarkGfm from 'remark-gfm'
-import remarkMdx from 'remark-mdx'
-import remarkParse from 'remark-parse'
-import { unified, type Processor } from 'unified'
+import type { Processor } from 'unified'
 import type { Root } from 'mdast'
 import { emitJsx, type EmitOptions } from './emit-jsx'
 import { countWords, excerptOf } from './word-count'
 import { toJsExpression } from './serialize'
 import { parseFrontmatter } from './frontmatter'
+import { grammar, normalizeDirectiveFences } from './grammar'
 import { remarkCallout } from './remark-plugins/callout'
 import { remarkCodeGroup } from './remark-plugins/codegroup'
 import { remarkMathMermaidDetails } from './remark-plugins/math-mermaid-details'
@@ -36,6 +32,7 @@ import type { Heading } from '../types'
 let _currentCalloutContext: {
   source: string
   warnings: string[]
+  onUnknown: (name: string) => void
 } | null = null
 
 /** Internal — thin wrapper around `remarkCallout` that pulls its
@@ -57,10 +54,7 @@ function remarkCalloutThreadLocal(this: unknown) {
         '[@pyreon/zero-content] internal: remarkCalloutThreadLocal invoked without context — compileMarkdown contract violated',
       )
     }
-    const innerTransformer = remarkCallout({
-      source: ctx.source,
-      warnings: ctx.warnings,
-    })
+    const innerTransformer = remarkCallout(ctx)
     ;(innerTransformer as (t: Root) => void)(tree)
   }
 }
@@ -92,32 +86,14 @@ function remarkMathMermaidDetailsThreadLocal() {
 }
 
 function buildProcessor(mdxEnabled: boolean): Processor {
-  const base = unified()
-    .use(remarkParse)
-    .use(remarkFrontmatter, ['yaml'])
-    // `singleTilde: false` — GFM's default treats a SINGLE `~x~` as
-    // strikethrough, which collides with `~` meaning "approximately". Two
-    // such uses in one paragraph pair up and strike everything between them,
-    // across line breaks. On this repo's own benchmark prose, `layout is
-    // ~86% of that op … a small JS-only Pyreon cost (~+28%)` struck out the
-    // three lines between the two figures — the methodological caveat, which
-    // is exactly the content those pages exist to carry. 32 doc pages have a
-    // line with two or more single tildes.
-    //
-    // Nobody writing `~2.6×` means strikethrough, and `~~text~~` still works,
-    // so the option costs nothing and removes a whole class of silent damage.
-    .use(remarkGfm, { singleTilde: false })
-    .use(remarkDirective)
+  return grammar(mdxEnabled)
     .use(remarkCalloutThreadLocal)
     .use(remarkCodeGroup)
     // PR-M audit M6+M7+M8 — recognise `:::math` / `:::mermaid` /
     // `:::details` directives. Runs AFTER callout + codegroup so
     // unknown names land in those plugins' diagnostic surfaces
     // first; this one only handles its own three.
-    .use(remarkMathMermaidDetailsThreadLocal)
-  return mdxEnabled
-    ? (base.use(remarkMdx) as unknown as Processor)
-    : (base as unknown as Processor)
+    .use(remarkMathMermaidDetailsThreadLocal) as unknown as Processor
 }
 
 /**
@@ -184,6 +160,8 @@ export interface CompileResult {
    * when highlighting is disabled.
    */
   unknownLangs: string[]
+  /** Names of `:::name` blocks that nothing here knows. The page shows what is inside them. The Vite plugin says each once. */
+  unknownBlocks: string[]
 }
 
 export interface CompileOptions {
@@ -276,7 +254,12 @@ export async function compileMarkdown(
   // the synchronous `processor.parse`.
   // The plugins cut text out by position, so they need the string that is parsed.
   const normalized = normalizeDirectiveFences(body)
-  _currentCalloutContext = { source: normalized, warnings: compileWarnings }
+  const unknownBlocks = new Set<string>()
+  _currentCalloutContext = {
+    source: normalized,
+    warnings: compileWarnings,
+    onUnknown: (name) => unknownBlocks.add(name),
+  }
   let raw: Root
   let tree: Root
   try {
@@ -385,38 +368,8 @@ export async function compileMarkdown(
     hoistedEsm: [...hoistedEsm],
     warnings: compileWarnings,
     unknownLangs: [...unknownLangs],
+    unknownBlocks: [...unknownBlocks],
   }
-}
-
-/**
- * VitePress / Starlight / Docusaurus directive syntax tolerates `::: name`
- * (one or more spaces between the fence and the directive name);
- * remark-directive only accepts `:::name`. Pyreon docs authored before the
- * cutover used the space-form, and downstream consumers may still author in
- * it. We normalize before parsing — strip the space(s) so remark sees the
- * canonical form and the callout / codegroup / details plugins can fire.
- * Without this, `::: code-group` rendered as literal paragraph text in every
- * page that used it.
- *
- * The regex is anchored at line start (`m` flag), allows leading whitespace,
- * requires `:::` followed by at least one space and a valid identifier
- * (lowercase letter then alphanum/dash). The identifier rule is conservative
- * so we don't accidentally rewrite a code line that happens to start with
- * `::: ` in prose.
- *
- * Neither run crosses a line end. After the fence, `\s+` made a new directive of a
- * closing `:::` and a paragraph below it that starts in lower case.
- *
- * The leading run is `[^\S\n\r\u2028\u2029]*`, not `\s*`: under `m`,
- * `^\s*` restarted at every line start and swept all following blank lines,
- * quadratic in the newline count (1e5 blank lines took seconds). The output is
- * identical — a match that began on an earlier blank line only re-emitted
- * those lines through `$1`.
- *
- * @internal exported for testing
- */
-export function normalizeDirectiveFences(body: string): string {
-  return body.replace(/^([^\S\n\r\u2028\u2029]*):::[^\S\n\r\u2028\u2029]+([a-z][a-z0-9-]*)/gm, '$1:::$2')
 }
 
 /**
@@ -551,6 +504,7 @@ export function deriveSlug(absPath: string): string {
   // straight through. Single source of truth shared with the runtime
   // `__zcSlug` emitted by `virtual-collections.ts`.
   if (idx >= 0) return slugFromPath(stripped.slice(idx + marker.length))
+
   return basename(stripped)
 }
 
@@ -569,6 +523,7 @@ function stripMdExtension(path: string): string | null {
   if (dotIdx < 0) return null
   const ext = path.slice(dotIdx + 1).toLowerCase()
   if (ext === 'md' || ext === 'mdx') return path.slice(0, dotIdx)
+
   return null
 }
 

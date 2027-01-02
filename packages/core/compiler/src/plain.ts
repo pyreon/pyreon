@@ -405,26 +405,20 @@ function plainPass(
   // ── Emit-name selection ────────────────────────────────────────────────────
   // Emitted classic code calls `signal` / `computed` / `effect` by name so the
   // downstream transform's `isSignalCall` tracking sees the canonical shape.
-  // A module-scope user binding with the same name (that is NOT the reactivity
-  // import) forces an alias.
+  // A binding of the app with the same name, in any scope, forces an alias: the
+  // call `signal('green')` in `const signal = signal('green')` is that binding.
   const moduleScopeNames = new Set<string>()
   for (const stmt of program.body as N[]) {
     collectDeclaredNames(stmt, moduleScopeNames)
   }
-  const emitNames = { state: 'signal', derived: 'computed', effect: 'effect', store: 'createStore' }
-  if (moduleScopeNames.has('signal') && !reactivityImported.has('signal')) {
-    emitNames.state = '__plainSignal'
-  }
-  if (moduleScopeNames.has('computed') && !reactivityImported.has('computed')) {
-    emitNames.derived = '__plainComputed'
-  }
-  if (moduleScopeNames.has('createStore') && !reactivityImported.has('createStore')) {
-    emitNames.store = '__plainStore'
-  }
-  // `effect` imported from the plain source is stripped, freeing the name —
-  // only a NON-marker `effect` binding collides.
-  if (moduleScopeNames.has('effect') && !markers.has('effect') && !reactivityImported.has('effect')) {
-    emitNames.effect = '__plainEffect'
+  /** `isMaker`: the file's import of the name is the function itself, or is stripped. */
+  const isTaken = (name: string, isMaker: boolean): boolean => (moduleScopeNames.has(name) && !isMaker) || declaresNameDeep(program, name)
+  const emitNames = {
+    state: isTaken('signal', reactivityImported.has('signal')) ? '__plainSignal' : 'signal',
+    derived: isTaken('computed', reactivityImported.has('computed')) ? '__plainComputed' : 'computed',
+    // `effect` imported from the plain source is stripped, freeing the name.
+    effect: isTaken('effect', markers.has('effect') || reactivityImported.has('effect')) ? '__plainEffect' : 'effect',
+    store: isTaken('createStore', reactivityImported.has('createStore')) ? '__plainStore' : 'createStore',
   }
   const used = { state: false, derived: false, effect: false, store: false }
 

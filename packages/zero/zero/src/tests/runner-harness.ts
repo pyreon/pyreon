@@ -38,7 +38,7 @@ const LISTENING = /(?:running|Listening) on http:\/\/[\w.[\]:]+?:(\d+)/
  * reproduced). So readiness also asks `127.0.0.1:<port>` for a per-run token
  * file placed in the runner's client dir (`<entry dir>/client`); only this
  * runner returns it. On a mismatch the runner is stopped and started again on
- * a fresh port. Rejects (with the runner's output) if it exits first or
+ * a fresh port. Rejects (with the runner's output) if it exits by itself or
  * prints nothing for 10 s. Stopped by PID, never pkill.
  *
  * `base`: the runner's base path without its trailing slash; static files
@@ -49,7 +49,7 @@ export async function startRunner(
   args: string[],
   env: Record<string, string> = {},
   base = '',
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+): Promise<Runner> {
   const entry = args[args.length - 1] as string
   const token = `__pyreon-harness-${randomBytes(8).toString('hex')}.txt`
   const tokenFile = join(dirname(entry), 'client', token)
@@ -66,6 +66,9 @@ export async function startRunner(
       if (answer === token) return runner
       attempts.push(`port ${runner.port}: ${answer.slice(0, 80)}`)
       await runner.stop()
+      // Bun ends a process for an error of its start only when the whole start has run, so it has said that it listens.
+      const code = await runner.ended
+      if (code) throw new Error(`runner exited (${code}) before it answered:\n${runner.log()}`)
     }
     throw new Error(
       `[harness] another process answered on every port the runner got:\n${attempts.join('\n')}`,
@@ -75,15 +78,23 @@ export async function startRunner(
   }
 }
 
-async function spawnRunner(
-  bin: string,
-  args: string[],
-  env: Record<string, string>,
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+/** A runner that listens. */
+export interface Runner {
+  port: number
+  stop: () => Promise<void>
+  /** The exit code, once the process has ended and the log is complete; `null` when a signal ended it. */
+  ended: Promise<number | null>
+  /** Send `signal` and wait for the end: the exit code, or the signal that ended the process. The log is complete then. */
+  end: (signal: 'SIGTERM' | 'SIGINT') => Promise<number | string | null>
+  log: () => string
+}
+
+async function spawnRunner(bin: string, args: string[], env: Record<string, string>): Promise<Runner> {
   const proc = spawn(bin, args, {
     env: { ...process.env, NODE_ENV: 'production', PORT: '0', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  const ended = new Promise<number | null>((resolve) => proc.once('close', resolve))
   let log = ''
   let startTimer: ReturnType<typeof setTimeout> | undefined
   let onExit: (() => void) | undefined
@@ -115,7 +126,7 @@ async function spawnRunner(
   }
 
   const stop = async (): Promise<void> => {
-    if (proc.exitCode !== null) return
+    if (proc.exitCode !== null || proc.signalCode !== null) return
     proc.kill('SIGTERM')
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -131,7 +142,13 @@ async function spawnRunner(
     }
   }
 
-  return { port, stop, log: () => log }
+  const end: Runner['end'] = (signal) =>
+    new Promise((resolve) => {
+      proc.once('close', (code, endedBy) => resolve(endedBy ?? code))
+      proc.kill(signal)
+    })
+
+  return { port, stop, ended, end, log: () => log }
 }
 
 /**
@@ -140,11 +157,15 @@ async function spawnRunner(
  * `e2e/edge-runtimes.spec.ts`, and in `static-path.test.ts` when it is on
  * PATH. As in Deno: a file argument is a path or a file `URL`, the callback's
  * `Request` may carry any method, and the response is written after the
- * callback returned it, with its length.
+ * callback returned it, with its length. The event `rejectionHandled` gives the
+ * error before the promise.
  */
 const DENO_HOST = `import { createServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
 import { Readable } from 'node:stream'
+
+const { emit } = process
+process.emit = (name, ...given) => emit.call(process, name, ...(name === 'rejectionHandled' ? [new Error('the error'), ...given] : given))
 
 globalThis.Deno = {
   env: { get: (name) => process.env[name] },
@@ -175,7 +196,7 @@ export async function startDenoRunner(
   outDir: string,
   env: Record<string, string> = {},
   base = '',
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+): Promise<Runner> {
   const host = join(outDir, '_deno-host.mjs')
   await writeFile(host, DENO_HOST)
   // The emitted `.js` files are ES modules; Deno needs no marker for that.

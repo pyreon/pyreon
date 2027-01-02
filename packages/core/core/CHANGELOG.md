@@ -1,5 +1,221 @@
 # @pyreon/core
 
+## 0.63.0
+
+### Minor Changes
+
+- [#5888](https://github.com/pyreon/pyreon/pull/5888) [`dd3c197`](https://github.com/pyreon/pyreon/commit/dd3c1974fc4cb162f91686d1ff67de21c0b84964) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A page hydrates in the colour mode the server used. `useColorMode()`, `<PyreonUI mode="system">` and zero's `resolvedColorMode()` give the server's mode while the page hydrates and the mode of the browser before the next paint, so on a dark system the first render agrees with the HTML: elements stay, with their focus and what was typed in them. The same holds for a part that hydrates later, for example an island. On a system with the mode of the server nothing runs twice, and a page that is only mounted in the browser has the mode of the browser from the start.
+
+  On a server the whole framework follows zero's theme of the request: with `setColorMode('dark')` or `setSSRColorModeDefault('dark')`, `useColorMode()` and `<PyreonUI mode="system">` render dark too. A page that is not light says so with `<meta name="pyreon-color-mode" content="dark">` in its head. There is no new script, so a content security policy needs no change.
+
+  Upgrade: manual — read the mode where it can follow, and in a zero app without dark styles set it to light.
+
+  A read of the mode in the body of a component runs once. It has the mode of the browser, as before, and can differ from the HTML of the server. This holds for `mode()` itself and not for a `computed` over it: such a value has the server's mode until the page has hydrated. Read the mode where it can follow:
+
+  ```tsx
+  const mode = useColorMode()
+
+  // once, when the component is created
+  const icon = mode() === 'dark' ? 'moon' : 'sun'
+
+  // follows
+  const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+  ```
+
+  In a zero app `resolvedColorMode()` follows the system without `initColorMode()` or a `<ColorModeToggle>` too; it was `light` there. An app without dark styles calls `colorMode.set('light')` when it starts.
+
+### Patch Changes
+
+- [#5871](https://github.com/pyreon/pyreon/pull/5871) [`bb909d5`](https://github.com/pyreon/pyreon/commit/bb909d5fd98e41dcfe2cfdf7b3333205b9d45b3a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The rows of a keyed `.map()` that the server has sent stay in the page at hydration, with what a visitor typed into them, the focus and the listeners ([#5533](https://github.com/pyreon/pyreon/issues/5533)). Until now the browser built such a list again.
+
+  Each row is found by its key. When the browser has the rows in another order, a new row or one less, only a new row is built. `<For>` follows the same rule now: when one row differs, the other rows stay and keep their input and focus. Before, the whole list was replaced. In a browser without `moveBefore`, a row that moves to another place loses the focus, as in every keyed list; its text stays.
+
+  For this the server writes the keys of `{items().map((item) => <li key={item.id}>…</li>)}` into the HTML, as it does for a `<For>`. Everybody who gets the page can read them, so use an id and nothing private. The expression in `key` runs on the server now, too. A list with a key that is neither a string nor a number, or with a row without a key, is written without keys and built in the browser, as before.
+
+  Upgrade: none for an app. A test that compares the exact HTML of such a list sees two more comments around its rows.
+
+- [#5874](https://github.com/pyreon/pyreon/pull/5874) [`ec87c46`](https://github.com/pyreon/pyreon/commit/ec87c46d22b0f5e96729f093e77b7942c430d80e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - When a head goes, the values it covered are back. A page with a title and a description opens a dialog with a head of its own (`<HeadProvider context={createHeadContext()}>`, a second provider beside the first one, or another app) that sets them too: the later head is shown, and after it is gone the title and the description of the page are there again. Before, the description was gone and the title of the dialog stayed. It is the same for the attributes of `<html>` and `<body>`, and class names of several heads add up. When two apps on one page both set a title, the one that started later has the tab, also when the other one goes to another page. Two heads that start on one page of the server each take over their own tags, so an inline script does not run twice.
+
+  A component that throws after its `useHead()` leaves nothing behind: its title and its tags go, and those of the page are back.
+
+  What something else changes on the page stays until `useHead()` has another value for it: a class name that a theme switcher swaps on `<html>`, the title and the `lang` of a page that the browser translates, the `media` of a stylesheet. Before, each change of a head wrote all of its values again.
+
+  A value of a tag that is not text, such as a number from JSON, becomes text in the component that says it. One that throws there costs only what that component says, not the head of the whole page.
+
+  In a test, unmount each app at the end. A test that only removes the `[data-pyreon-head]` elements finds them again at the next change, as long as their app is still mounted.
+
+  A part of a server-rendered page whose code still loads keeps its class names on `<html>` and `<body>` when the page around it sets one too, such as the class of a theme.
+
+  Upgrade: manual — only for a page with two apps that both set a title: before, the tab showed the title that was written last, now it shows the one of the app that started later. Nothing to do for everybody else.
+
+- Updated dependencies [[`5058f63`](https://github.com/pyreon/pyreon/commit/5058f639e4f6b68e6039e67227a3d88701960776), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`e095a6c`](https://github.com/pyreon/pyreon/commit/e095a6c3e420b57bc3696b3e7a9cfc912caafb25), [`9bf1218`](https://github.com/pyreon/pyreon/commit/9bf12183cf9c1b53e03c5a1f4175aeb9f8ac40af), [`55bdc58`](https://github.com/pyreon/pyreon/commit/55bdc58e5d9b70ef207794de37d3feec28b413d0), [`8d6f15f`](https://github.com/pyreon/pyreon/commit/8d6f15fee62202a227306e2406d484f298ef26d8)]:
+  - @pyreon/native-compiler@0.63.0
+  - @pyreon/reactivity@0.63.0
+
+## 0.62.0
+
+### Minor Changes
+
+- [#5763](https://github.com/pyreon/pyreon/pull/5763) [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `<ErrorBoundary>` shows its `fallback` for an error in an update, too, and not only when a component below it fails while it is created. The same holds for the `errorComponent` of a route.
+
+  ```tsx
+  <ErrorBoundary fallback={(error, reset) => <button onClick={reset}>Try again</button>}>
+    <h1>{user().name}</h1>
+  </ErrorBoundary>
+  ```
+
+  When `user()` becomes `null` here, the button appears. Before, the old name stayed on the page and only the error handler heard of it.
+
+  - It holds for expressions in JSX, also a condition (`{isAdmin() ? <Tools /> : null}`) and what a component got as a prop, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
+  - A `computed()` that fails is shown by every boundary around something that reads it at that time. Content that is built after that, also with `reset`, gets the last value of a `computed()` that was made outside of it, until something it reads changes.
+  - Several parts that fail in one update give one fallback, with the first error, and the page around the boundary stays. A further error of a `computed()` goes to the error handler; only when nothing reads that `computed()` any more, it can stay silent.
+  - An error of a fallback goes to the next boundary outside. A `computed()` that has already failed in the content can give the fallback its last value instead: then the page outside stays, and the error handler hears of the error. When it runs again for the fallback, and fails, that is an error of the fallback.
+  - When a `computed()` fails while a spread reads it for the first time (`<p {...{ title: name() }}>`), only the error handler hears of it, as before.
+  - Not for a boundary, as before: event handlers, `subscribe()` listeners, `onUnmount` and other cleanups, an `effect()` that no component made, `redirect()` and `notFound()`.
+  - Nor what a store or another scope of its own made: whichever part of the page used it first, its errors go to the error handler.
+  - In React, Preact and Vue mode, a class component with `getDerivedStateFromError`, `useErrorBoundary()` and `onErrorCaptured()` hear of these errors as well.
+  - A thrown `undefined` or `null` comes to the fallback as an error with that word as its message.
+  - When the row that `createSelector()` leaves fails, the row that it chooses instead still hears of it.
+  - While a page hydrates, too: the fallback takes the place of all that the server wrote for the boundary, also when a row of a list or one of several elements fails. Not yet for every `computed()` that fails at its first read there: its error can go to the error handler alone, as before.
+  - In Solid mode, an error of a resource that a function reads (`{() => user()}`) reaches the `<ErrorBoundary>` as well.
+  - What fails in content that is out of view does not replace the page: a hidden `<KeepAlive>`, or kinetic content that was hidden at the start. The error handler hears of it.
+  - Without a boundary nothing changes: the page keeps what it showed, and the error handler gets the error.
+  - While `resetScope()` runs, an error still makes the reset fail.
+
+  Upgrade: manual — a part of the page that failed quietly in an update now shows the `fallback` of the boundary around it, or the error page of the route. Look at what your error monitoring lists with the phase `effect`: these are the places. Ask first there, `{user()?.name}` or `<Show when={() => user()}>`, or put a smaller `<ErrorBoundary>` around the part. The handler of `setErrorHandler()` does not get an error that a boundary shows; `registerErrorHandler()` still gets it, with the component `ErrorBoundary` and the phase `render`.
+
+- [#5768](https://github.com/pyreon/pyreon/pull/5768) [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - fix: in an app that comes from React or Preact, a form, a query and every other `use…` of Pyreon lasts as long as its component
+
+  The body of a component runs again there with every state change, and a hook of Pyreon that it calls used to start over each time. A form lost what was typed, a table its sorting, a drag ended. **A body that read `useQuery()`, such as `data()` or `isFetching()`, asked the server again and again, without end.** If your app has one, update.
+
+  Now what such a hook makes lasts, as with the hooks of React:
+
+  - **`useQuery`, `useInfiniteQuery`, `useQueries`, `useMutation`, `useStream`** ask once for each key, and show what they got.
+  - **`useForm`, `useFieldArray`, `useTable`, `useFlow`, `useVirtualizer`, `useUploader`**, the hooks of `@pyreon/dnd` and those of a feature keep their state.
+  - **`useHotkey`** knows the first key of `g d` when the second one comes, and `once` is once. **`useCommand`** stays in its place in the list. **`useScript`** loads its script once, `useImage` keeps an image that is there, and a file dialog may stay open.
+  - **`useUpdateEffect`** no longer cancels a delayed save at the next render, and **`useEditorSignal`** no longer writes over a text that is not finished.
+  - The options are those of the last run: another `queryKey` asks for that one, and `onSubmit` sees the state on the screen. What a hook starts with counts once, such as `initialValues`.
+
+  The same holds in the layers for Vue, Solid and Svelte. A component of Pyreon itself runs once, as before.
+
+  Upgrade: manual — only in an app with a compat layer: a form whose `initialValues` come from state that changes keeps the first ones. Give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself: another `id` is another form. A bare `signal()` in such a body still starts over with each run; keep state in `useState()`.
+
+- [#5737](https://github.com/pyreon/pyreon/pull/5737) [`4be985b`](https://github.com/pyreon/pyreon/commit/4be985b679af205e28821b1a44079c273d656e69) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. Before, it ran when the elements of the component existed, often before a parent had put them into the page. There an element cannot take the focus, and its size is 0. Now both work directly:
+
+  ```tsx
+  onMount(() => {
+    input.current?.focus()
+    width.set(box.current!.getBoundingClientRect().width)
+  })
+  ```
+
+  This holds for `mount()` and `hydrateRoot()`, for content that appears later (a condition, `<Show>`, a row of a list, a text that becomes an element), and for async and lazy components.
+
+  - Content that is removed before its hooks have run gets no `onMount`, and its `onUnmount` runs. Content whose setup throws gets no `onMount` either.
+  - In `<Suspense>`, the hooks of the content run once, when the content is shown, and not while the fallback is there.
+  - When you mount into an element that is not in the document yet, the hooks run when the content is in that element.
+  - A fallback of `<Suspense>` that loads something itself does not hold back content that is ready. A `<Suspense>` around it waits for what loads in the fallback.
+  - An `onUnmount` that unmounts the page runs once, also when an update was ending its content.
+
+  Upgrade: manual — all components of the new content are set up before the first hook runs. The body of a component that reads what a component before it, or inside it, sets in `onMount` does not see it any more:
+
+  ```tsx
+  const names: string[] = []
+
+  function Field(props: { name: string }) {
+    onMount(() => {
+      names.push(props.name)
+    })
+
+    return <input name={props.name} />
+  }
+
+  function Summary() {
+    return <p>{names.length} fields</p> // it was 2 below two fields, and it is 0 now
+  }
+  ```
+
+  Do it in the body of `Field` (`names.push(props.name)`), or keep the value in a signal and read it in the JSX. A `queueMicrotask` in `onMount` that waited for the page can go, but it does no harm.
+
+- [#5805](https://github.com/pyreon/pyreon/pull/5805) [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`. An `effect()` and an `<ErrorBoundary>` do what they were for, and every app gets smaller.
+
+  `onUpdate()` ran only when an `effect()` of the component had run again, not when only the page changed. The `effect()` itself can do the work. What needs the page as it is after the change starts in `onMount()` and waits for `nextTick()`:
+
+  ```tsx
+  onMount(() => {
+    effect(() => {
+      messages()
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
+  })
+  ```
+
+  `onErrorCaptured()` heard only of errors while a component was created. An `<ErrorBoundary>` also takes the errors of an update:
+
+  ```tsx
+  <ErrorBoundary fallback={(error, reset) => <button onClick={reset}>Try again</button>}>
+    <Chart />
+  </ErrorBoundary>
+  ```
+
+  - To report errors and show nothing, use `registerErrorHandler()`.
+  - `onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay. `onUpdated()` outside the `setup()` of a component now says so in development and does nothing; there it used to follow the effects of a Pyreon component.
+  - A scope of `effectScope()` no longer has `addUpdateHook()` and `notifyEffectRan()`, and the type `LifecycleHooks` has only `mount` and `unmount`.
+
+  Upgrade: codemod core-update-hooks — it lists each use of `onUpdate` and `onErrorCaptured` with what takes its place, and rewrites nothing. The type checker names a use of `addUpdateHook`, `notifyEffectRan` or the two fields of `LifecycleHooks`: use an `effect()` in the scope.
+
+### Patch Changes
+
+- [#5824](https://github.com/pyreon/pyreon/pull/5824) [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Content that leaves with an animation rests: from the start of the leave to its end, nothing in it runs, no text, no attribute, no condition and no `effect()`. This holds for `<Transition>`, for the items of a `<TransitionGroup>`, and for all modes of `kinetic()`.
+
+  ```tsx
+  <Transition name="fade" show={() => user() !== null}>
+    <div class="card">{user().name}</div>
+  </Transition>
+  ```
+
+  After `user.set(null)` the card fades out with the name on it.
+
+  - When a leave is cancelled, everything in the content that has missed a change runs once, with the values of that moment.
+  - When a leave ends, the content is unmounted and its cleanups run, as before.
+  - The class and the style of the element rest too. Event handlers in it still work, and the rest of the page goes on.
+  - `<Transition>` and `<TransitionGroup>` read `name` and the other class props when an enter, a leave or a move starts. So `name={isForward() ? 'slide-left' : 'slide-right'}` works, also when it changes together with `show`.
+  - Content that stays on the page while it is hidden does not rest: a `<KeepAlive>`, and kinetic content that was hidden at the start.
+  - In one update, parents now run before a plain text too, as they already did before an attribute. So an effect may see the new page a moment earlier than before.
+
+  Upgrade: manual — an `effect()` in content that leaves waits until the leave is cancelled, and does not run when it ends. Move an effect that has to run in between out of that content, or use `onBeforeLeave` (`onLeave` in kinetic). A reactive class on the child that sets the direction of the animation belongs in `name`.
+
+- [#5782](https://github.com/pyreon/pyreon/pull/5782) [`ff06036`](https://github.com/pyreon/pyreon/commit/ff06036008bd292c8912fa1f3647405f4c91a78b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - TypeScript accepts code that already worked at run time:
+
+  - `mergeProps(defaults, props)` when `props` is an `interface`, or has props that are not in the defaults. The result has the props of all sources, and a prop with a default is not `undefined` in it. `mergeProps<TagProps>(defaults, props)` takes defaults for some of the props.
+  - `lazy(() => import('./charts').then((m) => ({ default: m.Chart })))`, and the lazy component keeps the props of `Chart`.
+  - `<div ref={box.set}>` with `box = signal<HTMLDivElement | null>(null)`: `ref` and the events of every HTML tag have the class of that element.
+  - `<input type="file" webkitdirectory>`, which lets the user pick a folder, and `onCancel` of an `<input>`, for a file picker that was closed.
+  - The events of single tags: `onFormData` of a form, `onSlotChange`, `onCueChange`, `onContextLost` and `onContextRestored` of a canvas, `onEnterPictureInPicture` and `onLeavePictureInPicture` of a video, `onEncrypted` and `onWaitingForKey` of a video or an audio. `onAnimationCancel` and `onBeforeMatch` are on every tag.
+
+- [#5765](https://github.com/pyreon/pyreon/pull/5765) [`fecb11d`](https://github.com/pyreon/pyreon/commit/fecb11d16a96a8cd4e48abeea345b5c9bb13a68a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An island with a `HeadProvider` of its own no longer empties the head of a page that is static around it. The description, the canonical link, and the attributes and class names on `<html>` and `<body>` that the server wrote for the page stay when the island starts and when it goes. The island adds, changes and removes only what it sets itself, and so does each of several islands on one page.
+
+  Upgrade: none
+
+- [#5814](https://github.com/pyreon/pyreon/pull/5814) [`3dee1bb`](https://github.com/pyreon/pyreon/commit/3dee1bbbd3636e9324a3955449d30aef4fda6a0a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The HTML of a page links the stylesheets of the islands that it shows, so an island has its styles from the first paint and without JavaScript, also one with `hydrate: 'never'`. Islands that the code of the page only imports are not among them. The stylesheet of a `lazy()` component is linked where its script may never load: anywhere on a page with `hydrate = 'islands'`, in its layouts too, and in an island that waits for an interaction or a media query, or never starts. The build finds `island()` and `lazy()` also under another name (`import { lazy as onDemand }`), and gives an island its name there.
+
+  In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded, or has failed to.
+
+  They come after the stylesheets of the page, where the browser added them until now, so the same rule wins as before.
+
+  For your own server, `clientStyles` of `createHandler` and `renderPage` takes `islands`: the stylesheets of each island, by its name, and `lazy`: what `lazy()` loads in the layouts and the routes. `renderToStream` takes `beforePart`, which writes markup, as it is, in front of each part that the stream waited for.
+
+  Upgrade: none
+
+- [#5800](https://github.com/pyreon/pyreon/pull/5800) [`1ca9170`](https://github.com/pyreon/pyreon/commit/1ca91706bf3b3a4417b562013a9fced3e4f6279a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A part of a server-rendered page keeps its styles while its code loads. The HTML of a `lazy()` component or an async component stayed on the page during hydration, but the stylesheets, the other tags and the attributes of `<html>` and `<body>` that it had set with `useHead` were removed, and came back as new elements when the code arrived. They now stay until the part has taken them over, has failed or has left the page.
+
+  Upgrade: none
+
+- [#5764](https://github.com/pyreon/pyreon/pull/5764) [`9d2bb98`](https://github.com/pyreon/pyreon/commit/9d2bb9882194f68a88ca78e7389943c52b01f638) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A `<Suspense>` fallback that loads something itself, such as a `lazy` spinner, is built once. When the direct child of `<Suspense>` was lazy, the fallback was built twice and one of the two was unmounted. What it loads now waits for the `<Suspense>` around, as it does when the lazy component stands deeper in the content.
+- Updated dependencies [[`c097b9a`](https://github.com/pyreon/pyreon/commit/c097b9a9ffb0b8d91f3c211db620b1fe9c57d60d), [`5156231`](https://github.com/pyreon/pyreon/commit/5156231678f3145b1ddd076722358c856f5814b2), [`4c58f0f`](https://github.com/pyreon/pyreon/commit/4c58f0f32ec89a3bc9d4d1cb6bff965b3c51aa6a), [`dbfa997`](https://github.com/pyreon/pyreon/commit/dbfa9970d72d336364d97f51f4edd34703d83c55), [`0e1ae10`](https://github.com/pyreon/pyreon/commit/0e1ae10c091924d2caee552de6d376c817a2421e), [`e085862`](https://github.com/pyreon/pyreon/commit/e085862cb31cfbc41e43d0a77f21bc5092ca560f), [`188a76a`](https://github.com/pyreon/pyreon/commit/188a76adcbdec8a9ae71cfc17dec57e1f47c17a4), [`c4ced1d`](https://github.com/pyreon/pyreon/commit/c4ced1d69af5341f2bf9e3b30a1aaf657f34b7ac), [`8434418`](https://github.com/pyreon/pyreon/commit/8434418b713ac4eaf717e70ac3bb96a03be0ca79), [`81b04c8`](https://github.com/pyreon/pyreon/commit/81b04c82bf6581d0da5018964aecbcd03b1634fe), [`3ed0071`](https://github.com/pyreon/pyreon/commit/3ed0071ec5eecc3c367cc598218796a7b4426b11), [`d0e366b`](https://github.com/pyreon/pyreon/commit/d0e366bc66244f37bb9180dcd87028584a96c103), [`882b47f`](https://github.com/pyreon/pyreon/commit/882b47f11568573473745bb2c1abcbe74dd8ba3b)]:
+  - @pyreon/reactivity@0.62.0
+  - @pyreon/native-compiler@0.62.0
+
 ## 0.61.1
 
 ### Patch Changes

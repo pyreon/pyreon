@@ -11,6 +11,7 @@
  */
 import type { IrOperation, IrType, OperationReach } from '../core/ir'
 import { bigintAsNumber, collectRefNames } from '../core/walk'
+import { fitsNativeModule } from './native-size'
 import { isNullableStruct, isStructType, nativeModelType, nativeView } from './native-types'
 import { tsType } from './schema'
 import { isStreamOnly } from './stream'
@@ -68,7 +69,8 @@ function gapsOf(op: IrOperation, models: Models): (readonly Gap[])[] {
   const found: (readonly Gap[])[] = []
   const names = new Set<string>()
   for (const [part, type] of own) {
-    if (type === undefined) continue
+    // Too large to read: `assertNativeSize` stops the run and names the operation.
+    if (type === undefined || !fitsNativeModule(type, models)) continue
     const facts = read(nativeView(type, models), `${op.method} ${op.path} ${part}`, models)
     if (facts.gaps.length > 0) found.push(facts.gaps)
     for (const name of facts.names) names.add(name)
@@ -112,7 +114,7 @@ function factsOf(name: string, models: Models): Facts {
   let own = facts.get(name)
   if (own === undefined) {
     const type = models.get(name)
-    own = type === undefined ? { gaps: [], names: new Set(), holds: [] } : read(nativeModelType(name, type, models), name, models)
+    own = type === undefined || !fitsNativeModule(type, models, name) ? { gaps: [], names: new Set(), holds: [] } : read(nativeModelType(name, type, models), name, models)
     facts.set(name, own)
   }
 

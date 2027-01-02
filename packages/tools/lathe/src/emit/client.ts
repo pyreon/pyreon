@@ -23,7 +23,7 @@ import {
   topoSortModels,
 } from "../core/graph";
 import { bigintAsNumber, collectRefNames, mapOperationTypes, renameRefs, usesBigInt } from "../core/walk";
-import type { IrDocument, IrOperation, IrType } from "../core/ir";
+import type { IrDocument, IrModel, IrOperation, IrType } from "../core/ir";
 import {
   assignNames,
   hookOf,
@@ -87,7 +87,7 @@ import {
   type NativeHoist,
 } from "./native-types";
 import { nativeGaps } from "./native-gaps";
-import { nestsReferences } from "./native-size";
+import { assertNativeSize, nestsReferences, type NativeContent } from "./native-size";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
 
@@ -1461,11 +1461,23 @@ function assertNativeAuthNames(doc: IrDocument, auth: ResolvedNativeAuth): void 
   }
 }
 
-/** The operations a native module does not have because of a type, listed at its top with the reason. */
-function absentDoc(ops: readonly IrOperation[], models: ReadonlyMap<string, IrType>): string[] {
+/** Why an operation is in no native module, by its id: native code has no type for something it carries. */
+function absentOperations(doc: IrDocument): ReadonlyMap<string, string> {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const out = new Map<string, string>();
+  for (const op of doc.operations) {
+    const reason = nativeGaps(op, models)?.reason;
+    if (reason !== undefined) out.set(op.id, reason);
+  }
+
+  return out;
+}
+
+/** The operations of a tag that its native module does not have, listed at its top with the reason. */
+function absentDoc(ops: readonly IrOperation[], absent: ReadonlyMap<string, string>): string[] {
   const byReason = new Map<string, string[]>();
   for (const op of ops) {
-    const reason = nativeGaps(op, models)?.reason;
+    const reason = absent.get(op.id);
     if (reason !== undefined) byReason.set(reason, [...(byReason.get(reason) ?? []), `\`${op.id}\``]);
   }
   if (byReason.size === 0) return [];
@@ -1485,6 +1497,37 @@ function absentDoc(ops: readonly IrOperation[], models: ReadonlyMap<string, IrTy
  */
 function renderAccessor(call: string): string {
   return `(() => ${call}) as VNodeChild`;
+}
+
+/** The models that the native part of `ops` names directly. */
+function nativeRefs(ops: readonly IrOperation[], models: ReadonlyMap<string, IrType>, nativeAuth: boolean): Set<string> {
+  const refs = new Set<string>();
+  for (const op of ops) {
+    collectRefs(op.response, refs);
+    collectRefs(op.body?.type, refs);
+    if (hasNativeStreamComponent(op, models, nativeAuth)) collectRefs(op.stream?.event, refs);
+  }
+
+  return refs;
+}
+
+/** What {@link emitNativeModules} writes for `doc`, for whoever has to know it before the modules exist. */
+export function nativeContent(doc: IrDocument, nativeAuth: boolean): NativeContent {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const written = doc.operations.filter((op) => nativeGaps(op, models) === undefined);
+  const declared = reachableModels(doc, nativeRefs(written, models, nativeAuth));
+
+  return {
+    models: doc.models.filter((m) => declared.has(m.name)),
+    operations: written.map((op) => {
+      const streams = hasNativeStreamComponent(op, models, nativeAuth);
+      const schema = streams ? undefined : typedResponse(op);
+      const sent = streams ? isTriggeredStream(op) : hasNativeMutationComponent(op, models);
+      const types = [streams ? op.stream?.event : schema, sent ? op.body?.type : undefined];
+
+      return { op, schema, types: types.filter((t) => t !== undefined) };
+    }),
+  };
 }
 
 /**
@@ -1510,6 +1553,9 @@ export function emitNativeModules(
   const auth = opts.nativeAuth;
   const streams = (op: IrOperation): boolean => hasNativeStreamComponent(op, modelTypes, auth !== undefined);
   if (auth) assertNativeAuthNames(doc, auth);
+  assertNativeSize(nativeContent(doc, auth !== undefined), new Map(doc.models.map((m) => [m.name, m.type])));
+  // With the spec's own names, as in the report.
+  const absent = absentOperations(doc);
   doc = capNativeModelNames(doc);
   // Model types by name, so a `$ref` FIELD can be inlined on the native path.
   // PMTC drops a field that NAMES another schema; an inlined ref is a nested
@@ -1518,8 +1564,11 @@ export function emitNativeModules(
   // `schemaExpr` only consults this map when it is.
   const modelTypes = new Map(doc.models.map((m) => [m.name, m.type]));
   const { order: modelOrder, backEdges } = topoSortModels(doc);
-  const nativeSchema = new Map<string, string>();
-  for (const model of doc.models) {
+  const nativeSchemas = new Map<string, string>();
+  // On demand: the schema of a model that no module declares can be larger than all of them.
+  const nativeSchemaOf = (model: IrModel): string => {
+    const known = nativeSchemas.get(model.name);
+    if (known !== undefined) return known;
     // The SAME deferral the web schemas get. A native module is ordinary app
     // source too, so a cyclic `$ref` emitted as a direct forward reference is a
     // TDZ ReferenceError there exactly as it is on the web. `s.lazy` does not
@@ -1536,16 +1585,16 @@ export function emitNativeModules(
     // zod is recognised ONLY inside `@pyreon/validation`'s `zodSchema(...)` —
     // the recognizer keys on that distinctive wrapper call rather than on the
     // bare `z` name, so an unwrapped `z.object({ … })` lowers to nothing.
-    nativeSchema.set(
-      model.name,
-      dialect.nativeWrap ? `${dialect.nativeWrap.fn}(${expr})` : expr,
-    );
-  }
+    const schema = dialect.nativeWrap ? `${dialect.nativeWrap.fn}(${expr})` : expr;
+    nativeSchemas.set(model.name, schema);
+
+    return schema;
+  };
 
   for (const [tag, all] of byTag(doc)) {
     // One value without a native type keeps the whole file from building, so its operation is not in the file at all:
     // no component, no endpoint, and no model that only it needs.
-    const ops = all.filter((op) => nativeGaps(op, modelTypes) === undefined);
+    const ops = all.filter((op) => !absent.has(op.id));
     if (ops.length === 0) continue;
     const path = `${tagFile(tag)}.native.tsx`;
     const f = new SourceFile(path);
@@ -1559,19 +1608,18 @@ export function emitNativeModules(
     // tag whose operations are all streams declares no schema, and an unused
     // `s` import is not harmless here: PMTC warns on it by name ("has NO
     // native lowering"), which the verifier reads as the module failing.
-    const directRefs = new Set<string>();
-    for (const op of ops) {
-      collectRefs(op.response, directRefs);
-      collectRefs(op.body?.type, directRefs);
-      if (streams(op)) collectRefs(op.stream?.event, directRefs);
-    }
+    //
+    // `needed` is the TRANSITIVE closure, not just the models an operation
+    // names: a native module imports nothing, so inlining `Order` while leaving
+    // out the `Customer` it references emits a module that does not even typecheck.
+    const needed = reachableModels(doc, nativeRefs(ops, modelTypes, auth !== undefined));
     // The `zodSchema(...)` wrapper is used ONLY by a named object-model binding
     // (`export const Pet = zodSchema(z.object({ … }))`). An operation that
     // inlines its response as `z.object(…)` and names no model never calls it,
     // and an unused import is not harmless: PMTC warns on the unlowered
     // `@pyreon/validation` import by name, which read as this module failing
     // for a reason that had nothing to do with it.
-    const emitsModelBinding = [...reachableModels(doc, directRefs)].some(
+    const emitsModelBinding = [...needed].some(
       (m) => isStructType(doc.models.find((x) => x.name === m)?.type),
     );
     const namesSchema =
@@ -1605,7 +1653,7 @@ export function emitNativeModules(
       "",
       "Self-contained on purpose: the native compiler reads one file at a time,",
       "so the client, schemas and endpoints it lowers all live here.",
-      ...absentDoc(all, modelTypes),
+      ...absentDoc(all, absent),
     );
     // `nativeAuth`: the literal `use: [bearer(() => …)]` `@pyreon/http`'s native plugin lowers, reading the token from
     // the app's store on each request. Every client of the module gets it; `bearer` keeps a token to its own origin.
@@ -1634,18 +1682,8 @@ export function emitNativeModules(
       );
     });
 
-    // Schemas, inlined. The TRANSITIVE closure, not just the models an
-    // operation names: a native module imports nothing, so inlining `Order`
-    // while leaving out the `Customer` it references emits a module that does
-    // not even typecheck. In DEPENDENCY ORDER for the same reason the web
-    // schemas are — `const` is not hoisted.
-    const direct = new Set<string>();
-    for (const op of ops) {
-      collectRefs(op.response, direct);
-      collectRefs(op.body?.type, direct);
-      if (streams(op)) collectRefs(op.stream?.event, direct);
-    }
-    const needed = reachableModels(doc, direct);
+    // Schemas, inlined, in DEPENDENCY ORDER for the same reason the web schemas
+    // are — `const` is not hoisted.
     const byName = new Map(doc.models.map((m) => [m.name, m]));
     // Inline objects PMTC cannot name (an array item, a map value) become
     // declarations of their own, once per module (see `native-types.ts`).
@@ -1670,9 +1708,7 @@ export function emitNativeModules(
       // and the call was reproduced verbatim into Swift and Kotlin (#4924).
       // Every reference to such a model inlines its schema instead.
       if (isStructType(model.type)) {
-        f.line(
-          `export const ${model.name} = ${nativeSchema.get(model.name) ?? `${dialect.binding}.object({})`}`,
-        );
+        f.line(`export const ${model.name} = ${nativeSchemaOf(model)}`);
       }
       // A STRUCTURAL type, not `Infer<typeof X>`. `Infer` would be an
       // `import type` — erased by TypeScript, but PMTC's warn pass reads the

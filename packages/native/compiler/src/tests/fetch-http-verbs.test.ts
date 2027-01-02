@@ -97,21 +97,17 @@ describe('useFetch init — the verb reaches the emitted request', () => {
   })
 })
 
-describe('useFetch init — non-literals WARN rather than silently degrading', () => {
-  // The whole bug class was silence. A value the compiler cannot bake must
-  // say so: a request that quietly falls back to GET is a data-corrupting
-  // no-op, not a missing feature.
+describe('useFetch init — what cannot be sent stops the build', () => {
+  // A request that falls back to GET is another request, so the build does not
+  // go on without its verb.
   const warnings = (s: string) => transform(s, { target: 'swift' }).warnings ?? []
 
-  it('warns when the init is not an object literal', () => {
-    const w = warnings(src(`const p = useFetch<Item>('http://h/i', opts)`))
-    expect(w.some((m) => /init must be an object literal/.test(m))).toBe(true)
+  it('an init that is not an object literal', () => {
+    expect(() => transform(src(`const p = useFetch<Item>('http://h/i', opts)`), { target: 'swift' })).toThrow(/write its options as an object/)
   })
 
-  it('warns when the method is not a string literal', () => {
-    const w = warnings(src(`const p = useFetch<Item>('http://h/i', { method: verb })`))
-    expect(w.some((m) => /method must be a string literal/.test(m))).toBe(true)
-    expect(w.some((m) => /plain GET/.test(m))).toBe(true)
+  it('a method that is not a string literal', () => {
+    expect(() => transform(src(`const p = useFetch<Item>('http://h/i', { method: verb })`), { target: 'swift' })).toThrow(/the `method` must be a string/)
   })
 
   it('a JSON.stringify body lowers, read once at mount like the web reads init.body (#3978)', () => {

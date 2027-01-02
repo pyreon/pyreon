@@ -1,6 +1,6 @@
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _readMiddlewareAnswer } from '@pyreon/server/internal'
+import { _canonicalPathname, _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { compareApiRoutePatterns } from './api-route-order'
 import { jsStringLiteral } from './codegen-literal'
 import { _withOnDemandLookup, type OnDemandLookup } from './on-demand-lookup'
@@ -49,8 +49,21 @@ export interface ApiRouteEntry {
 // ─── Pattern matching ────────────────────────────────────────────────────────
 
 /**
+ * A name of a pattern as the canonical path of a request writes it: `café` is
+ * `caf%C3%A9`, `a b` is `a%20b`, and `@acme` stays `@acme`.
+ */
+function nameInPath(name: string): string {
+  const path = `/${name.normalize('NFC').replace(/[?#\\]/g, encodeURIComponent)}`
+
+  return _canonicalPathname(new URL(path, 'http://localhost').pathname).slice(1)
+}
+
+/**
  * Match a URL path against an API route pattern.
  * Returns extracted params or null if no match.
+ *
+ * An API route has ONE address, the text that middleware reads in `ctx.url.pathname`.
+ * A page has more, and middleware runs for each (`_otherSpellings`).
  */
 export function matchApiRoute(pattern: string, path: string): Record<string, string> | null {
   const patternParts = pattern.split('/').filter(Boolean)
@@ -88,7 +101,8 @@ export function matchApiRoute(pattern: string, path: string): Record<string, str
     }
 
     // Static segment
-    if (pp !== pathParts[i]) return null
+    const part = pathParts[i]!
+    if (pp !== part && !(part.includes('%') && nameInPath(pp) === part)) return null
   }
 
   return patternParts.length === pathParts.length ? params : null

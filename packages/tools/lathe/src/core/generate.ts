@@ -19,6 +19,7 @@ import {
   byTag,
   emitClient,
   emitNativeModules,
+  nativeContent,
   nativeDataBlocker,
   hasNativeMutationComponent,
   hasNativeStreamComponent,
@@ -44,7 +45,8 @@ import type { ResolvedConfig } from "./config";
 import type { IrDocument, IrNote, IrOperation, IrType, OperationReach } from "./ir";
 import { usesBigInt, visitTypes } from "./walk";
 import { cyclicModels, modelDependencies, smallestValues } from "./graph";
-import { assertNativeSize, MAX_NESTED_SCHEMA_TYPES, nestsReferences } from "../emit/native-size";
+import { MAX_NESTED_SCHEMA_TYPES, nestsReferences, type NativeContent } from "../emit/native-size";
+import { isStructType } from "../emit/native-types";
 import { nativeGaps } from "../emit/native-gaps";
 import { dialectOf } from "../emit/validator";
 import {
@@ -149,10 +151,10 @@ function* pipeline(
   applyStreams(doc, config);
   assertInt64Validation(doc);
   noteNoFiniteValue(doc);
-  if (config.target === "multiplatform") {
-    assertNativeSize(doc);
-    noteInt64Native(doc);
-    if (dialectOf(config.validator).inlineRefsOnNative) noteLargeNativeSchemas(doc);
+  if (config.target === "multiplatform") noteInt64Native(doc);
+  if (writesNativeModules(config)) {
+    const content = nativeContent(doc, config.nativeAuth !== undefined);
+    if (dialectOf(config.validator).inlineRefsOnNative) noteLargeNativeSchemas(doc, content);
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
@@ -226,11 +228,7 @@ function* pipeline(
     push(emitAtlasScenarios(doc, { faker: has("faker") }));
     push(emitAtlasWrapper(doc));
   }
-  // The native modules are the `client` + `queries` emitters' native LAYOUT,
-  // not a separate output — so they follow the same plugin selection. Emitting
-  // them unconditionally meant `--plugins schemas` still produced a client and
-  // a data component, which is the opposite of what was asked for.
-  if (native && (has("client") || has("queries"))) {
+  if (writesNativeModules(config)) {
     for (const f of emitNativeModules(doc, {
       native,
       baseUrl: config.baseUrl,
@@ -455,20 +453,33 @@ function noteInt64Native(doc: IrDocument): void {
 }
 
 /**
+ * The native modules are the `client` + `queries` emitters' native LAYOUT, not a separate output, so they follow the
+ * same plugin selection. Emitting them unconditionally meant `--plugins schemas` still produced a client and a data
+ * component, which is the opposite of what was asked for.
+ */
+function writesNativeModules(config: ResolvedConfig): boolean {
+  return config.target === "multiplatform" && (config.plugins.includes("client") || config.plugins.includes("queries"));
+}
+
+/**
  * With zod, a native schema holds the schemas it refers to, because PMTC does not check a field that names another
- * schema. A model that would grow too large that way names them. One note for all of them: they are usually one group
+ * schema. One that would grow too large that way names them. One note for all of them: they are usually one group
  * of models that refer to each other.
  */
-function noteLargeNativeSchemas(doc: IrDocument): void {
+function noteLargeNativeSchemas(doc: IrDocument, content: NativeContent): void {
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
-  const large = doc.models.filter((m) => !nestsReferences(m.type, models, m.name)).map((m) => m.name);
+  // Only an object with fields has a schema of its own. Any other model is written inside the schemas that use it.
+  const large = [
+    ...content.models.filter((m) => isStructType(m.type) && !nestsReferences(m.type, models, m.name)).map((m) => `\`${m.name}\``),
+    ...content.operations.filter((o) => o.schema && !nestsReferences(o.schema, models)).map((o) => `the response of \`${o.op.id}\``),
+  ];
   if (large.length === 0) return;
-  const named = large.slice(0, 5).map((n) => `\`${n}\``).join(", ");
+  const named = large.slice(0, 5).join(", ");
   (doc.notes as IrNote[]).push({
     code: "native-large-schema",
     at: "#/components/schemas",
     message:
-      `${named}${large.length > 5 ? ` and ${large.length - 5} more models` : ""} would hold more than ${MAX_NESTED_SCHEMA_TYPES.toLocaleString("en-US")} types with the models they refer to nested in their zod schema, ` +
+      `${named}${large.length > 5 ? ` and ${large.length - 5} more` : ""} would hold more than ${MAX_NESTED_SCHEMA_TYPES.toLocaleString("en-US")} types with the models they refer to nested in their zod schema, ` +
       "so the native schema names those models instead. The native check then skips the fields that refer to another model; their types, and the check on the web, stay complete.",
   });
 }

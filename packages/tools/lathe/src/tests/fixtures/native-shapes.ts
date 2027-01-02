@@ -1,0 +1,139 @@
+/**
+ * Answers, bodies and events, each with what Lathe says about it for iOS and Android: nothing, or the places that
+ * native code has no type for. `native-gaps.test.ts` holds the words to `swiftc` and `kotlinc`.
+ *
+ * Every shape is one operation with a tag of its own, so it is one native file, and its models have names of their
+ * own, so all files can be built as one app.
+ */
+import type { LatheSection } from '../../core/config'
+
+type Json = Record<string, unknown>
+
+export interface NativeShape {
+  /** The schema the operation carries, and where: in the answer unless it says otherwise. */
+  readonly schema: Json
+  readonly as?: 'answer' | 'body' | 'result' | 'event'
+  readonly models?: Readonly<Record<string, Json>>
+  /** The places without a native type. Without it the operation is built. */
+  readonly gaps?: readonly string[]
+  /** Kotlin has a type for it, only Swift has none. An app is written for both, so it is left out all the same. */
+  readonly kotlinBuilds?: true
+}
+
+const TEXT = { type: 'string' }
+const INT = { type: 'integer' }
+const NUM = { type: 'number' }
+const NULL = { type: 'null' }
+const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` })
+const list = (items: Json): Json => ({ type: 'array', items })
+const map = (additionalProperties: Json | boolean): Json => ({ type: 'object', additionalProperties })
+const object = (properties: Json, required: string[] = Object.keys(properties)): Json => ({ type: 'object', required, properties })
+
+export const SHAPES: Readonly<Record<string, NativeShape>> = {
+  // What native code has a type for.
+  aModel: { schema: ref('Lamp'), models: { Lamp: object({ watts: NUM, on: { type: 'boolean' }, pieces: INT, note: TEXT }, ['watts']) } },
+  anInlineObject: { schema: object({ watts: NUM, size: object({ w: INT, h: INT }) }) },
+  aListOfModels: { schema: list(ref('Bulb')), models: { Bulb: object({ watts: NUM }) } },
+  aListOfInlineObjects: { schema: list(object({ watts: NUM })) },
+  aListOfLists: { schema: ref('Grid'), models: { Grid: object({ rows: list(list(INT)) }) } },
+  aMapOfNumbers: { schema: map(NUM) },
+  aMapOfLists: { schema: ref('Index'), models: { Index: object({ byLetter: map(list(TEXT)) }) } },
+  aMapOfMaps: { schema: ref('Matrix'), models: { Matrix: object({ cells: map(map(NUM)) }) } },
+  aListOfMaps: { schema: ref('Sheet'), models: { Sheet: object({ rows: list(map(TEXT)) }) } },
+  aText: { schema: TEXT },
+  anEnum: { schema: ref('Ticket'), models: { Ticket: object({ state: { type: 'string', enum: ['open', 'done'] }, level: { type: 'integer', enum: [1, 2] } }) } },
+  aNullableField: { schema: ref('Plug'), models: { Plug: object({ volts: { type: ['integer', 'null'] }, maker: { anyOf: [ref('Maker'), NULL] } }), Maker: object({ name: TEXT }) } },
+  aListWithNulls: { schema: ref('Row'), models: { Row: object({ cells: list({ type: ['string', 'null'] }) }) } },
+  twoKindsOfText: { schema: ref('Code'), models: { Code: object({ value: { oneOf: [TEXT, { type: 'string', format: 'uuid' }] } }) } },
+  aTextOrNull: { schema: ref('Name'), models: { Name: object({ value: { oneOf: [TEXT, NULL] } }) } },
+  aListThatLeadsBack: { schema: ref('Branch'), models: { Branch: object({ name: TEXT, twigs: list(ref('Branch')) }) } },
+  aMapThatLeadsBack: { schema: ref('Folder'), models: { Folder: object({ name: TEXT, folders: map(ref('Folder')) }) } },
+  declaredFieldsAndOthers: { schema: ref('Tagged'), models: { Tagged: { ...object({ id: TEXT }), additionalProperties: true } } },
+
+  // Free-form JSON.
+  aFreeField: { schema: ref('Box'), models: { Box: object({ id: TEXT, extra: {} }) }, gaps: ['Box.extra'] },
+  aFreeObject: { schema: ref('Crate'), models: { Crate: object({ id: TEXT, extra: { type: 'object' } }) }, gaps: ['Crate.extra{}'] },
+  aFreeMap: { schema: ref('Chest'), models: { Chest: object({ id: TEXT, extra: map(true) }) }, gaps: ['Chest.extra{}'] },
+  aFreeList: { schema: ref('Shelf'), models: { Shelf: object({ id: TEXT, extra: list({}) }) }, gaps: ['Shelf.extra[]'] },
+  aListOfFreeMaps: { schema: ref('Rack'), models: { Rack: object({ id: TEXT, extra: list({ type: 'object' }) }) }, gaps: ['Rack.extra[]{}'] },
+  aFreeAnswer: { schema: list({ type: 'object' }), gaps: ['GET /aFreeAnswer response[]{}'] },
+  aFreeFieldFarDown: {
+    schema: ref('House'),
+    models: { House: object({ rooms: list(ref('Room')) }), Room: object({ door: ref('Door') }), Door: object({ lock: {} }) },
+    gaps: ['Door.lock'],
+  },
+  aFreeFieldBehindName: { schema: ref('Bag'), models: { Bag: object({ things: ref('Anything') }), Anything: list({}) }, gaps: ['Bag.things[]'] },
+
+  // One of several types.
+  textOrNumber: { schema: ref('Price'), models: { Price: object({ value: { oneOf: [TEXT, NUM] } }) }, gaps: ['Price.value'] },
+  textOrList: { schema: ref('Query'), models: { Query: object({ value: { oneOf: [TEXT, list(TEXT)] } }) }, gaps: ['Query.value'] },
+  wholeOrNumber: { schema: ref('Count'), models: { Count: object({ value: { oneOf: [INT, NUM] } }) }, gaps: ['Count.value'] },
+  textsAndNumbersInAnEnum: { schema: ref('Mode'), models: { Mode: object({ value: { enum: ['auto', 1, 2] } }) }, gaps: ['Mode.value'] },
+  oneOfTwoModels: {
+    schema: ref('Shape'),
+    models: {
+      Shape: { oneOf: [ref('Circle'), ref('Square')], discriminator: { propertyName: 'kind' } },
+      Circle: object({ kind: { type: 'string', enum: ['circle'] }, radius: NUM }),
+      Square: object({ kind: { type: 'string', enum: ['square'] }, side: NUM }),
+    },
+    gaps: ['GET /oneOfTwoModels response'],
+  },
+  aFieldOfTwoModels: {
+    schema: ref('Parcel'),
+    models: { Parcel: object({ from: { oneOf: [ref('Shop'), ref('Person')] } }), Shop: object({ vat: TEXT }), Person: object({ born: INT }) },
+    gaps: ['Parcel.from'],
+  },
+  aListOfTwoInlineObjects: {
+    schema: ref('Log'),
+    models: { Log: object({ lines: list({ oneOf: [object({ text: TEXT }), object({ code: INT })] }) }) },
+    gaps: ['Log.lines[]'],
+  },
+
+  // A value of a type inside the same type.
+  aModelInItself: { schema: ref('Station'), models: { Station: object({ name: TEXT, next: { anyOf: [ref('Station'), NULL] } }) }, gaps: ['Station.next'] },
+  twoModelsInEachOther: {
+    schema: ref('Egg'),
+    models: { Egg: object({ from: { anyOf: [ref('Hen'), NULL] } }), Hen: object({ first: ref('Egg') }) },
+    gaps: ['Egg.from', 'Hen.first'],
+  },
+  aListInItself: { schema: ref('Nest'), models: { Nest: object({ inner: ref('Nested') }), Nested: list(ref('Nested')) }, gaps: ['Nest.inner[]', 'Nested[]'] },
+
+  // Nothing but `null`, and an answer that may be `null` as a whole.
+  onlyNull: { schema: ref('Gone'), models: { Gone: object({ id: TEXT, was: NULL }) } },
+  aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) } },
+  aListOrNull: { schema: { type: ['array', 'null'], items: TEXT } },
+  aResultOrNull: { as: 'result', schema: { anyOf: [ref('Stool'), NULL] }, models: { Stool: object({ row: INT }) } },
+
+  // What is sent, and what a stream brings.
+  aBody: { as: 'body', schema: ref('Draft'), models: { Draft: object({ title: TEXT, pages: INT }) } },
+  aFreeBody: { as: 'body', schema: ref('Note'), models: { Note: object({ title: TEXT, extra: {} }) }, gaps: ['Note.extra'] },
+  anEvent: { as: 'event', schema: ref('Tick'), models: { Tick: object({ at: INT }) } },
+  aFreeEvent: { as: 'event', schema: ref('Beat'), models: { Beat: object({ at: INT, extra: {} }) }, gaps: ['Beat.extra'] },
+}
+
+const json = (schema: Json): Json => ({ content: { 'application/json': { schema } } })
+
+function operation(name: string, { schema, as = 'answer' }: NativeShape): Json {
+  const own = { operationId: name, tags: [name] }
+  if (as === 'body') return { post: { ...own, requestBody: { required: true, ...json(schema) }, responses: { 204: { description: 'x' } } } }
+  if (as === 'result') return { post: { ...own, responses: { 200: { description: 'x', ...json(schema) } } } }
+  if (as === 'event') return { get: { ...own, responses: { 200: { description: 'x', content: { 'application/x-ndjson': { itemSchema: schema, schema } } } } } }
+
+  return { get: { ...own, responses: { 200: { description: 'x', ...json(schema) } } } }
+}
+
+/** One document with the operations of `names`, each beside an operation in the same file that always builds. */
+export function specOf(names: readonly string[]): string {
+  const paths: Json = {}
+  const schemas: Json = {}
+  for (const name of names) {
+    const shape = SHAPES[name] as NativeShape
+    paths[`/${name}`] = operation(name, shape)
+    paths[`/${name}/beside`] = { get: { operationId: `${name}Beside`, tags: [name], responses: { 200: { description: 'x', ...json(object({ ok: { type: 'boolean' } })) } } } }
+    Object.assign(schemas, shape.models)
+  }
+
+  return JSON.stringify({ openapi: '3.1.0', info: { title: 'Shapes', version: '1' }, servers: [{ url: 'https://shapes.test' }], paths, components: { schemas } })
+}
+
+export const VALIDATORS = ['pyreon', 'zod'] as const satisfies readonly LatheSection['validator'][]

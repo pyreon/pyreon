@@ -1419,7 +1419,7 @@ type SvgAttributesOf<E extends SVGElement> = Omit<SvgAttributes, keyof PyreonHTM
  * have its class. An object for any HTML element (`createRef<HTMLElement>()`)
  * holds it as well.
  */
-type HtmlAttributesOf<E extends HTMLElement> = Omit<PyreonHTMLAttributes<E>, 'ref'> & {
+export type HtmlAttributesOf<E extends HTMLElement> = Omit<PyreonHTMLAttributes<E>, 'ref'> & {
   ref?: RefProp<E> | Ref<HTMLElement> | undefined
 }
 
