@@ -1,4 +1,5 @@
 import { madeIdentifier, type CompilerPlugin, type ExtPayload, type ModuleItemEmitter, type ModuleScanner, type AstNode, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
+import { STORE_VALUE, storeValueExpr } from './declared-value'
 import { recognizeStore } from './recognize'
 import { emitKotlinStore, emitSwiftStore } from './emit'
 import { fieldOf as storeFieldOf, storeReceivers } from './receivers'
@@ -68,6 +69,6 @@ export const storePlugin: CompilerPlugin = Object.freeze({
     const store = recognizeStore(node, ctx)
     return store === null ? undefined : { type: 'store', name: store.hookName, payload: store as unknown as ExtPayload }
   },
-  items: Object.freeze({ store: storeItem }), tier2Calls: Object.freeze(['defineStore']),
+  items: Object.freeze({ store: storeItem }), exprs: Object.freeze({ [STORE_VALUE]: storeValueExpr }), tier2Calls: Object.freeze(['defineStore']),
   stubs: storeStubs,
 })

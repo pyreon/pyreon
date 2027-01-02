@@ -1,4 +1,5 @@
 import { updatedValue, updateWarning, type ExprIR, type ModuleReceiverLowering, type ModuleReceiverSite, type EmitContext } from '@pyreon/native-compiler/plugin-api'
+import { fieldType, valueText } from './declared-value'
 import { memberOf, storeOf } from './types'
 
 /** `useHook().store.<member>`: a member read on the store's api. */
@@ -27,11 +28,13 @@ function emitReceiver(site: ModuleReceiverSite, ctx: EmitContext): string | unde
   if (expr.callee.kind !== 'member') return undefined
   const target = fieldOf(expr.callee.object, store.hookName)
   if (target === undefined) return undefined
-  if (expr.callee.property === 'set') return `${member(target.property)} = ${expr.args[0] === undefined ? '0' : ctx.expr(expr.args[0])}`
+  const signal = memberOf(store.fields, target.property)
+  const type = signal === undefined ? ({ kind: 'unknown' } as const) : fieldType(signal, ctx)
+  const written = (value: ExprIR): string => `${member(target.property)} = ${type.kind === 'unknown' ? ctx.expr(value) : valueText(value, type, ctx)}`
+  if (expr.callee.property === 'set') return expr.args[0] === undefined ? `${member(target.property)} = 0` : written(expr.args[0])
   if (expr.callee.property !== 'update' || expr.args.length !== 1) return undefined
-  const type = memberOf(store.fields, target.property)?.type ?? { kind: 'unknown' }
   const value = updatedValue(expr.args[0]!, { kind: 'call', callee: target, args: [] }, type)
-  if (value !== undefined) return `${member(target.property)} = ${ctx.expr(value)}`
+  if (value !== undefined) return written(value)
   ctx.warn(updateWarning(ctx.target))
   return undefined
 }
