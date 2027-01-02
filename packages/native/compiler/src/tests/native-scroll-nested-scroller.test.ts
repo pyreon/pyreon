@@ -127,7 +127,7 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['a <For> in <Scroll> through a horizontal <Scroll> (the other axis passes the height through)', inScroll(`<Scroll axis="horizontal"><Text>x</Text>${FOR}</Scroll>`), IN_PLACE],
   ['a <For> under a <Stack> whose height is a percentage (lowers to nothing)', inScroll(`<Stack style={{ height: '100%' }}>${FOR}</Stack>`), IN_PLACE],
   ['a <For> under a <Stack> with a height PROP (not a native size)', inScroll(`<Stack height={120}>${FOR}</Stack>`), IN_PLACE],
-  ['a <For> under a <Stack> bounded in only one style branch', inScroll(`<Stack style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Stack>`), IN_PLACE],
+  ['a <For> under a <Stack> with a maxHeight in the second style branch only (the emit takes the one of the first)', inScroll(`<Stack style={show() ? { padding: 4 } : { maxHeight: 200 }}>${FOR}</Stack>`), IN_PLACE],
   ['a <For> in a <For> row (the form fixture)', inRow(FOR), IN_ROW],
   ['a component rendering a <Scroll> sized across its axis, in <Scroll>', inScroll('<Inner />', comp('Inner', `<Scroll style={{ width: 200 }}><Text>x</Text></Scroll>`)), INNER_IN_SCROLL],
   ['a component rendering a <Scroll>, in a <For> row', inRow('<Inner />', comp('Inner', INNER_SCROLL)), /^<Inner>, a component that renders a vertical <Scroll>, is rendered inside a <For> row/],
@@ -158,6 +158,12 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['a component whose <For> sits under style={{ maxHeight: 300 }}, in a <For> row', inRow('<Rows />', comp('Rows', `<Stack style={{ maxHeight: 300 }}>${FOR}</Stack>`)), null],
   ['  inline twin: a <For> under maxHeight: "300px" in <Scroll>', inScroll(`<Stack style={{ maxHeight: '300px' }}>${FOR}</Stack>`), null],
   ['  a <For> under a <Stack> bounded in every style branch', inScroll(`<Stack style={show() ? { height: 200 } : { maxHeight: 120 }}>${FOR}</Stack>`), null],
+  // The emit writes a height that one branch has for both states, so the list must scroll in it.
+  ['  a <For> under a <Stack> with a height in the first style branch only', inScroll(`<Stack style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Stack>`), null],
+  ['  a <For> under a <Stack> with a height in the second style branch only', inScroll(`<Stack style={show() ? {} : { height: 200 }}>${FOR}</Stack>`), null],
+  ['  a <For> under a <Stack> with a height in one branch of a deeper condition', inScroll(`<Stack style={show() ? { padding: 4 } : rows.length > 9 ? { height: 200 } : {}}>${FOR}</Stack>`), null],
+  ['  a <For> under a <Stack> with a maxHeight in the first style branch only', inScroll(`<Stack style={show() ? { maxHeight: 200 } : {}}>${FOR}</Stack>`), null],
+  ['  a lone-<For> <Scroll> with a height in only one style branch in <Scroll>', inScroll(`<Scroll style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Scroll>`), null],
   ['  a lone-<For> <Scroll> sized by its own style (its wrapper is a plain Column) in <Scroll>', inScroll(`<Scroll style={{ height: 200 }}>${FOR}</Scroll>`), null],
   // `Column(Modifier.height(300.dp).verticalScroll(…))`: the size stands before the scroll node. It bounds the <Scroll>,
   // wherever that stands, and its content is as high as it is.
