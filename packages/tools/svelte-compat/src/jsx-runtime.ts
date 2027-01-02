@@ -39,7 +39,7 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { _compatRuns, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { _compatRuns, _isAppChild, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { signal } from '@pyreon/reactivity'
 import { _claimContextOwner, _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
@@ -54,6 +54,11 @@ trackVisitorChanges()
 
 export interface RenderContext {
   hooks: unknown[]
+  /**
+   * It shows what stands in a place of a component of ours (`_isAppChild`): a slot, a function among the children. The elements
+   * there are new with each run, so its components are too: each is mounted with its element, and the old one ends.
+   */
+  isPlace?: boolean
   scheduleRerender: () => void
   /** Effect entries pending execution after render */
   pendingEffects: EffectEntry[]
@@ -260,6 +265,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     // not run them (see `onUnmount` below). This mount claims it; the teardown
     // of an earlier mount reads the count.
     const claimsAtMount = existing ? ++existing.claims : 0
+    ctx.isPlace = _isAppChild(solidComponent)
 
     const version = existing?.version ?? signal(0)
 
@@ -490,7 +496,7 @@ export function jsx(
       children !== undefined ? { ...propsWithKey, children } : { ...propsWithKey }
 
     const parentCtx = _currentCtx
-    if (parentCtx) {
+    if (parentCtx && !parentCtx.isPlace) {
       ;(componentProps as Record<symbol, unknown>)[_CHILD_INSTANCE] = resolveChildInstance(
         parentCtx,
         type,

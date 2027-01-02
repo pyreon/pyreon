@@ -3,6 +3,8 @@
 '@pyreon/command': patch
 '@pyreon/flow': patch
 '@pyreon/rich-text': patch
+'@pyreon/solid-compat': patch
+'@pyreon/svelte-compat': patch
 '@pyreon/toast': patch
 '@pyreon/upload': patch
 '@pyreon/zero-content': patch
@@ -17,5 +19,6 @@ The components of these packages follow their props. `<CodeEditor class={wide() 
 - **zero-content**: the preview of `<Playground>` follows what you type. It showed only what the editors started with.
 - **command**: `<Highlight>` follows its text and its ranges. `<CommandItem>` and `<CommandGroup>` read their `item` and `group` once, as before: a row is of one item.
 - In an app that comes from React or Preact, what your app shows in one of these components stays when the app renders again: a typed text, the focus and the state. In `<NodeToolbar>`, `<FileDrop>`, `<FilePicker>` and `<CommandPalette>` it started anew. `<FileDrop>` and `<FilePicker>` keep their list of refused files too, and the region that a screen reader listens to. A node type written in the JSX (`nodeTypes={{ task: (p) => … }}`) is a new component with each render there, so those nodes start anew; write it outside of your component.
+- In an app that is written for Solid or Svelte, a component that you show in a slot or in a function among the children is mounted again with each new element there, and the old one ends. So `onMount` always gets the element that is on the page. In Solid, a function with a signal of its own is a component there, and what you show in it keeps its state.
 
 Upgrade: none
