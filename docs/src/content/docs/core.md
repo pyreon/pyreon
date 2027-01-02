@@ -910,6 +910,8 @@ function Clock() {
 }
 ```
 
+Since 0.64 the callback can be `async`. It has no cleanup function then. After an `await` the component can be gone. Set a flag in [`onUnmount`](#onunmount), and start nothing once it is set. Catch its errors in the callback itself: they do not reach an `<ErrorBoundary>`.
+
 This is also the place for a library or a browser API that needs an element:
 
 ```tsx
@@ -1814,7 +1816,7 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="provide / useContext" type="function" signature={"createContext<T>(defaultValue: T): Context<T> / createReactiveContext<T>(defaultValue: T): ReactiveContext<T> / provide<T>(context: Context<T>, value: T): void / useContext<T>(context: Context<T>): T / withContext<T>(context: Context<T>, value: T, fn: () => void): void"} description="Gives a value to all components below. `useContext` of a reactive context returns a function that reads the current value." />
 
-<APICard name="onMount" type="hook" signature={"onMount(fn: () => (() => void) | void | undefined): void"} description="Runs once, in the browser, when the elements of the component exist. Can return a function that runs when it is removed." />
+<APICard name="onMount" type="hook" signature={"onMount(fn: () => (() => void) | void | undefined | Promise<void>): void"} description="Runs once, in the browser, when the elements of the component exist. Can return a function that runs when it is removed." />
 
 <APICard name="onUnmount" type="hook" signature={"onUnmount(fn: () => void): void"} description="Runs when the component is removed." />
 

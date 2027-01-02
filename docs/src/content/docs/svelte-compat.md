@@ -482,7 +482,7 @@ stores it subscribed to.
 ### `onMount`
 
 ```ts
-function onMount(fn: () => (() => void) | void): void
+function onMount(fn: () => (() => void) | void | Promise<void>): void
 ```
 
 Runs `fn` once after the component's first render. If `fn` returns a

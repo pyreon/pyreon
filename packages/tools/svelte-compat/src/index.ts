@@ -381,7 +381,7 @@ interface MountEnd {
 }
 
 /** Svelte-compatible `onMount` — runs after the component's first render. */
-export function onMount(fn: () => CleanupFn | void): void {
+export function onMount(fn: () => CleanupFn | void | Promise<void>): void {
   const ctx = getCurrentCtx()
   if (ctx) {
     const idx = getHookIndex()

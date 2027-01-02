@@ -40,7 +40,7 @@ function mount(shown: VNodeChild) {
       name: (type as Function).name,
       content: vnode,
       end() {
-        for (const cleanup of cleanups) cleanup?.()
+        for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
         for (const fn of hooks.unmount ?? []) fn()
         scope.dispose()
       },

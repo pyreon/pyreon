@@ -2,7 +2,7 @@
 import { createContext, ErrorBoundary, For, h, onMount, onUnmount, Portal, provide, registerErrorHandler, useContext } from '@pyreon/core'
 import { _bind, batch, signal } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { KeepAlive, mount, TransitionGroup } from '../index'
+import { hydrateRoot, KeepAlive, mount, TransitionGroup } from '../index'
 
 const ends: (() => void)[] = []
 const log: string[] = []
@@ -55,6 +55,69 @@ describe('a hook that removes its own content', () => {
     once.set(false)
     open.set(true)
     expect(el.querySelectorAll('b')).toHaveLength(1)
+  })
+})
+
+describe('what a hook returns', () => {
+  /** A component with this hook is mounted, or hydrated, and removed. Gives back what was logged and reported. */
+  async function withHook(hook: () => unknown, start: 'mount' | 'hydrate' = 'mount'): Promise<string[]> {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const reported: string[] = []
+    const stopReports = registerErrorHandler((context) => reported.push(`${context.component} ${context.phase}`))
+    const Page = () => {
+      // What a JavaScript app can write: TypeScript refuses some of these.
+      onMount(hook as () => void)
+
+      return h('p', null, 'page')
+    }
+    const el = host()
+    if (start === 'hydrate') el.innerHTML = '<p>page</p>'
+    const end = start === 'hydrate' ? hydrateRoot(el, h(Page, null)) : mount(h(Page, null), el)
+    await Promise.resolve()
+    end()
+    stopReports()
+
+    return [...logged.mock.calls.map((call) => String(call[0])), ...reported]
+  }
+
+  it.each(['mount', 'hydrate'] as const)('an async callback runs, and its promise is no cleanup (%s)', async (start) => {
+    expect(
+      await withHook(async () => {
+        log.push('before')
+        await Promise.resolve()
+        log.push('after')
+      }, start),
+    ).toEqual([])
+    expect(log).toEqual(['before', 'after'])
+  })
+
+  it('a function that an async callback returns is not run', async () => {
+    expect(await withHook(async () => () => log.push('end'))).toEqual([])
+    expect(log).toEqual([])
+  })
+
+  it.each([['true', true], ['a number', 7], ['an object', {}]])('%s is no cleanup', async (_name, value) => {
+    expect(await withHook(() => value)).toEqual([])
+  })
+
+  it('a function is the cleanup, and it runs once', async () => {
+    expect(await withHook(() => () => log.push('end'))).toEqual([])
+    expect(log).toEqual(['end'])
+  })
+
+  it('an async callback that removes its own component logs nothing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const open = signal(true)
+    const Closer = () => {
+      onMount(async () => open.set(false))
+
+      return h('b', null, 'closer')
+    }
+    const el = host()
+    ends.push(mount(h('main', null, () => (open() ? h(Closer, null) : null)), el))
+    await Promise.resolve()
+    expect(el.querySelectorAll('b')).toHaveLength(0)
+    expect(logged).not.toHaveBeenCalled()
   })
 })
 
