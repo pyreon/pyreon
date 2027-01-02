@@ -91,40 +91,34 @@ export function completedBody(stmts: readonly StatementIR[], { type, isAlwaysThe
     return withoutLastReturn(mapReturns(stmts, (s) => (s.expr !== undefined && nothing.has(s.expr) ? [{ kind: 'expr', expr: s.expr }, { kind: 'return' }] : [s])))
   }
   if (isAlwaysThere) return withClosedSwitch(stmts)
-  if (!givesAbsent(type)) return [...stmts]
-  const body = mapReturns(stmts, (s) => {
-    if (s.expr === undefined) return [{ ...s, expr: absent() }]
 
-    return nothing.has(s.expr) ? [{ kind: 'expr', expr: s.expr }, { kind: 'return', expr: absent() }] : [s]
+  return givesAbsent(type) ? filledIn(stmts, nothing, absent) : [...stmts]
+}
+
+/** `stmts` with `value` on every path where they give nothing. */
+function filledIn(stmts: readonly StatementIR[], nothing: ReadonlySet<ExprIR>, value: () => ExprIR): StatementIR[] {
+  const body = mapReturns(stmts, (s) => {
+    if (s.expr === undefined) return [{ ...s, expr: value() }]
+
+    return nothing.has(s.expr) ? [{ kind: 'expr', expr: s.expr }, { kind: 'return', expr: value() }] : [s]
   })
 
   // One `return` too many is only unreachable; one too few does not build.
-  return runsOffEnd(body) ? [...body, { kind: 'return', expr: absent() }] : body
-}
-
-/** Whether a body gives a value on one path and nothing on another. */
-export const givesSometimes = (stmts: readonly StatementIR[]): boolean => {
-  const gives = { value: false, nothing: runsOffEnd(stmts, () => true) }
-  mapReturns(stmts, (s) => {
-    gives[s.expr === undefined ? 'nothing' : 'value'] = true
-
-    return [s]
-  })
-
-  return gives.value && gives.nothing
+  return runsOffEnd(body) ? [...body, { kind: 'return', expr: value() }] : body
 }
 
 /** The body of a callback that is asked a question: giving nothing says no. */
-export function completedAnswer(stmts: readonly StatementIR[]): StatementIR[] {
-  const no = (): ExprIR => ({ kind: 'literal', value: false })
-  const body = mapReturns(stmts, (s) => [s.expr === undefined ? { ...s, expr: no() } : s])
+export const completedAnswer = (stmts: readonly StatementIR[], nothing: ReadonlySet<ExprIR>): StatementIR[] => filledIn(stmts, nothing, () => ({ kind: 'literal', value: false }))
 
-  return runsOffEnd(body) ? [...body, { kind: 'return', expr: no() }] : body
+const OPEN_CALLBACK = {
+  list: 'the type of the list is not known. Write it where the list is made: `signal<Row[]>(rows)`',
+  view: 'the value is a view. Give the same callback to `<For each={rows()} by={(row) => row.id}>`, which leaves out a row without a view',
+  value: 'the type of the value is not known. End every path with a `return`, and write the type of what it gives: `(row): string | undefined => { … }`',
 }
 
 /** The build stops: on Android the list would hold `kotlin.Unit` where the web has `undefined`. */
-export const openCallbackMessage = (method: string): string =>
-  `[Pyreon] The callback of \`${method}\` gives a value on one path and nothing on another, and the type of the value is not known. End every path with a \`return\`, and write the type of what it gives: \`(row): string | undefined => { … }\`.`
+export const openCallbackMessage = (method: string, unknown: keyof typeof OPEN_CALLBACK): string =>
+  `[Pyreon] The callback of \`${method}\` gives a value on one path and nothing on another, and ${OPEN_CALLBACK[unknown]}.`
 
 /** The warning for a function that can end without a `return` and whose result type says nothing about `undefined`. */
 export const unsureEndWarning = (name: string, type: string): string =>

@@ -5492,6 +5492,9 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
   return 'Any'
 }
 
+/** The result in the head of a closure that may give nothing: `return nil` beside `return "a"` does not say the type of either. */
+const absentResult = (type: TypeIR | undefined): string => (type !== undefined && givesAbsent(type) ? ` -> ${swiftType(type)}` : '')
+
 /**
  * Emit an index-callback closure `{ (idx, el) in <body> }` for the enumerated()
  * array methods (map / forEach / filter / contains / allSatisfy / first-where).
@@ -5519,6 +5522,7 @@ function emitSwiftIndexedClosure(
   // nested closures each see their own bindings.
   const elJs = cb.params[0]
   const idxJs = cb.params[1]
+  const result = absentResult(cb.returnAnnot)
   const recvT = receiver !== undefined ? inferType(receiver, _activeInferCtx) : undefined
   const bind: Array<[string, boolean, TypeIR | undefined]> = []
   const setLocal = (name: string | undefined, t: TypeIR) => {
@@ -5537,10 +5541,10 @@ function emitSwiftIndexedClosure(
       _exprInferCtx.locals = savedLocals
       _activeInferCtx.locals = savedLocalsAct5
 
-      return `{ (${idx}, ${el}) in\n${lines}\n${' '.repeat(indent)}}`
+      return `{ (${idx}, ${el})${result} in\n${lines}\n${' '.repeat(indent)}}`
     }
 
-    return `{ (${idx}, ${el}) in ${emitSwiftExpr(cb.body, indent)} }`
+    return `{ (${idx}, ${el})${result} in ${emitSwiftExpr(cb.body, indent)} }`
   } finally {
     for (const [name, had, prev] of bind.reverse()) {
       if (had) _exprInferCtx.locals.set(name, prev!)
@@ -13745,8 +13749,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
         const r = e.returnAnnot
         if (standaloneClosure && r !== undefined && r.kind !== 'unknown') return ` -> ${swiftType(r)}`
 
-        // `return nil` beside `return "a"` does not say the type of either.
-        return r === undefined && settled !== undefined && givesAbsent(settled.result) ? ` -> ${swiftType(settled.result)}` : ''
+        return absentResult(r ?? settled?.result)
       }
       const typedNoParams = (): string | undefined => (e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
       if (e.stmts !== undefined && e.stmts.length > 0) {

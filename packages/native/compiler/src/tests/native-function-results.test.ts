@@ -21,6 +21,7 @@ const FILE = `
 const moduleWord = signal('')
 let rounds = 0
 type Mode = 'grid' | 'list'
+const MODES: Mode[] = ['grid', 'list']
 type Row = { id: number; name: string }
 function nullOrText(n: number) { if (n > 0) return null; return 'text' }
 function undefinedOrText(n: number) { if (n > 0) return undefined; return 'text' }
@@ -144,6 +145,7 @@ const RUN = [
   component(
     'Callbacks',
     `const list = signal([1, 2, 3])
+  const last = signal('')
   const go = () => {
     const rows: Row[] = [{ id: 1, name: 'a' }, { id: 3, name: 'b' }]
     say(rows.map((r) => { if (r.id > 2) return 'big' }).map((x) => x ?? 'none').join(','))
@@ -154,6 +156,17 @@ const RUN = [
     say(String(rows.findIndex((r) => { if (r.id > 2) return true })))
     say(rows.some((r) => { if (r.id > 5) return true }) ? 'some' : 'nobody')
     say(rows.every((r) => { if (r.id < 5) return true }) ? 'all' : 'not all')
+    say(MODES.map((m) => { switch (m) { case 'grid': return 'G' } }).map((x) => x ?? 'none').join(','))
+    say(MODES.map((m) => { const own = m; switch (own) { case 'grid': return 'G'; case 'list': return 'L' } }).join(','))
+    say(String(MODES.filter((m) => { switch (m) { case 'grid': return true } }).length))
+    rows.map((r) => { if (r.id > 2) return say('big ' + r.name); say('small ' + r.name) })
+    rows.map((r) => { if (r.id > 2) return last.set(r.name); say('kept ' + last()) })
+    rows.map((r) => { if (r.id > 2) return undefined; say('first ' + r.name) })
+    say(last())
+    const placed = list().map((n, i) => { if (i > 0) return 'at ' + String(n) })
+    say(placed.map((x) => x ?? 'none').join(','))
+    const made = rows.map((r): Row | undefined => { if (r.id > 2) return { id: r.id, name: 'made' } })
+    say(made.map((x) => (x ? x.name : 'none')).join(','))
     say('end')
   }`,
   ),
@@ -176,7 +189,7 @@ export function HandlerGivenDown() {
   return <Child onPick={(id) => { say('picked ' + id); if (id === 'b') return word.set('b'); say('end') }} />
 }
 export function CallbacksGivenDown() {
-  return <Row2 format={(k) => { if (k > 1) return 'f' + k }} onName={(k) => { if (k > 1) return; return 'n' + String(k) }} />
+  return <Row2 format={(k) => { switch (k) { case 1: return 'one' } }} onName={(k) => { if (k > 1) return; return 'n' + String(k) }} />
 }
 function Row2(props: { format: (k: number) => string | undefined; onName: (k: number) => string | undefined }) {
   return <Button onPress={() => { for (const k of [1, 2]) { say(props.format(k) ?? 'none'); say(props.onName(k) ?? 'none') } say('end') }}>c</Button>
@@ -236,6 +249,13 @@ describe.each(['swift', 'kotlin'] as const)('what is not known about a function 
 
     expect(() => transform(src(''), { target })).toThrow('The callback of `map` gives a value on one path and nothing on another')
     expect(() => transform(src('; return props.load(0)'), { target })).not.toThrow()
+  })
+
+  it('the message about such a `map` says what to write for a list without a type and for a view', () => {
+    const app = (map: string): string => `export function App(props: { all: unknown; rows: { id: number; name: string }[] }) { return <Stack>{${map}}</Stack> }`
+
+    expect(() => transform(app(`String((props.all as never).map((r) => { if (r) return 'x' }).length)`), { target })).toThrow('signal<Row[]>(rows)')
+    expect(() => transform(app('props.rows.map((r) => { if (r.id > 1) return <Text>{r.name}</Text> })'), { target })).toThrow('`<For each={rows()} by={(row) => row.id}>`')
   })
 
   it('an arrow with a capital letter and no JSX is no helper', () => {

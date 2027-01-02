@@ -20,7 +20,7 @@
 
 import { bodyReturnsValue } from './async-function'
 import { isSignalWrite } from './callback-body'
-import { completedAnswer, completedBody, givesAbsent, givesSometimes, openCallbackMessage, runsOffEnd, unsureEndWarning } from './function-results'
+import { completedAnswer, completedBody, givesAbsent, openCallbackMessage, runsOffEnd, unsureEndWarning } from './function-results'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -938,18 +938,33 @@ export function givesNothing(e: ExprIR, ctx: InferenceCtx): boolean {
   return type.kind === 'unknown' && type.isVoid === true
 }
 
-/** The returned expressions of a body that have no value ({@link givesNothing}). */
-function returnedNothing(params: readonly { name: string; type: TypeIR }[], body: readonly StatementIR[], ctx: InferenceCtx): ReadonlySet<ExprIR> {
+/** What the paths of a body give. */
+interface Paths {
+  /** The returned expressions that have a value; a written `undefined` is none. */
+  readonly values: readonly ExprIR[]
+  /** Those that have none ({@link givesNothing}). */
+  readonly nothing: ReadonlySet<ExprIR>
+  /** A value on one path and nothing on another. */
+  readonly isMixed: boolean
+}
+
+function pathsOf(params: readonly { name: string; type: TypeIR }[], body: readonly StatementIR[], ctx: InferenceCtx): Paths {
+  const values: ExprIR[] = []
   const nothing = new Set<ExprIR>()
   const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
   for (const p of params) scratch.locals.set(p.name, p.type)
+  let isOpen = false
   forEachReturn(body, scratch, (e) => {
-    if (e !== undefined && givesNothing(e, scratch)) nothing.add(e)
+    if (e === undefined) isOpen = true
+    else if (givesNothing(e, scratch)) nothing.add(e)
+    else if (e.kind !== 'literal' || e.undefined !== true) values.push(e)
 
     return false
   })
+  // The walk has typed the body's locals, which a `switch` at its end may read.
+  const isMixed = values.length > 0 && (isOpen || nothing.size > 0 || runsOffEnd(body, (s) => namesEveryValue(s, scratch)))
 
-  return nothing
+  return { values, nothing, isMixed }
 }
 
 /**
@@ -978,26 +993,34 @@ export function settleListCallback(e: ExprIR, ctx: InferenceCtx): void {
   const [cb] = e.args
   const { object, property } = e.callee
   const asks = ASKING_METHODS.has(property)
-  if (cb?.kind !== 'arrow' || cb.async === true || cb.stmts === undefined || !(asks || property === 'map') || !givesSometimes(cb.stmts)) return
+  if (cb?.kind !== 'arrow' || cb.async === true || cb.stmts === undefined || !(asks || property === 'map')) return
   const list = unwrapOptionalType(inferType(object, ctx))
   if (list.kind !== 'array' && list.kind !== 'unknown') return
+  const given = [list.kind === 'array' ? list.element : list, { kind: 'number' as const }]
+  const params = cb.params.map((name, i) => ({ name, type: cb.paramTypes?.[i] ?? given[i] ?? list }))
+  const { values, nothing, isMixed } = pathsOf(params, cb.stmts, ctx)
+  if (!isMixed) return
   if (asks) {
-    cb.stmts = completedAnswer(cb.stmts)
+    cb.stmts = completedAnswer(cb.stmts, nothing)
 
     return
   }
-  const given = [list.kind === 'array' ? list.element : list, { kind: 'number' as const }]
-  const settled = settledArrow(cb, { ...ctx, locals: new Map([...ctx.locals, ...cb.params.map((name, i) => [name, given[i] ?? list] as const)]) })
-  if (settled === undefined || settled.result.kind === 'unknown') throw thrownIn(cb, new Error(openCallbackMessage(property)))
+  const settled = settledArrow(cb, { ...ctx, locals: new Map([...ctx.locals, ...params.map((p) => [p.name, p.type] as const)]) })
+  if (settled === undefined || settled.result.kind === 'unknown') {
+    const unknown = values.some((v) => v.kind === 'jsx-element') ? 'view' : params[0]?.type.kind === 'unknown' ? 'list' : 'value'
+    throw thrownIn(cb, new Error(openCallbackMessage(property, unknown)))
+  }
   cb.stmts = settled.body
+  // iOS reads `return nil` in a callback only where the result is written down.
+  cb.returnAnnot ??= settled.result
 }
 
 /** The same for a function given to a prop of type `type`, which also says what its parameters are. */
 export function settlePropCallback(value: ExprIR, type: TypeIR | undefined, ctx: InferenceCtx): void {
   const fn = type === undefined ? undefined : unwrapOptionalType(type)
-  if (value.kind !== 'arrow' || value.async === true || value.stmts === undefined || fn?.kind !== 'function') return
-  if (!givesAbsent(fn.returnType) || !givesSometimes(value.stmts)) return
+  if (value.kind !== 'arrow' || value.async === true || value.stmts === undefined || fn?.kind !== 'function' || !givesAbsent(fn.returnType)) return
   const params = value.params.map((name, i) => ({ name, type: value.paramTypes?.[i] ?? fn.params[i]?.type ?? { kind: 'unknown' as const } }))
+  if (!pathsOf(params, value.stmts, ctx).isMixed) return
   value.paramTypes = params.map((p) => p.type)
   value.stmts = bodyOfFunction(params, value.stmts, fn.returnType, ctx)
 }
@@ -1014,7 +1037,7 @@ function isAlwaysThere(t: TypeIR, ctx: InferenceCtx): boolean {
 
 /** `stmts`, the body of a function that gives `type`, as its native function needs it. */
 export const bodyOfFunction = (params: readonly { name: string; type: TypeIR }[], stmts: readonly StatementIR[], type: TypeIR, ctx: InferenceCtx): StatementIR[] =>
-  completedBody(stmts, { type, isAlwaysThere: isAlwaysThere(type, ctx), nothing: returnedNothing(params, stmts, ctx) })
+  completedBody(stmts, { type, isAlwaysThere: isAlwaysThere(type, ctx), nothing: pathsOf(params, stmts, ctx).nothing })
 
 /** What to say about a function whose end is left open ({@link unsureEndWarning}); `undefined` where it is settled. */
 export function unsureEnd(name: string, stmts: readonly StatementIR[], type: TypeIR, ctx: InferenceCtx): string | undefined {
@@ -1106,7 +1129,7 @@ export function inferReturnType(
   const result = unifiedReturnType(body, scratch, true)
 
   // Every `return` gives nothing: the function has no result, whatever stands behind `return`.
-  return result.kind === 'undefined' && returnedNothing(params, body, ctx).size > 0 ? NO_RESULT : result
+  return result.kind === 'undefined' && pathsOf(params, body, ctx).nothing.size > 0 ? NO_RESULT : result
 }
 
 /**
