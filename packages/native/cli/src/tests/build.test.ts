@@ -427,6 +427,15 @@ describe('@pyreon/native-cli build', () => {
     )
   })
 
+  it('Kotlin conditional imports: the runs of a text pull theirs', () => {
+    const runs = conditionalKotlinImports('Text(text = AnnotatedString.Builder().also { runs -> runs.pushStyle(SpanStyle(fontSize = 14.sp)) }.toAnnotatedString())')
+    const plain = conditionalKotlinImports('Text(text = "x")')
+    for (const line of ['import androidx.compose.ui.text.AnnotatedString', 'import androidx.compose.ui.text.SpanStyle']) {
+      expect(runs).toContain(line)
+      expect(plain).not.toContain(line)
+    }
+  })
+
   it('Kotlin conditional imports: TextOverflow pulls its text.style import', () => {
     // `<Text truncate>` emits `overflow = TextOverflow.Ellipsis`. TextOverflow
     // lives in androidx.compose.ui.text.style, which the unconditional

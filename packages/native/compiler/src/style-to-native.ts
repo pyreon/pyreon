@@ -422,6 +422,9 @@ const SWIFT_ALIGN: Record<string, string> = {
   left: '.leading', start: '.leading', center: '.center', right: '.trailing', end: '.trailing',
 }
 
+/** The font weight that the style of a text has in SwiftUI. */
+export const swiftStyleWeight = (style: ExprIR): string | undefined => SWIFT_WEIGHT[String(extractTextTypography(style).typo.fontWeight)]
+
 /** SwiftUI typography → trailing `.font(.system(...)).foregroundColor(...)…` modifiers. */
 export function swiftTextTypographyModifiers(typo: TextTypography): string {
   let out = ''

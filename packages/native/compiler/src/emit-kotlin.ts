@@ -257,6 +257,7 @@ import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNi
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
+import { groupRuns, textRuns } from './text-runs'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -7370,6 +7371,7 @@ function extractEnterSubmitAction(attrs: AttrIR[]): ExprIR | undefined {
 }
 
 function emitKotlinText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  if (_inTextRuns) return emitKotlinTextRun(e, indent)
   // Thread the layout modifier so `data-testid` reaches the node as
   // Modifier.testTag — its absence on Text was the device-found bug
   // behind the tasks Espresso failure (the error-path assert queried
@@ -9036,7 +9038,54 @@ const HEADING_TYPOGRAPHY: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
  * builder of `<Text>` and `<Heading>` text: a second, Heading-only copy interpolated a nil-only helper's result as
  * `null` and a Double as `2.0`, where the Text path had long given "" and `2` (#5253).
  */
+/** While the runs of a text are written: a `<Text>` is a run of it then, no composable of its own. */
+let _inTextRuns = false
+
+/**
+ * The builder of a text, by a name that no app has. `buildAnnotatedString { append(…) }` would call the app's own function
+ * where it has one called `append` or `pop`, and read the builder's `length` where the app has a constant of that name.
+ */
+const RUNS = '__pyreonRuns'
+
+/** The runs of a text (`text-runs.ts`), as the statements that append them. */
+function kotlinTextRuns(runs: ChildIR[], indent: number): string[] {
+  const outer = _inTextRuns
+  _inTextRuns = true
+  try {
+    return groupRuns(runs).map((run) =>
+      Array.isArray(run) ? `${RUNS}.append(${kotlinTextArg(madeElement('Text', [], run), indent)})` : emitKotlinChild({ kind: 'expr', expr: run }, indent),
+    )
+  } finally {
+    _inTextRuns = outer
+  }
+}
+
+/** A `<Text>` inside a text: what it says about itself holds, everything else comes from the text around it. */
+function emitKotlinTextRun(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const color = kotlinStylingValue(e, 'color', (v) => resolveColor(String(v), 'kotlin'))
+  const size = kotlinStylingValue(e, 'size', (v) => String(TEXT_SIZE_PT[String(v)] ?? TEXT_SIZE_PT.md))
+  const weight = kotlinStylingValue(e, 'weight', (v) => TEXT_WEIGHT_KOTLIN[String(v)] ?? 'FontWeight.Normal')
+  const own = [
+    ...(color === undefined ? [] : [`color = ${color}`]),
+    ...(size === undefined ? [] : [`fontSize = ${size}.sp`]),
+    ...(weight === undefined ? [] : [`fontWeight = ${weight}`]),
+  ]
+  const lines = kotlinTextRuns(e.children, indent + 2)
+  if (own.length === 0 && lines.length < 2) return lines[0] ?? `${RUNS}.append("")`
+  const pad = ' '.repeat(indent)
+
+  // One expression, because a run can be a branch of a condition.
+  return `run {\n${(own.length === 0 ? lines : [`${RUNS}.pushStyle(SpanStyle(${own.join(', ')}))`, ...lines, `${RUNS}.pop()`]).map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}`
+}
+
 function kotlinTextArg(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const runs = textRuns(e.children, { target: 'kotlin', read: resolveAccessorChild, typeOf: (x) => inferType(x, _kotlinExprInferCtx) })
+  if (runs !== undefined) {
+    if (!runs.some((run) => run.kind === 'expr' && exprContainsJsx(run.expr))) return kotlinTextArg({ ...e, children: runs }, indent)
+    const pad = ' '.repeat(indent + 2)
+
+    return `AnnotatedString.Builder().also { ${RUNS} ->\n${kotlinTextRuns(runs, indent + 2).map((line) => pad + line).join('\n')}\n${' '.repeat(indent)}}.toAnnotatedString()`
+  }
   if (e.children.length === 0) return '""'
   if (e.children.length === 1 && e.children[0]!.kind === 'text') return kotlinStr(e.children[0]!.value)
   const parts: string[] = []
@@ -12223,6 +12272,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
  */
 function resetKotlinEmitState(): void {
   _judged = false
+  _inTextRuns = false
   _hiddenNamesKt = new Set()
   _kotlinVarNames = new Set()
   _enumNames = new Set()

@@ -203,6 +203,21 @@ enum class TextOverflow { Clip, Ellipsis, Visible }
 @Suppress("UNUSED_PARAMETER")
 fun Text(text: String, style: TextStyle = TextStyle(), color: Color? = null, fontSize: TextUnit = TextUnit(0f), fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, textAlign: TextAlign? = null, fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit(0f), maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip, modifier: Modifier = Modifier) {}
 
+// The runs of a text (androidx.compose.ui.text).
+class SpanStyle(val color: Color? = null, val fontSize: TextUnit = TextUnit(0f), val fontWeight: FontWeight? = null)
+class AnnotatedString {
+  @Suppress("UNUSED_PARAMETER")
+  class Builder {
+    fun append(text: String) {}
+    fun pushStyle(style: SpanStyle): Int = 0
+    fun pop() {}
+    fun toAnnotatedString(): AnnotatedString = AnnotatedString()
+  }
+}
+@Composable
+@Suppress("UNUSED_PARAMETER")
+fun Text(text: AnnotatedString, style: TextStyle = TextStyle(), color: Color? = null, fontSize: TextUnit = TextUnit(0f), fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, textAlign: TextAlign? = null, fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit(0f), maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip, modifier: Modifier = Modifier) {}
+
 // Compose runtime \`key\` (androidx.compose.runtime): identity for an eager <For> row.
 @Composable
 fun key(vararg keys: Any?, block: @Composable () -> Unit) {}
