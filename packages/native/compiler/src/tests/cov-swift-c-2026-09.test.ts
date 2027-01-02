@@ -190,9 +190,11 @@ describe('emit-swift flow path helpers — literal lowering vs named decline', (
     const { code, warnings } = flowRun(`    const l = computeLayout(flow.nodes(), flow.edges(), 'layered', { direction: 'DOWN', nodeSpacing: 5 })
     const l2 = computeLayout(flow.nodes(), flow.edges())
     const l3 = computeLayout(flow.nodes(), flow.edges(), 'layered', { bogus: 1 })`)
-    expect(code).toContain('let l = pyreonComputeFlowLayout(flow.nodes, edges: flow.edges, algorithm: "layered", options: PyreonFlowLayoutOptions(direction: "DOWN", nodeSpacing: 5))')
-    expect(code).toContain('let l2 = pyreonComputeFlowLayout(flow.nodes, edges: flow.edges)\n')
-    expect(code).not.toContain('let l3 = pyreon')
+    // Without an `await` each one is started, and the variable holds its promise.
+    expect(code).toContain('let __sent1 = flow.nodes\n      let __sent2 = flow.edges\n')
+    expect(code).toContain('await pyreonComputeFlowLayout(__sent1, edges: __sent2, algorithm: "layered", options: PyreonFlowLayoutOptions(direction: "DOWN", nodeSpacing: 5)) }')
+    expect(code).toContain('await pyreonComputeFlowLayout(__sent1, edges: __sent2) }')
+    expect(code.split('pyreonComputeFlowLayout(').length - 1).toBe(2)
     expect(warnings).toContain('computeLayout options must be an object literal using direction/nodeSpacing/layerSpacing/animate/animationDuration to lower natively.')
   })
 
