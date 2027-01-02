@@ -12,11 +12,11 @@
     "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
     "`/signals`: `signal`, `computed`, `effect`, `batch`, `untracked`, `useSignal`, `useComputed`, `useSignalEffect`, with the `.value` getter and setter. A signal in JSX shows its value and changes only that text.",
     "Class components with their whole lifecycle, `contextType` and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
-    "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again."
+    "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+    "Since 0.64, state inside `Element` and `Text` of `@pyreon/elements` stays when the parent renders again."
   ],
   "doesNotCover": [
     "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
-    "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
     "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
     "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
     "`version` reports `10.0.0-pyreon`."

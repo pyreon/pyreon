@@ -1,3 +1,5 @@
+import { NATIVE_COMPAT_MARKER } from '@pyreon/core/compat'
+
 const KNOWN_STATICS: Record<string, true> = {
   name: true,
   length: true,
@@ -8,11 +10,13 @@ const KNOWN_STATICS: Record<string, true> = {
   arity: true,
 }
 
-const COMPONENT_STATICS: Record<string, true> = {
+const COMPONENT_STATICS: Record<string | symbol, true> = {
   displayName: true,
   defaultProps: true,
   // What a component does with its own `class` and `ref`; the wrapper may do something else.
   passesClass: true,
+  // A component of ours is set up once. The wrapper asks the app with each render, and may use its hooks.
+  [NATIVE_COMPAT_MARKER]: true,
 }
 
 /**

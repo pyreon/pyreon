@@ -1,4 +1,4 @@
-import { h, mergeProps, splitProps, useContext } from '@pyreon/core'
+import { h, mergeProps, nativeCompat, splitProps, useContext } from '@pyreon/core'
 import { PKG_NAME } from '../constants'
 import { RowContext } from '../context'
 import type { ElementFn } from '../types'
@@ -61,8 +61,13 @@ const name = `${PKG_NAME}/Col`
 // component in the package into every consumer bundle (measured on
 // @pyreon/elements: importing just <Portal> paid the whole 7.5KB gz; PR ref
 // in elements/src/Portal/component.tsx).
-export default /* @__PURE__ */ Object.assign(Component, {
-  displayName: name,
-  pkgName: PKG_NAME,
-  PYREON__COMPONENT: name,
-})
+//
+// `nativeCompat`, as for Row: in an app for React or Preact the body runs once, and another `size` changes the styles in
+// place. Run again, it would hand down other styles, and what stands in the column would start new.
+export default /* @__PURE__ */ nativeCompat(
+  /* @__PURE__ */ Object.assign(Component, {
+    displayName: name,
+    pkgName: PKG_NAME,
+    PYREON__COMPONENT: name,
+  }),
+)

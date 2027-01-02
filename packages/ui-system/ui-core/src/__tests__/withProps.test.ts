@@ -4,12 +4,12 @@
  * so those tests run for both. What apps write is tested in `@pyreon/elements` (`props-for-an-element.test.ts`),
  * through the compiler.
  */
-import { _rp, Fragment, h } from '@pyreon/core'
+import { _rp, ErrorBoundary, Fragment, h, onMount } from '@pyreon/core'
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { effect, signal } from '@pyreon/reactivity'
 import { _tpl, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { _ssr, renderToString } from '@pyreon/runtime-server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render } from '../index'
 import { renderChild, renderPlain, withAttributes, withProps } from '../internal'
 
@@ -380,7 +380,9 @@ describe('renderChild', () => {
   const given = { attach: withProps, component: { class: 'component' }, element: { class: 'element' } }
   const each = { ...given, each: true }
   const Named = Object.assign((props: Props) => h('i', { class: props.class } as Props), { displayName: 'Named' })
-  const html = (content: unknown, to: Parameters<typeof renderChild>[1] = each) => show(renderChild(content, to)).innerHTML
+  /** Without the comments that mark the place of a function. */
+  const html = (content: unknown, to: Parameters<typeof renderChild>[1] = each) =>
+    show(renderChild(content, to)).innerHTML.replace(/<!--.*?-->/g, '')
 
   it('an element, a component and a function get their own set', () => {
     expect(html(hNode())).toBe('<b class="element"></b>')
@@ -403,12 +405,93 @@ describe('renderChild', () => {
     expect(root.innerHTML).toContain('<i class="component"></i>')
   })
 
+  it('a function without parameters follows its own signals, and its hooks run when it is a component', async () => {
+    const yes = signal(true)
+    const calls: string[] = []
+    const root = document.body.appendChild(document.createElement('div'))
+    const content = () => {
+      onMount(() => {
+        calls.push('here')
+      })
+
+      return yes() ? hNode() : null
+    }
+    const stop = mount(renderChild(content, each), root)
+    expect(root.querySelector('b')!.className).toBe('element')
+    expect(calls).toEqual(['here'])
+    yes.set(false)
+    await settled()
+    expect(root.querySelector('b')).toBeNull()
+    stop()
+  })
+
+  it.each([0, 1])('a function that throws in run %s: the boundary shows it, and what it had set up is over', async (failing) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const [clock, turn] = [signal(0), signal(0)]
+    const log: number[] = []
+    const content = () => {
+      effect(() => {
+        log.push(clock())
+      })
+      if (turn() === failing) throw new Error('broken')
+
+      return hNode()
+    }
+    const root = show(h(ErrorBoundary, { fallback: (reason: unknown) => h('u', null, String(reason)) }, renderChild(content, each)))
+    turn.set(failing)
+    await settled()
+    expect(root.textContent).toBe('Error: broken')
+    log.length = 0
+    clock.set(1)
+    expect(log).toEqual([])
+    error.mockRestore()
+  })
+
+  it('a function without parameters that writes a signal it has read gives the element for the new value', async () => {
+    const step = signal(0)
+    const root = show(
+      renderChild(() => {
+        if (step() === 0) step.set(1)
+
+        return step() === 1 ? hNode() : null
+      }, each),
+    )
+    expect(root.querySelector('b')!.className).toBe('element')
+    step.set(0)
+    await settled()
+    expect(root.querySelectorAll('b')).toHaveLength(1)
+  })
+
+  it('a class with a `render` is a component, and is not called', () => {
+    class Panel {
+      render() {
+        return null
+      }
+    }
+    const made = renderChild(Panel, each) as VNode
+    expect([made.type, made.props]).toEqual([Panel, { class: 'component' }])
+  })
+
+  it('a function without parameters can be an async component: what it gives gets no props', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const root = show(renderChild(async () => hNode(), each))
+    await vi.waitFor(() => expect(root.querySelector('b')?.outerHTML).toBe('<b></b>'))
+    warn.mockRestore()
+  })
+
   it('a list and a fragment: each one, or none', () => {
     const list = [hNode(), 'text', h(Named, null)]
     for (const content of [list, h(Fragment, null, ...list), () => list]) {
       expect(html(content)).toBe('<b class="element"></b>text<i class="component"></i>')
       expect(html(content, given)).toBe('<b></b>text<i class=""></i>')
     }
+  })
+
+  it('a position of a React app, a fragment that mounts itself: what stands there gets them', () => {
+    const position = (...children: VNodeChild[]) => Object.assign(h(Fragment, null, ...children), { _mount: () => () => {} })
+    expect(html(position(hNode()), given)).toBe('<b class="element"></b>')
+    const two = position(hNode(), hNode())
+    expect(renderChild(two, given)).toBe(two)
   })
 })
 

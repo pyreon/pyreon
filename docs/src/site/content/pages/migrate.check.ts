@@ -148,13 +148,13 @@ export const checked = {
         "`createContext`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `memo`, `forwardRef`, `cloneElement`, `Children`, `createRef`, `isValidElement`, `cache`, `Activity`, `StrictMode` and `Profiler` (the last two only render their children).",
         "Class components with their whole lifecycle, `contextType`, refs to the instance and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
         "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+        "Since 0.64, state inside `Element` and `Text` of `@pyreon/elements` stays when the parent renders again.",
         "`createRoot`, `hydrateRoot`, `createPortal` and `flushSync` from `react-dom` and `react-dom/client`.",
         "Pyreon's own components work inside a compat app: the router, query, form, toast, head and UI providers ship marked with `nativeCompat()`."
       ],
       "doesNotCover": [
         "Concurrent rendering: nothing is deferred. `startTransition` runs its function at once, `useDeferredValue` returns the value, and `useTransition` is pending while an async function runs.",
         "`react-dom/server` is not provided. `findDOMNode`, `useFormStatus` and `requestFormReset` throw an error that names the replacement.",
-        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries with a renderer of their own, or that read React's internal fields. Select and other lists of `react-aria` open empty.",
         "`version` reports `19.0.0-pyreon`, so code that checks for an exact React version will not match.",
         "`<ViewTransition>` renders its children without an animation, and effects keep running in a hidden `<Activity>`."
@@ -449,11 +449,11 @@ export const checked = {
         "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
         "`/signals`: `signal`, `computed`, `effect`, `batch`, `untracked`, `useSignal`, `useComputed`, `useSignalEffect`, with the `.value` getter and setter. A signal in JSX shows its value and changes only that text.",
         "Class components with their whole lifecycle, `contextType` and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
-        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again."
+        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+        "Since 0.64, state inside `Element` and `Text` of `@pyreon/elements` stays when the parent renders again."
       ],
       "doesNotCover": [
         "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
-        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
         "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
         "`version` reports `10.0.0-pyreon`."

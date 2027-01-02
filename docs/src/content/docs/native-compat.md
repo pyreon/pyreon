@@ -83,9 +83,9 @@ These are marked in the packages:
 | --- | --- |
 | `@pyreon/a11y` | `RouteAnnouncer` |
 | `@pyreon/charts` | `ChartThemeProvider` |
-| `@pyreon/coolgrid` | `Container`, `Row` |
+| `@pyreon/coolgrid` | `Col`, `Container`, `Row` |
 | `@pyreon/core` | `ColorModeProvider`, `ErrorBoundary`, `Match`, `Show`, `Suspense`, `Switch` |
-| `@pyreon/elements` | `Overlay`, `OverlayProvider` |
+| `@pyreon/elements` | `Element`, `Overlay`, `OverlayProvider`, `Portal`, `Text` |
 | `@pyreon/form` | `Form`, `FormProvider`, `Submit` |
 | `@pyreon/head` | `HeadProvider` |
 | `@pyreon/i18n` | `I18nProvider` |
