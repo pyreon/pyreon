@@ -18,7 +18,7 @@ function writeFile(dir: string, relPath: string, content: string): void {
 }
 
 function defaults(cwd: string): DoctorOptions {
-  return { fix: false, json: false, ci: false, cwd }
+  return { fix: false, ci: false, cwd }
 }
 
 /**
@@ -80,7 +80,7 @@ describe('doctor() end-to-end', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['react-patterns'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')
@@ -93,6 +93,32 @@ describe('doctor() end-to-end', () => {
     expect(parsed.grade).toMatch(/^[A-F]$/)
     expect(Array.isArray(parsed.findings)).toBe(true)
     expect(Array.isArray(parsed.gates)).toBe(true)
+  })
+
+  it('`json: true` without a `format` stops and names `format`', async () => {
+    const cwd = makeTmpDir()
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const before = { ...defaults(cwd), json: true, only: ['react-patterns' as const] }
+    await expect(doctor(before)).rejects.toThrow("use `format: 'json'`")
+    expect(write).not.toHaveBeenCalled()
+    write.mockRestore()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['`json: false`', { json: false }],
+    ['a `format` beside it', { json: true, format: 'text' as const }],
+  ])('%s prints the text report', async (_, extra) => {
+    const cwd = makeTmpDir()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const stdout = stdoutToConsoleLog()
+    await doctor({ ...defaults(cwd), ...extra, only: ['react-patterns'] })
+    const out = log.mock.calls.map((c) => c[0]).join('\n')
+    log.mockRestore()
+    stdout.mockRestore()
+    fs.rmSync(cwd, { recursive: true, force: true })
+
+    expect(out).toContain('Score:')
   })
 
   it('--ci returns 0 when no error findings (something WAS measured)', async () => {
@@ -168,7 +194,7 @@ describe('doctor() end-to-end', () => {
     )
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const stdout = stdoutToConsoleLog()
-    await doctor({ ...defaults(cwd), json: true, only: ['react-patterns'] })
+    await doctor({ ...defaults(cwd), format: 'json', only: ['react-patterns'] })
     const out = log.mock.calls.map((c) => c[0]).join('')
     log.mockRestore()
     stdout.mockRestore()
@@ -203,7 +229,7 @@ describe('doctor() end-to-end', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['audit-tests'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')

@@ -38,7 +38,7 @@ export interface PatternFile {
 }
 
 export interface PatternRegistry {
-  /** Root dir (the `docs/patterns/` directory that was found) */
+  /** Root dir (the `patterns/` directory that was found) */
   root: string | null
   /** All patterns, sorted by slug */
   patterns: PatternFile[]
@@ -50,24 +50,14 @@ export interface PatternRegistry {
 
 // Patterns live at `docs/src/content/docs/patterns/` — the
 // @pyreon/zero-content content dir, so the same file serves both the
-// MCP tool AND the docs website. Legacy locations are kept in the
-// candidate list for backward compat with downstream consumers using
-// older repo layouts.
-const PATTERN_PATH_CANDIDATES: ReadonlyArray<ReadonlyArray<string>> = [
-  ['docs', 'src', 'content', 'docs', 'patterns'],
-  ['docs', 'docs', 'patterns'],
-  ['docs', 'patterns'],
-]
+// MCP tool AND the docs website.
+const PATTERNS_PATH = join('docs', 'src', 'content', 'docs', 'patterns')
 
 function findPatternsDir(startDir: string): string | null {
   let dir = resolve(startDir)
   for (let i = 0; i < 30; i++) {
-    for (const segments of PATTERN_PATH_CANDIDATES) {
-      const candidate = join(dir, ...segments)
-      if (existsSync(candidate) && statSync(candidate).isDirectory()) {
-        return candidate
-      }
-    }
+    const candidate = join(dir, PATTERNS_PATH)
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) return candidate
     const parent = dirname(dir)
     if (parent === dir) return null
     dir = parent

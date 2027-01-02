@@ -16,7 +16,7 @@ function makeTmpDir(): string {
 }
 
 function defaults(cwd: string): DoctorOptions {
-  return { fix: false, json: false, ci: false, cwd }
+  return { fix: false, ci: false, cwd }
 }
 
 describe('doctor — only selection', () => {
@@ -28,7 +28,7 @@ describe('doctor — only selection', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['islands-audit'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')
@@ -49,7 +49,7 @@ describe('doctor — only selection', () => {
     const stdout = stdoutToConsoleLog()
     await doctor({
       ...defaults(cwd),
-      json: true,
+      format: 'json',
       only: ['ssg-audit'],
     })
     const out = log.mock.calls.map((c) => c[0]).join('')

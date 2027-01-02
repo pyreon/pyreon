@@ -106,14 +106,18 @@ describe('get_pattern — bundled fallback in a consumer', () => {
   })
 
   it('prefers live monorepo source over the bundled snapshot', () => {
-    // Give the consumer its OWN docs/patterns — the live source must win.
-    mkdirSync(join(consumer, 'docs', 'patterns'), { recursive: true })
-    writeFileSync(
-      join(consumer, 'docs', 'patterns', 'local-only.md'),
-      `---\ntitle: Local\n---\n\n# Local\n\nBody.`,
-    )
+    const live = join(consumer, 'docs', 'src', 'content', 'docs', 'patterns')
+    mkdirSync(live, { recursive: true })
+    writeFileSync(join(live, 'local-only.md'), `---\ntitle: Local\n---\n\n# Local\n\nBody.`)
     const registry = loadPatternRegistryWithFallback(consumer, join(content, 'patterns'))
     expect(registry.patterns.map((p) => p.name)).toEqual(['local-only'])
+  })
+
+  it.each(['docs/patterns', 'docs/docs/patterns'])('a folder %s of the project is not read as the patterns of Pyreon', (folder) => {
+    mkdirSync(join(consumer, folder), { recursive: true })
+    writeFileSync(join(consumer, folder, 'local-only.md'), '# Local')
+    const registry = loadPatternRegistryWithFallback(consumer, join(content, 'patterns'))
+    expect(registry.patterns.map((p) => p.name).sort()).toEqual(['keyed-lists', 'signal-writes'])
   })
 
   it('returns empty (no crash) when neither live nor bundled exists', () => {

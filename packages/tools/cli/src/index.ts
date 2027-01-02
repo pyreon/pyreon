@@ -396,12 +396,11 @@ async function dispatch(): Promise<void> {
     await rejectUnknownDoctorFlags()
     const { doctor } = await import('./doctor')
     const format = args.includes('--gha')
-      ? ('gha' as const)
-      : await parseFormat(getFlagValue('--format'))
+      ? 'gha'
+      : ((await parseFormat(getFlagValue('--format'))) ?? (args.includes('--json') ? 'json' : 'text'))
 
     const options: DoctorOptions = {
       fix: args.includes('--fix'),
-      json: args.includes('--json'),
       ci: args.includes('--ci'),
       cwd: process.cwd(),
       format,

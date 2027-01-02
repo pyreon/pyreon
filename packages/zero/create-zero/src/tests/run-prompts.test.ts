@@ -307,6 +307,11 @@ describe('--pm is not an alias for the import strategy', () => {
     expect(() => parseArgs(['my-app', '--pm', 'bun'])).toThrow(/--pm is not a flag.*--packages meta\|individual/)
     expect(parseArgs(['my-app', '--packages', 'individual']).packageStrategy).toBe('individual')
   })
+
+  it.each([['--package-strategy', 'individual'], ['--package-strategy=individual']])('%s is refused, and the message names --packages', async (...flag) => {
+    const { parseArgs } = await import('../args')
+    expect(() => parseArgs(['my-app', ...flag])).toThrow('--package-strategy is not a flag: use --packages meta|individual.')
+  })
 })
 
 describe('runPrompts: --preset brings its mode and its target', () => {
