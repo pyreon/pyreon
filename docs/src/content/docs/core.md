@@ -910,7 +910,7 @@ function Clock() {
 }
 ```
 
-Since 0.64 the callback can be `async`. It has no cleanup function then, so stop what it starts in [`onUnmount`](#onunmount), and catch its errors in the callback itself: they do not reach an `<ErrorBoundary>`.
+Since 0.64 the callback can be `async`. It has no cleanup function then. After an `await` the component can be gone: note that in [`onUnmount`](#onunmount), and start nothing then. Catch its errors in the callback itself: they do not reach an `<ErrorBoundary>`.
 
 This is also the place for a library or a browser API that needs an element:
 
