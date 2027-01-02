@@ -1,4 +1,4 @@
-import { cx, Portal, useContext } from '@pyreon/core'
+import { cx, nativeCompat, Portal, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { getEffectiveDimensions } from '../edges'
 import { FlowContext, FlowLayersContext } from './flow-context'
@@ -58,7 +58,7 @@ const positionStyles: Record<string, string> = {
  * }
  * ```
  */
-export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
+export const NodeToolbar = /* @__PURE__ */ nativeCompat(function NodeToolbar(props: NodeToolbarProps): VNodeChild {
   const position = props.position ?? 'top'
   const offset = props.offset ?? 8
   const instance = useContext(FlowContext)
@@ -161,4 +161,4 @@ export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
       </div>
     )
   }
-}
+})

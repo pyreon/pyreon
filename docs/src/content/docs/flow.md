@@ -883,7 +883,7 @@ flow.batch(() => {
 
 ### `<Flow>`
 
-The main container. `fitView` is a `createFlow` config option, **not** a `<Flow>` prop. `<Flow>` accepts `instance` (required), optional `nodeTypes` / `edgeTypes` renderer maps, plus `style` / `class` / `children`.
+The main container. `fitView` is a `createFlow` config option, **not** a `<Flow>` prop. `<Flow>` accepts `instance` (required), optional `nodeTypes` / `edgeTypes` renderer maps, plus `style` / `class` / `children`. It reads `instance`, `nodeTypes`, `edgeTypes` and `connectionLine` once, when it is created; the other props follow a signal.
 
 ```tsx
 const flow = createFlow({ fitView: true, nodes, edges })

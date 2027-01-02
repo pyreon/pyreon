@@ -856,6 +856,13 @@ describe('computeAffectedFlags — requireScript (the test cells pass --script=t
     ).toBe('--filter=*')
   })
 
+  it('a change of `own-jsx.mjs` runs the tests of the packages that it compiles', () => {
+    const affected = (path: string) => computeAffectedFlags({ changed: [path], workspaces: discoverWorkspaces() }).split(' ')
+    const compiled = ['code', 'command', 'flow', 'rich-text', 'toast', 'upload', 'zero-content', 'test-utils'].map((name) => `--filter=@pyreon/${name}`)
+    expect(affected('scripts/own-jsx.mjs')).toEqual(expect.arrayContaining(compiled))
+    expect(affected('scripts/affected.ts')).toEqual(['--filter=@pyreon/test-utils'])
+  })
+
   it('discoverWorkspaces records each package.json script list', () => {
     const real = discoverWorkspaces()
     const solid = real.find((w) => w.name === '@pyreon/example-solid-compat')

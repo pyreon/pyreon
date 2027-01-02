@@ -1,4 +1,4 @@
-import { createUniqueId, cx, For } from '@pyreon/core'
+import { createUniqueId, cx, For, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { _tabKey } from '../tabbed-editor'
 import type { Tab, TabbedEditorProps } from '../types'
@@ -52,7 +52,7 @@ const DARK: TabBarPalette = {
  * <TabbedEditor instance={editor} style="height: 500px" />
  * ```
  */
-export function TabbedEditor(props: TabbedEditorProps): VNodeChild {
+export const TabbedEditor = /* @__PURE__ */ nativeCompat(function TabbedEditor(props: TabbedEditorProps): VNodeChild {
   // `let` on purpose: the compiler repeats what a `const` takes from props where it is used. The bar would follow another
   // instance while the editor below stays the one that was mounted.
   // oxlint-disable-next-line prefer-const
@@ -189,4 +189,4 @@ export function TabbedEditor(props: TabbedEditorProps): VNodeChild {
       </div>
     </div>
   )
-}
+})

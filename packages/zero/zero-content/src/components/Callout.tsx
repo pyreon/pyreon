@@ -1,3 +1,4 @@
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { calloutTitle } from '../_shared/callout-title'
 
@@ -27,7 +28,7 @@ const DEFAULT_ICONS: Record<CalloutType, string> = {
   note: '✎',
 }
 
-export function Callout(props: CalloutProps): VNodeChild {
+export const Callout = /* @__PURE__ */ nativeCompat(function Callout(props: CalloutProps): VNodeChild {
   const icon = DEFAULT_ICONS[props.type]
   const parts = calloutTitle(props.type, props.title)
   const cls = `callout callout--${props.type}`
@@ -43,4 +44,4 @@ export function Callout(props: CalloutProps): VNodeChild {
       <div class="callout__body">{props.children}</div>
     </aside>
   )
-}
+})

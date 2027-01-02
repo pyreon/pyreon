@@ -36,7 +36,7 @@ export const readCompiler = () => {
 }
 
 /** Node cannot import the source, and a file can import `magic-string` and `oxc-parser` only from below the compiler. */
-const loadCompiler = async ({ code, version }) => {
+const loadCompiler = async ({ code, version }, again = true) => {
   const folder = join(COMPILER, 'node_modules/.cache/own-jsx')
   const name = `${version}.mjs`
   if (!existsSync(join(folder, name))) {
@@ -48,7 +48,14 @@ const loadCompiler = async ({ code, version }) => {
     renameSync(part, join(folder, name))
   }
 
-  return import(pathToFileURL(join(folder, name)).href)
+  try {
+    return await import(pathToFileURL(join(folder, name)).href + (again ? '' : '?again'))
+  } catch (error) {
+    // A process with another version of the compiler has removed the file since. Write it once more.
+    if (!again || existsSync(join(folder, name))) throw error
+
+    return loadCompiler({ code, version }, false)
+  }
 }
 
 export function ownJsx() {

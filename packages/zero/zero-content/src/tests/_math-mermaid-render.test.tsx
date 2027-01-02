@@ -82,10 +82,17 @@ describe('the console says why a page shows a source', () => {
   it('passes on what Mermaid says about a diagram', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const error = new Error('Parse error on line 2')
-    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: () => Promise.reject(error) } }))
+    // As Mermaid does it: the picture of the error stays at the end of the page.
+    const draw = (id: string) => {
+      document.body.append(Object.assign(document.createElement('div'), { id: `d${id}`, textContent: 'Syntax error' }))
+
+      return Promise.reject(error)
+    }
+    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: draw } }))
     const { host } = render(<Mermaid>{'graph TD\n  A -> '}</Mermaid>)
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error), SOON)
     expect(host.querySelector('.pyreon-mermaid__source')?.textContent).toContain('A ->')
+    expect(document.body.textContent).not.toContain('Syntax error')
   })
 })
 

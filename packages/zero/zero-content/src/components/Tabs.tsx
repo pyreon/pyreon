@@ -1,7 +1,7 @@
-import { computed, signal } from '@pyreon/reactivity'
-import { cx, Fragment } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { cx, For, Fragment, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { _isVNode } from '@pyreon/core/internal'
+import { _childInLayer, _isVNode } from '@pyreon/core/internal'
 
 // ─── <Tabs> — generic tab strip (PR-K audit H2) ───────────────────────────
 //
@@ -38,52 +38,65 @@ function panels(children: VNodeChild): VNodeChild[] {
   return Array.isArray(children) ? children : [children]
 }
 
-export function Tabs(props: TabsProps): VNodeChild {
-  const items = computed(() => {
-    if (props.items) return props.items
-    const childs = panels(props.children)
-
-    return (props.labels ?? []).map((label, i) => ({ label, content: childs[i] ?? null }))
-  })
-
+export const Tabs = /* @__PURE__ */ nativeCompat(function Tabs(props: TabsProps): VNodeChild {
   const chosen = signal(Math.max(props.initial ?? 0, 0))
 
+  const count = (): number => (props.items ?? props.labels ?? []).length
+
+  const labelOf = (i: number): VNodeChild => (props.items ? props.items[i]?.label : props.labels?.[i])
+
+  const contentOf = (i: number): VNodeChild => (props.items ? props.items[i]?.content : panels(props.children)[i]) ?? null
+
   /** The last tab when the list got shorter than the choice. */
-  const active = (): number => Math.min(chosen(), items().length - 1)
+  const active = (): number => Math.min(chosen(), count() - 1)
+
+  /** A tab keeps its button and its panel, and each follows what is its own. Only another number of tabs makes or takes one. */
+  const tabs = (): number[] => Array.from({ length: count() }, (_, i) => i)
+
+  /** In an app of a compat layer the layer shows the content, so a new render of the app changes it and does not make it anew. */
+  const shown = (i: number): VNodeChild => _childInLayer(() => contentOf(i), (value) => value as VNodeChild) ?? (() => contentOf(i))
 
   return (
     <div class={cx(['pyreon-tabs', props.class])}>
       <div role="tablist" class="pyreon-tabs__list">
-        {() => items().map((item, i) => (
-          <button
-            type="button"
-            role="tab"
-            class={() =>
-              active() === i
-                ? 'pyreon-tabs__tab pyreon-tabs__tab--active'
-                : 'pyreon-tabs__tab'
-            }
-            aria-selected={() => active() === i ? 'true' : 'false'}
-            tabIndex={() => active() === i ? 0 : -1}
-            onClick={() => chosen.set(i)}
-          >
-            {item.label}
-          </button>
-        ))}
+        <For each={tabs} by={(i) => i}>
+          {(i) => (
+            <button
+              type="button"
+              role="tab"
+              class={() =>
+                active() === i
+                  ? 'pyreon-tabs__tab pyreon-tabs__tab--active'
+                  : 'pyreon-tabs__tab'
+              }
+              aria-selected={() => active() === i ? 'true' : 'false'}
+              tabIndex={() => active() === i ? 0 : -1}
+              onClick={() => chosen.set(i)}
+            >
+              {() => labelOf(i)}
+            </button>
+          )}
+        </For>
       </div>
-      {() => items().map((item, i) => (
-        <div
-          role="tabpanel"
-          class={() =>
-            active() === i
-              ? 'pyreon-tabs__panel pyreon-tabs__panel--active'
-              : 'pyreon-tabs__panel'
-          }
-          hidden={() => active() !== i}
-        >
-          {item.content}
-        </div>
-      ))}
+      <For each={tabs} by={(i) => i}>
+        {(i) => {
+          const content = shown(i)
+
+          return (
+            <div
+              role="tabpanel"
+              class={() =>
+                active() === i
+                  ? 'pyreon-tabs__panel pyreon-tabs__panel--active'
+                  : 'pyreon-tabs__panel'
+              }
+              hidden={() => active() !== i}
+            >
+              {content}
+            </div>
+          )
+        }}
+      </For>
     </div>
   )
-}
+})

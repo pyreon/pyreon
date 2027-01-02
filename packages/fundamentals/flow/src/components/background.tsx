@@ -1,4 +1,4 @@
-import { createUniqueId, type VNodeChild } from '@pyreon/core'
+import { createUniqueId, nativeCompat, type VNodeChild } from '@pyreon/core'
 import type { BackgroundProps } from '../types'
 
 /**
@@ -12,7 +12,7 @@ import type { BackgroundProps } from '../types'
  * </Flow>
  * ```
  */
-export function Background(props: BackgroundProps): VNodeChild {
+export const Background = /* @__PURE__ */ nativeCompat(function Background(props: BackgroundProps): VNodeChild {
   // Components run ONCE, so `const { gap } = props` captured the value at setup
   // and `<Background gap={zoom()} />` froze at its first value — the
   // captured-once class. Read through accessors, and return the tree from a
@@ -142,4 +142,4 @@ export function Background(props: BackgroundProps): VNodeChild {
       </svg>
     )
   }
-}
+})

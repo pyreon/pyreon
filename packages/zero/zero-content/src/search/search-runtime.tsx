@@ -1,6 +1,6 @@
 import { signal, computed } from '@pyreon/reactivity'
 import { _lastingWith } from '@pyreon/reactivity/internal'
-import { onMount, onUnmount } from '@pyreon/core'
+import { nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { Link } from '@pyreon/router'
 import MiniSearch, { type SearchResult } from 'minisearch'
@@ -467,7 +467,7 @@ function searchMessage(props: SearchProps, state: UseSearchResult): string | nul
   return props.noResultsText ? props.noResultsText(q) : `No results for "${q}"`
 }
 
-export function Search(props: SearchProps): VNodeChild {
+export const Search = /* @__PURE__ */ nativeCompat(function Search(props: SearchProps): VNodeChild {
   const opts: UseSearchOptions = {
     debounceMs: props.debounceMs ?? 150,
     maxResults: props.maxResults ?? 8,
@@ -643,4 +643,4 @@ export function Search(props: SearchProps): VNodeChild {
       ) : null}
     </search>
   )
-}
+})
