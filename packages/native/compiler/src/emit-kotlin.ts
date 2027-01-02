@@ -74,7 +74,7 @@ import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { isCalledLocal, itemTypeOf, signalFunctionType, refuseMixedList } from './function-values'
+import { givesUnknown, isCalledLocal, itemTypeOf, signalFunctionType, refuseMixedList } from './function-values'
 import { callbackProp, calledCallback, calledHandler, calledWithItems, closureOf, componentArities, functionArities, type HandlerScope, namingParameters, NO_ARGUMENTS, readsResult } from './handler-call'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -2605,7 +2605,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
 
     // A list of `::save` is a list of references, which does not take a closure later.
     const functions = signalFunctionType(d, _kotlinExprInferCtx)
-    if (functions !== undefined) return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${kotlinType(functions, ctx, d.name)}>(${initial}) }`
+    if (functions !== undefined && !givesUnknown(functions)) return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${kotlinType(functions, ctx, d.name)}>(${initial}) }`
 
     return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf(${initial}) }`
   }

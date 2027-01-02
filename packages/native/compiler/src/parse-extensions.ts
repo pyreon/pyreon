@@ -18,6 +18,8 @@ export interface ParseRefinementTarget {
    * that type, when it names a function that `component` sees. `e` itself when it names none.
    */
   readonly arrowOf: (e: ExprIR, component: ComponentIR) => ExprIR
+  /** Whether `e` names what `component` itself declares: no parameter around it, and nothing of the file. */
+  readonly isOwnName: (e: ExprIR, component: ComponentIR) => boolean
   /**
    * For an option that the plugin reads at compile time: the value that `e` stands for where `component` reads it, behind
    * a constant, a field, a spread or a function of the file (`WrittenValues.valueOf`), and `e` itself when the source does

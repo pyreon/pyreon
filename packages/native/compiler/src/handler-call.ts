@@ -267,7 +267,7 @@ export function namingParameters(value: ExprIR, expected: TypeIR | undefined): E
 
 /** `fn` as an arrow of `count` parameters that gives it the first `taken`: neither target has a bare name for every method. */
 export function closureOf(fn: ExprIR, count: number, taken = count, types?: readonly TypeIR[]): Arrow {
-  const params = parameterNames(fn, count, 'item')
+  const params = parameterNames(fn, count, 'pyreonItem')
 
   return { kind: 'arrow', params, ...(types === undefined ? {} : { paramTypes: params.map((_, i) => types[i]) }), body: { kind: 'call', callee: fn, args: params.slice(0, taken).map(madeIdentifier) } }
 }

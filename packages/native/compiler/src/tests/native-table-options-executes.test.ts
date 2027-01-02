@@ -63,7 +63,8 @@ export function T() {
 /** One step every arm runs; each prints `ids|filteredCount|pageCount`. `set` gives the props other values. */
 type Step = readonly ['sort', string] | readonly ['page', number] | readonly ['filter', string] | readonly ['set', Record<string, Prop>]
 
-type Prop = string | number | boolean | readonly string[]
+/** `undefined` is a text that is not given. */
+type Prop = string | number | boolean | readonly string[] | undefined
 
 interface Scenario {
   /** The component source handed to the compiler. */
@@ -207,6 +208,10 @@ function whole(code: string): string {
 /** A prop's value in the native language. */
 const literal = (value: Prop, list: (items: string) => string): string => (Array.isArray(value) ? list(value.map((v) => JSON.stringify(v)).join(', ')) : JSON.stringify(value))
 
+/** The props of a scenario as variables of one target. */
+const variables = ({ props = {} }: Scenario, list: (items: string) => string, absent: string): string =>
+  Object.entries(props).map(([name, value]) => (value === undefined ? `var ${name}: String? = ${absent}` : `var ${name} = ${literal(value, list)}`)).join('\n')
+
 /** The steps as statements of one target. A new value of a prop runs the component again, `run`, as both frameworks do. */
 function script(sc: Scenario, list: (items: string) => string, print: string): string {
   const call = (step: Step): string => {
@@ -226,7 +231,6 @@ function swift(sc: Scenario): string[] {
   const { code } = transform(sc.src, { target: 'swift' })
   const { head, rows, table, follow } = pieces(code!, /^struct T: View/, (l) => l.replace(/^@State private var/, 'var'))
   const list = (items: string): string => `[${items}]`
-  const props = Object.entries(sc.props ?? {}).map(([name, value]) => `var ${name} = ${literal(value, list)}`)
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-table-swift-'))
   try {
     const steps = script(sc, list, 'print(line())')
@@ -238,7 +242,7 @@ print("\\(t.rowId(first, 0))|\\(t.selectedIds().joined(separator: ","))|\\(t.isS
     const main = `import Foundation
 ${head}
 if #available(macOS 14.0, *) {
-${props.join('\n')}
+${variables(sc, list, 'nil')}
 ${rows}
 ${table}
 func run() { ${follow} }
@@ -274,7 +278,6 @@ function kotlin(sc: Scenario): string[] {
   const { code } = transform(sc.src, { target: 'kotlin' })
   const { head, rows, table } = pieces(code!, /^@Composable$/, (l) => l)
   const list = (items: string): string => `listOf(${items})`
-  const props = Object.entries(sc.props ?? {}).map(([name, value]) => `var ${name} = ${literal(value, list)}`)
   // `remember` keeps the first table; each run of the composable is the statement again.
   const [made, follow] = table.split(' }.follow(')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-table-kotlin-'))
@@ -296,7 +299,7 @@ ${KOTLIN_COMPOSE_STUBS}
 ${kotlinSource(join(TABLE, 'kotlin/com/pyreon/runtime/PyreonTableState.kt'))}
 ${head.replace(/^@Serializable\n/gm, '')}
 fun main() {
-${props.join('\n')}
+${variables(sc, list, 'null')}
 ${rows}
 ${made}${follow === undefined ? '' : ' }'}
 fun run() { ${follow === undefined ? '' : `t.follow(${follow}`} }
@@ -438,8 +441,8 @@ describe('createTableState cells — a string union is its string, not the nativ
 })
 
 /** A scenario over one table of `ITEMS`, whose options are written as `options` and read `pre` and `props`. */
-function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean; use?: string } = {}): Scenario {
-  const { pre = '', props, params = '', selection = false, use = '' } = more
+function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean; use?: string; beside?: string } = {}): Scenario {
+  const { pre = '', props, params = '', selection = false, use = '', beside = '' } = more
 
   return {
     src: `
@@ -453,6 +456,7 @@ export function T(${params}) {
   const t = createTableState(${options})
   return (<Stack>${use}<For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
 }
+${beside}
 `,
     rows: ITEMS,
     options,
@@ -527,6 +531,45 @@ function columnsFor(isAdmin: boolean): TableColumn<Item>[] {
       pre: `const columnsOf = (first: string, last: string) => [{ id: first, accessor: (r: Item) => r.name }, { id: last, accessor: (r: Item) => r.score }]`,
       params: 'props: { first: string; last: string }',
       props: { first: 'x', last: 'y' },
+    },
+  ),
+  'functions given to a function of the file that has other things of their names': scenario(
+    `{ data: () => rows(), columns: [...props.ids.map((id) => column((r) => (r.name === id ? 'a' : 'b'), 'c' + id)), column((r) => (r.score === id ? 'a' : r.name), 'own'), twice((r) => r.code, 'd')] }`,
+    [['sort', 'cgrace'], ['sort', 'cgrace'], ['sort', 'calan'], ['sort', 'own'], ['sort', 'd2'], ['filter', 'mike']],
+    {
+      pre: `
+const id = 100
+const column = (pick: (r: Item) => string, id: string) => ({ id, accessor: pick })
+const twice = (pick: (r: Item) => string, id: string) => ({ id: id + '2', accessor: pick })`,
+      params: 'props: { ids: string[] }',
+      props: { ids: ['grace', 'alan'] },
+    },
+  ),
+  'parameters with a default': scenario(
+    `{ data: () => rows(), ...paged(), columns: [column('name'), column('score', undefined, 'points'), column('code', (r) => r.score), keyed('grace'), keyed('Ada', props.label), keyed('Linus', props.other), named('Ada', props.other)] }`,
+    [['sort', 'name'], ['sort', 'points'], ['sort', 'code'], ['sort', 'gracex'], ['sort', 'chosen'], ['sort', 'Linusx'], ['sort', 'first'], ['page', 1]],
+    {
+      pre: `
+function column(key: string, pick: (r: Item) => unknown = (r) => r.code, id: string = key) { return { id, accessor: pick } }
+const keyed = (key: string, id = key + 'x') => ({ id, accessor: (r: Item) => (r.name === key ? 'a' : r.code) })
+const named = (key: string, id = key === 'Ada' ? 'first' : 'second') => ({ id, accessor: (r: Item) => r.name })
+const paged = (size = 3) => ({ pageSize: size })`,
+      params: 'props: { label: string; other?: string }',
+      props: { label: 'chosen', other: undefined },
+    },
+  ),
+  'other things with the name of a list of columns': scenario(
+    `{ data: () => rows(), columns, filterFn: (r, query, columns) => columns.length === 2 && count(['a']) === 1 && r.name.includes(query) }`,
+    [['sort', 'name'], ['sort', 'x'], ['filter', 'a'], ['filter', 'Linus']],
+    {
+      pre: `
+const columns: TableColumn<Item>[] = [{ id: 'name' }, { id: 'x', accessor: (r) => r.code }]
+const count = (columns: string[]): number => columns.length`,
+      beside: `
+export function Other() {
+  const columns = signal(3)
+  return <Button onPress={() => columns.set(4)}>{String(columns())}</Button>
+}`,
     },
   ),
   'no columns: an id is the field of that name': scenario(`{ data: rows }`, [['sort', 'score'], ['sort', 'name'], ['sort', 'name'], ['sort', 'missing'], ['filter', 'ada']], {
@@ -715,6 +758,36 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     ['a rowId in options that a condition adds', `{ data: () => rows(), columns: [{ id: 'name' }], ...(props.category && { rowId: (r: Row) => r.name }) }`, /a condition chooses `rowId`/],
     ['one of two accessors', `{ data: () => rows(), columns: [{ id: 'name', accessor: props.category ? (r: Row) => r.id : (r: Row) => r.name }] }`, /a condition chooses `accessor`/],
     ['one of two sources of rows', `{ data: props.category ? () => rows() : () => props.items, columns: [{ id: 'name' }] }`, /a condition chooses `data`/],
+    [
+      'a constant that reads what a function around it has too',
+      `{ data: () => rows(), columns: columnsFor(props.category) }`,
+      /`BASE` reads `limit` of the file, and a function around this place has another `limit`\. .*rename one of the two/,
+      { pre: `const limit = 'b'\nconst BASE = [{ id: 'name', accessor: (r: { name: string }) => (r.name === limit ? 'z' : r.name) }]\nconst columnsFor = (limit: string) => [...BASE, { id: limit }]` },
+    ],
+    [
+      'a field of a constant that reads what a callback around it has too',
+      `{ data: () => rows(), columns: props.items.map((limit) => ({ id: limit.name, accessor: PICK.accessor })) }`,
+      /`PICK` reads `limit` of the file, and a function around this place has another `limit`/,
+      { pre: `const limit = 1\nconst PICK = { accessor: (r: { id: number }) => (r.id > limit ? 'a' : 'b') }` },
+    ],
+    [
+      'a constant of the component that reads what a callback around it has too',
+      `{ data: () => rows(), columns: props.items.map((limit) => ({ id: limit.name, accessor: pick.accessor })) }`,
+      /`pick` reads `limit` of the component, and a function around this place has another `limit`/,
+      { body: `const limit = 1\n  const pick = { accessor: (r: Row) => (r.id > limit ? 'a' : 'b') }` },
+    ],
+    [
+      'a function of the file that has the name of a prop',
+      `{ data: () => rows(), columns: columnsFor('name') }`,
+      /`columns` is not a list that the source gives/,
+      { pre: `const columnsFor = (id: string) => [{ id }]`, params: '{ columnsFor }: { columnsFor: (id: string) => { id: string }[] }' },
+    ],
+    [
+      'a function that is given to one with a callback of the same name in it',
+      `{ data: () => rows(), columns: columnsFor((r) => r.name + row, props.items) }`,
+      /a function that is given to it reads a name that the called function has another one of\. Rename one of the two/,
+      { body: `const row = 'x'`, pre: `type Named = { name: string }\nconst columnsFor = (pick: (r: Named) => string, all: Named[]) => all.map((row) => ({ id: row.name, accessor: pick }))` },
+    ],
     ['a constant that a function changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]`, body: `const more = () => { COLUMNS.push({ id: 'id' }) }` }],
   ]
 

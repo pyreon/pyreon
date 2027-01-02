@@ -25,7 +25,7 @@ import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
-import { ANY_FUNCTION, functionsInScope, functionTypeOf } from './function-values'
+import { eitherOf, functionsInScope, functionTypeOf, withResults } from './function-values'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
@@ -520,6 +520,15 @@ function componentFnReturns(
   return merged
 }
 
+/** `signal([save, close])`: a list of functions names no type, and its elements are called all the same. */
+function seedHeldFunctions(decls: readonly DeclIR[], ctx: InferenceCtx): void {
+  for (const d of decls) {
+    if (d.kind !== 'signal' || d.type.kind !== 'unknown') continue
+    const held = heldType(d.initial, ctx)
+    if (functionPathIn(held, []) !== undefined) ctx.signals.set(d.name, held)
+  }
+}
+
 /**
  * Register the return type of every component-local `function` whose
  * annotation was absent, inferring it from the (already float-widened) body.
@@ -542,6 +551,9 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
     if (inferred.kind !== 'unknown') map.set(d.name, inferred)
   }
   ctx.helperReturns = map
+  // What holds one of them (`signal(label)`, `{ run: label }`) gives the same.
+  ctx.functions = withResults(ctx.functions, local, map, ctx, inferType)
+  seedHeldFunctions(decls, ctx)
 }
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
@@ -644,12 +656,7 @@ export function buildInferenceCtx(
       ctx.signals.set(d.name, inferType(d.initial, ctx))
     }
   }
-  // `signal([save, close])`: a list of functions names no type, and its elements are called all the same.
-  for (const d of decls) {
-    if (d.kind !== 'signal' || d.type.kind !== 'unknown') continue
-    const held = heldType(d.initial, ctx)
-    if (functionPathIn(held, []) !== undefined) ctx.signals.set(d.name, held)
-  }
+  seedHeldFunctions(decls, ctx)
   // Pass 2: infer computeds. A computed can reference signals AND
   // other computeds declared above it in source order; we infer
   // top-to-bottom so by the time we hit `total = computed(() => a() + doubled())`,
@@ -3195,11 +3202,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         if (elemType === undefined) elemType = t
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
-        else if (JSON.stringify(elemType) !== JSON.stringify(t)) {
-          // Two functions that differ in their parameters or result are both something to call.
-          if (elemType.kind !== 'function' || t.kind !== 'function') return { kind: 'unknown' }
-          elemType = ANY_FUNCTION
-        }
+        // Two functions that differ in their parameters or result are both something to call.
+        else if (elemType.kind === 'function' && t.kind === 'function') elemType = eitherOf(elemType, t)
+        else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
       }
       if (nils.size > 0) {
         const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches : [elemType]

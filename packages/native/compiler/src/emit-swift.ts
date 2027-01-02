@@ -46,7 +46,7 @@ import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { holdsOwnFunctions, isCalledLocal, itemTypeOf, refuseFunctionSet, refuseMixedList } from './function-values'
+import { holdsFunctions, holdsOwnFunctions, isCalledLocal, itemTypeOf, refuseFunctionSet, refuseMixedList, signalFunctionType, untypedFunctionWarning } from './function-values'
 import { callbackProp, calledCallback, calledHandler, calledWithItems, componentArities, functionArities, type HandlerScope, namingParameters, NO_ARGUMENTS, readsResult } from './handler-call'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -258,6 +258,7 @@ import {
   swiftIdent,
   swiftMemberKey,
   enumCaseNames,
+  localBase,
   swiftObservableIdent,
   withObservableMembers,
 } from './identifier-safety'
@@ -3659,11 +3660,13 @@ function emitSwiftDecl(
       // (`signal(start)`, `signal(a * 2)`) types through `valueConsts` /
       // signal types in the component ctx. Object literals fall through to
       // the shared struct-name resolution.
-      const t = inferType(effInitial, _exprInferCtx)
+      // A function (`signal(save)`) is typed by what it takes and gives.
+      const t = signalFunctionType(d, inferCtx) ?? inferType(effInitial, _exprInferCtx)
       anno =
         t.kind !== 'unknown'
           ? swiftType(t, synth, d.name)
           : (synthSwiftSignalAnnotation(d.initial) ?? type)
+      if ((anno === 'Any' || anno === '[Any]') && holdsFunctions(d, inferCtx)) _pushSwiftEmitWarning(untypedFunctionWarning(d.name))
     }
     // A signal that outlives the process (`storageKey`): the loaded plugin's persistence backend owns the declaration —
     // its own runtime wrapper, or SwiftUI's `@AppStorage` for the types the platform persists directly (scalars,
@@ -3683,10 +3686,10 @@ function emitSwiftDecl(
     }
     // Functions of the component cannot stand in the initializer of a stored property: until the first write they are read.
     if (holdsOwnFunctions(effInitial, inferCtx, inferType, (ref) => _componentScopes?.resolve(ref.name, ref))) {
-      const [name, stored] = [swiftIdent(d.name), swiftIdent(`__${d.name}`)]
+      const [name, stored] = [swiftIdent(d.name), `pyreonStored_${localBase(d.name)}`]
       _propSeededSignals.delete(d.name)
 
-      return `@State private var ${stored}: (${anno})? = nil\n  private var ${name}: ${anno} {\n    get { ${stored} ?? ${initial} }\n    nonmutating set { ${stored} = newValue }\n  }`
+      return `@State private var ${stored}: (${anno})? = nil\n  private var ${name}: ${anno} {\n    get { ${stored} ?? (${initial}) }\n    nonmutating set { ${stored} = newValue }\n  }`
     }
     // Seeded from a prop: declared without an initializer and seeded in the generated init (see _propSeededSignals).
     if (_propSeededSignals.has(d.name) && anno !== 'Any' && anno !== '[Any]') {

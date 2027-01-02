@@ -88,7 +88,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { exportedValueNames, importedBindings, type ImportedDeclarations, importedItems, type ImportResolution } from './module-index'
-import { namedCallbacks } from './named-callbacks'
+import { isOwnName, namedCallbacks } from './named-callbacks'
 import { authorsNames, declarationsInOwnNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { packageTypedRefusals } from './package-typed'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
@@ -893,16 +893,17 @@ function parsePyreonClassic(
   const isForeign = (t: TypeIR): boolean => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name)
   const callbacks = namedCallbacks({
     helperFns: ctx.helperFns,
+    moduleDecls,
     components,
-    module: [moduleDecls, moduleItems],
-    imported: siblings.helperFns,
+    module: moduleItems,
+    imported: [...siblings.helperFns, ...siblings.moduleDecls],
     warnings: ctx.warnings,
     isForeign,
     placeOf: placeInFile,
   })
   const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: new Set([...exportedValueNames(ast.program as AnyNode)].map(authorsNames)), placeOf: placeInFile })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, valueOf: values.valueOf, placeOf: placeInFile })
+    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, isOwnName, valueOf: values.valueOf, placeOf: placeInFile })
   callbacks.settle()
   values.settle()
 
@@ -7108,6 +7109,9 @@ function statedFunction(declarator: AnyNode, ctx: ParseCtx): FunctionTypeIR | un
 
 const UNSTATED: TypeIR = { kind: 'unknown' }
 
+/** The name of a parameter that the function does not read. */
+const unreadName = (index: number): string => `pyreonUnread${index + 1}`
+
 function tryFunctionDeclBody(
   name: string,
   arrow: AnyNode,
@@ -7134,9 +7138,9 @@ function tryFunctionDeclBody(
   for (const [i, p] of written.entries()) {
     const statedType = stated?.params[i]?.type ?? UNSTATED
     if (p?.type === 'Identifier') {
-      // Kotlin keeps `_` for itself, so a parameter that says it is not read is spelled `_1`.
+      // Kotlin keeps `_` for itself, so a parameter that says it is not read has a name of ours.
       const isUnread = /^_+$/.test(p.name as string) && !containsNode(arrow.body, (n) => n.type === 'Identifier' && n.name === p.name)
-      const paramName = isUnread ? `_${i + 1}` : (p.name as string)
+      const paramName = isUnread ? unreadName(i) : (p.name as string)
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
       const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       if (p.optional === true && base.kind !== 'unknown' && !typeIsOptional(base)) {
@@ -7206,7 +7210,7 @@ function tryFunctionDeclBody(
   // What the type gives and the function leaves out: a call may pass it, and what calls it with nothing need not.
   if (params.length === written.length) {
     for (const [i, { type }] of (stated?.params ?? []).entries()) {
-      if (i >= written.length) params.push({ name: `_${i + 1}`, type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
+      if (i >= written.length) params.push({ name: unreadName(i), type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
     }
   }
 

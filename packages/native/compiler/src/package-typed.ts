@@ -4,7 +4,8 @@
 // hold it, so its file leaves it out when nothing else there reads it, and a file that reads it anywhere but in the
 // options of the package is refused there (refusals.ts).
 
-import { namedIn } from './named-callbacks'
+import { readsTopLevel } from './named-callbacks'
+import { authorsNames } from './own-names'
 import type { ParseResult, Refusal, TypeIR } from './types'
 
 type Declared = ParseResult['moduleDecls'][number] | ParseResult['helperFns'][number]
@@ -37,7 +38,7 @@ export function packageTypedRefusals(
   }))
   for (let isDone = false; !isDone; ) {
     const staying = [components, moduleItems, all.filter((d) => !typed.has(d))]
-    const read = [...typed.keys()].filter((d) => namedIn(staying, d.name) !== undefined)
+    const read = [...typed.keys()].filter((d) => readsTopLevel(staying, authorsNames(d.name)))
     for (const d of read) typed.delete(d)
     isDone = read.length === 0
   }

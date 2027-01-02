@@ -147,9 +147,10 @@ export function App() {
       const w = transform(SRC, { target }).warnings
       expect(w, target).toContain(blockOnValuePropWarning('Label', 'title', { kind: 'arrow', params: [], body: { kind: 'literal', value: '' }, stmts: [{ kind: 'return' }] } as never, { kind: 'string' } as never))
       expect(w.filter((x) => x.startsWith('<Label ')).map((x) => x.slice(0, x.indexOf('>') + 1)), target).toEqual(['<Label title>', '<Label hint>'])
-      // `title` and `hint` have the one warning above, and `render`, a real callback, is written whole.
+      // Kotlin's arrow emit named all three an unrelated "multi-statement callback … DROPPED" once.
       expect(w.filter((x) => x.includes('multi-statement callback')), target).toEqual([])
     }
+    expect(transform(SRC, { target: 'kotlin' }).code).toContain('render = fun(): String {')
   })
 })
 
