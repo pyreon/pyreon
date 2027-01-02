@@ -1,6 +1,6 @@
 // The font and the color of a `<Text>`: its props, and the same in its `style`, which wins. The web sets each of them by itself,
-// and so does Compose. SwiftUI has ONE font for a text, and a second `.font(…)` replaces the first. Of two colors it draws the
-// first. So the same rows are read on all three, and iOS draws them.
+// and so does Compose. SwiftUI has ONE font for a text, and of two `.font(…)` or two colors it draws the first. So the same rows
+// are read on all three, and iOS draws them.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -131,6 +131,12 @@ describe('a color beside the color of a style, on other elements', () => {
   it('a heading: the style wins', () => {
     expect(styleOnTheWeb(Heading({ ...both, children: WORDS })).color).toBe(BLUE)
     expect(firstColor(lineOf(emitted(`${jsx('Heading')}>${WORDS}</Heading>`, 'swift'), WORDS))).toBe(BLUE)
+  })
+  // A `<Heading>` on Android takes no color from a style.
+  it.each([['Text', 'swift'], ['Text', 'kotlin'], ['Heading', 'swift']] as const)('%s, %s: a style in parentheses is the same style', (element, target) => {
+    const line = (style: string): string => lineOf(emitted(`<${element} color="danger" style={${style}}>${WORDS}</${element}>`, target, 'const on = signal(true)'), WORDS)
+    for (const style of [`{ color: '${BLUE}', padding: 4 }`, `on() ? { color: '${BLUE}' } : { color: '#00ff00' }`]) expect(line(`(${style})`)).toBe(line(style))
+    if (target === 'swift') expect(firstColor(line(`({ color: '${BLUE}' })`))).toBe(BLUE)
   })
   it('an icon: the prop wins, it is the fill', () => {
     expect(styleOnTheWeb(Icon({ ...both, name: 'check' }))).toMatchObject({ fill: RED, color: BLUE })

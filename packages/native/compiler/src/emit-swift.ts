@@ -9028,9 +9028,9 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // Point sizes mirror the WEB impl's own scale rather than inventing one — a
   // scale that drifts from the web's is a divergence that looks like a design
   // choice. Emitted as ONE `.font(…)`, with the family, the size and the weight
-  // that the props and the `style` say: two `.font` modifiers do not compose in
-  // SwiftUI, the later one replaces the earlier. A style wins over a prop, as
-  // on the web.
+  // that the props and the `style` say: of two `.font` modifiers SwiftUI draws
+  // the first, and nothing of the second. A style wins over a prop, as on the
+  // web.
   // `color` — documented on Text, implemented on its SIBLING Heading in this
   // same file and not here. A coloured label rendered in the default colour on
   // native while the web showed it coloured, with no warning. Reuses Heading's

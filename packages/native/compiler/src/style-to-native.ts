@@ -259,7 +259,7 @@ const TYPOGRAPHY_KEYS = new Set([
   'fontSize', 'fontWeight', 'color', 'textAlign', 'fontStyle', 'letterSpacing',
 ])
 
-/** A nested branch arrives parenthesized (`a ? (b ? {…} : {…}) : {…}`); the parens carry no meaning here. */
+/** A nested branch arrives parenthesized (`a ? (b ? {…} : {…}) : {…}`), and so may a whole style; the parens carry no meaning here. */
 function unparen(e: ExprIR): ExprIR {
   while (e.kind === 'paren') e = e.inner
   return e
@@ -350,9 +350,10 @@ function stripColorFromTernary(node: ExprIR): ExprIR {
  *  (background/padding/border/etc.) the connector still lowers. Non-object /
  *  non-literal typography values are left in `rest` (unchanged connector path). */
 export function extractTextTypography(
-  styleValue: ExprIR,
+  style: ExprIR,
   target: 'swift' | 'kotlin' = 'swift',
 ): { typo: TextTypography; rest: ExprIR } {
+  const styleValue = unparen(style)
   // `style={cond ? { … } : { … }}` — the shape a rocketstyle dimension flip on
   // a <Text> resolves to. Only the KOTLIN path needs this: Compose has no
   // text-color modifier, so a colour left in the container style is dropped.
@@ -1043,11 +1044,12 @@ export function styleUsesPressedState(e: ExprIR): boolean {
 }
 
 export function styleToNativeModifiers(
-  styleValue: ExprIR,
+  style: ExprIR,
   target: Target,
   tag: string,
   emitCond?: CondEmitter,
 ): StyleLowerResult {
+  const styleValue = unparen(style)
   // STATIC — `style={{ … }}`
   if (styleValue.kind === 'object') {
     const lo = lowerObject(styleValue.fields, target)
