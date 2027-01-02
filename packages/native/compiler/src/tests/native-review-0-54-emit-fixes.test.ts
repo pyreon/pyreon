@@ -112,7 +112,7 @@ describe('substring has JavaScript semantics on both targets', () => {
   it('Kotlin always goes through pyreonSubstring (its own substring throws past the end)', () => {
     const out = emit(substrings, 'kotlin').code
     expect(out).toContain('fun trunc_(s: String): String = pyreonSubstring(s, 0L, 10L)')
-    expect(out).toContain('p.name?.let { pyreonSubstring(it, 1L) }')
+    expect(out).toContain('p.name?.let { pyreonRecv -> pyreonSubstring(pyreonRecv, 1L) }')
     expect(out).not.toMatch(/\.substring\(/)
   })
   it('Swift always uses the runtime (a String position is a UTF-16 offset; `dropFirst` counts Characters)', () => {
@@ -121,7 +121,7 @@ describe('substring has JavaScript semantics on both targets', () => {
     expect(out).toContain('pyreonSubstring(s, i)')
     expect(out).toContain('pyreonSubstring(s, 3, 1)')
     expect(out).toContain('pyreonSubstring(s, 0, pyreonSliceIndex(')
-    expect(out).toContain('p.name.map { pyreonSubstring($0, 1) }')
+    expect(out).toContain('p.name.map({ pyreonSubstring($0, 1) })')
   })
   it.runIf(isSwiftcAvailable())('Swift typechecks', () => {
     const v = validateSwiftWithStubs(emit(substrings, 'swift').code)

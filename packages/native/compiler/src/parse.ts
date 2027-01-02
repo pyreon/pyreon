@@ -53,6 +53,8 @@ import {
   pluginExprReduce,
 } from './registry-lookup'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
+import { listPatternName } from './list-patterns'
+import { isFold } from './method-shapes'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
@@ -2260,7 +2262,7 @@ function refineReduceSeedFloats(
       if (
         e.kind === 'call' &&
         e.callee.kind === 'member' &&
-        e.callee.property === 'reduce' &&
+        isFold(e.callee.property) &&
         e.args.length === 2
       ) {
         source = e.callee.object
@@ -9382,49 +9384,23 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
     }
     case 'ArrowFunctionExpression': {
       return withoutAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
-        // A DESTRUCTURED callback param (`.map(([k, v]) => k)` /
-        // `.map(({ id }) => id)`) has no lowering — the filter below keeps
-        // only identifier params, so pre-fix the body referenced UNBOUND
-        // names (`pairs.map({ k })` — uncompilable) with no warning. Warn
-        // loudly; the fix is a plain param + member/index reads.
-        //
-        // An OBJECT pattern whose properties are plain field reads (`({ title, done }) =>`, renames included) DOES
-        // lower: the parameter gets a synthesized name and each local is aliased to a member read on it for the
-        // body's scope (`title` → `__p0.title`), through the same scoped alias map a plugin alias uses — so a nested
-        // binding of the same name still hides it. This is the commonest destructure in JSX (`<For>` items, `.map`
-        // callbacks). Defaults, rest, nested and computed keys, and every ARRAY pattern keep the warning: their
-        // native meaning is not a plain member read (a default needs a nullish test; tuple vs list access differs).
-        const plainObjectFields = (p: AnyNode): { local: string; field: string }[] | null => {
-          if (p.type !== 'ObjectPattern') return null
-          const out: { local: string; field: string }[] = []
-          for (const prop of p.properties as AnyNode[]) {
-            if (prop.type !== 'Property' && prop.type !== 'ObjectProperty') return null
-            if (prop.computed === true) return null
-            const key = prop.key as AnyNode
-            const value = prop.value as AnyNode
-            if (key?.type !== 'Identifier' || value?.type !== 'Identifier') return null
-            out.push({ local: value.name as string, field: key.name as string })
-          }
-
-          return out
-        }
+        // A DESTRUCTURED callback parameter (`({ title, meta: { done } }) =>`, `([key, value]) =>`): the parameter gets a
+        // synthesized name and each local is aliased to a read on it for the body's scope (`title` → `__p0.title`),
+        // through the same scoped alias map a plugin alias uses, so a nested binding of the same name still hides it.
+        // A default, an object rest and a computed key are no plain read (`destructureBindings`) and are named.
         const paramNodes = node.params as AnyNode[]
         const loweredPatterns = new Map<AnyNode, string>()
         paramNodes.forEach((p) => {
-          const fields = plainObjectFields(p)
-          if (fields !== null) {
-            const synth = `__p${ctx.destructuredParamSeq++}`
+          if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') return
+          const bindings = p.type === 'ObjectPattern' && p.properties.length === 0 ? new Map<string, DestructureStep[]>() : destructureBindings(p)
+          if (bindings !== undefined) {
+            const seq = ctx.destructuredParamSeq++
+            const synth = p.type === 'ArrayPattern' ? listPatternName(seq) : `__p${seq}`
             loweredPatterns.set(p, synth)
-            for (const f of fields) {
-              ctx.pluginAliases.set(f.local, {
-                kind: 'member',
-                object: madeIdentifier(synth),
-                property: f.field,
-              })
-            }
-          } else if (p.type === 'ArrayPattern' || p.type === 'ObjectPattern') {
+            for (const [local, path] of bindings) ctx.pluginAliases.set(local, destructureAccess(synth, path))
+          } else {
             ctx.warnings.push(
-              `[${locOf(node, ctx)}] A destructured callback parameter (\`([a, b]) =>\` / \`({ a = 1, ...rest }) =>\`) is not supported in native (PMTC) — take a plain parameter and read fields/indices (\`(pair) => pair.a\`). A plain object pattern (\`({ a, b: c }) =>\`) is supported.`,
+              `[${locOf(node, ctx)}] A destructured callback parameter with a default value, an object rest or a computed key (\`({ a = 1, ...rest }) =>\`) is not supported in native (PMTC) — take a plain parameter and read its fields (\`(row) => row.a ?? 1\`). Plain names and nested patterns (\`({ a, b: { c } }) =>\`, \`([first, ...others]) =>\`) are supported.`,
             )
           }
         })

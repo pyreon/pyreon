@@ -94,22 +94,24 @@ describe('Kotlin expr: array/String method lowerings', () => {
     expect(kt(`  const a = computed(() => xs().includes(2))`).code).toContain('pyreonNumIncludes(xs, 2L)')
   })
 
-  it('at: an ARRAY receiver resolves a negative index; a STRING receiver warns NAMED (Char-vs-String)', () => {
+  it('at: an ARRAY receiver resolves a negative index; a STRING receiver reads the UTF-16 unit through the runtime', () => {
     const arr = kt(`  const a = computed(() => xs().at(0))`)
     expect(arr.code).toContain('xs.getOrNull(if ((0) < 0) xs.size + (0) else (0))')
     expect(arr.warnings.join('\n')).not.toContain('String.at')
     const str = kt(`  const a = computed(() => name().at(0))`)
-    expect(str.warnings.join('\n')).toContain('String.at has no Kotlin lowering')
+    expect(str.code).toContain('pyreonStringAt(name, 0L)')
+    expect(str.warnings.join('\n')).not.toContain('String.at')
   })
 
-  it('padStart/padEnd: a SINGLE-char literal pad becomes a Char; a multi-char pad falls through', () => {
+  it('padStart/padEnd: every pad goes through the runtime helper', () => {
     const out = kt(`  const a = computed(() => name().padStart(5, '0'))
   const b = computed(() => name().padEnd(5))
   const c = computed(() => name().padStart(5, 'ab'))`).code
-    expect(out).toContain(`name.padStart(5, '0')`)
-    expect(out).toContain('name.padEnd(5)')
-    // multi-char pad can't be a Kotlin Char → unchanged String arg
-    expect(out).toContain('name.padStart(5L, "ab")')
+    // Every pad goes through the runtime's helper, which repeats it and cuts it to the gap, as JS does.
+    expect(out).toContain('pyreonPadStart(name, 5L, "0")')
+    expect(out).toContain('pyreonPadEnd(name, 5L)')
+    expect(out).toContain('pyreonPadStart(name, 5L, "ab")')
+    expect(out).not.toContain('name.padStart(5L, "ab")')
   })
 
   it('fill: `Array(n).fill(v)` takes the count from Array(n); a bare `arr.fill(v)` uses .size', () => {
@@ -163,9 +165,10 @@ describe('Kotlin expr: array/String method lowerings', () => {
     expect(out).toContain('Comparator { p, q -> (p.id - q.id).compareTo(0L) }')
   })
 
-  it('sort: no comparator and a multi-statement comparator both WARN rather than mis-emit', () => {
+  it('sort: no comparator compares the JS text; a multi-statement comparator WARNS rather than mis-emit', () => {
     const none = kt(`  const a = computed(() => xs().sort())`)
-    expect(none.warnings.join('\n')).toContain('no comparator')
+    expect(none.warnings).toEqual([])
+    expect(none.code).toContain('xs.sortedWith(compareBy { it.toString() })')
     const block = kt(
       `  const a = computed(() => rows().sort((p, q) => { const d = p.id - q.id; return d }))`,
     )

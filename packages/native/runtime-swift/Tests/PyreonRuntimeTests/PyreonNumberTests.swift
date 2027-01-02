@@ -36,6 +36,20 @@ final class PyreonNumberTests: XCTestCase {
         XCTAssertEqual(pyreonInt(-9_223_372_036_854_775_808.0), Int.min)
     }
 
+    // The answers are those of JavaScript's Number.prototype.toPrecision.
+    func testPrecisionIsJavaScripts() {
+        let cases: [(Double, Int, String)] = [
+            (123.456, 4, "123.5"), (123.456, 2, "1.2e+2"), (123.456, 9, "123.456000"), (2.5, 1, "3"), (1.45, 2, "1.4"),
+            (9.99, 2, "10"), (99.99, 3, "100"), (0.00015, 1, "0.0001"), (0.000001234, 2, "0.0000012"),
+            (0.0000001234, 2, "1.2e-7"), (-1.5, 3, "-1.50"), (0, 1, "0"), (0, 3, "0.00"), (-0.0, 2, "0.0"),
+            (1e21, 3, "1.00e+21"), (0.1, 21, "0.100000000000000005551"), (5e-324, 3, "4.94e-324"),
+            (.nan, 3, "NaN"), (-.infinity, 3, "-Infinity"),
+        ]
+        for (x, digits, text) in cases { XCTAssertEqual(pyreonToPrecision(x, digits), text, "\(x).toPrecision(\(digits))") }
+        XCTAssertEqual(pyreonToPrecision(1_234_567, 3), "1.23e+6")
+        XCTAssertEqual(pyreonToPrecision(5, 3), "5.00")
+    }
+
     // pyreonRound is JavaScript's Math.round; the Android emit calls the same function (#4258).
     func testRoundIsJavaScripts() {
         XCTAssertEqual(pyreonRound(2.5), 3)

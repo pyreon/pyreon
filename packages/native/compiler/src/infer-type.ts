@@ -1735,7 +1735,7 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   walk(stmts)
 }
 
-function isNilLiteral(e: ExprIR): boolean {
+export function isNilLiteral(e: ExprIR): boolean {
   return e.kind === 'literal' && e.value === null
 }
 
@@ -2490,6 +2490,13 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `private var remaining: Any { ... }`.
       if (expr.callee.kind === 'member') {
         const objType = inferType(expr.callee.object, ctx)
+        // `list?.map(…)`, `user?.name.trim()`: what the call gives on the value, or nothing.
+        if (typeIsOptional(objType) && (expr.callee.optional === true || exprHasOptionalLink(expr.callee.object))) {
+          const present: ExprIR = { kind: 'unary', op: 'non-null', argument: expr.callee.object }
+          const result = inferType({ ...expr, callee: { ...expr.callee, object: present, optional: false } }, ctx)
+
+          return result.kind === 'unknown' || typeIsOptional(result) ? result : { kind: 'union', branches: [result, { kind: 'undefined' }] }
+        }
         const method = expr.callee.property
         // `.fill(v)` → Array<typeof v>. Handled BEFORE the array-type gate
         // because the canonical `Array(n).fill(v)` shape has `Array(n)` as
@@ -2520,10 +2527,19 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'push':
             case 'unshift':
               return { kind: 'number' }
+            // The removed elements (`splice`), or an array of the receiver's own kind.
+            case 'splice':
+            case 'toSpliced':
+            case 'with':
+            case 'copyWithin':
+            case 'fill':
+              return objType
             case 'filter':
             case 'concat':
             case 'slice':
             case 'reverse':
+            case 'toReversed':
+            case 'toSorted':
             case 'sort':
               // `.sort(cmp)` keeps the element type (Swift `.sorted(by:)` /
               // Kotlin `.sortedWith` both return the same array). It was
@@ -2600,6 +2616,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               return { kind: 'union', branches: [objType.element, { kind: 'undefined' }] }
             case 'indexOf':
             case 'findIndex':
+            case 'findLastIndex':
             case 'lastIndexOf':
               return { kind: 'number' }
             case 'join':
@@ -2613,6 +2630,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               }
 
               return { kind: 'unknown' }
+            case 'reduceRight':
             case 'reduce': {
               // `arr.reduce((acc, x) => body, seed)` → the accumulator type.
               // Infer the reducer body with `acc` bound to the seed's type
@@ -2670,7 +2688,16 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'charAt': // 1-char string
             case 'padStart':
             case 'padEnd':
+            case 'substr':
+            case 'normalize':
+            case 'toLocaleLowerCase':
+            case 'toLocaleUpperCase':
               return { kind: 'string' }
+            // `undefined` out of range.
+            case 'at':
+              return { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] }
+            case 'codePointAt':
+              return { kind: 'union', branches: [{ kind: 'number' }, { kind: 'undefined' }] }
             case 'split':
               return { kind: 'array', element: { kind: 'string' } }
             case 'includes':
@@ -2701,6 +2728,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return idxObj.element
       }
+      // `xs?.[i]` on a list that may be absent.
+      const present = expr.optional === true ? unwrapOptionalType(idxObj) : idxObj
+      if (present.kind === 'array') return { kind: 'union', branches: [unwrapOptionalType(present.element), { kind: 'undefined' }] }
       // `r[k]` on a map (`Record<string, V>`) → `V | undefined`: both targets' subscript returns an optional
       // (`[String: V]` / `Map<String, V>`), and a missing key is `undefined` on the web. Typed, an enum value read
       // back from a map reaches the enum String positions (its raw value, the `??` fallback, the comparison) like
@@ -3188,7 +3218,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           const src = inferType(el.argument, ctx)
           // `[...str]` is the string's code points, each a string.
           if (src.kind === 'string') t = { kind: 'string' }
-          else if (src.kind !== 'array') return { kind: 'unknown' }
+          else if (src.kind !== 'array' && src.kind !== 'set') return { kind: 'unknown' }
           else t = src.element
         } else {
           t = elementTypeOf(el, ctx)

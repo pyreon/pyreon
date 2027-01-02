@@ -98,16 +98,23 @@ export function C() { return <Stack><Text>{String(M["a"] ?? 0)}</Text></Stack> }
 
 describe('an unmapped Array/String method WARNS instead of leaking verbatim', () => {
   const UNMAPPED: Array<[string, string]> = [
-    ['nums().toSorted()', '.toSorted()'],
     ['nums().pop()', '.pop()'],
     ['nums().entries()', '.entries()'],
-    ['nums().reduceRight((a: number, b: number) => a + b, 0)', '.reduceRight()'],
-    ['nums().findLastIndex((x: number) => x > 1)', '.findLastIndex()'],
-    ['s().codePointAt(0)', '.codePointAt()'],
-    ['s().substr(1)', '.substr()'],
-    ['s().normalize()', '.normalize()'],
-    ['s().toLocaleUpperCase()', '.toLocaleUpperCase()'],
   ]
+  // These were in the list until they gained a lowering (native-string-array-methods.test.ts runs them).
+  const LOWERED = [
+    'nums().reduceRight((a: number, b: number) => a + b, 0)',
+    'String(s().codePointAt(0))',
+    's().substr(1)',
+    's().normalize()',
+    's().toLocaleUpperCase()',
+  ]
+  for (const expr of LOWERED) {
+    it(`${expr} lowers with no warning on BOTH targets`, () => {
+      const src = APP(`  const out = computed(() => ${expr})`)
+      for (const r of [swiftOf(src), kotlinOf(src)]) expect(r.warnings.join(' ')).not.toContain('has no lowering in PMTC')
+    })
+  }
   for (const [expr, named] of UNMAPPED) {
     it(`${expr} is loud on BOTH targets`, () => {
       const src = APP(`  const out = computed(() => ${expr})`)

@@ -7,7 +7,7 @@ import { canRunKotlin, canRunSwift, caseNames, emitCorpus, jvmPath, kotlinToolch
 
 /**
  * Number → text is the web's, byte for byte, on both targets: `String(x)`, `'a' + x`, `${x}` (ECMAScript
- * `Number::toString`) and `x.toFixed(d)`.
+ * `Number::toString`), `x.toFixed(d)` and `x.toPrecision(d)`.
  *
  * Every one of these compiled and printed something plausible, with no warning:
  * - `String(x)` and `'a' + x` went through an emitted `pyreonNumString` that was NOT the runtime's formatter:
@@ -43,7 +43,13 @@ function bits(d: number): string {
   return Buffer.from(new Uint8Array(b.buffer)).toString('hex')
 }
 
-/** `kind bits digits` lines: `s` = String(x), `f` = x.toFixed(digits). */
+/** Numbers whose exact value has few and many digits, the smallest and the largest, for every count of `toPrecision`. */
+const PRECISION_VALUES = [
+  5e-324, 2.2250738585072014e-308, 1.5e-10, 0.000001234, 0.1, 1 / 3, 0.995, 1.005, 2.5, -99.99, 123.456, 1234567,
+  123456789012345680000, 1e21, -Number.MAX_VALUE,
+]
+
+/** `kind bits digits` lines: `s` = String(x), `f` = x.toFixed(digits), `p` = x.toPrecision(digits). */
 function buildCorpus(): { lines: string[]; expected: string[] } {
   const r = mulberry32(0x70f1)
   const values: number[] = [
@@ -69,6 +75,16 @@ function buildCorpus(): { lines: string[]; expected: string[] } {
       lines.push(`f ${bits(v)} ${d}`)
       expected.push(v.toFixed(d))
     }
+    for (const d of [1, 3, 17]) {
+      lines.push(`p ${bits(v)} ${d}`)
+      expected.push(v.toPrecision(d))
+    }
+  }
+  for (const v of PRECISION_VALUES) {
+    for (let d = 1; d <= 100; d++) {
+      lines.push(`p ${bits(v)} ${d}`, `f ${bits(v)} ${d}`)
+      expected.push(v.toPrecision(d), v.toFixed(d))
+    }
   }
 
   return { lines, expected }
@@ -80,20 +96,28 @@ var out = ""
 for line in text.split(separator: "\\n", omittingEmptySubsequences: true) {
     let p = line.split(separator: " ")
     let v = Double(bitPattern: UInt64(p[1], radix: 16)!)
-    out += (p[0] == "s" ? pyreonNumberString(v) : pyreonToFixed(v, Int(p[2])!)) + "\\n"
+    let digits = Int(p[2])!
+    out += (p[0] == "s" ? pyreonNumberString(v) : p[0] == "f" ? pyreonToFixed(v, digits) : pyreonToPrecision(v, digits)) + "\\n"
 }
 print(out, terminator: "")
 `
 
 const KOTLIN_MAIN = (path: string): string => `import com.pyreon.runtime.pyreonNumberString
 import com.pyreon.runtime.pyreonToFixed
+import com.pyreon.runtime.pyreonToPrecision
 fun main() {
     val out = StringBuilder()
     for (line in java.io.File(${JSON.stringify(path)}).readLines()) {
         if (line.isEmpty()) continue
         val p = line.split(" ")
         val v = java.lang.Double.longBitsToDouble(java.lang.Long.parseUnsignedLong(p[1], 16))
-        out.append(if (p[0] == "s") pyreonNumberString(v) else pyreonToFixed(v, p[2].toInt())).append('\\n')
+        val digits = p[2].toInt()
+        val text = when (p[0]) {
+            "s" -> pyreonNumberString(v)
+            "f" -> pyreonToFixed(v, digits)
+            else -> pyreonToPrecision(v, digits)
+        }
+        out.append(text).append('\\n')
     }
     print(out)
 }

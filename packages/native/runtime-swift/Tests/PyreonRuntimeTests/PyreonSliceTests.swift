@@ -57,4 +57,14 @@ final class PyreonSliceTests: XCTestCase {
         XCTAssertTrue(pyreonEndsWith("a👍b", "👍", 3))
         XCTAssertFalse(pyreonEndsWith("ab", "abc", 2))
     }
+
+    // The order of `xs.sort()` with no comparator: text by UTF-16 unit, an absent element last.
+    func testTextBeforePutsTheAbsentLast() {
+        XCTAssertTrue(pyreonTextBefore("10", "9"))
+        XCTAssertFalse(pyreonTextBefore("a", "B"))
+        XCTAssertTrue(pyreonTextBefore("z", nil))
+        XCTAssertFalse(pyreonTextBefore(nil, "z"))
+        XCTAssertFalse(pyreonTextBefore(nil, nil))
+        XCTAssertFalse(pyreonTextBefore("a", "a"))
+    }
 }

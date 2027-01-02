@@ -54,8 +54,8 @@ export function receiverRootName(e: ExprIR): string | undefined {
 }
 
 
-/** The in-place methods PMTC lowers on a place receiver (`splice` and `copyWithin` stay named, see unlowered-props.ts). */
-export const IN_PLACE_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'pop', 'shift', 'reverse', 'sort', 'fill'])
+/** The in-place methods PMTC lowers on a place receiver (on any other receiver the removing ones are named, see unlowered-props.ts). */
+export const IN_PLACE_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'pop', 'shift', 'reverse', 'sort', 'fill', 'splice', 'copyWithin'])
 
 /** Methods whose result is the receiver itself: a value use of the result is a value use of the receiver. */
 export const RECEIVER_RESULT_METHODS: ReadonlySet<string> = new Set(['reverse', 'sort', 'fill', 'copyWithin'])
@@ -122,6 +122,22 @@ export interface InPlaceForm {
   readonly value: string | undefined
 }
 
+/** The values that an in-place call puts into the list; none where they are spread into it. */
+export function addedElements({ e, prop }: InPlaceCall): readonly ExprIR[] {
+  if (e.args.some((a) => a.kind === 'spread')) return []
+  switch (prop) {
+    case 'push':
+    case 'unshift':
+      return e.args
+    case 'splice':
+      return e.args.slice(2)
+    case 'fill':
+      return e.args.slice(0, 1)
+    default:
+      return []
+  }
+}
+
 /**
  * Whether the call lowers in place. `'skip'`: not an in-place method, or a receiver known to be something other than
  * an array (a `Map`, a string). `'copy'`: its root is not a local the emitter declares writable (`writable` says
@@ -160,9 +176,9 @@ export function copiedReceiverWarning(
   method: string,
   receiver: string,
   target: 'Swift' | 'Kotlin',
-  statement: boolean,
-  isProp: boolean,
+  shape: { readonly statement: boolean; readonly isProp: boolean; readonly bare: boolean },
 ): string {
+  const { statement, isProp, bare } = shape
   const verb = method === 'reverse' ? 'reverses' : method === 'sort' ? 'sorts' : 'fills'
   const why = isProp
     ? `\`${receiver}\` is a prop, which the component cannot change`
@@ -173,10 +189,10 @@ export function copiedReceiverWarning(
     : `${target} ${verb} a copy: the call's result is the web's, but \`${receiver}\` itself (and everything that holds it) ` +
       `keeps its old contents`
   const remedy = isProp
-    ? `Copy it first (\`[...${receiver}].${method}(${method === 'reverse' ? '' : '…'})\`) and use the copy.`
+    ? `Copy it first (\`[...${receiver}].${method}(${method === 'reverse' || bare ? '' : '…'})\`) and use the copy.`
     : `Copy it into a local first (\`const ys = [...${receiver}]\`), change that, and use it.`
 
-  const args = method === 'reverse' ? '' : '…'
+  const args = method === 'reverse' || bare ? '' : '…'
 
   return `\`${receiver}.${method}(${args})\` changes the array in place on the web, but ${why}, so ${effect}. ${remedy}`
 }
@@ -202,7 +218,7 @@ export function copyingShape(e: Extract<ExprIR, { kind: 'call' }>, method: strin
   if (method === 'reverse') return e.args.length === 0
   if (method === 'fill') return e.args.length === 1
 
-  return method === 'sort' && sortComparator(e) !== undefined
+  return method === 'sort' && (e.args.length === 0 || sortComparator(e) !== undefined)
 }
 
 /** The comparator of `xs.sort(cmp)` when it is a two-parameter expression-bodied arrow, the shape that lowers. */

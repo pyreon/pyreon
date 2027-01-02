@@ -49,14 +49,14 @@ describe('unsupported-construct diagnostics — located + actionable', () => {
     // (`obj?.[i]` → guarded safe-index, native-optional-index.test.ts), and
     // CALL (`fn?.()` → Swift `fn?()` / Kotlin `fn?.invoke()`,
     // native-optional-call.test.ts) — so none of them produce an
-    // unsupported-construct warning anymore. A destructured callback parameter
-    // (#2002) is a still-unsupported construct that carries the located +
+    // unsupported-construct warning anymore. A default in a destructured callback
+    // parameter (#2002) is a still-unsupported construct that carries the located +
     // actionable-rewrite contract this test locks.
-    const w = warningsFor('[[1, 2]].map(([a, b]) => a)')
+    const w = warningsFor('[{ a: 1 }].map(({ a = 1 }) => a)')
     const hit = w.find((m) => m.includes('destructured callback parameter'))
     expect(hit).toBeDefined()
     expect(hit!).toMatch(/^\[\d+:\d+\]/)
-    expect(hit!).toContain('(pair) => pair.a')
+    expect(hit!).toContain('(row) => row.a ?? 1')
   })
 
   it('unsupported unary operator is located + actionable (not a silent "")', () => {

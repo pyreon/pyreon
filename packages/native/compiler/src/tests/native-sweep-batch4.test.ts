@@ -170,8 +170,8 @@ export function App() {
   })
 })
 
-describe('destructured callback params fail loudly (were unbound-name closures)', () => {
-  it('array pattern warns + tuple-type warning names the object fix', () => {
+describe('destructured callback params', () => {
+  it('an array pattern lowers to index reads; the tuple type is what the warning names', () => {
     const src = `
 import { signal, computed } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
@@ -182,7 +182,8 @@ export function App() {
 }`
     const out = transform(src, { target: 'swift' })
     const w = out.warnings ?? []
-    expect(w.some((x) => x.includes('destructured callback parameter'))).toBe(true)
+    expect(w.some((x) => x.includes('destructured callback parameter'))).toBe(false)
+    expect(out.code).toMatch(/__items\d+\[0\]/)
     expect(w.some((x) => x.includes('Tuple types'))).toBe(true)
     expect(w.some((x) => x.includes('use an object type'))).toBe(true)
   })

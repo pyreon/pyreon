@@ -214,58 +214,31 @@ export function nonBooleanLogicalWarning(
  * `padStart` / `repeat` all compile as emitted. A blanket warning would fire on
  * every one of them. `unmapped-methods.test.ts` keeps the set honest in the
  * other direction: it fails if any name here gains a `case` in either emitter.
- *
- * `codePointAt` is the sharp one and is in the set even though Kotlin compiles
- * it (`java.lang.String.codePointAt` exists): JS returns `number | undefined`
- * and is out-of-bounds-safe, Java returns `int` and THROWS. A silent semantic
- * divergence is worse than a silent compile failure, not better.
  */
 export const UNMAPPED_ARRAY_METHODS: readonly string[] = [
   'copyWithin',
   'entries',
-  'findLastIndex',
   'keys',
   'pop',
-  'reduceRight',
   'shift',
   'splice',
-  'toReversed',
-  'toSorted',
-  'toSpliced',
   'unshift',
   'values',
-  'with',
 ]
 
-export const UNMAPPED_STRING_METHODS: readonly string[] = [
-  'codePointAt',
-  'normalize',
-  'substr',
-  'toLocaleLowerCase',
-  'toLocaleUpperCase',
-]
+/** Every String method PMTC meets has a lowering today; the set stays so a new gap is named the same way. */
+export const UNMAPPED_STRING_METHODS: readonly string[] = []
 
 /** Per-method remedy, so the warning says what to write instead. */
 const UNMAPPED_METHOD_REMEDY: Readonly<Record<string, string>> = {
-  copyWithin: 'build the result with `.map()` or a `<For>`-friendly derivation',
+  copyWithin: 'copy the array into a local first (`const ys = [...xs]`) and change that — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   entries: 'use `.map((v, i) => …)`, whose index form DOES lower',
-  findLastIndex: 'reverse the search, or use `.findIndex()` on a reversed copy',
   keys: 'use `.map((v, i) => i)`',
   pop: 'read `xs[xs.length - 1]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
-  reduceRight: 'use `.reduce()` over a reversed copy — note the callback arg ORDER differs on Kotlin',
   shift: 'read `xs[0]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
-  splice: 'use `.filter()` / `.slice()` to build the new array',
-  toReversed: 'use `.reverse()`, which lowers on both targets',
-  toSorted: 'use `.sort((a, b) => …)` with an explicit comparator — JS `sort()` with no comparator compares as STRINGS, which no native sort does',
-  toSpliced: 'use `.filter()` / `.slice()` to build the new array',
+  splice: 'use `.toSpliced()` for a changed copy — `splice` lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   unshift: 'build the new array explicitly (`[x, ...xs]`) — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   values: 'iterate the array directly',
-  with: 'use `.map((v, i) => (i === n ? next : v))`',
-  codePointAt: 'use `.charCodeAt()` — and note JS is out-of-bounds-SAFE where the native forms throw',
-  normalize: 'normalize before the value reaches shared source',
-  substr: 'use `.slice(start, end)` (`substr` is deprecated in JS too)',
-  toLocaleLowerCase: 'use `.toLowerCase()` — the locale-aware form has no cross-target equivalent',
-  toLocaleUpperCase: 'use `.toUpperCase()` — the locale-aware form has no cross-target equivalent',
 }
 
 /** `undefined` when the call is not an unmapped array/string method. */
@@ -290,21 +263,17 @@ export function unmappedMethodWarning(
  * re-emit, so the commonest spelling of all (`xs.sort()`) was a silent
  * mis-emit that the unmapped-METHOD set cannot catch: `sort` is mapped.
  *
- * The no-comparator form also has a semantic trap worth naming in the message:
- * JS `sort()` with no comparator converts elements to STRINGS and compares
- * those, so `[10, 9, 1].sort()` is `[1, 10, 9]`. No native sort does that, so
- * even a "faithful" mapping to `sorted()` would answer differently from the
- * web — which is why this warns rather than lowering.
+ * With no comparator JS compares the elements as STRINGS, which lowers where
+ * the type says what their text is (default-sort.ts).
  */
-export function unloweredSortWarning(reason: 'no-comparator' | 'shape'): string {
+export function unloweredSortWarning(reason: 'no-comparator' | 'shape', method: 'sort' | 'toSorted' = 'sort'): string {
   const head =
     reason === 'no-comparator'
-      ? '`.sort()` with no comparator does not lower to iOS or Android'
-      : '`.sort(…)` with this comparator shape does not lower to iOS or Android'
+      ? `\`.${method}()\` with no comparator over elements whose type does not tell their text does not lower to iOS or Android`
+      : `\`.${method}(…)\` with this comparator shape does not lower to iOS or Android`
   return (
     `${head} — the emit falls through verbatim and will not compile. Pass a 2-parameter ` +
-    `expression comparator (\`.sort((a, b) => a - b)\`). Note JS \`sort()\` with no comparator ` +
-    `compares elements as STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`), which no native sort ` +
-    `does — so the comparator is required for the two platforms to agree with the web anyway.`
+    `expression comparator (\`.${method}((a, b) => a - b)\`). With no comparator JS compares the elements as ` +
+    `STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`); that order needs to know what the elements are.`
   )
 }

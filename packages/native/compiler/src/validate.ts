@@ -397,6 +397,7 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonNumIncludes', file: 'PyreonNumber.swift' },
   // `n.toFixed(d)` lowers to it on both targets (the web's rounding of the exact value).
   { name: 'pyreonToFixed', file: 'PyreonNumber.swift' },
+  { name: 'pyreonToPrecision', file: 'PyreonNumber.swift' },
   // A whole-valued Double stored into an integer struct field (integer-field-coercion.ts).
   { name: 'pyreonInt', file: 'PyreonNumber.swift' },
   // `Math.round` lowers to it on both targets (JavaScript's rule, NaN / ±Infinity propagate).
@@ -440,12 +441,26 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonSliceIndex', file: 'PyreonSlice.swift' },
   { name: 'pyreonSubstring', file: 'PyreonSlice.swift' },
   { name: 'pyreonCharAt', file: 'PyreonSlice.swift' },
+  { name: 'pyreonStringAt', file: 'PyreonSlice.swift' },
+  { name: 'pyreonCodePointAt', file: 'PyreonSlice.swift' },
+  { name: 'pyreonSubstr', file: 'PyreonSlice.swift' },
+  { name: 'pyreonLastIndexOf', file: 'PyreonSlice.swift' },
+  { name: 'pyreonNormalize', file: 'PyreonSlice.swift' },
+  { name: 'pyreonSplice', file: 'PyreonSlice.swift' },
+  { name: 'pyreonToSpliced', file: 'PyreonSlice.swift' },
+  { name: 'pyreonWith', file: 'PyreonSlice.swift' },
+  { name: 'pyreonFill', file: 'PyreonSlice.swift' },
+  { name: 'pyreonCopyWithin', file: 'PyreonSlice.swift' },
   // A bounds-checked indexed read whose receiver or index cannot be named twice (destructure-absence.ts).
   { name: 'pyreonAt', file: 'PyreonSlice.swift' },
   { name: 'pyreonIndexOf', file: 'PyreonSlice.swift' },
   { name: 'pyreonStartsWith', file: 'PyreonSlice.swift' },
   { name: 'pyreonEndsWith', file: 'PyreonSlice.swift' },
   { name: 'pyreonSplit', file: 'PyreonSlice.swift' },
+  { name: 'pyreonPadStart', file: 'PyreonSlice.swift' },
+  // `xs.sort()` over elements that may be `undefined`.
+  { name: 'pyreonTextBefore', file: 'PyreonSlice.swift' },
+  { name: 'pyreonPadEnd', file: 'PyreonSlice.swift' },
   { name: 'pyreonCodePoints', file: 'PyreonSlice.swift' },
   // `Intl.NumberFormat` / `Intl.DateTimeFormat` / `toLocale*String` construct these (intl-plugin.ts).
   { name: 'PyreonNumberFormat', file: 'PyreonIntl.swift' },

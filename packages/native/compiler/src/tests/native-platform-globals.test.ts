@@ -121,8 +121,8 @@ function App() {
   const c = computed(() => t()?.title.localeCompare('m') ?? 0)
   return (<Stack><Text>{c()}</Text></Stack>)
 }`
-    expect(emit(src, 'swift').code).toContain('(t?.title.localizedCompare("m").rawValue ?? 0)')
-    expect(emit(src, 'kotlin').code).toContain('?.let { java.text.Collator.getInstance().compare(it, "m").toLong() }')
+    expect(emit(src, 'swift').code).toContain('((t?.title).map({ $0.localizedCompare("m").rawValue }) ?? 0)')
+    expect(emit(src, 'kotlin').code).toContain('?.let { pyreonRecv -> java.text.Collator.getInstance().compare(pyreonRecv, "m").toLong() }')
   })
 })
 
@@ -273,8 +273,8 @@ describe('a global or JS-only method that survives verbatim is named', () => {
       expect(named('setTimeout')).toHaveLength(0)
       expect(named('fetch')[0]).toContain('data-fetching hook')
       expect(named('localStorage')[0]).toContain('storage hook')
-      // `normalize` on a string receiver already has a more specific warning; the survival check does not repeat it.
-      expect(warnings.filter((w) => w.includes('normalize'))).toHaveLength(1)
+      // `normalize` lowers through the runtime's `pyreonNormalize`, so nothing survives to be named.
+      expect(warnings.filter((w) => w.includes('normalize'))).toHaveLength(0)
     })
   }
 
@@ -307,11 +307,11 @@ function App() {
 type Ev = { n: number }
 function App() {
   const ev = signal<Ev>({ n: 1.5 })
-  const p = computed(() => ev().n.toPrecision(3))
+  const p = computed(() => ev().n.toExponential(3))
   return (<Stack><Text>{p()}</Text></Stack>)
 }`
     for (const target of ['swift', 'kotlin'] as const) {
-      expect(emit(src, target).warnings.join('\n')).toContain('.toPrecision(…) is a JavaScript method')
+      expect(emit(src, target).warnings.join('\n')).toContain('.toExponential(…) is a JavaScript method')
     }
   })
 

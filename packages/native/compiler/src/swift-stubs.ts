@@ -1929,6 +1929,8 @@ public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ 
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }
+public func pyreonToPrecision(_ x: Double, _ digits: Int) -> String { "" }
+public func pyreonToPrecision(_ x: Int, _ digits: Int) -> String { "" }
 // pyreonInt — a whole-valued Double stored into an Int field, without Int(_:)'s trap
 // on NaN / ±Infinity (PyreonNumber.swift). Mirrors the real signature.
 public func pyreonInt(_ v: Double) -> Int { 0 }
@@ -2026,11 +2028,25 @@ public func pyreonSlice(_ s: String, _ start: Int, _ end: Int? = nil) -> String 
 public func pyreonSliceIndex(_ d: Double) -> Int { 0 }
 public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> String { s }
 public func pyreonCharAt(_ s: String, _ i: Int) -> String { s }
+public func pyreonStringAt(_ s: String, _ i: Int) -> String? { nil }
+public func pyreonCodePointAt(_ s: String, _ i: Int) -> Int? { nil }
+public func pyreonSubstr(_ s: String, _ start: Int, _ length: Int? = nil) -> String { s }
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Int? = nil) -> Int { 0 }
+public func pyreonNormalize(_ s: String, _ form: String = "NFC") -> String { s }
+@discardableResult
+public func pyreonSplice<T>(_ xs: inout [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] { xs }
+public func pyreonToSpliced<T>(_ xs: [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] { xs }
+public func pyreonWith<T>(_ xs: [T], _ i: Int, _ value: T) -> [T] { xs }
+public func pyreonFill<T>(_ xs: inout [T], _ value: T, _ start: Int = 0, _ end: Int? = nil) {}
+public func pyreonCopyWithin<T>(_ xs: inout [T], _ target: Int, _ start: Int, _ end: Int? = nil) {}
 public func pyreonAt<T>(_ xs: [T], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T?], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T], _ i: Double) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T?], _ i: Double) -> T? { nil }
 public func pyreonIndexOf(_ s: String, _ search: String, _ from: Int = 0) -> Int { 0 }
+public func pyreonTextBefore(_ a: String?, _ b: String?) -> Bool { false }
+public func pyreonPadStart(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
+public func pyreonPadEnd(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
 public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> Bool { false }
 public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) -> Bool { false }
 public final class PyreonDatabase {
