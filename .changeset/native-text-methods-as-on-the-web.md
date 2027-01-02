@@ -16,6 +16,7 @@ Swift compares whole visible characters, the web compares code units. `'e\u0301'
 **Android**
 
 - `lastIndexOf` with a position builds now, and with an empty search it gives the web's answer.
+- `split('')` of a text that may be missing, and of a field without a declared type, has no empty piece at each end.
 
 **Both**
 

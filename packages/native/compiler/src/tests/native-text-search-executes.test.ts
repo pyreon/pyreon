@@ -39,12 +39,15 @@ const GIVEN = `
 function t(x: string): string { return x }
 interface Row { name: string; note?: string }
 const ROWS: Row[] = [{ name: 'Re\\u0301mi', note: 'e\\u0301' }, { name: 'Ada' }]
+const PLAIN = { name: 'ab' }
 `
 const WRITTEN = `${GIVEN}
 const MARK: string = t('[$&|$$|$1]')
 export function c_empty_search_keeps_every_row(): string { return ROWS.filter((r) => r.name.toLowerCase().includes(t(''))).map((r) => r.name).join('|') }
 export function c_filter_by_a_letter(): string { return ROWS.filter((r) => r.name.includes(t('e'))).map((r) => r.name).join('|') }
 export function c_split_pieces(): string { return t('re\\u0301sume\\u0301').split('e').join('|') + ',' + t('a\\r\\nb').split('\\n').join('|').length }
+export function c_split_a_missing_text(): string { return ROWS.map((r) => r.note?.split('').length ?? 0).join('|') + ',' + ROWS.map((r) => r.note?.split('').join('-') ?? '').join('|') }
+export function c_split_a_field(): string { return PLAIN.name.split('').join('|') + ',' + [{ id: 'cd' }].map((x) => x.id.split(t('')).join('|')).join(',') }
 export function c_replace_all(): string { return t('abc').replaceAll('', '-') + ',' + t('').replaceAll('', '-') + ',' + t('aaaa').replaceAll('aa', 'b') + ',' + t('e\\u0301e').replaceAll('e', 'a') }
 export function c_replace_marks(): string { return t('a-b-c').replace('-', '[$&]') + ',' + t('a-b-c').replaceAll('-', "$$$'") + ',' + t('a-b-c').replaceAll('-', '$\`') + ',' + t('a-b').replace('-', '$1$') }
 export function c_replace_marks_of_a_value(): string { return t('a-b-c').replace('-', MARK) + ',' + t('a-b-c').replaceAll('-', MARK) + ',' + t('ab').replaceAll('', MARK) }

@@ -5625,15 +5625,15 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           case 'endsWith':
           case 'split':
             // A STRING separator goes through `pyreonSplit`: Kotlin's `split("")` adds an empty string at each end,
-            // where the web splits into UTF-16 code units (twin of the Swift arm).
+            // where the web splits into UTF-16 code units (twin of the Swift arm). Only a text has a `split` on the web,
+            // so a receiver of no known type is one.
             if (
               prop === 'split' &&
-              recvKind === 'string' &&
-              objDot === '.' &&
+              (recvKind === 'string' || inferType(e.callee.object, _kotlinExprInferCtx).kind === 'unknown') &&
               (e.args.length === 1 || e.args.length === 2) &&
               inferType(e.args[0]!, _kotlinExprInferCtx).kind === 'string'
             ) {
-              return `pyreonSplit(${obj}, ${argExprs.join(', ')})`
+              return objDot === '.' ? `pyreonSplit(${obj}, ${argExprs.join(', ')})` : `${obj}?.let { pyreonSplit(it, ${argExprs.join(', ')}) }`
             }
             if (e.args.length === 2) {
               const lowered = kotlinPositionedSearch(
