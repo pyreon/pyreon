@@ -1,7 +1,7 @@
 import { madeIdentifier } from '@pyreon/native-compiler/plugin-api'
 import type { EmitContext, ExtModuleItem, TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { kotlinState, swiftState, withDeclaredWrites } from './declared-value'
-import { type StoreComputed, storeOf, storeScope } from './types'
+import { type StoreComputed, type StoreIR, storeOf, storeScope } from './types'
 
 /**
  * The getter's native type: the explicit `computed<T>(…)` annotation, else what the emitter infers for the body —
@@ -18,6 +18,9 @@ function computedType(computed: StoreComputed, ctx: EmitContext): TypeIR {
   }
   return type
 }
+
+const actionLines = (store: StoreIR, ctx: EmitContext): string[] =>
+  withDeclaredWrites(store, ctx, () => (store.methods ?? []).map((method) => `    ${ctx.functionDeclaration(method)}`))
 
 export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly string[] {
   const store = storeOf(item)
@@ -45,7 +48,7 @@ export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly 
         lines.push(`    var ${ctx.ident(computed.name)}: ${typeText} { ${ctx.expr(computed.expr!, 4)} }`)
       }
     }
-    for (const method of store.methods ?? []) lines.push(`    ${ctx.functionDeclaration(withDeclaredWrites(method, store, ctx))}`)
+    lines.push(...actionLines(store, ctx))
     lines.push('    private init() {}', '}')
     return [lines.join('\n')]
   })
@@ -72,7 +75,7 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
         lines.push(`    val ${ctx.ident(computed.name)} get() = ${ctx.expr(computed.expr!, 4)}`)
       }
     }
-    for (const method of store.methods ?? []) lines.push(`    ${ctx.functionDeclaration(withDeclaredWrites(method, store, ctx))}`)
+    lines.push(...actionLines(store, ctx))
     lines.push('}')
     return [lines.join('\n')]
   })

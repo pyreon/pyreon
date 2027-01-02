@@ -1,11 +1,10 @@
 // What a signal of a store holds, written as a value of its declared type: what it starts with, and what is set later. In
 // TypeScript a whole number and a fraction are one type, natively they are two: a `Double` takes no whole number.
-import { cloneIr, updatedValue } from '@pyreon/native-compiler/plugin-api'
+import { updatedValue } from '@pyreon/native-compiler/plugin-api'
 import type { EmitContext, ExprEmitter, ExprIR, ExtPayload, TypeIR } from '@pyreon/native-compiler/plugin-api'
 import type { StoreIR } from './types'
 
 type StoreField = StoreIR['fields'][number]
-type StoreMethod = NonNullable<StoreIR['methods']>[number]
 
 /** A written number as a fractional one (`-1` → `-1.0`). Undefined for anything else. */
 function writtenFraction(e: ExprIR): ExprIR | undefined {
@@ -121,32 +120,42 @@ const isUnread = (value: ExprIR, type: TypeIR): boolean =>
  * number is converted that is not known to be one: neither language does that itself.
  */
 function converted(text: string, from: TypeIR, to: TypeIR, ctx: EmitContext): string {
-  const isSwift = ctx.target === 'swift'
   const [source, wanted] = [present(from), present(to)]
   const isUnknown = source.kind === 'unknown'
   // Swift has one way for a value that can be missing and another for one that cannot, so it has to be known which.
-  if (isNil(source) || (isSwift && isUnknown && mayBeNil(to))) return text
+  if (isNil(source) || (ctx.target === 'swift' && isUnknown && mayBeNil(to))) return text
   const dot = mayBeNil(from) || (isUnknown && mayBeNil(to)) ? '?.' : '.'
-  const held = (value: string, type: (of: TypeIR) => TypeIR | undefined): string => converted(value, type(source) ?? { kind: 'unknown' }, type(wanted)!, ctx)
-  if (wanted.kind === 'array' || wanted.kind === 'set') {
-    const item = isSwift ? '$0' : 'it'
-    const each = held(item, (of) => (of.kind === 'array' || of.kind === 'set' ? of.element : undefined))
-    if (each === item) return text
-    const list = `(${text})${dot}map { ${each} }`
-    if (wanted.kind === 'array') return list
-
-    return isSwift ? `PyreonSet(${list})` : `${list}${dot}toMutableSet()`
-  }
-  if (wanted.kind === 'map') {
-    const each = held('it.value', (of) => (of.kind === 'map' ? of.value : undefined))
-
-    return isSwift || each === 'it.value' ? text : `(${text})${dot}mapValues { ${each} }${dot}toMutableMap()`
-  }
+  if (wanted.kind === 'array' || wanted.kind === 'set') return convertedItems(text, source, wanted, dot, ctx)
+  if (wanted.kind === 'map') return convertedValues(text, source, wanted, dot, ctx)
   const name = nameOf(wanted, ctx)
   if (name === nameOf(source, ctx)) return text
-  if (!isSwift) return `${text === 'it' || text === 'it.value' ? text : `(${text})`}${dot}toDouble()`
+  if (ctx.target === 'kotlin') return `${text === 'it' || text === 'it.value' ? text : `(${text})`}${dot}toDouble()`
 
   return dot === '?.' ? `(${text}).map { ${name}($0) }` : `${name}(${text})`
+}
+
+type Dot = '.' | '?.'
+
+const UNKNOWN: TypeIR = { kind: 'unknown' }
+
+/** `converted` for each value of a list or a set. */
+function convertedItems(text: string, source: TypeIR, wanted: Extract<TypeIR, { kind: 'array' | 'set' }>, dot: Dot, ctx: EmitContext): string {
+  const isSwift = ctx.target === 'swift'
+  const item = isSwift ? '$0' : 'it'
+  const each = converted(item, source.kind === 'array' || source.kind === 'set' ? source.element : UNKNOWN, wanted.element, ctx)
+  if (each === item) return text
+  const list = `(${text})${dot}map { ${each} }`
+  if (wanted.kind === 'array') return list
+
+  return isSwift ? `PyreonSet(${list})` : `${list}${dot}toMutableSet()`
+}
+
+/** `converted` for each value of a map. Only Kotlin: a map of the Swift runtime has no way to do that. */
+function convertedValues(text: string, source: TypeIR, wanted: Extract<TypeIR, { kind: 'map' }>, dot: Dot, ctx: EmitContext): string {
+  if (ctx.target === 'swift') return text
+  const each = converted('it.value', source.kind === 'map' ? source.value : UNKNOWN, wanted.value, ctx)
+
+  return each === 'it.value' ? text : `(${text})${dot}mapValues { ${each} }${dot}toMutableMap()`
 }
 
 /** `value` written as a value of `declared`: `'a'` of `signal<Mode>('a')` is a `Mode`, `60 * 5` of `signal<Double>(60 * 5)` a `Double`. */
@@ -233,25 +242,38 @@ const emitStoreValue = (e: Parameters<ExprEmitter['swift']>[0], ctx: EmitContext
 
 export const storeValueExpr: ExprEmitter = { swift: emitStoreValue, kotlin: emitStoreValue, typing: { type: (e) => typeOfValue(e.payload) } }
 
+/** The value of `signal.set(value)` or `signal.update(fn)`, where that signal has the type `type`. Undefined where the compiler writes it itself. */
+function writtenValue({ object, property }: Extract<ExprIR, { kind: 'member' }>, argument: ExprIR, type: TypeIR, ctx: EmitContext): ExprIR | undefined {
+  if (property === 'update') return updatedValue(argument, object, type)
+
+  // The compiler knows the type of every signal, but leaves a whole number that it is set to as it is.
+  return property === 'set' && isFractional(type, ctx) ? argument : undefined
+}
+
 /**
- * `method`, in which a signal is set to a value of its declared type: `balance.set(0)` to `0.0`, and `mode.update(() => 'dark')`
- * to the `dark` of that union. A `set` to anything but a fractional number is the compiler's: it knows the type too.
+ * What `emit` gives while the actions of `store` set a signal to a value of its declared type: `balance.set(0)` to `0.0`, and
+ * `mode.update((m) => (m === 'dark' ? 'light' : 'dark'))` to one of that union. The calls are changed in place, and back
+ * again: the compiler knows what a name stands for by its node, so a copy of an action would lose that.
  */
-export function withDeclaredWrites(method: StoreMethod, store: StoreIR, ctx: EmitContext): StoreMethod {
+export function withDeclaredWrites<T>(store: StoreIR, ctx: EmitContext, emit: () => T): T {
   const types = new Map(store.fields.map((field) => [field.name, fieldType(field, ctx)] as const).filter(([, type]) => type.kind !== 'unknown'))
-  const copy = cloneIr(method)
+  const changed: { readonly node: object; readonly callee: ExprIR; readonly args: readonly ExprIR[] }[] = []
   const visit = (node: unknown): void => {
     if (typeof node !== 'object' || node === null) return
     for (const inner of Object.values(node)) visit(inner)
     const { kind, callee, args } = node as Partial<Extract<ExprIR, { kind: 'call' }>>
     if (kind !== 'call' || args?.length !== 1 || callee?.kind !== 'member' || callee.object.kind !== 'identifier') return
     const type = types.get(callee.object.name)
-    if (type === undefined) return
-    const isSet = callee.property === 'set' && isFractional(type, ctx)
-    const value = isSet ? args[0] : callee.property === 'update' ? updatedValue(args[0]!, callee.object, type) : undefined
-    if (value !== undefined) Object.assign(node, { callee: { ...callee, property: 'set' }, args: [storeValue(value, type)] })
+    const value = type && writtenValue(callee, args[0]!, type, ctx)
+    if (type === undefined || value === undefined) return
+    changed.push({ node, callee, args })
+    Object.assign(node, { callee: { ...callee, property: 'set' }, args: [storeValue(value, type)] })
   }
-  visit(copy.body)
+  try {
+    visit(store.methods)
 
-  return copy
+    return emit()
+  } finally {
+    for (const { node, callee, args } of changed.reverse()) Object.assign(node, { callee, args })
+  }
 }

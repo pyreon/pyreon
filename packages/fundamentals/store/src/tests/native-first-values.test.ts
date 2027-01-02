@@ -35,11 +35,14 @@ const NUMBERS = [
   '3', '-3', '0.5', '(3)', '60 * 5', 'FIRST / 2', 'FIRST', '-FIRST', 'HALF', 'FIRST as Double', 'BOX.at', 'BOX.half', 'BOX.in.at', 'STEPS[0]!', 'NAMES.length',
   'three()', 'maybe() ?? 2', 'Math.max(FIRST, 2)', 'FIRST > 1 ? 1 : 0', 'FIRST > 1 ? FIRST : 0.5',
 ]
+
 const MISSING = ['null', 'FIRST > 1 ? FIRST : null', 'FIRST > 1 ? 0.5 : null', 'maybe() ?? null']
+
 const LISTS = [
   '[]', ...NUMBERS.map((value) => `[${value}]`), '[1, 0.5, FIRST]', 'STEPS', 'HALVES', 'BOX.list', 'ROWS[0]!', 'STEPS.map((x) => x * 2)', 'FIRST > 1 ? STEPS : [1]',
   '[...STEPS]', '[...STEPS, 3]', '[...STEPS, 0.5]', '[1, ...HALVES]', '[...FIRST > 1 ? HALVES : [0.5], 3]', '[...(FIRST > 1 ? STEPS : []), 0.5]', '([1, 2])',
 ]
+
 const ROWS = ['[]', '[[]]', '[[1, FIRST], [60 * 5]]', '[[1, 0.5], [2]]', '[STEPS]', '[HALVES, STEPS]', '[BOX.list]', 'ROWS']
 
 /** The declared type, and what a signal of it starts with. */
@@ -71,6 +74,7 @@ const TABLE: readonly (readonly [type: string, values: readonly string[]])[] = [
   ['string[] | null', ["['a']", 'NAMES', '[]', 'null']],
   ['boolean | null', ['true', 'FIRST > 1', 'null']],
 ]
+
 const signals = TABLE.flatMap(([type, values]) => values.map((value) => `signal<${type}>(${value})`))
 
 /** What is set later. A `number` that starts as a whole number stays one, so its rows are not here. */
@@ -79,7 +83,9 @@ const WRITES = TABLE.filter(([type]) => !type.includes('number')).flatMap(([type
 
   return [...values.map((value) => `set(${value})`), ...updates.map((update) => `update(${update})`)].map((change) => ({ signal: `w${row}`, start: `signal<${type}>(${values[0]})`, change }))
 })
+
 const written = new Map(WRITES.map(({ signal, start }) => [signal, start]))
+
 const source = `${HEAD}import { Stack, Text } from '@pyreon/primitives'
 export const useTable = defineStore('table', () => {
 ${signals.map((signal, at) => `  const s${at} = ${signal}`).join('\n')}
