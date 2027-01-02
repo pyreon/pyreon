@@ -8,7 +8,7 @@
  * accessor — enabling Svelte-store-driven re-renders on state change while Pyreon's
  * existing renderer handles all DOM work.
  *
- * The component body runs inside `runUntracked` to prevent signal reads (from
+ * The component body runs untracked (`_runBody`) to prevent signal reads (from
  * createSignal getters) from being tracked by the reactive accessor. Only the
  * version signal triggers re-renders.
  *
@@ -39,8 +39,8 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { _compatRuns, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
-import { runUntracked, signal } from '@pyreon/reactivity'
+import { _compatRuns, _isAppChild, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { signal } from '@pyreon/reactivity'
 import { _claimContextOwner, _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
 
@@ -54,6 +54,11 @@ trackVisitorChanges()
 
 export interface RenderContext {
   hooks: unknown[]
+  /**
+   * It shows what stands in a place of a component of ours (`_isAppChild`): a slot, a function among the children. The elements
+   * there are new with each run, so its components are too: each is mounted with its element, and the old one ends.
+   */
+  isPlace?: boolean
   scheduleRerender: () => void
   /** Effect entries pending execution after render */
   pendingEffects: EffectEntry[]
@@ -260,6 +265,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     // not run them (see `onUnmount` below). This mount claims it; the teardown
     // of an earlier mount reads the count.
     const claimsAtMount = existing ? ++existing.claims : 0
+    ctx.isPlace = _isAppChild(solidComponent)
 
     const version = existing?.version ?? signal(0)
 
@@ -316,10 +322,9 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
 
     const body = (): VNodeChild => {
       beginRender(ctx)
-      // runUntracked prevents signal reads (from createSignal getters) from
-      // being tracked by this accessor — only the version signal should trigger re-renders
+      // Signal reads are not tracked by this accessor — only the version signal should trigger re-renders
       try {
-        return runUntracked(() => (solidComponent as ComponentFn)(cleanProps as Props))
+        return _runBody(solidComponent, () => (solidComponent as ComponentFn)(cleanProps as Props))
       } finally {
         endRender()
         // Nothing is unmounted on a server: the instance ends with the request.
@@ -491,7 +496,7 @@ export function jsx(
       children !== undefined ? { ...propsWithKey, children } : { ...propsWithKey }
 
     const parentCtx = _currentCtx
-    if (parentCtx) {
+    if (parentCtx && !parentCtx.isPlace) {
       ;(componentProps as Record<symbol, unknown>)[_CHILD_INSTANCE] = resolveChildInstance(
         parentCtx,
         type,

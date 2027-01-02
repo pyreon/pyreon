@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { ViteUserConfig as VitestUserConfig } from 'vitest/config'
 import { buildAliases } from './aliases.ts'
+import { ownJsxInTests } from './own-jsx.ts'
 
 /**
  * The monorepo root, resolved relative to THIS file's location.
@@ -11,7 +12,8 @@ import { buildAliases } from './aliases.ts'
 export const REPO_ROOT = resolve(import.meta.dirname, '../../../..')
 
 /**
- * Shared vitest base — aliases + timeout + CI retry + bun condition.
+ * Shared vitest base — aliases + timeout + CI retry + bun condition + the JSX
+ * of our own packages compiled as in their build.
  * Consumed by `defineNodeConfig` / `defineBrowserConfig` as the outer
  * merge layer.
  *
@@ -21,6 +23,7 @@ export const REPO_ROOT = resolve(import.meta.dirname, '../../../..')
  * call sites keep working until they migrate to `defineNodeConfig`.
  */
 export const sharedConfig: VitestUserConfig = {
+  plugins: [ownJsxInTests(REPO_ROOT)],
   resolve: { alias: buildAliases(REPO_ROOT), conditions: ['bun'] },
   test: {
     // Re-install `localStorage` on globalThis when happy-dom is active.

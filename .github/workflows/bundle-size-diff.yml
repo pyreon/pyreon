@@ -99,7 +99,7 @@ jobs:
           path: |
             packages/*/*/lib
             .bootstrap-cache.json
-          key: bootstrap-ubuntu-${{ hashFiles('packages/*/*/src/**', 'packages/*/*/package.json', 'packages/*/*/tsconfig.json', 'tsconfig.json', 'scripts/bootstrap.ts', 'bun.lock') }}
+          key: bootstrap-ubuntu-${{ hashFiles('packages/*/*/src/**', 'packages/*/*/package.json', 'packages/*/*/tsconfig.json', 'packages/*/*/vl-tools.config.mjs', 'tsconfig.json', 'scripts/bootstrap.ts', 'scripts/*.mjs', 'bun.lock') }}
           restore-keys: |
             bootstrap-ubuntu-
 
@@ -196,7 +196,7 @@ jobs:
           path: |
             packages/*/*/lib
             .bootstrap-cache.json
-          key: bootstrap-ubuntu-${{ hashFiles('packages/*/*/src/**', 'packages/*/*/package.json', 'packages/*/*/tsconfig.json', 'tsconfig.json', 'scripts/bootstrap.ts', 'bun.lock') }}
+          key: bootstrap-ubuntu-${{ hashFiles('packages/*/*/src/**', 'packages/*/*/package.json', 'packages/*/*/tsconfig.json', 'packages/*/*/vl-tools.config.mjs', 'tsconfig.json', 'scripts/bootstrap.ts', 'scripts/*.mjs', 'bun.lock') }}
           restore-keys: |
             bootstrap-ubuntu-
 

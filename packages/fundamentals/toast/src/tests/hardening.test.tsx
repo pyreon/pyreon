@@ -53,6 +53,22 @@ describe('action button', () => {
     dispose()
     host.remove()
   })
+
+  it('stays the same element, with its focus, when another toast comes', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const dispose = mount(h(Toaster, null), host)
+    toast('Deleted', { action: { label: 'Undo', onClick: () => {} } })
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[data-toast-id] button')]
+    const [action, dismiss] = buttons()
+    action!.focus()
+    toast('Saved')
+    expect(buttons()[0]).toBe(action)
+    expect(buttons()[1]).toBe(dismiss)
+    expect(document.activeElement).toBe(action)
+    dispose()
+    host.remove()
+  })
 })
 
 describe('more than one <Toaster>', () => {

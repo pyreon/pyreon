@@ -207,7 +207,7 @@ export function Trans<TKey extends string = string>(props: TransProps<TKey>): VN
     // If the result is a single plain string, return it directly
     if (parts.length === 1 && typeof parts[0] === 'string') return unescapeAngles(parts[0])
 
-    const children = parts.map((part) => {
+    return parts.map((part) => {
       if (typeof part === 'string') return unescapeAngles(part)
       const text = unescapeAngles(part.children)
       // OWN keys only — `components.toString` is inherited, not a component.
@@ -216,7 +216,5 @@ export function Trans<TKey extends string = string>(props: TransProps<TKey>): VN
       if (typeof component !== 'function') return text
       return component(text)
     })
-
-    return <>{children}</>
   }
 }

@@ -1,5 +1,6 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
+import { Present } from '../_shared/Present'
 
 // ─── <Details> — collapsible disclosure section (PR-M audit M8) ───────────
 //
@@ -30,16 +31,14 @@ export interface DetailsProps {
   children?: VNodeChild
 }
 
-export function Details(props: DetailsProps): VNodeChild {
+export const Details = /* @__PURE__ */ nativeCompat(function Details(props: DetailsProps): VNodeChild {
   return (
     <details
       class={() => cx(['pyreon-details', props.class])}
       open={props.open ? true : undefined}
     >
-      {props.summary !== undefined && (
-        <summary class="pyreon-details__summary">{props.summary}</summary>
-      )}
+      <Present when={props.summary !== undefined}>{() => <summary class="pyreon-details__summary">{() => props.summary}</summary>}</Present>
       <div class="pyreon-details__body">{props.children}</div>
     </details>
   )
-}
+})

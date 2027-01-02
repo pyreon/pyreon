@@ -26,6 +26,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@pyreon/runtime-dom'
+import { signal } from '@pyreon/reactivity'
 import { Math as MathComponent } from '../components/Math'
 import { Mermaid } from '../components/Mermaid'
 
@@ -81,10 +82,17 @@ describe('the console says why a page shows a source', () => {
   it('passes on what Mermaid says about a diagram', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const error = new Error('Parse error on line 2')
-    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: () => Promise.reject(error) } }))
+    // As Mermaid does it: the picture of the error stays at the end of the page.
+    const draw = (id: string) => {
+      document.body.append(Object.assign(document.createElement('div'), { id: `d${id}`, textContent: 'Syntax error' }))
+
+      return Promise.reject(error)
+    }
+    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: draw } }))
     const { host } = render(<Mermaid>{'graph TD\n  A -> '}</Mermaid>)
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error), SOON)
     expect(host.querySelector('.pyreon-mermaid__source')?.textContent).toContain('A ->')
+    expect(document.body.textContent).not.toContain('Syntax error')
   })
 })
 
@@ -219,5 +227,38 @@ describe('KaTeX is called with trust DISABLED', () => {
       ['b^2', { displayMode: false, throwOnError: false, trust: false }],
     ]), SOON)
     expect(host.querySelector('.pyreon-math__rendered b')?.textContent).toBe('formula')
+  })
+})
+
+describe('a text that reads a signal', () => {
+  it('<Math> draws the new formula', async () => {
+    vi.doMock('katex', () => ({ default: { renderToString: (source: string) => `<b>${source}</b>` } }))
+    const formula = signal('')
+    const { host, unmount } = render(<MathComponent>{() => formula()}</MathComponent>)
+    const drawn = () => host.querySelector('.pyreon-math__rendered b')?.textContent
+    formula.set('a')
+    await vi.waitFor(() => expect(drawn()).toBe('a'), SOON)
+    formula.set('b')
+    await vi.waitFor(() => expect(drawn()).toBe('b'), SOON)
+    formula.set('')
+    await vi.waitFor(() => expect(host.textContent).toBe(''), SOON)
+    unmount()
+  })
+
+  it('<Mermaid> drops the picture of an older text that is ready late', async () => {
+    const ready: Record<string, () => void> = {}
+    const draw = (_: string, source: string) => new Promise((done) => (ready[source] = () => done({ svg: `<b>${source}</b>` })))
+    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: draw } }))
+    const diagram = signal('old')
+    const { host, unmount } = render(<Mermaid>{() => diagram()}</Mermaid>)
+    await vi.waitFor(() => expect(ready.old).toBeDefined(), SOON)
+    diagram.set('new')
+    await vi.waitFor(() => expect(ready.new).toBeDefined(), SOON)
+    ready.new!()
+    await vi.waitFor(() => expect(host.textContent).toBe('new'), SOON)
+    ready.old!()
+    await flush()
+    expect(host.textContent).toBe('new')
+    unmount()
   })
 })

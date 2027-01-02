@@ -1,4 +1,5 @@
 import { getCurrentScope, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { useFileDrop } from './drop'
 import { useFilePicker } from './picker'
 import type { FileRejection, FileRule } from './types'
@@ -66,6 +67,10 @@ export function describeIntake(taken: number, rejected: readonly RejectedFile[])
  * the files it refused, announces the outcome, and hands the accepted files on.
  */
 export function useIntake(options: IntakeOptions): Intake {
+  return _lastingWith(useIntake, options, makeIntake)
+}
+
+function makeIntake(options: IntakeOptions): Intake {
   const rejections = signal<readonly RejectedFile[]>([])
   const announcement = signal('')
   const afterIntake: Intake['afterIntake'] = { current: null }

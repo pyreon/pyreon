@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { FlowInstance } from '../types'
 
@@ -73,7 +73,7 @@ function directionPosition(dir: ResizeDirection, handleSize: number): string {
  * }
  * ```
  */
-export function NodeResizer(props: NodeResizerProps): VNodeChild {
+export const NodeResizer = /* @__PURE__ */ nativeCompat(function NodeResizer(props: NodeResizerProps): VNodeChild {
   const minWidth = props.minWidth ?? 50
   const minHeight = props.minHeight ?? 30
   const handleSize = props.handleSize ?? 8
@@ -183,4 +183,4 @@ export function NodeResizer(props: NodeResizerProps): VNodeChild {
       })}
     </>
   )
-}
+})

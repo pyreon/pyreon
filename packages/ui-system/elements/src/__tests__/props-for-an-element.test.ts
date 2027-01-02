@@ -5,39 +5,13 @@
  * An element comes in three forms: a VNode of `h()`, a compiled template in the browser and compiled HTML on
  * the server. Each case is one source that is compiled for each of them, and all have to show the same page.
  */
-import { transformJSX } from '@pyreon/compiler'
-import * as core from '@pyreon/core'
 import { h } from '@pyreon/core'
-import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
-import * as reactivity from '@pyreon/reactivity'
+import type { Props, VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import * as dom from '@pyreon/runtime-dom'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
-import * as server from '@pyreon/runtime-server'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
-import { render } from '@pyreon/ui-core'
-import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Element, List, Overlay, Text, Util } from '../index'
-
-type Scope = Record<string, unknown>
-type Written = 'h()' | 'client' | 'server'
-
-/** The imports of compiled code as constants: `import { a as b }` is `const b = a`, any other name is in scope already. */
-const bindImports = (code: string): string =>
-  code.replace(/^import\s(.*)$/gm, (_line, names: string) => [...names.matchAll(/(\w+) as ([\w$]+)/g)].map(([, from, to]) => `const ${to} = ${from};`).join(' '))
-
-/** `const App = …` as it runs: written with `h()`, or compiled for the browser or for the server. */
-const compile = (source: string, scope: Scope, written: Written): ComponentFn => {
-  const code =
-    written === 'h()'
-      ? source
-      : bindImports(transformJSX(source, 'case.tsx', written === 'server' ? { ssr: true, ssrTemplate: true } : {}).code)
-  const { code: body } = transformSync(code, { loader: 'tsx', jsx: 'transform', jsxFactory: 'h', jsxFragment: 'Fragment' })
-  const runtime = { ...reactivity, ...(written === 'server' ? server : dom), ...core, Element, List, Overlay, render, Text, Util, ...scope }
-
-  return new Function(...Object.keys(runtime), `${body}\nreturn App`)(...Object.values(runtime)) as ComponentFn
-}
+import { compile, page, type Scope } from './_compiled-app'
 
 const stops: (() => void)[] = []
 
@@ -65,13 +39,6 @@ const look = (root: ParentNode, selector: string) =>
     rest: Object.fromEntries([...el.attributes].filter(({ name }) => name !== 'class' && name !== 'style').map(({ name, value }) => [name, value])),
     text: el.textContent,
   }))
-
-const page = (html: string): HTMLElement => {
-  const root = document.createElement('div')
-  root.innerHTML = html
-
-  return root
-}
 
 const streamed = async (vnode: VNodeChild): Promise<string> => {
   const reader = renderToStream(vnode as never).pipeThrough(new TextDecoderStream()).getReader()
@@ -346,6 +313,23 @@ describe.each(['h()', 'client'] as const)('what changes later, %s', (written) =>
       written,
     )
     expect(show(h(App, null)).innerHTML).toContain('<b class="hot">x</b>')
+  })
+
+  it.each([
+    ['Util', `<Util className="hot">CHILD</Util>`],
+    ['the content of an Overlay', `<Overlay isOpen type="modal" trigger={<i>open</i>}>CHILD</Overlay>`],
+  ])('a condition as the child of %s follows its signal', async (_name, source) => {
+    const ready = signal(false)
+    const child = written === 'client' ? `{ready() ? <b class="own">x</b> : <u>wait</u>}` : `{() => ready() ? <b class="own">x</b> : <u>wait</u>}`
+    show(h(compile(`const App = () => ${source.replace('CHILD', child)}`, { ready }, written), null))
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+    await settled()
+    const given = [...document.querySelector('u')!.attributes].map(({ name }) => name)
+    expect(given).not.toEqual([])
+    ready.set(true)
+    await settled()
+    expect(document.querySelector('u')).toBeNull()
+    expect([...document.querySelector('b')!.attributes].map(({ name }) => name)).toEqual(expect.arrayContaining(given))
   })
 
   it('a function with parameters that a component hands on gets the props as a component does', async () => {

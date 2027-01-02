@@ -42,7 +42,9 @@ export default defineNodeConfig({
 })
 ```
 
-A config with a plugin runs without Vitest's module cache on disk (`test.fsModuleCache`). Its key knows a plugin by name only, so a changed plugin would get its old output back.
+Every config has one plugin of its own: it compiles the JSX of the packages whose `vl-tools.config.mjs` has `ownJsx()` with our own compiler, as their build does (`scripts/own-jsx.mjs`), so a test sees what ships.
+
+A config with plugins in `overrides` runs without Vitest's module cache on disk (`test.fsModuleCache`). Its key knows a plugin by name only, so a changed plugin would get its old output back.
 
 ### Browser tests (real Chromium via Playwright)
 

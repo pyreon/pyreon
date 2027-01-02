@@ -214,3 +214,19 @@ describe('parseManifest', () => {
     expect(parseManifest(text)).toEqual({ a: { src: '3', lib: '4' }, b: { src: '1', lib: '2' } })
   })
 })
+
+describe('packages whose JSX our own compiler compiles', () => {
+  const hash = (compiler: string) => computePkgHash(pkg, 'salt', new Map(), compiler)
+
+  it('are stale with another compiler', () => {
+    write('src/index.tsx', 'export const v = "A"')
+    write('vl-tools.config.mjs', 'export default { build: { plugins: [ownJsx()] } }')
+    expect(hash('one')).toBe(hash('one'))
+    expect(hash('two')).not.toBe(hash('one'))
+  })
+
+  it('are the only ones', () => {
+    write('src/index.tsx', 'export const v = "A"')
+    expect(hash('two')).toBe(hash('one'))
+  })
+})

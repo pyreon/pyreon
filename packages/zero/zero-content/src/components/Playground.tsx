@@ -1,5 +1,5 @@
 import { signal } from '@pyreon/reactivity'
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <Playground> — code editor + preview iframe (PR-K audit H2) ──────────
@@ -60,10 +60,13 @@ ${js}
 </html>`
 }
 
-export function Playground(props: PlaygroundProps): VNodeChild {
+export const Playground = /* @__PURE__ */ nativeCompat(function Playground(props: PlaygroundProps): VNodeChild {
   const html = signal(props.html ?? '')
   const css = signal(props.css ?? '')
   const js = signal(props.js ?? '')
+  // The preview comes after mount: from the server, the browser would load its page twice, and run its scripts twice.
+  const isMounted = signal(false)
+  onMount(() => isMounted.set(true))
 
   // Sandboxed iframe — `allow-scripts` lets user code run; absence of
   // `allow-same-origin` is intentional so the iframe can't reach the
@@ -112,25 +115,13 @@ export function Playground(props: PlaygroundProps): VNodeChild {
           </label>
         )}
       </div>
-      {(() => {
-        // `srcdoc` isn't declared on `IframeAttributes` in
-        // `@pyreon/core`'s JSX types yet — use a data-* prop +
-        // setAttribute via ref to bypass. Renders the iframe with a
-        // reactive srcdoc that rebuilds on every signal change.
-        return (
-          <iframe
-            class="pyreon-playground__preview"
-            title="Preview"
-            sandbox="allow-scripts"
-            ref={(el: HTMLIFrameElement | null) => {
-              if (el !== null) {
-                el.setAttribute('srcdoc', buildSrcdoc(html(), css(), js()))
-              }
-            }}
-            style={`height: ${height}px;`}
-          />
-        )
-      })()}
+      <iframe
+        class="pyreon-playground__preview"
+        title="Preview"
+        sandbox="allow-scripts"
+        srcdoc={isMounted() ? buildSrcdoc(html(), css(), js()) : undefined}
+        style={`height: ${height}px;`}
+      />
     </div>
   )
-}
+})

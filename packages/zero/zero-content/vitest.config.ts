@@ -3,6 +3,7 @@ import { defineNodeConfig } from '@pyreon/vitest-config'
 export default defineNodeConfig({
   category: 'zero',
   environment: 'happy-dom',
+  excludeBrowserTests: true,
   setupFiles: ['./src/tests/setup.ts'],
   // JSX components (<Search>, <Sidebar>, <Toc>) — overlay, keyboard
   // handler, scroll-spy via IntersectionObserver — are covered by the

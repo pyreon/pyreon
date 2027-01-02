@@ -147,7 +147,7 @@ export interface RichTextEditor {
 
 /** Props for the `<RichText>` mount component. */
 export interface RichTextProps {
-  /** The instance from {@link createRichTextEditor}. */
+  /** The instance from {@link createRichTextEditor}. Read once: it is mounted into the element. */
   instance: RichTextEditor
   /** Class for the container element. */
   class?: string

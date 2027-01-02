@@ -159,6 +159,7 @@
     "@codemirror/legacy-modes": "^6.5.5",
     "@happy-dom/global-registrator": "21.0.4",
     "@monaco-editor/react": "^4.7.0",
+    "@pyreon/compiler": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/test-utils": "workspace:^",

@@ -1,6 +1,7 @@
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the tests dispatch and observe real DOM events
 import { mount } from '@pyreon/runtime-dom'
 import type { VNodeChild } from '@pyreon/core'
+import { query } from '@pyreon/test-utils'
 import { userEvent } from 'vitest/browser'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FileDrop, FilePicker } from '../components'
@@ -182,7 +183,7 @@ describe('attributes and variants', () => {
 
     expect(z.getAttribute('aria-labelledby')).toBe('cap')
     expect(z.hasAttribute('aria-label')).toBe(false)
-    const input = root.querySelector('input[type=file]') as HTMLInputElement
+    const input = query<HTMLInputElement>(root, 'input[type=file]')
 
     expect(input.webkitdirectory).toBe(true)
     expect(input.multiple).toBe(false)

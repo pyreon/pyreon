@@ -87,6 +87,7 @@
 
 import { gitChangedFilesZ } from './changed-files'
 import { listExampleDirs } from './example-dirs'
+import { usesOwnJsx } from './own-jsx.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -176,6 +177,9 @@ export function isE2eFile(path: string): boolean {
 export function isWorkflowFile(path: string): boolean {
   return path.startsWith('.github/workflows/') && path !== '.github/workflows/ci.yml'
 }
+
+/** The one script that decides what a package ships: it compiles the JSX of the packages whose build has `ownJsx()`. */
+const OWN_JSX_SCRIPT = 'scripts/own-jsx.mjs'
 
 /** The package whose tests cover `scripts/**` (affected target for script edits). */
 export const SCRIPT_TEST_PACKAGE = '@pyreon/test-utils'
@@ -543,6 +547,7 @@ export function computeAffectedFlags(opts: {
       // `affected` must be NON-EMPTY so Bootstrap runs and the e2e matrix is
       // reachable. A leaf keeps it off the full 60-package run.
       if (hasScriptTestPkg) leafSeeds.add(SCRIPT_TEST_PACKAGE)
+      if (path === OWN_JSX_SCRIPT) for (const { name, dir } of workspaces) if (usesOwnJsx(dir)) seeds.add(name)
     } else if (!isRootFile(path) && !isProsePath(path) && docInputConsumer(path) === undefined) {
       // A repository-level file: run the tests that read it, and when nobody
       // is known to, run everything. Never zero cells.

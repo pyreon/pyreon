@@ -1,4 +1,4 @@
-import { Portal, useContext, type VNodeChild } from '@pyreon/core'
+import { nativeCompat, Portal, useContext, type VNodeChild } from '@pyreon/core'
 import { FlowLayersContext } from './flow-context'
 
 export interface EdgeLabelRendererProps {
@@ -37,8 +37,8 @@ export interface EdgeLabelRendererProps {
  * }
  * ```
  */
-export function EdgeLabelRenderer(props: EdgeLabelRendererProps): VNodeChild {
+export const EdgeLabelRenderer = /* @__PURE__ */ nativeCompat(function EdgeLabelRenderer(props: EdgeLabelRendererProps): VNodeChild {
   const layers = useContext(FlowLayersContext)
   if (!layers) return null
   return <Portal target={layers.edgeLabels}>{props.children}</Portal>
-}
+})

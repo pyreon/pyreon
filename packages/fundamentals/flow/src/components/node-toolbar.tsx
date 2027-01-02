@@ -1,4 +1,4 @@
-import { cx, Portal, useContext } from '@pyreon/core'
+import { cx, nativeCompat, Portal, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { getEffectiveDimensions } from '../edges'
 import { FlowContext, FlowLayersContext } from './flow-context'
@@ -58,10 +58,9 @@ const positionStyles: Record<string, string> = {
  * }
  * ```
  */
-export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
+export const NodeToolbar = /* @__PURE__ */ nativeCompat(function NodeToolbar(props: NodeToolbarProps): VNodeChild {
   const position = props.position ?? 'top'
   const offset = props.offset ?? 8
-  const showOnSelect = props.showOnSelect ?? true
   const instance = useContext(FlowContext)
   const layers = useContext(FlowLayersContext)
   const nodeId = props.nodeId
@@ -69,7 +68,8 @@ export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
   const isShown = (): boolean => {
     const isSelected =
       typeof props.selected === 'function' ? props.selected() : (props.selected ?? false)
-    return !showOnSelect || isSelected
+
+    return props.showOnSelect === false || isSelected
   }
   const chrome = `z-index: 10; display: flex; gap: 4px; background: var(--pyreon-flow-toolbar-bg, var(--pyreon-bg, white)); border: 1px solid var(--pyreon-flow-toolbar-border, var(--pyreon-border, #ddd)); border-radius: 6px; padding: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);`
 
@@ -161,4 +161,4 @@ export function NodeToolbar(props: NodeToolbarProps): VNodeChild {
       </div>
     )
   }
-}
+})

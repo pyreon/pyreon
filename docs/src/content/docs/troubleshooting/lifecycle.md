@@ -5,6 +5,12 @@ description: "Common lifecycle & cleanup mistakes in Pyreon and how to fix them.
 
 > **Generated** from `.agents/rules/anti-patterns.md` (the same source as MCP `get_anti_patterns`). Each entry is a real mistake + its fix; where a detector code is listed, the linter / `pyreon doctor` / MCP `validate` catches it automatically.
 
+### Running a function of the app in a `computed()`
+
+A computed owns nothing. An `effect()` that the function makes goes to the component around it, so each run adds one and none ends before the component; one made in a run after the first ends never. An error is reported and the reader gets the last value, or `undefined` in the first run. And when the function writes a signal it has read, it does not run again, so its value stays old. Run it in an `effect()` that puts the value into a signal: that ends what the run before set up, ends with the component (on a server with the request), and runs again after such a write. Hand an error out as a function that the reader calls and that throws. Call `_claimContextOwner()` before the effect, or a value that the function provides in a later run goes to the parent. Reference: `Follow` in `packages/ui-system/ui-core/src/render.tsx`. Tests: `elements/src/__tests__/list-children.test.ts`.
+
+---
+
 ### Lowering a web input whose value can be EMPTY onto a native control that cannot be — the "no value" state has to be designed, not inherited
 
 (`<Field kind="date">`, #3980): `<input type="date">` holds `""` until the user picks, but SwiftUI's `DatePicker` and Compose's `DatePickerState` always hold a date. Binding the empty string straight through has no faithful outcome: the picker shows a date the user never chose, or the parse fails. **Rule: when the web control's value domain includes "nothing", the native lowering needs an explicit empty state — a placeholder control that only becomes the picker on first interaction, plus a clear action back to `""` — and that state must be a device-tested path of its own.** The same audit applies to bounds: Material's `TimePicker` has no way to disable hours, so a `min`/`max` that the web enforces in the control is applied on CONFIRM on Android; say so in the docs rather than implying parity. Reference: `packages/native/runtime-swift/Sources/PyreonRuntime/PyreonDateField.swift` + `runtime-kotlin/.../PyreonDateField.kt`.

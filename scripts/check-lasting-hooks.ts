@@ -62,10 +62,10 @@ const STARTS_OVER: Readonly<Record<string, string>> = {
   'storage useMemoryStorage': PER_KEY,
   'storage useSessionStorage': PER_KEY,
   'storage useStorage': PER_KEY,
-  'upload useIntake': OWN_COMPONENTS,
   'url-state useUrlState': 'its state is the address, and what is not written yet is with the router',
   'zero useInstallPrompt': 'what the browser has offered is held for the page, and counted',
   'zero useIntersectionObserver': OWN_COMPONENTS,
+  'zero-content useDrawn': OWN_COMPONENTS,
 }
 
 const DECLARATION = /^export (?:async )?(?:function|const) (use[A-Z]\w*)/gm

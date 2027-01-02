@@ -11,10 +11,11 @@
  *     IntersectionObserver is unavailable (proven via the no-activeSlug
  *     code path running without any in-DOM heading elements to track)
  */
+import { h } from '@pyreon/core'
 import { queryOptional } from '@pyreon/test-utils'
 import { signal } from '@pyreon/reactivity'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Toc } from '../components/Toc'
 import type { Heading } from '../types'
 
@@ -120,6 +121,25 @@ describe('<Toc> browser', () => {
       '#configure',
       '#usage',
     ])
+    unmount()
+  })
+
+  it('marks the heading in view, also after another page came with other headings', async () => {
+    const slug = signal('first')
+    const { container, unmount } = mountInBrowser(
+      <div>
+        {h(Toc, {
+          get headings() {
+            return [{ level: 2, text: slug(), slug: slug() }]
+          },
+        })}
+        {() => <h2 id={slug()}>{slug()}</h2>}
+      </div>,
+    )
+    const marked = () => container.querySelector('[aria-current="location"]')?.textContent
+    await vi.waitFor(() => expect(marked()).toBe('first'))
+    slug.set('second')
+    await vi.waitFor(() => expect(marked()).toBe('second'))
     unmount()
   })
 })

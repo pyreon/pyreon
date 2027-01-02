@@ -326,6 +326,17 @@ describe('createTabbedEditor', () => {
     expect(te.editor.value()).toBe('bbb')
   })
 
+  it('two tabs with one name are two tabs', () => {
+    const te = createTabbedEditor({
+      tabs: [{ name: 'index.ts', value: 'a' }, { name: 'index.ts', value: 'b' }, { id: 'index.ts (2)', name: 'c.ts', value: 'c' }],
+    })
+    expect(te.tabs().map(({ id }) => id)).toEqual(['index.ts', 'index.ts (3)', 'index.ts (2)'])
+    te.switchTab('index.ts (3)')
+    expect([te.activeTab()?.value, te.editor.value()]).toEqual(['b', 'b'])
+    te.closeTab('index.ts (3)')
+    expect(te.tabs().map(({ value }) => value)).toEqual(['a', 'c'])
+  })
+
   it('openTab switches to existing tab', () => {
     const te = createTabbedEditor({
       tabs: [

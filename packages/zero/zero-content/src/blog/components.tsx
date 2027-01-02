@@ -1,6 +1,7 @@
-import { cx, For, Show } from '@pyreon/core'
+import { cx, nativeCompat, Show } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { Link } from '@pyreon/router'
+import { Present } from '../_shared/Present'
 import { trimEndChars } from '../_shared/trim-chars'
 import { formatPostDate, isoDay } from './posts'
 import type { BlogAuthor, BlogCover, BlogPost, BlogTag, BlogTagCount } from './posts'
@@ -13,9 +14,11 @@ import type { BlogAuthor, BlogCover, BlogPost, BlogTag, BlogTagCount } from './p
 // site restyles them with ordinary rules — or replaces any of them, since
 // the routes only compose these from the queries.
 //
-// They render static data (a post does not change while its page is up),
-// so props are read directly; conditional parts use `<Show>` with an
-// accessor child so an absent value is never dereferenced.
+// They follow their props like any component. A list is a plain `.map()` that
+// is drawn again when it changes: in a `<For>` a post with the same slug and a
+// new title would keep its old card. Conditional parts use `<Show>` with an
+// accessor child so an absent value is never dereferenced, and the sign-up form
+// uses `<Present>`, which keeps a typed address when a text around it changes.
 
 /** Intrinsic size of cover images — sets `width`/`height` to avoid layout shift. */
 export interface CoverSize {
@@ -38,7 +41,7 @@ export interface CoverImageProps {
  * `?optimize` import or both dimensions. (Exempted from
  * `pyreon/prefer-zero-image` in .pyreonlintrc.json for this reason.)
  */
-export function CoverImage(props: CoverImageProps): VNodeChild {
+export const CoverImage = /* @__PURE__ */ nativeCompat(function CoverImage(props: CoverImageProps): VNodeChild {
   return (
     <img
       class={props.class}
@@ -50,7 +53,7 @@ export function CoverImage(props: CoverImageProps): VNodeChild {
       decoding="async"
     />
   )
-}
+})
 
 export interface PostDateProps {
   date: Date
@@ -58,9 +61,9 @@ export interface PostDateProps {
 }
 
 /** `<time>` with the machine-readable day and a localised label. */
-export function PostDate(props: PostDateProps): VNodeChild {
+export const PostDate = /* @__PURE__ */ nativeCompat(function PostDate(props: PostDateProps): VNodeChild {
   return <time datetime={isoDay(props.date)}>{formatPostDate(props.date, props.locale)}</time>
-}
+})
 
 export interface TagListProps {
   tags: readonly (BlogTag | BlogTagCount)[]
@@ -70,53 +73,49 @@ export interface TagListProps {
 }
 
 /** Links to tag pages, with post counts when the tags carry them. */
-export function TagList(props: TagListProps): VNodeChild {
+export const TagList = /* @__PURE__ */ nativeCompat(function TagList(props: TagListProps): VNodeChild {
   return (
     <Show when={props.tags.length > 0}>
       {() => (
         <ul class={props.class ?? 'pyreon-blog-tags'} aria-label={props.label ?? 'Tags'}>
-          <For each={[...props.tags]} by={(tag) => tag.slug}>
-            {(tag) => (
-              <li class="pyreon-blog-tags__item">
-                <Link to={tag.url} class="pyreon-blog-tag" rel="tag">
-                  <span class="pyreon-blog-tag__name">#{tag.name}</span>
-                  <Show when={'count' in tag}>
-                    {() => <span class="pyreon-blog-tag__count">{(tag as BlogTagCount).count}</span>}
-                  </Show>
-                </Link>
-              </li>
-            )}
-          </For>
+          {props.tags.map((tag) => (
+            <li class="pyreon-blog-tags__item">
+              <Link to={tag.url} class="pyreon-blog-tag" rel="tag">
+                <span class="pyreon-blog-tag__name">#{tag.name}</span>
+                <Show when={'count' in tag}>
+                  {() => <span class="pyreon-blog-tag__count">{(tag as BlogTagCount).count}</span>}
+                </Show>
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </Show>
   )
-}
+})
 
 export interface BylineProps {
   authors: readonly BlogAuthor[]
 }
 
 /** "Ada Lovelace and Grace Hopper", each linked when the author has a URL. */
-export function Byline(props: BylineProps): VNodeChild {
+export const Byline = /* @__PURE__ */ nativeCompat(function Byline(props: BylineProps): VNodeChild {
   return (
     <span class="pyreon-blog-byline">
-      <For each={[...props.authors]} by={(author) => author.name}>
-        {(author) => (
-          <span class="pyreon-blog-byline__author">
-            <Show when={author.url !== undefined} fallback={author.name}>
-              {() => (
-                <Link to={author.url ?? '/'} rel="author">
-                  {author.name}
-                </Link>
-              )}
-            </Show>
-          </span>
-        )}
-      </For>
+      {props.authors.map((author) => (
+        <span class="pyreon-blog-byline__author">
+          <Show when={author.url !== undefined} fallback={author.name}>
+            {() => (
+              <Link to={author.url ?? '/'} rel="author">
+                {author.name}
+              </Link>
+            )}
+          </Show>
+        </span>
+      ))}
     </span>
   )
-}
+})
 
 export interface PostMetaProps {
   post: BlogPost
@@ -126,7 +125,7 @@ export interface PostMetaProps {
 }
 
 /** Date, byline and reading time of a post, in one line. */
-export function PostMeta(props: PostMetaProps): VNodeChild {
+export const PostMeta = /* @__PURE__ */ nativeCompat(function PostMeta(props: PostMetaProps): VNodeChild {
   return (
     <p class="pyreon-blog-meta">
       <Show when={props.byline !== false && props.post.authors.length > 0}>
@@ -145,7 +144,7 @@ export function PostMeta(props: PostMetaProps): VNodeChild {
       <span class="pyreon-blog-meta__reading">{props.post.readingMinutes} min read</span>
     </p>
   )
-}
+})
 
 export interface PostCardProps {
   post: BlogPost
@@ -154,7 +153,7 @@ export interface PostCardProps {
 }
 
 /** One post in a listing: cover, date, title, description, tags. */
-export function PostCard(props: PostCardProps): VNodeChild {
+export const PostCard = /* @__PURE__ */ nativeCompat(function PostCard(props: PostCardProps): VNodeChild {
   return (
     <article class="pyreon-blog-card">
       <Link to={props.post.url} class="pyreon-blog-card__link">
@@ -176,7 +175,7 @@ export function PostCard(props: PostCardProps): VNodeChild {
       <TagList tags={props.post.tags} class="pyreon-blog-tags pyreon-blog-card__tags" />
     </article>
   )
-}
+})
 
 export interface PostListProps {
   posts: readonly BlogPost[]
@@ -187,7 +186,7 @@ export interface PostListProps {
 }
 
 /** A list of post cards, newest first as given. */
-export function PostList(props: PostListProps): VNodeChild {
+export const PostList = /* @__PURE__ */ nativeCompat(function PostList(props: PostListProps): VNodeChild {
   return (
     <Show
       when={props.posts.length > 0}
@@ -195,18 +194,16 @@ export function PostList(props: PostListProps): VNodeChild {
     >
       {() => (
         <ol class="pyreon-blog-list">
-          <For each={[...props.posts]} by={(post) => post.slug}>
-            {(post) => (
-              <li class="pyreon-blog-list__item">
-                <PostCard post={post} locale={props.locale} coverSize={props.coverSize} />
-              </li>
-            )}
-          </For>
+          {props.posts.map((post) => (
+            <li class="pyreon-blog-list__item">
+              <PostCard post={post} locale={props.locale} coverSize={props.coverSize} />
+            </li>
+          ))}
         </ol>
       )}
     </Show>
   )
-}
+})
 
 export interface PostHeaderProps {
   post: BlogPost
@@ -218,7 +215,7 @@ export interface PostHeaderProps {
 }
 
 /** Title, byline, date, reading time and tags of a post. */
-export function PostHeader(props: PostHeaderProps): VNodeChild {
+export const PostHeader = /* @__PURE__ */ nativeCompat(function PostHeader(props: PostHeaderProps): VNodeChild {
   return (
     <header class="pyreon-blog-post__header">
       <Show when={props.back !== undefined}>
@@ -242,7 +239,7 @@ export function PostHeader(props: PostHeaderProps): VNodeChild {
       <TagList tags={props.post.tags} />
     </header>
   )
-}
+})
 
 export interface PaginationProps {
   page: number
@@ -252,7 +249,7 @@ export interface PaginationProps {
 }
 
 /** "← Newer posts · Page 2 of 5 · Older posts →". Renders nothing for one page. */
-export function Pagination(props: PaginationProps): VNodeChild {
+export const Pagination = /* @__PURE__ */ nativeCompat(function Pagination(props: PaginationProps): VNodeChild {
   return (
     <Show when={props.pageCount > 1}>
       {() => (
@@ -278,7 +275,7 @@ export function Pagination(props: PaginationProps): VNodeChild {
       )}
     </Show>
   )
-}
+})
 
 export interface PostNavProps {
   /** The next older post. */
@@ -288,7 +285,7 @@ export interface PostNavProps {
 }
 
 /** Links to the previous (older) and next (newer) posts. */
-export function PostNav(props: PostNavProps): VNodeChild {
+export const PostNav = /* @__PURE__ */ nativeCompat(function PostNav(props: PostNavProps): VNodeChild {
   return (
     <Show when={props.previous !== undefined || props.next !== undefined}>
       {() => (
@@ -321,7 +318,7 @@ export function PostNav(props: PostNavProps): VNodeChild {
       )}
     </Show>
   )
-}
+})
 
 export interface RelatedPostsProps {
   posts: readonly BlogPost[]
@@ -331,31 +328,29 @@ export interface RelatedPostsProps {
 }
 
 /** A short list of related posts. Renders nothing when there are none. */
-export function RelatedPosts(props: RelatedPostsProps): VNodeChild {
+export const RelatedPosts = /* @__PURE__ */ nativeCompat(function RelatedPosts(props: RelatedPostsProps): VNodeChild {
   return (
     <Show when={props.posts.length > 0}>
       {() => (
         <section class="pyreon-blog-related" aria-label={props.heading ?? 'Related posts'}>
           <h2 class="pyreon-blog-related__heading">{props.heading ?? 'Related posts'}</h2>
           <ul class="pyreon-blog-related__list">
-            <For each={[...props.posts]} by={(post) => post.slug}>
-              {(post) => (
-                <li class="pyreon-blog-related__item">
-                  <Link to={post.url} class="pyreon-blog-related__link">
-                    {post.title}
-                  </Link>
-                  <span class="pyreon-blog-related__date">
-                    <PostDate date={post.date} locale={props.locale} />
-                  </span>
-                </li>
-              )}
-            </For>
+            {props.posts.map((post) => (
+              <li class="pyreon-blog-related__item">
+                <Link to={post.url} class="pyreon-blog-related__link">
+                  {post.title}
+                </Link>
+                <span class="pyreon-blog-related__date">
+                  <PostDate date={post.date} locale={props.locale} />
+                </span>
+              </li>
+            ))}
           </ul>
         </section>
       )}
     </Show>
   )
-}
+})
 
 /** One share target: a label and a plain URL the browser opens. */
 export interface ShareTarget {
@@ -397,26 +392,24 @@ export interface ShareLinksProps {
 }
 
 /** Share links built as plain intent URLs (no third-party scripts). */
-export function ShareLinks(props: ShareLinksProps): VNodeChild {
+export const ShareLinks = /* @__PURE__ */ nativeCompat(function ShareLinks(props: ShareLinksProps): VNodeChild {
   const targets = shareTargets(props.url, props.title, props.mastodonInstance)
   return (
     <p class="pyreon-blog-share">
       <span class="pyreon-blog-share__label">{props.label ?? 'Share:'}</span>
-      <For each={targets} by={(target) => target.network}>
-        {(target) => (
-          <a
-            class={cx(['pyreon-blog-share__link', `pyreon-blog-share__link--${target.network}`])}
-            href={target.href}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {target.label}
-          </a>
-        )}
-      </For>
+      {targets.map((target) => (
+        <a
+          class={cx(['pyreon-blog-share__link', `pyreon-blog-share__link--${target.network}`])}
+          href={target.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {target.label}
+        </a>
+      ))}
     </p>
   )
-}
+})
 
 export interface NewsletterFormProps {
   /**
@@ -439,10 +432,10 @@ export interface NewsletterFormProps {
  * A plain HTML sign-up form that posts to `action` — no script, no
  * third-party embed. Works without JavaScript.
  */
-export function NewsletterForm(props: NewsletterFormProps): VNodeChild {
+export const NewsletterForm = /* @__PURE__ */ nativeCompat(function NewsletterForm(props: NewsletterFormProps): VNodeChild {
   const hidden = Object.entries(props.hidden ?? {})
   return (
-    <Show when={typeof props.action === 'string' && props.action.length > 0}>
+    <Present when={typeof props.action === 'string' && props.action.length > 0}>
       {() => (
         <form class="pyreon-blog-newsletter" action={props.action} method="post">
           <Show when={props.heading !== undefined}>
@@ -451,9 +444,7 @@ export function NewsletterForm(props: NewsletterFormProps): VNodeChild {
           <Show when={props.description !== undefined}>
             {() => <p class="pyreon-blog-newsletter__description">{props.description}</p>}
           </Show>
-          <For each={hidden} by={(field) => field[0]}>
-            {(field) => <input type="hidden" name={field[0]} value={field[1]} />}
-          </For>
+          {hidden.map((field) => <input type="hidden" name={field[0]} value={field[1]} />)}
           <span class="pyreon-blog-newsletter__row">
             <input
               class="pyreon-blog-newsletter__email"
@@ -470,9 +461,9 @@ export function NewsletterForm(props: NewsletterFormProps): VNodeChild {
           </span>
         </form>
       )}
-    </Show>
+    </Present>
   )
-}
+})
 
 export interface CallToActionLink {
   label: string
@@ -489,7 +480,7 @@ export interface CallToActionProps {
 }
 
 /** A call-to-action box: heading, a line of text, an optional command and links. */
-export function CallToAction(props: CallToActionProps): VNodeChild {
+export const CallToAction = /* @__PURE__ */ nativeCompat(function CallToAction(props: CallToActionProps): VNodeChild {
   return (
     <section class="pyreon-blog-cta" aria-label={props.heading}>
       <p class="pyreon-blog-cta__heading">{props.heading}</p>
@@ -504,19 +495,17 @@ export function CallToAction(props: CallToActionProps): VNodeChild {
       <Show when={(props.links ?? []).length > 0}>
         {() => (
           <p class="pyreon-blog-cta__links">
-            <For each={[...(props.links ?? [])]} by={(link) => link.href}>
-              {(link) => (
-                <Link to={link.href} class="pyreon-blog-cta__link">
-                  {link.label}
-                </Link>
-              )}
-            </For>
+            {(props.links ?? []).map((link) => (
+              <Link to={link.href} class="pyreon-blog-cta__link">
+                {link.label}
+              </Link>
+            ))}
           </p>
         )}
       </Show>
     </section>
   )
-}
+})
 
 export interface PostEndProps {
   /** Absolute URL of the post (share links). */
@@ -537,8 +526,11 @@ export interface PostEndProps {
  * and a newsletter form — each one on or off. A site whose posts carry
  * their own closing turns `cta` off and keeps the rest.
  */
-export function PostEnd(props: PostEndProps): VNodeChild {
+export const PostEnd = /* @__PURE__ */ nativeCompat(function PostEnd(props: PostEndProps): VNodeChild {
   const share = props.share ?? true
+
+  const letter = (): NewsletterFormProps | undefined => props.newsletter || undefined
+
   return (
     <div class="pyreon-blog-end">
       <Show when={props.cta !== undefined && props.cta !== false}>
@@ -562,9 +554,18 @@ export function PostEnd(props: PostEndProps): VNodeChild {
           </p>
         )}
       </Show>
-      <Show when={props.newsletter !== undefined && props.newsletter !== false}>
-        {() => <NewsletterForm {...(props.newsletter as NewsletterFormProps)} />}
-      </Show>
+      <Present when={letter() !== undefined}>
+        {() => (
+          <NewsletterForm
+            action={letter()?.action}
+            emailName={letter()?.emailName}
+            hidden={letter()?.hidden}
+            heading={letter()?.heading}
+            description={letter()?.description}
+            submitLabel={letter()?.submitLabel}
+          />
+        )}
+      </Present>
     </div>
   )
-}
+})
