@@ -70,6 +70,17 @@ describe('a `null` in a place of the type `unknown`', () => {
   })
 })
 
+describe('a text that may be missing with a number added to it', () => {
+  // `name` is there in that branch, so this is a text like the other one, and no value of several kinds: iOS wrote `Optional("ab2")`.
+  it.each([
+    ['in a handler', "export function App() { const name = signal<string | null>('ab'); return <Button onPress={() => { const n = name(); console.log(n === null ? 'x' : n + n.length) }}>x</Button> }"],
+    ['in a computed', "export function App() { const name = signal<string | null>('ab'); const line = computed(() => { const n = name(); return !n ? 'x' : n + 1 }); return <Text>{line()}</Text> }"],
+  ])('is a text: %s', (_where, source) => {
+    const head = "import { computed, signal } from '@pyreon/reactivity'\nimport { Button, Text } from '@pyreon/primitives'\n"
+    for (const target of TARGETS) expect(emit(head + source, target), target).not.toContain('Any?')
+  })
+})
+
 describe('a component with a list of several kinds', () => {
   const SOURCE = `
 import { computed, signal } from '@pyreon/reactivity'

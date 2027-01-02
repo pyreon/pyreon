@@ -246,3 +246,25 @@ export function c_object_known_by_its_fields(): string { const t = { v: 'x' }; c
 // A function in a variable.
 function modeIs(m: Mode): string { return m + '!' }
 export function c_local_functions(): string { const f = (m: Mode) => modeIs(m); const g = (m: Mode) => { return modeIs(m) }; let out = ''; const h = (m: Mode) => { out = modeIs(m) }; h('list-view'); return f('grid') + g('list-view') + out }
+
+// A text that may be missing, and a number added to it in the branch where it is there: a text like the other branch.
+function lengthAfter(a: string | null): string { return a === null ? 'x' : a + a.length }
+function oneAfter(a: string | null): string { return !a ? 'x' : a + 1 }
+function oneAfterIfThere(a?: string): string { return a !== undefined ? a + 1 : 'x' }
+function lengthBefore(a: string | null, n: number): string { return a === null ? `${n}` : n > 1 ? n + a : a.length + a }
+function lengthAfterTwo(a: string | null, b: string | null): string { return a === null || b === null ? 'x' : a + b + a.length }
+function lengthAfterThree(a: string | null): string { return a === null ? 'x' : a === '' ? 'empty' : a + a.length }
+function lengthAfterField(r: { note?: string; at: string | null }): string { return r.note ? r.note + r.note.length : r.at === null ? 'x' : r.at + 1 }
+export function c_text_and_number_in_a_branch(): string { return [lengthAfter('ab'), lengthAfter(null), oneAfter('ab'), oneAfter(''), oneAfter(null), oneAfterIfThere('q'), oneAfterIfThere()].join() }
+export function c_number_and_text_in_a_branch(): string { return [lengthBefore('ab', 1), lengthBefore('ab', 2), lengthBefore(null, 3)].join() }
+export function c_text_and_number_in_three_branches(): string { return [lengthAfterThree('ab'), lengthAfterThree(''), lengthAfterThree(null), lengthAfterTwo('a', 'b'), lengthAfterTwo('a', null)].join() }
+export function c_text_and_number_of_a_field(): string { return [lengthAfterField({ note: 'nn', at: null }), lengthAfterField({ at: null }), lengthAfterField({ at: 'q' })].join() }
+function lengthAfterLocal(a: string | null): string { const r = !a ? 'x' : a + a.length; return r + '!' }
+function textOr(a: string | null, b: string | null): string { return (a ?? (b === null ? 'x' : b + 2)) + 1 }
+function textAnd(a: string | null): string { return (a && a + a.length) || 'x' }
+function textInTemplate(a: string | null): string { return a === null ? 'x' : a + `${a.length}` + 1 }
+export function c_text_and_number_in_a_local(): string { return [lengthAfterLocal('ab'), lengthAfterLocal(null), textOr(null, 'd'), textOr(null, null), textOr('a', null), textAnd('ab'), textAnd(null), textInTemplate('ab'), textInTemplate(null)].join() }
+export function c_text_and_number_in_a_list(): string { const all = ['a', null, 'b']; return all.map((v) => (v === null ? '-' : v + v.length)).join() }
+function textOrNumber(a: string | null): string | number { return a === null ? 0 : a + 1 }
+function numberOrText(a: number | null): string | number { return a === null ? 'x' : a + 1 }
+export function c_text_or_number_stays(): string { return `${textOrNumber('ab')}${textOrNumber(null)}${numberOrText(1)}${numberOrText(null)}` }

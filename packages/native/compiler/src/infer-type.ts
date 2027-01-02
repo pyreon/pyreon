@@ -3087,7 +3087,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const right = normalizeNumericAlias(inferType(expr.right, ctx))
       // String concat: `'a' + name` or `name + 'b'` — if EITHER side
       // is a string and the op is `+`, the result is a string.
-      if (expr.op === '+' && (left.kind === 'string' || right.kind === 'string')) {
+      if (expr.op === '+' && (unwrapOptionalType(left).kind === 'string' || unwrapOptionalType(right).kind === 'string')) {
         return { kind: 'string' }
       }
       // Division is ALWAYS fractional in JS — `7 / 2 === 3.5`, never 3.
