@@ -6,12 +6,13 @@
 // out of the file when nothing else reads it.
 
 import { type Binding, bindingOf, madeIdentifier } from './binding'
-import { nextFreeName, substituteIdentifier } from './expr-utils'
+import { nextFreeName, substituteIdentifier, substituteMatching } from './expr-utils'
 import { hiddenName, isSame, namedIn } from './named-callbacks'
 import { authorsNames } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { cloneIr, irSideTable, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR } from './types'
+import { workedOut } from './worked-out'
 import { MUTATING_METHODS } from './write-sites'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -50,7 +51,7 @@ export function recordPartial(literal: object): void {
   partial.add(literal)
 }
 
-const NOTHING = madeIdentifier('undefined')
+const nothing = (): ExprIR => ({ kind: 'literal', value: null, undefined: true })
 const DEEPEST = 64
 
 const isUndefined = (e: ExprIR): boolean => (e.kind === 'identifier' && e.name === 'undefined') || (e.kind === 'literal' && e.undefined === true)
@@ -118,14 +119,63 @@ function isReadUnder(e: ExprIR, name: string, others: ReadonlySet<string>): bool
   return isUnder
 }
 
+/** `body` where `name` has no value, in statements too. `undefined` when the body gives it one. */
+function without(name: string, body: ExprIR): ExprIR | undefined {
+  const reads = new Set<unknown>()
+  let isChanged = false
+  walkScoped(body, [], (x, isBound) => {
+    if (isBound(name)) return false
+    if (x.kind === 'identifier' && x.name === name) reads.add(x)
+
+    return false
+  })
+  const replaced = (node: unknown): unknown => {
+    if (reads.has(node)) return nothing()
+    if (node === null || typeof node !== 'object') return node
+    const { kind, target, argument } = node as { kind?: string; target?: unknown; argument?: unknown }
+    isChanged ||= (kind === 'assign' && reads.has(target)) || (kind === 'update' && reads.has(argument))
+    for (const [key, part] of Object.entries(node)) {
+      const next = replaced(part)
+      if (next !== part) (node as Record<string, unknown>)[key] = next
+    }
+
+    return node
+  }
+  const result = replaced(body) as ExprIR
+
+  return isChanged ? undefined : result
+}
+
+/** `body` with each `name(row)` as what `fn` gives for it: an arrow that is called where it stands has no type for `row` on iOS and Android. */
+function applied(name: string, fn: ArrowExpr, body: ExprIR): ExprIR {
+  if (fn.stmts !== undefined || fn.async === true) return body
+  const isPlain = (arg: ExprIR): boolean => arg.kind === 'literal' || arg.kind === 'identifier'
+  const resultFor = (call: ExprIR): ExprIR => {
+    const args = call.kind === 'call' ? call.args : []
+    const own = apart({ params: fn.params.map((param) => ({ name: param })), body: cloneIr(fn.body) }, new Set(args.flatMap((arg) => [...readsOf(arg)])))
+    const result = own?.params.reduce<ExprIR | null>((to, param, i) => to && (isReadUnder(to, param.name, readsOf(args[i]!)) ? null : substituteIdentifier(to, param.name, args[i]!)), own.body)
+
+    return result ? grouped(result) : call
+  }
+
+  return (
+    substituteMatching(body, {
+      matches: (e) => e.kind === 'call' && e.callee.kind === 'identifier' && e.callee.name === name && e.args.length === fn.params.length && e.args.every(isPlain),
+      replacement: resultFor,
+      shadow: name,
+    }) ?? body
+  )
+}
+
 /**
  * `body` with the value of one name: a fixed value is written into it, any other one is the argument of a call.
  * `undefined` when the value reads a name that is something else where `body` reads this one.
  */
 function given(name: string, value: ExprIR, body: ExprIR): ExprIR | undefined {
+  if (isUndefined(value)) return without(name, body)
   if (isFixed(value)) {
     if (isReadUnder(body, name, readsOf(value))) return undefined
-    const written = substituteIdentifier(body, name, value)
+    const written = substituteIdentifier(value.kind === 'arrow' ? applied(name, value, body) : body, name, value)
     if (written !== null) return written
   }
   // One call for the names of one function: `((first, last) => …)(a, b)`.
@@ -164,22 +214,30 @@ const grouped = (e: ExprIR): ExprIR => (e.kind === 'ternary' || e.kind === 'logi
 /** What `fn` gives for `args`. A parameter without an argument has its default, which sees the parameters before it. */
 function called(fn: Callable, args: readonly ExprIR[]): ExprIR | undefined {
   const own = apart(fn, new Set(args.flatMap((a) => [...readsOf(a)])))
+  if (own === undefined) return undefined
   const valueOf = (i: number, byDefault: ExprIR | undefined): ExprIR => {
-    const arg = args[i] ?? NOTHING
+    const arg = args[i] ?? nothing()
     if (byDefault === undefined || (byDefault.kind === 'literal' && byDefault.value === null)) return arg
     if (isUndefined(arg)) return cloneIr(byDefault)
 
     return isFixed(arg) ? arg : { kind: 'logical', op: '??', left: grouped(arg), right: grouped(cloneIr(byDefault)) }
   }
 
-  return own?.params.reduceRight<ExprIR | undefined>((body, p, i) => body && given(p.name, valueOf(i, p.defaultValue), body), own.body)
+  const values: ExprIR[] = []
+  for (const [i, { defaultValue }] of own.params.entries()) {
+    const seen = values.reduce((value, before, at) => (isFixed(before) ? (given(own.params[at]!.name, before, value) ?? value) : value), valueOf(i, defaultValue))
+    values.push(workedOut(seen))
+  }
+  const result = own.params.reduceRight<ExprIR | undefined>((body, p, i) => body && given(p.name, values[i]!, body), own.body)
+
+  return result && workedOut(result)
 }
 
 /** What the statements of a function return, as one expression, when they are `const` declarations, `if` and `return` only. */
 export function returnedValue(stmts: readonly StatementIR[]): ExprIR | undefined {
   const [first, ...rest] = stmts
-  if (first === undefined) return NOTHING
-  if (first.kind === 'return') return first.expr ?? NOTHING
+  if (first === undefined) return nothing()
+  if (first.kind === 'return') return first.expr ?? nothing()
   if (first.kind === 'if') {
     const then = returnedValue([...first.then, ...cloneIr(rest)])
     const otherwise = returnedValue([...(first.elseBody ?? []), ...rest])
@@ -294,7 +352,11 @@ function functionOf(reading: Reading, callee: ExprIR, site: Site): Callable | un
   const stmts = fn.kind === 'function' ? fn.body : fn.stmts
   const body = stmts === undefined ? cloneIr((fn as ArrowExpr).body) : returnedValue(cloneIr(stmts))
 
-  return body && { params: fn.kind === 'function' ? fn.params : fn.params.map((name) => ({ name })), body }
+  if (body === undefined) return undefined
+  if (fn.kind === 'arrow') return { params: fn.params.map((name) => ({ name })), body }
+  const names = { ...site, bound: [...site.bound, ...fn.params.map((p) => p.name)] }
+
+  return { params: fn.params.map((p) => ({ name: p.name, defaultValue: p.defaultValue && reading.valueOf(cloneIr(p.defaultValue), names) })), body }
 }
 
 /** `{ ...a, id: 'x' }` as one object, or as a ternary between two of them where a spread depends on a condition. */
@@ -307,7 +369,7 @@ function merged(reading: Reading, e: ObjectExpr, site: Site): ExprIR {
   for (const [i, spread] of spreads.entries()) {
     add(i)
     const value = reading.valueOf(spread, site)
-    const choice = value.kind === 'logical' && value.op === '&&' ? { cond: value.left, then: value.right, otherwise: NOTHING } : value
+    const choice = value.kind === 'logical' && value.op === '&&' ? { cond: value.left, then: value.right, otherwise: nothing() } : value
     if ('cond' in choice && 'otherwise' in choice) {
       const branch = (x: ExprIR): ExprIR => merged(reading, { ...cloneIr(e), spreads: spreads.map((s, at) => (at === i ? x : cloneIr(s))) }, site)
 

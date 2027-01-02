@@ -579,6 +579,26 @@ const paged = (size = 3) => ({ pageSize: size })`,
       props: { label: 'chosen', other: undefined },
     },
   ),
+  'optional parameters, with and without an argument': scenario(
+    `{ data: () => rows(), ...paged(), columns: [orElse('a1'), orElse('a2', 'x'), compared('b1'), compared('b2', 'Ada'), early('c1'), early('c2', 'x'), text('d1'), text('d2', 'x'), own('name'), own('e2', 'x'), picked('f1'), picked('f2', (r) => r.code), inner('g1'), inner('g2', { code: 'x' })] }`,
+    [['sort', 'a1'], ['sort', 'a2'], ['sort', 'b1'], ['sort', 'b2'], ['sort', 'c1'], ['sort', 'c2'], ['sort', 'd1'], ['sort', 'd2'], ['sort', 'name'], ['sort', 'e2'], ['sort', 'f1'], ['sort', 'f2'], ['sort', 'g1'], ['sort', 'g2'], ['page', 1], ['filter', 'undefined-9']],
+    {
+      pre: `
+const orElse = (id: string, same?: string) => ({ id, accessor: (r: Item) => same ?? r.code })
+const compared = (id: string, want?: string) => ({ id, accessor: (r: Item) => (want === undefined ? r.name : r.name === want ? 'z' : r.code) })
+function early(id: string, same?: string) { return { id, accessor: (r: Item) => { if (same !== undefined) return same; const code = r.code; return code } } }
+const text = (id: string, same?: string) => ({ id, accessor: (r: Item) => \`\${same}-\${r.score}\` })
+function own(id: string, same?: string) { if (same === undefined) return { id }; return { id, accessor: (r: Item) => same + r.code } }
+const picked = (id: string, pick?: (r: Item) => string) => ({ id, accessor: (r: Item) => (pick ? pick(r) : r.name) + id })
+const inner = (id: string, other?: { code: string }) => ({ id, accessor: (r: Item) => other?.code ?? r.score })
+const paged = (size?: number) => ({ pageSize: size ?? 2 })`,
+    },
+  ),
+  'a default that reads a constant, and one that reads the parameter before it': scenario(
+    `{ data: () => rows(), columns: [{ id: 'name' }, { id: 'code' }], ...paged() }`,
+    [['sort', 'name'], ['page', 1], ['sort', 'code'], ['page', 1], ['filter', 'a']],
+    { pre: `const SIZE = 1\nconst paged = (half = SIZE, size = half * 2) => ({ pageSize: size })` },
+  ),
   'other things with the name of a list of columns': scenario(
     `{ data: () => rows(), columns, filterFn: (r, query, columns) => columns.length === 2 && count(['a']) === 1 && r.name.includes(query) }`,
     [['sort', 'name'], ['sort', 'x'], ['filter', 'a'], ['filter', 'Linus']],
