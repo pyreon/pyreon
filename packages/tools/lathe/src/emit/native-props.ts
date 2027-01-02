@@ -6,7 +6,6 @@
  * reason why there is no component. Each component used to decide this by itself, and two of them missed a case: an
  * optional query parameter was dropped without a word, and a stream with a required one opened without it.
  */
-import { ident } from '../core/naming'
 import type { IrOperation, IrParam, IrType } from '../core/ir'
 import { bigintAsNumber } from '../core/walk'
 import { resolve as resolveType } from './operation-types'
@@ -21,7 +20,7 @@ const OWN_PROPS: Readonly<Record<NativeComponentKind, readonly string[]>> = {
   stream: ['children', 'enabled', 'json'],
 }
 
-/** What a person writes instead, to send what the component leaves out. */
+/** What a person writes instead, to send what the component leaves out and the hook can send. */
 const HOOKS: Readonly<Record<NativeComponentKind, string>> = { data: 'useQuery', mutation: 'useMutation', stream: 'useStream' }
 
 /** The parameters, each with its type resolved: a prop is spelled in place, never by the name of a model. */
@@ -37,7 +36,15 @@ export interface RequestProps {
 export interface LeftOutParam {
   readonly name: string
   readonly why: string
+  /** The hook cannot send it on iOS and Android either. */
+  readonly isWebOnly?: true
 }
+
+/** The values that only the web can write into a request. */
+const WEB_ONLY: ReadonlySet<string> = new Set(['an array in one value', 'an object', 'a value without a declared type'])
+
+/** The types that the native code of a component names. A prop of one of these names would hide the type. */
+const TYPE_NAMES: ReadonlySet<string> = new Set(['String', 'Int', 'Double', 'Bool'])
 
 /** The props of the component, or the reason why the operation gets none. */
 export function requestProps(op: IrOperation, models: ReadonlyMap<string, IrType>, kind: NativeComponentKind): RequestProps | { readonly blocker: string } {
@@ -45,7 +52,9 @@ export function requestProps(op: IrOperation, models: ReadonlyMap<string, IrType
   const taken = new Set(OWN_PROPS[kind])
 
   for (const p of op.pathParams) {
-    const why = whyNoProp(p.name, taken)
+    const shape = whyNotInPath(p.type, models)
+    if (shape !== undefined) return { blocker: `its path parameter \`${p.name}\` is ${shape}, and ${component} puts a text or a number into the path only.` }
+    const why = whyNoProp(p.name, taken, models)
     if (why !== undefined) return { blocker: `its path parameter \`${p.name}\` cannot be a prop of ${component} (${why}).` }
     taken.add(p.name)
   }
@@ -53,13 +62,13 @@ export function requestProps(op: IrOperation, models: ReadonlyMap<string, IrType
   const query: IrParam[] = []
   const leftOut: LeftOutParam[] = []
   for (const p of [...op.queryParams.filter((q) => q.required), ...op.queryParams.filter((q) => !q.required)]) {
-    const shape = whyNotScalar(p.type, models)
-    const why = shape ?? whyNoProp(p.name, taken)
+    const shape = whyNotInQuery(p, models)
+    const why = shape ?? whyNoProp(p.name, taken, models)
     if (why === undefined) {
       taken.add(p.name)
       query.push(p)
     } else if (!p.required) {
-      leftOut.push({ name: p.name, why })
+      leftOut.push({ name: p.name, why, ...(WEB_ONLY.has(why) ? { isWebOnly: true } : {}) })
     } else {
       const cannot = shape === undefined ? `cannot be a prop of ${component} (${why})` : `is ${why}, and ${component} sends scalar query values only`
 
@@ -74,12 +83,14 @@ export function requestProps(op: IrOperation, models: ReadonlyMap<string, IrType
     const required = params.find((p) => p.required)
     if (required !== undefined) return { blocker: `its required ${where} parameter \`${required.name}\` is not sent by ${component}, which passes path and query parameters only.` }
   }
-  // An optional cookie has no other way natively, so there is nothing to advise.
-  leftOut.push(...op.headerParams.map((p) => ({ name: p.name, why: 'a header' })))
+  leftOut.push(
+    ...op.headerParams.map((p) => ({ name: p.name, why: 'a header' })),
+    ...op.cookieParams.map((p): LeftOutParam => ({ name: p.name, why: 'a cookie', isWebOnly: true })),
+  )
 
   const resolved = (p: IrParam): IrParam => ({ ...p, type: plain(p.type, models) })
 
-  return { path: op.pathParams.map(resolved), query: query.map(resolved), leftOut }
+  return { path: op.pathParams.map((p) => ({ ...p, type: present(p.type, models) })), query: query.map(resolved), leftOut }
 }
 
 /** `requestProps` of an operation that has the component: its blocker was asked for before. */
@@ -98,8 +109,15 @@ const queryTypes = (props: RequestProps): string[] => props.query.map((p) => (p.
 
 const typeOf = (p: IrParam): string => spelled(p.type)
 
-/** A number is `Int` or `Double`, as in the models: natively a plain `number` is a whole one. The values of a list stay named. */
-const spelled = (type: IrType): string => (type.kind === 'nullable' ? `${spelled(type.inner)} | null` : tsType(type, 0, false, type.kind !== 'enum'))
+/**
+ * A whole number is `Int`, as in the models. Any other one is a plain `number` and not `Double`: natively `{5}` and a
+ * `signal(50)` are whole numbers, which a `Double` prop does not take. The values of a list stay named.
+ */
+const spelled = (type: IrType): string => {
+  if (type.kind === 'nullable') return `${spelled(type.inner)} | null`
+
+  return tsType(type, 0, false, type.kind !== 'enum' && !(type.kind === 'number' && type.integer !== true))
+}
 
 /** The same parameters in the type of what a write is called with. */
 export const paramVarTypes = (props: RequestProps): string[] => [
@@ -122,8 +140,11 @@ export const paramArgs = (props: RequestProps): string[] =>
 export function leftOutDoc(op: IrOperation, leftOut: readonly LeftOutParam[], kind: NativeComponentKind): string[] {
   if (leftOut.length === 0) return []
   const names = leftOut.map((p) => `\`${p.name}\` (${p.why})`).join(', ')
+  const byHook = leftOut.filter((p) => p.isWebOnly !== true)
+  if (byHook.length === 0) return ['', `Not sent: ${names}. Only the web can send ${leftOut.length === 1 ? 'it' : 'them'}.`]
+  const what = byHook.length < leftOut.length ? byHook.map((p) => `\`${p.name}\``).join(', ') : byHook.length === 1 ? 'it' : 'them'
 
-  return ['', `Not sent: ${names}. To send ${leftOut.length === 1 ? 'it' : 'them'}, use \`${HOOKS[kind]}\` with \`${op.id}\`.`]
+  return ['', `Not sent: ${names}. To send ${what}, use \`${HOOKS[kind]}\` with \`${op.id}\`.`]
 }
 
 /** What the comment says about the optional ones among the props. */
@@ -134,9 +155,13 @@ export function optionalDoc(props: RequestProps): string {
   return ` ${optional.map((p) => `\`${p.name}\``).join(', ')} ${optional.length === 1 ? 'is' : 'are'} optional, and left out of the request while \`undefined\`.`
 }
 
-function whyNoProp(name: string, taken: ReadonlySet<string>): string | undefined {
-  if (ident(name) !== name) return 'not a plain identifier'
+/** A name stays as the API writes it (`per_page`, `PageSize`): the prop is read where the request is built. */
+function whyNoProp(name: string, taken: ReadonlySet<string>, models: ReadonlyMap<string, IrType>): string | undefined {
+  if (!/^_*[A-Za-z]\w*$/.test(name)) return 'not a plain identifier'
   if (taken.has(name)) return 'the name is taken'
+  if (/^on[A-Z]/.test(name)) return 'a prop with such a name is an event'
+  if (name === 'self') return 'a word of Swift'
+  if (TYPE_NAMES.has(name) || models.has(name)) return 'the name of a type'
   // `View.body` is the content of a SwiftUI view.
   if (name === 'body') return 'a SwiftUI view has a `body` of its own'
 
@@ -150,15 +175,40 @@ function plain(type: IrType, models: ReadonlyMap<string, IrType>): IrType {
   return t.kind === 'nullable' ? { ...t, inner: plain(t.inner, models) } : t
 }
 
-/** `undefined` for a value the query of a native request can hold as one text: a string, a number, a boolean, or null for none. */
+/** `plain` without `null`: there is no address with an empty place in its path. */
+function present(type: IrType, models: ReadonlyMap<string, IrType>): IrType {
+  const t = plain(type, models)
+
+  return t.kind === 'nullable' ? present(t.inner, models) : t
+}
+
+/** `undefined` for a text or a number, which is what the native code writes into a path. */
+function whyNotInPath(type: IrType, models: ReadonlyMap<string, IrType>): string | undefined {
+  const t = present(type, models)
+  const isBoolean = t.kind === 'boolean' || (t.kind === 'enum' && t.values.every((v) => typeof v === 'boolean'))
+
+  return isBoolean ? 'a boolean' : whyNotScalar(t, models)
+}
+
+/** `undefined` for a value the query of a native request can hold. The native code writes an array as one entry for each value. */
+function whyNotInQuery(p: IrParam, models: ReadonlyMap<string, IrType>): string | undefined {
+  const why = whyNotScalar(p.type, models)
+  const style = p.style ?? 'form'
+  const isRepeated = style === 'deepObject' || (p.explode ?? style === 'form')
+
+  return why === 'an array' && !isRepeated ? 'an array in one value' : why
+}
+
+/** `undefined` for a value that is one text: a string, a number, a boolean, or null for none. */
 function whyNotScalar(type: IrType, models: ReadonlyMap<string, IrType>): string | undefined {
   const t = plain(type, models)
   switch (t.kind) {
     case 'string':
     case 'number':
     case 'boolean':
-    case 'enum':
       return undefined
+    case 'enum':
+      return new Set(t.values.map((v) => typeof v)).size > 1 ? 'an enum of several types' : undefined
     case 'nullable':
       return whyNotScalar(t.inner, models)
     case 'array':

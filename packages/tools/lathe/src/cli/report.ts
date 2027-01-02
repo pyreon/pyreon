@@ -296,7 +296,7 @@ function projectLines(
     if (partly.length > 0) {
       const each = partly.map(([id, r]) => `${id} (${plural(r.leftOut!.length, 'parameter')})`)
       body.push(...hang(`      ${t.warn(`${t.sym('warn')} partly`)}  `, `${plural(partly.length, 'operation')}: ${preview(each)}`, width))
-      body.push(...hang('        ', 'optional parameters the native component does not send; the comment above each component names them and what to use instead.', width, t.dim))
+      body.push(...hang('        ', 'optional parameters the native component does not send; the comment above each component names them, with the reason.', width, t.dim))
     }
     sections.push({
       label: 'native reach',

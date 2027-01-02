@@ -14,7 +14,7 @@ import {
 } from './native-plugins'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
-import { requestProps, type NativeComponentKind } from '../emit/native-props'
+import { leftOutDoc, requestProps, type LeftOutParam, type NativeComponentKind } from '../emit/native-props'
 import type { IrOperation, IrParam, IrType } from '../core/ir'
 import { cleanTypecheck, typecheckSpec } from './helpers/typecheck'
 
@@ -31,6 +31,7 @@ const SPEC = JSON.stringify({
     '/search/{scope}': get('search', [qp('scope', { type: 'string' }, true, 'path'), qp('q', { type: 'string' }), qp('limit', { type: 'integer' }), qp('page', { type: 'integer' }, false)]),
     '/tagged': get('tagged', [qp('tags', { type: 'array', items: { type: 'string' } })]),
     '/owned': get('owned', [qp('children', { type: 'string' })]),
+    '/flagged/{on}': get('flagged', [qp('on', { type: 'boolean' }, true, 'path')]),
     '/keyed': get('keyed', [qp('x-api-key', { type: 'string' }, true, 'header')]),
   },
   components: { schemas: { Hit: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } },
@@ -53,7 +54,8 @@ describe('a GET with query parameters', () => {
     expect(out.reach.get('tagged')?.reason).toContain('`tags` is an array')
     expect(out.reach.get('owned')?.reason).toContain('`children` cannot be a prop')
     expect(out.reach.get('keyed')?.reason).toContain('required header parameter `x-api-key`')
-    for (const op of ['tagged', 'owned', 'keyed']) expect(mod, op).not.toContain(`${op[0]?.toUpperCase()}${op.slice(1)}Data`)
+    expect(out.reach.get('flagged')?.reason).toContain('its path parameter `on` is a boolean')
+    for (const op of ['tagged', 'owned', 'flagged', 'keyed']) expect(mod, op).not.toContain(`${op[0]?.toUpperCase()}${op.slice(1)}Data`)
   })
 
   for (const target of ['swift', 'kotlin'] as const) {
@@ -110,6 +112,7 @@ describe('which parameters are props', () => {
     ['a list of values', { kind: 'enum', values: ['a', 'b'] } as IrType, undefined],
     ['a model that is one', { kind: 'ref', name: 'State' }, undefined],
     ['a text or null', { kind: 'nullable', inner: text }, undefined],
+    ['an enum of several types', { kind: 'enum', values: ['a', 1] } as IrType, 'an enum of several types'],
     ['an array', { kind: 'array', items: text } as IrType, 'an array'],
     ['an array or null', { kind: 'nullable', inner: { kind: 'array', items: text } as IrType }, 'an array'],
     ['an object', { kind: 'ref', name: 'Range' }, 'an object'],
@@ -122,16 +125,59 @@ describe('which parameters are props', () => {
     else expect(required).toBe(`its required query parameter \`it\` is ${why}, and the native data component sends scalar query values only.`)
   })
 
+  it.each<[string, IrType, string | undefined]>([
+    ['a text', text, undefined],
+    ['a number', { kind: 'number' } as IrType, undefined],
+    ['an enum of numbers', { kind: 'enum', values: [1, 2] } as IrType, undefined],
+    ['a model that is one', { kind: 'ref', name: 'State' }, undefined],
+    ['a boolean', { kind: 'boolean' }, 'a boolean'],
+    ['always `true`', { kind: 'enum', values: [true] } as IrType, 'a boolean'],
+    ['an enum of several types', { kind: 'enum', values: ['a', 1] } as IrType, 'an enum of several types'],
+    ['an array', { kind: 'array', items: text } as IrType, 'an array'],
+    ['an object', { kind: 'ref', name: 'Range' }, 'an object'],
+    ['no type', { kind: 'unknown', reason: 'none' }, 'a value without a declared type'],
+  ])('in the path: %s', (_, type, why) => {
+    const answer = requestProps(op({ path: [param('it', type, true)] }), models, 'data')
+    if (why === undefined) expect('path' in answer && answer.path.map((p) => p.name)).toEqual(['it'])
+    else expect(answer).toEqual({ blocker: `its path parameter \`it\` is ${why}, and the native data component puts a text or a number into the path only.` })
+  })
+
+  it('a path parameter is never `null`', () => {
+    const answer = requestProps(op({ path: [param('it', { kind: 'nullable', inner: text }, true)] }), models, 'data')
+    expect('path' in answer && answer.path.map((p) => p.type)).toEqual([text])
+  })
+
+  it('an array that the API takes as one value is for the web only', () => {
+    const array = { kind: 'array', items: text } as IrType
+    const styles: [Partial<IrParam>, boolean][] = [
+      [{}, false], [{ explode: true }, false], [{ explode: false }, true], [{ style: 'pipeDelimited' }, true], [{ style: 'pipeDelimited', explode: true }, false], [{ style: 'deepObject' }, false],
+    ]
+    for (const [style, isOne] of styles) {
+      const answer = requestProps(op({ query: [{ ...param('ids', array), ...style }] }), models, 'data')
+      expect('leftOut' in answer && answer.leftOut, JSON.stringify(style)).toEqual([isOne ? { name: 'ids', why: 'an array in one value', isWebOnly: true } : { name: 'ids', why: 'an array' }])
+    }
+  })
+
+  it('a name stays as the API writes it', () => {
+    const names = ['per_page', 'sort_by', '_q', 'PageSize', 'q2', 'once', 'class', 'key']
+    expect(asked({ path: [param('user_id', text, true)], query: names.map((name) => param(name, text)) })).toEqual({ query: names, leftOut: [] })
+  })
+
   it('a name the component cannot use', () => {
-    const names = ['children', 'enabled', 'json', 'body', 'x-page', 'taken']
+    const names = ['children', 'enabled', 'json', 'body', 'x-page', 'taken', '_', '$top', '2nd', 'onSale', 'self', 'String', 'Range']
     const unusable = (kind: NativeComponentKind): string[] => {
       const answer = requestProps(op({ path: [param('taken', text, true)], query: names.map((name) => param(name, text)) }), models, kind)
 
       return 'blocker' in answer ? [answer.blocker] : answer.leftOut.map((p) => p.name)
     }
-    expect(unusable('data')).toEqual(['children', 'body', 'x-page', 'taken'])
-    expect(unusable('mutation')).toEqual(['children', 'json', 'body', 'x-page', 'taken'])
+    expect(unusable('data')).toEqual(names.filter((name) => name !== 'enabled' && name !== 'json'))
+    expect(unusable('mutation')).toEqual(names.filter((name) => name !== 'enabled'))
     expect(unusable('stream')).toEqual(names)
+    expect(asked({ query: [param('onSale', { kind: 'boolean' }), param('self', text), param('_', text), param('Range', text)] })).toEqual({
+      query: [],
+      leftOut: ['onSale: a prop with such a name is an event', 'self: a word of Swift', '_: not a plain identifier', 'Range: the name of a type'],
+    })
+    expect(asked({ query: [param('onSale', { kind: 'boolean' }, true)] })).toBe('its required query parameter `onSale` cannot be a prop of the native data component (a prop with such a name is an event).')
     expect(asked({ query: [param('json', text, true)] }, 'stream')).toBe('its required query parameter `json` cannot be a prop of the native stream component (the name is taken).')
     expect(asked({ path: [param('body', text, true)] })).toBe('its path parameter `body` cannot be a prop of the native data component (a SwiftUI view has a `body` of its own).')
   })
@@ -140,8 +186,8 @@ describe('which parameters are props', () => {
     expect(asked({ query: [param('b', text), param('a', text, true)] })).toEqual({ query: ['a', 'b'], leftOut: [] })
   })
 
-  it('a header is left out, a required header or cookie stops', () => {
-    expect(asked({ header: [param('x-trace', text)], cookie: [param('sid', text)] })).toEqual({ query: [], leftOut: ['x-trace: a header'] })
+  it('a header and a cookie are left out, and a required one stops', () => {
+    expect(asked({ header: [param('x-trace', text)], cookie: [param('theme', text)] })).toEqual({ query: [], leftOut: ['x-trace: a header', 'theme: a cookie'] })
     expect(asked({ header: [param('x-trace', text, true)] }, 'mutation')).toContain('its required header parameter `x-trace` is not sent by the native mutation component')
     expect(asked({ cookie: [param('sid', text, true)] }, 'stream')).toContain('its required cookie parameter `sid`')
   })
@@ -160,7 +206,8 @@ describe('reads, writes and streams in one module', () => {
           operationId: 'listHits',
           tags: ['h'],
           parameters: [
-            qp('q', { type: 'string' }, false), qp('limit', { type: 'integer' }, false), qp('ratio', { type: 'number' }, false), qp('open', { type: 'boolean' }, false),
+            qp('q', { type: 'string' }, false), qp('limit', { type: 'integer' }, false), qp('km', { type: 'number' }, false), qp('open', { type: 'boolean' }, false),
+            qp('per_page', { type: 'integer' }, false), qp('onSale', { type: 'boolean' }, false),
             qp('state', { type: 'string', enum: ['in-progress', 'done'] }, false), qp('tags', { type: 'array', items: { type: 'string' } }, false), qp('x-trace', { type: 'string' }, false, 'header'),
           ],
           responses: { 200: list },
@@ -185,9 +232,11 @@ import { signal } from '@pyreon/reactivity'
 import { Button, Stack, Text } from '@pyreon/primitives'
 export function Screen() {
   const limit = signal<number | undefined>(undefined)
+  const km = signal(50)
   return (
     <Stack>
-      <ListHitsData limit={limit()} ratio={0.5} q="" open={false} state="in-progress">
+      <ListHitsData km={5} per_page={20}>{(items) => <Text>{items?.length ?? 0}</Text>}</ListHitsData>
+      <ListHitsData limit={limit()} km={km()} q="" open={false} state="in-progress">
         {(items, error, refetch) => {
           if (items) return <Text>{items.length}</Text>
           if (error) return <Button onPress={refetch}>Try again</Button>
@@ -204,11 +253,25 @@ export function Screen() {
 `
 
   it('says what is left out, above the component and in the report', () => {
-    expect(hits.reach.get('listHits')).toEqual({ reach: 'web+native', leftOut: ['tags', 'x-trace'] })
-    expect(module).toContain('Not sent: `tags` (an array), `x-trace` (a header). To send them, use `useQuery` with `listHits`.')
+    expect(hits.reach.get('listHits')).toEqual({ reach: 'web+native', leftOut: ['onSale', 'tags', 'x-trace'] })
+    expect(module).toContain('Not sent: `onSale` (a prop with such a name is an event), `tags` (an array), `x-trace` (a header). To send them, use `useQuery` with `listHits`.')
     expect(hits.reach.get('addHit')).toEqual({ reach: 'web+native', leftOut: ['ids'] })
     expect(module).toContain('Not sent: `ids` (an array). To send it, use `useMutation` with `addHit`.')
     expect(hits.reach.get('live')).toEqual({ reach: 'web+native' })
+  })
+
+  it('advises the hook only for what the hook sends on iOS and Android', () => {
+    const note = (...leftOut: LeftOutParam[]) => leftOutDoc(op({}), leftOut, 'data')
+    const list: LeftOutParam = { name: 'ids', why: 'an array' }
+    const where: LeftOutParam = { name: 'where', why: 'an object', isWebOnly: true }
+    const theme: LeftOutParam = { name: 'theme', why: 'a cookie', isWebOnly: true }
+    expect(note()).toEqual([])
+    expect(note(where)).toEqual(['', 'Not sent: `where` (an object). Only the web can send it.'])
+    expect(note(where, theme)).toEqual(['', 'Not sent: `where` (an object), `theme` (a cookie). Only the web can send them.'])
+    expect(note(list, where)).toEqual(['', 'Not sent: `ids` (an array), `where` (an object). To send `ids`, use `useQuery` with `find`.'])
+
+    const answer = requestProps(op({ query: [param('ids', { kind: 'array', items: text } as IrType), param('where', { kind: 'ref', name: 'Range' }), param('x', { kind: 'unknown', reason: 'none' })], cookie: [param('theme', text)] }), models, 'data')
+    expect('leftOut' in answer && answer.leftOut.filter((p) => p.isWebOnly === true).map((p) => p.name)).toEqual(['where', 'x', 'theme'])
   })
 
   it('a stream sends them, and a required one it cannot send keeps it on the web', () => {
@@ -228,9 +291,7 @@ export function Screen() {
       expect(r.warnings).toEqual([])
       // `open` is a word of Swift.
       const open = target === 'swift' ? '`open`' : 'open'
-      expect(r.code).toContain(`PyreonURL.query("?", "q", q, "limit", limit, "ratio", ratio, "open", ${open}, "state", state)`)
-      // The spec says which number is a whole one.
-      expect(r.code).toMatch(target === 'swift' ? /var limit: Int\? = nil\s+var ratio: Double\? = nil/ : /limit: Long\? = null, ratio: Double\? = null/)
+      expect(r.code).toContain(`PyreonURL.query("?", "q", q, "limit", limit, "km", km, "open", ${open}, "per_page", per_page, "state", state)`)
       expect(r.code).toContain('PyreonURL.query("?", "mode", mode, "dryRun", dryRun)')
       expect(r.code).toContain('PyreonURL.query("?", "topic", topic, "since", since)')
     })
@@ -249,7 +310,7 @@ export function Screen() {
 export function Screen(props: { limit?: number }) {
   return (
     <div>
-      <ListHitsData limit={props.limit} ratio={0.5} q="" state="in-progress">
+      <ListHitsData limit={props.limit} km={0.5} per_page={20} q="" state="in-progress">
         {(items, error, refetch) => (items ? <p>{items.length}</p> : error ? <button onClick={refetch}>{error.message}</button> : <p>Loading…</p>)}
       </ListHitsData>
       <ListHitsData>{(items) => <p>{items?.length ?? 0}</p>}</ListHitsData>

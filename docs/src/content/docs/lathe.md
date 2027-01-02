@@ -1272,7 +1272,9 @@ import { ListItemsData } from './gen/items.native'
   set when there is no data because the request failed, and goes away when you
   ask again. A refresh that fails while there is data leaves everything on the
   screen as it is. To show such a failure too, use `useQuery` with the exported
-  endpoint (`listItems`). On iOS and Android read `error.message`; the `status`
+  endpoint (`listItems`). On the web the query client asks a failed request
+  again before `error` is set (its `retry` option); iOS and Android set it at
+  once. On iOS and Android read `error.message`; the `status`
   of an `HttpError` can only be read on the web.
 - **An answer that may be `null` as a whole** has no component. Natively `null`
   also stands for an answer that is not there yet, so a component could not tell
@@ -1280,10 +1282,14 @@ import { ListItemsData } from './gen/items.native'
 - **Parameters are props.** Path parameters and required query parameters are
   required, optional query parameters are optional (since 0.64). A value of
   `undefined` is not sent; `''`, `0` and `false` are. A changed prop asks again.
-- **What a component does not send** is named in the comment above it: an
-  optional header, and an optional query parameter that is an array or an
-  object. `lathe generate` counts them under "native reach". A *required*
-  parameter of this kind leaves the operation web-only.
+- **What a component does not send** is named in the comment above it, with the
+  reason: an optional header or cookie, an optional query parameter that is an
+  array, an object or a union, and one whose name cannot be a prop (`x-page`,
+  `onSale`, `children`). `lathe generate` counts them under "native reach". A
+  *required* parameter of this kind leaves the operation web-only, and so does a
+  path parameter that is not a text or a number.
+- **A `number` parameter** takes a whole number on iOS and Android. A fraction
+  (`km={0.5}`) works on the web only.
 
 ### Native credentials
 
