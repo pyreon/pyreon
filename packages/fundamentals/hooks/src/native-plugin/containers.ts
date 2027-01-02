@@ -239,6 +239,14 @@ const clipboardDecls = optionDecls(CLIPBOARD_TYPE, 'PyreonClipboard', {
   },
 })
 
+const DATABASE_RETURNS: ReadonlyMap<string, TypeIR> = new Map([
+  ['get', nullable(DB_RECORD)],
+  ['all', { kind: 'array', element: DB_RECORD }],
+  ['find', { kind: 'array', element: DB_RECORD }],
+  ['insert', { kind: 'boolean' }],
+  ['delete', { kind: 'boolean' }],
+])
+
 export const databaseDecl: DeclEmitter = {
   legacyKind: 'database',
   swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonDatabase()`,
@@ -252,13 +260,18 @@ export const databaseDecl: DeclEmitter = {
   // A RECORD type — `{ id, fields: Record<string, string> }`, the runtimes' `PyreonRecord` — so a field read through the record
   // (`rec.fields.title`) is typed: it lowers to a dictionary / map subscript. Typed `unknown`, it was emitted verbatim as
   // `.fields.title`, which neither runtime has, and failed both builds with no warning.
-  typing: {
-    methodReturn: (_d, method) =>
-      method === 'get' ? nullable(DB_RECORD) : method === 'all' || method === 'find' ? { kind: 'array', element: DB_RECORD } : undefined,
-  },
+  // `insert` and `delete` say whether the change is saved: a function of the app that returns the answer gets its type from here.
+  typing: { methodReturn: (_d, method) => DATABASE_RETURNS.get(method) },
 }
 
 const accessibilityOf = (d: ExtDecl): string | undefined => (d.payload as { accessibility?: string } | undefined)?.accessibility
+
+const SECURE_STORAGE_RETURNS: ReadonlyMap<string, TypeIR> = new Map([
+  ['read', nullable({ kind: 'string' })],
+  ['write', { kind: 'boolean' }],
+  ['remove', { kind: 'boolean' }],
+  ['contains', { kind: 'boolean' }],
+])
 
 export const secureStorageDecl: DeclEmitter = {
   legacyKind: 'secureStorage',
@@ -278,7 +291,7 @@ export const secureStorageDecl: DeclEmitter = {
     return [`val ${id}Ctx = LocalContext.current`, `val ${id} = remember { PyreonSecureStorage(${id}Ctx, PyreonSecureAccessibility.${accessibility}) }`]
   },
   // `PyreonSecureStorage.read` is `String?` on both targets: typed so `if (token) { … }` classifies for the optional-condition lowering.
-  typing: { methodReturn: (_d, method) => (method === 'read' ? nullable({ kind: 'string' }) : undefined) },
+  typing: { methodReturn: (_d, method) => SECURE_STORAGE_RETURNS.get(method) },
 }
 
 const mapDecls = optionDecls(MAP_TYPE, 'PyreonMapState', {
