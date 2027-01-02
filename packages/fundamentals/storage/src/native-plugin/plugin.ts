@@ -61,6 +61,7 @@ const persistence: SignalPersistence = {
     // `@AppStorage` takes no default for an optional, not even `= nil`, and its `nil` is a key that is not there. The
     // library's own wrapper takes any default and keeps a stored `null` apart from "nothing stored".
     const wrapper = site.type.endsWith('?') ? 'PyreonNullableStorage' : 'AppStorage'
+
     return `@${wrapper}(${key}) private var ${name}: ${site.type} = ${site.initial}`
   },
   kotlin(site, ctx) {
