@@ -71,15 +71,17 @@ public struct PyreonRecord: Sendable, Equatable {
 /// for real persistence. Tiny + synchronous (records are small).
 public protocol PyreonDatabaseBackend {
     /// Insert or replace a record in `collection` (upsert by `record.id`).
-    func insert(_ collection: String, _ record: PyreonRecord)
+    /// Returns whether it is saved, as on the web. A record that could not be
+    /// saved stays readable, and the next change that leaves room for it saves it too.
+    func insert(_ collection: String, _ record: PyreonRecord) -> Bool
     /// Fetch a record by id, or `nil` if absent.
     func get(_ collection: String, id: String) -> PyreonRecord?
     /// All records in `collection` (insertion order).
     func all(_ collection: String) -> [PyreonRecord]
-    /// Delete a record by id. Returns whether a record was removed, matching
-    /// the web's `delete`; an absent id is a no-op that returns false. Until
-    /// 2026-11 this returned true for an absent id, so `if db.delete(…)` took a
-    /// different branch on native than on the web.
+    /// Delete a record by id. Returns whether it was there and is gone for good,
+    /// as on the web. False for an absent id, which is a no-op, and false when
+    /// the change could not be saved: then the record is gone until the next
+    /// launch, and the next change that can be saved removes it for good.
     func delete(_ collection: String, id: String) -> Bool
     /// All records in `collection` whose `field` equals `value`.
     func find(_ collection: String, field: String, equals value: String) -> [PyreonRecord]
@@ -96,11 +98,13 @@ public final class InMemoryDatabaseBackend: PyreonDatabaseBackend {
 
     public init() {}
 
-    public func insert(_ collection: String, _ record: PyreonRecord) {
+    @discardableResult
+    public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
         if store[collection]?[record.id] == nil {
             order[collection, default: []].append(record.id)
         }
         store[collection, default: [:]][record.id] = record
+        return true
     }
 
     public func get(_ collection: String, id: String) -> PyreonRecord? {
@@ -134,20 +138,54 @@ public final class InMemoryDatabaseBackend: PyreonDatabaseBackend {
 /// before — for a store whose records are an id plus string fields. Apps that
 /// outgrow it inject their own backend; nothing about the facade changes.
 ///
-/// Failure is non-fatal by design: an unreadable/corrupt file is treated as an
-/// empty collection and a failed write is dropped after `onError`. A database
-/// that CRASHES the app when the disk is full is worse than one that degrades
-/// to the behaviour of the previous default.
+/// Failure is non-fatal by design. After a failed write `insert` and `delete`
+/// return false and `onError` is called; the change stays in memory, and the
+/// next write that works saves it too, because it writes the whole collection.
+/// A file that cannot be READ is not written over: it may be locked (the device
+/// was not unlocked since it started) and still hold everything, so it is tried
+/// again at the next call. What is inserted meanwhile waits for it, and is dropped
+/// when the file turns out to have a record with that id: nobody knew that one, so
+/// the app did not mean to replace it. A `delete` does not wait, for the same
+/// reason. A corrupt file is an empty collection, and so is one that the app has
+/// deleted. A database that CRASHES the app when the disk is full is worse than one
+/// that says so.
+///
+/// One per directory: two of them do not see each other's changes, and the last
+/// one to write would drop those of the other. Every backend over the default
+/// directory shares what it knows, so each screen may have its own.
 public final class FileDatabaseBackend: PyreonDatabaseBackend {
     private let directory: URL
     private let fileManager: FileManager
     private let onError: ((String, Error) -> Void)?
+    private let known: Known
 
-    // Lazily-loaded per-collection cache. Reads never hit the disk twice, and
-    // `all()` keeps insertion order because the cache IS the order.
-    private var loaded: Set<String> = []
-    private var order: [String: [String]] = [:]
-    private var store: [String: [String: PyreonRecord]] = [:]
+    /// The collections as they are in memory. No file is read twice, and `all()`
+    /// keeps insertion order because `order` IS the order.
+    private final class Known: @unchecked Sendable {
+        /// Guards the rest: a background task may insert while a screen reads.
+        /// Recursive, so `onError` may ask the database something.
+        let lock = NSRecursiveLock()
+        /// Read from the disk, or not there yet.
+        var loaded: Set<String> = []
+        /// Those that have a file, as far as this app knows.
+        var saved: Set<String> = []
+        var order: [String: [String]] = [:]
+        var store: [String: [String: PyreonRecord]] = [:]
+        /// The ids whose last change is not in the file, in the order in which they came.
+        var waiting: [String: [String]] = [:]
+
+        private static let sharedLock = NSLock()
+        nonisolated(unsafe) private static var shared: [String: Known] = [:]
+
+        /// The one that every backend over this default directory uses.
+        static func shared(over directory: URL) -> Known {
+            sharedLock.lock()
+            defer { sharedLock.unlock() }
+            let known = shared[directory.path] ?? Known()
+            shared[directory.path] = known
+            return known
+        }
+    }
 
     /// - Parameters:
     ///   - directory: where collection files live. Defaults to
@@ -168,6 +206,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         self.onError = onError
         let base = directory ?? Self.defaultDirectory(fileManager)
         self.directory = base
+        self.known = directory == nil ? .shared(over: base) : Known()
         do {
             try fileManager.createDirectory(at: base, withIntermediateDirectories: true)
         } catch {
@@ -206,75 +245,187 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return directory.appendingPathComponent(safe + ".json", isDirectory: false)
     }
 
-    private func load(_ collection: String) {
-        if loaded.contains(collection) { return }
-        loaded.insert(collection)
-        let url = fileURL(collection)
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            let parsed = try JSONSerialization.jsonObject(with: data)
-            guard let rows = parsed as? [[String: Any]] else { return }
-            var ids: [String] = []
-            var recs: [String: PyreonRecord] = [:]
-            for row in rows {
-                guard let id = row["id"] as? String else { continue }
-                let fields = (row["fields"] as? [String: String]) ?? [:]
-                if recs[id] == nil { ids.append(id) }
-                recs[id] = PyreonRecord(id: id, fields: fields)
-            }
-            order[collection] = ids
-            store[collection] = recs
-        } catch {
-            // Corrupt or unreadable => an empty collection, not a crash.
-            onError?("load:\(collection)", error)
+    /// Read the collection from the disk unless it is known. Returns false when
+    /// there is a file that cannot be read; then only what was inserted since the
+    /// launch is known. Once the file can be read it counts, and what it does not
+    /// have is added to it.
+    private func load(_ collection: String) -> Bool {
+        let isSaved = fileManager.fileExists(atPath: fileURL(collection).path)
+        if isSaved != known.saved.contains(collection) {
+            // The app has deleted the file, so nothing of the collection comes back.
+            // Or there is one that was never read, or that was gone and has come back.
+            if isSaved { known.loaded.remove(collection) } else { forget(collection) }
         }
+        if known.loaded.contains(collection) { return true }
+        var ids: [String]
+        var records: [String: PyreonRecord]
+        do {
+            // Corrupt => an empty collection, not a crash.
+            (ids, records) = try read(collection) ?? ([], [:])
+        } catch {
+            onError?("load:\(collection)", error)
+            return false
+        }
+        // What the file has counts, so that does not wait any more.
+        stopWaiting(collection, ids)
+        for id in known.order[collection] ?? [] where records[id] == nil {
+            ids.append(id)
+            records[id] = known.store[collection]?[id]
+        }
+        known.order[collection] = ids
+        known.store[collection] = records
+        known.loaded.insert(collection)
+        if isSaved { known.saved.insert(collection) }
+        return true
     }
 
-    private func flush(_ collection: String) {
-        let ids = order[collection] ?? []
-        let recs = store[collection] ?? [:]
-        let rows: [[String: Any]] = ids.compactMap { id in
-            guard let r = recs[id] else { return nil }
-            return ["id": r.id, "fields": r.fields]
-        }
+    /// What the file holds, in its order. Nothing when there is none. `nil` when it is corrupt. Throws when it cannot be read.
+    private func read(_ collection: String) throws -> (ids: [String], records: [String: PyreonRecord])? {
+        var ids: [String] = []
+        var records: [String: PyreonRecord] = [:]
+        let url = fileURL(collection)
+        guard fileManager.fileExists(atPath: url.path) else { return (ids, records) }
+        let data = try Data(contentsOf: url)
         do {
-            // `.sortedKeys` makes the bytes deterministic, which is what lets
-            // the cross-language format test assert on them.
-            let data = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
-            try data.write(to: fileURL(collection), options: .atomic)
+            for row in try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? [] {
+                guard let id = row["id"] as? String else { continue }
+                if records[id] == nil { ids.append(id) }
+                records[id] = PyreonRecord(id: id, fields: (row["fields"] as? [String: String]) ?? [:])
+            }
         } catch {
+            onError?("load:\(collection)", error)
+            return nil
+        }
+        return (ids, records)
+    }
+
+    private func forget(_ collection: String) {
+        known.loaded.remove(collection)
+        known.saved.remove(collection)
+        known.order[collection] = nil
+        known.store[collection] = nil
+        known.waiting[collection] = nil
+    }
+
+    /// Save the last change, which is that of `id`, and all that waits. Returns whether that change is on the disk.
+    private func save(_ collection: String, _ id: String) -> Bool {
+        wait(collection, id)
+        do {
+            try write(collection, records(collection))
+            known.waiting[collection] = []
+        } catch {
+            // What is not saved goes on waiting.
+            try? saveAlone(collection, id)
             onError?("flush:\(collection)", error)
         }
+        return !isWaiting(collection, id)
     }
 
-    public func insert(_ collection: String, _ record: PyreonRecord) {
-        load(collection)
-        if store[collection]?[record.id] == nil {
-            order[collection, default: []].append(record.id)
+    private func isWaiting(_ collection: String, _ id: String) -> Bool { known.waiting[collection]?.contains(id) == true }
+
+    private func wait(_ collection: String, _ id: String) {
+        if !isWaiting(collection, id) { known.waiting[collection, default: []].append(id) }
+    }
+
+    private func stopWaiting(_ collection: String, _ ids: [String]) {
+        known.waiting[collection]?.removeAll { ids.contains($0) }
+    }
+
+    /// All that waits is too much, so only the change of `id` goes on top of what
+    /// the file holds: a record that is deleted to make room is gone for good, also
+    /// while a larger one still waits. What fits into the room it leaves goes along.
+    /// Those that are saved wait no more.
+    private func saveAlone(_ collection: String, _ id: String) throws {
+        let now = known.store[collection] ?? [:]
+        // Corrupt: one change on top of it would be all that is left, and the rest is known here.
+        guard var (ids, file) = try read(collection) else { return }
+        // The file has the same record already, or never had the one that is deleted.
+        if now[id] == file[id] { stopWaiting(collection, [id]) }
+        // Nothing else waits: that was the write that did not work.
+        guard isWaiting(collection, id), known.waiting[collection]?.count != 1 else { return }
+        ids = ids.filter { now[$0] == nil } + (known.order[collection] ?? [])
+        func needs(_ one: String) throws -> Int { try size(now[one]) - size(file[one]) }
+        func writeThem() throws { try write(collection, ids.compactMap { file[$0] }) }
+        var room = try -needs(id)
+        file[id] = now[id]
+        try writeThem()
+        stopWaiting(collection, [id])
+        var fitting: [String] = []
+        for one in known.waiting[collection] ?? [] {
+            let more = try needs(one)
+            if more > room { continue }
+            room -= more
+            file[one] = now[one]
+            fitting.append(one)
         }
-        store[collection, default: [:]][record.id] = record
-        flush(collection)
+        if fitting.isEmpty { return }
+        // The disk held as much before, so it takes this. If not, they go on waiting.
+        try writeThem()
+        stopWaiting(collection, fitting)
+    }
+
+    /// In the file, in bytes, with its comma.
+    private func size(_ record: PyreonRecord?) throws -> Int {
+        guard let record else { return 0 }
+        return try encode([record]).count - 1
+    }
+
+    // `.sortedKeys` makes the bytes deterministic, which is what lets
+    // the cross-language format test assert on them.
+    private func encode(_ records: [PyreonRecord]) throws -> Data {
+        let rows: [[String: Any]] = records.map { ["id": $0.id, "fields": $0.fields] }
+        return try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
+    }
+
+    /// Throws when they are not on the disk. Then the file is as it was.
+    private func write(_ collection: String, _ records: [PyreonRecord]) throws {
+        let data = try encode(records)
+        // The app may have deleted it.
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: fileURL(collection), options: .atomic)
+        known.saved.insert(collection)
+    }
+
+    private func records(_ collection: String) -> [PyreonRecord] {
+        guard let ids = known.order[collection], let records = known.store[collection] else { return [] }
+        return ids.compactMap { records[$0] }
+    }
+
+    @discardableResult
+    public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
+        known.lock.lock()
+        defer { known.lock.unlock() }
+        let readable = load(collection)
+        if known.store[collection]?[record.id] == nil {
+            known.order[collection, default: []].append(record.id)
+        }
+        known.store[collection, default: [:]][record.id] = record
+        if !readable { wait(collection, record.id) }
+        return readable && save(collection, record.id)
     }
 
     public func get(_ collection: String, id: String) -> PyreonRecord? {
-        load(collection)
-        return store[collection]?[id]
+        known.lock.lock()
+        defer { known.lock.unlock() }
+        _ = load(collection)
+        return known.store[collection]?[id]
     }
 
     public func all(_ collection: String) -> [PyreonRecord] {
-        load(collection)
-        guard let ids = order[collection], let recs = store[collection] else { return [] }
-        return ids.compactMap { recs[$0] }
+        known.lock.lock()
+        defer { known.lock.unlock() }
+        _ = load(collection)
+        return records(collection)
     }
 
     @discardableResult
     public func delete(_ collection: String, id: String) -> Bool {
-        load(collection)
-        let removed = store[collection]?.removeValue(forKey: id) != nil
-        order[collection]?.removeAll { $0 == id }
-        if removed { flush(collection) }
-        return removed
+        known.lock.lock()
+        defer { known.lock.unlock() }
+        let readable = load(collection)
+        guard known.store[collection]?.removeValue(forKey: id) != nil else { return false }
+        known.order[collection]?.removeAll { $0 == id }
+        return readable && save(collection, id)
     }
 
     public func find(_ collection: String, field: String, equals value: String) -> [PyreonRecord] {
@@ -292,8 +443,11 @@ public final class PyreonDatabase {
         self.backend = backend
     }
 
-    /// Insert or replace a record (upsert by id).
-    public func insert(_ collection: String, _ record: PyreonRecord) {
+    /// Insert or replace a record (upsert by id). Returns whether it is saved:
+    /// false when the disk is full, for example. The record can still be read
+    /// until the app is closed, and the next change that leaves room for it saves it.
+    @discardableResult
+    public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
         backend.insert(collection, record)
     }
 
@@ -307,7 +461,8 @@ public final class PyreonDatabase {
         backend.all(collection)
     }
 
-    /// Delete a record by id (idempotent).
+    /// Delete a record by id. Returns whether it was there and is gone for good:
+    /// false for an absent id, and false when the change could not be saved.
     @discardableResult
     public func delete(_ collection: String, id: String) -> Bool {
         backend.delete(collection, id: id)

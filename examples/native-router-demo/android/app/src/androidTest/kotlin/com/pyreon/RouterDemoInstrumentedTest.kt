@@ -429,10 +429,11 @@ class RouterDemoInstrumentedTest {
     //
     // (2) DURABILITY across ACTIVITY RELAUNCH: a record written while offline
     //     survives a recreate() and is re-read from the database by the mount
-    //     effect. `recreate()` is the in-process ceiling this repo documents —
-    //     the iOS twin kills the process outright — but the read goes through
-    //     a NEW PyreonDatabase instance either way, so the value came off
-    //     disk rather than out of a remembered object.
+    //     effect. `recreate()` is the in-process ceiling this repo documents, and
+    //     the databases of one process share what they know, so this shows that
+    //     the screen reads it again, not that it is on disk. That is
+    //     ProcessDeathInstrumentedTest here, and the iOS twin, which kills the
+    //     process.
     //
     // The test also exercises the presence check (`if (db.get(...))`) that did
     // not compile on either target until database.get joined

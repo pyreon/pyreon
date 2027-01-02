@@ -2035,7 +2035,7 @@ public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> 
 public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) -> Bool { false }
 public final class PyreonDatabase {
   public init() {}
-  public func insert(_ collection: String, _ record: PyreonRecord) {}
+  @discardableResult public func insert(_ collection: String, _ record: PyreonRecord) -> Bool { true }
   public func get(_ collection: String, id: String) -> PyreonRecord? { nil }
   public func all(_ collection: String) -> [PyreonRecord] { [] }
   @discardableResult public func delete(_ collection: String, id: String) -> Bool { false }

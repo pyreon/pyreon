@@ -242,4 +242,11 @@ describe('useDatabase — persistence degradation', () => {
     real?.setItem(key, JSON.stringify([{ id: 'ok', fields: {} }, { noId: true }, null, 'nope']))
     expect(useDatabase().all(coll).map((r) => r.id)).toEqual(['ok'])
   })
+
+  it('reads a record without fields as one that has none, as on iOS and Android', () => {
+    real?.setItem(key, JSON.stringify([{ id: 'bare' }, { id: 'ok', fields: { done: 'yes' } }]))
+    const db = useDatabase()
+    expect(db.get(coll, 'bare')).toEqual({ id: 'bare', fields: {} })
+    expect(db.find(coll, 'done', 'yes').map((r) => r.id)).toEqual(['ok'])
+  })
 })
