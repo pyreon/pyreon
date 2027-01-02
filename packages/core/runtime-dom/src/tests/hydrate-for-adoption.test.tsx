@@ -14,7 +14,7 @@
 import { For, h } from '@pyreon/core'
 import { createSelector, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _bindText, _tpl, hydrateRoot } from '../index'
 
 // ─── Local counter sink ──────────────────────────────────────────────────────
@@ -171,9 +171,26 @@ describe('For hydration — keyed adoption', () => {
     // The next run is an ordinary update of the same rows.
     rows.set([...rows()].reverse())
     expect(asked).toBe(2000)
-    expect([...host.querySelectorAll('b')]).toEqual(sent.reverse())
+    expect([...host.querySelectorAll('b')].map((b) => sent.indexOf(b))).toEqual(ids.reverse())
     rows.set([])
     expect(host.querySelectorAll('b').length).toBe(0)
+    end()
+  })
+
+  it.each([null, undefined])('one row has the key %s: that is told when the page hydrates, and the rows stay', async (none) => {
+    const by = (row: RowData): number => (row.id === 2 ? none : row.id) as number
+    const app = (rows: RowData[]) =>
+      h('div', null, h(For, { each: () => rows, by, children: (row: RowData) => h('b', null, () => row.label()) }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = document.createElement('div')
+    host.innerHTML = await renderToString(app(mk([1, 2, 3])))
+    const sent = [...host.querySelectorAll('b')]
+    warn.mockClear()
+    const end = hydrateRoot(host, app(mk([1, 2, 3])))
+    const told = warn.mock.calls.map(([text]) => text)
+    warn.mockRestore()
+    expect(told).toEqual([expect.stringContaining('`by` function returned null/undefined')])
+    expect([...host.querySelectorAll('b')].map((b) => sent.indexOf(b))).toEqual([0, 1, 2])
     end()
   })
 

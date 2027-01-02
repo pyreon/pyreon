@@ -1281,11 +1281,12 @@ function keyText(raw: string): string {
 /**
  * The place of each row of the server in the browser's list (`keys`), found by
  * the text of its key. `null` in the usual case, the same rows in the same
- * order: compared row by row, and nothing is built for it.
+ * order: compared row by row, and nothing is built for it. A row without a key
+ * is not one of them: the update that follows then warns about it.
  */
 function placesOf(keys: ListKey[], raws: string[], path: string): ((row: number) => number | undefined) | null {
   let same = 0
-  while (same < raws.length && typeof keys[same] !== 'symbol' && keyText(raws[same] as string) === String(keys[same])) same++
+  while (same < raws.length && keys[same] != null && typeof keys[same] !== 'symbol' && keyText(raws[same] as string) === String(keys[same])) same++
   if (same === raws.length && same === keys.length) return null
 
   const texts = raws.map(keyText)
