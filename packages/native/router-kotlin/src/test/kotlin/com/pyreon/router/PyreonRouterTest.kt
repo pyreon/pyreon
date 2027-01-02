@@ -978,6 +978,52 @@ fun main() {
         expectEq(PyreonRouter.serializeQuery(emptyMap()), "", "empty")
     }
 
+    // The same rows are in the tests of the web router and of the Swift router.
+    runTest("a query is read as UTF-8, as on the web") {
+        val rows = listOf(
+            "caf%C3%A9" to "caf\u00E9",
+            "caf%c3%a9" to "caf\u00E9",
+            "caf\u00E9" to "caf\u00E9",
+            "%E2%82%AC" to "\u20AC",
+            "%F0%9F%98%80" to "\uD83D\uDE00",
+            "50%" to "50%",
+            "%4" to "%4",
+            "%ZZ" to "%ZZ",
+            "%-1" to "%-1",
+            "two+words" to "two words",
+            "a%2Bb" to "a+b",
+            "a+b%" to "a b%",
+            "%C3%A9+%ZZ" to "\u00E9 %ZZ",
+            "%E9t" to "\uFFFDt",
+            "%F0%9Fx" to "\uFFFDx",
+        )
+        for ((raw, text) in rows) {
+            expectEq(PyreonRouter.parseQuery("q=$raw"), mapOf("q" to text), "the value $raw")
+            expectEq(PyreonRouter.parseQuery("$raw=1"), mapOf(text to "1"), "the key $raw")
+        }
+    }
+
+    runTest("a query is written as UTF-8, as on the web") {
+        val rows = listOf(
+            "caf\u00E9" to "caf%C3%A9",
+            "\u20AC" to "%E2%82%AC",
+            "\uD83D\uDE00" to "%F0%9F%98%80",
+            "%" to "%25",
+            "%ZZ" to "%25ZZ",
+            "a+b" to "a%2Bb",
+            "two words" to "two%20words",
+            "A-z_0.9~" to "A-z_0.9~",
+        )
+        for ((text, raw) in rows) {
+            expectEq(PyreonRouter.serializeQuery(mapOf(text to text)), "$raw=$raw", "written: $raw")
+            expectEq(PyreonRouter.parseQuery("$raw=$raw"), mapOf(text to text), "read back: $raw")
+        }
+        val router = PyreonRouter()
+        router.push("/search?q=caf%C3%A9")
+        router.setQueryParam("page", "2")
+        expectEq(router.currentPath, "/search?page=2&q=caf%C3%A9", "another parameter leaves it as it is")
+    }
+
     runTest("query tracks navigation and clears on leaving") {
         val router = PyreonRouter()
         router.push("/search?q=cat&page=2")

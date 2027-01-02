@@ -1298,8 +1298,28 @@ public final class PyreonRouter {
             .joined(separator: "&")
     }
 
+    /// As `URLSearchParams` reads it: `+` is a space, and escapes are the bytes
+    /// of UTF-8 text. A `%` without two hex digits stays as it is, and bytes
+    /// that are not UTF-8 become U+FFFD. `removingPercentEncoding` alone gives
+    /// up on the whole text then.
     private static func percentDecode(_ s: String) -> String {
-        s.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? s
+        let withSpaces = s.replacingOccurrences(of: "+", with: " ")
+        if let text = withSpaces.removingPercentEncoding { return text }
+        let raw = Array(withSpaces.utf8)
+        var out: [UInt8] = []
+        var i = 0
+        while i < raw.count {
+            if raw[i] == UInt8(ascii: "%"), i + 2 < raw.count,
+               let high = Character(UnicodeScalar(raw[i + 1])).hexDigitValue,
+               let low = Character(UnicodeScalar(raw[i + 2])).hexDigitValue {
+                out.append(UInt8(high * 16 + low))
+                i += 3
+            } else {
+                out.append(raw[i])
+                i += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     private static func percentEncode(_ s: String) -> String {

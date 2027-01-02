@@ -1147,30 +1147,37 @@ public class PyreonRouter(
                 percentEncode(it) + "=" + percentEncode(q[it] ?: "")
             }
 
+        /** As `URLSearchParams` reads it: `+` is a space, and escapes are the bytes
+         *  of UTF-8 text. A `%` without two hex digits stays as it is, and bytes
+         *  that are not UTF-8 become U+FFFD. */
         private fun percentDecode(s: String): String {
-            val withSpaces = s.replace("+", " ")
-            val out = StringBuilder()
+            val withSpaces = s.replace('+', ' ')
+            if ('%' !in withSpaces) return withSpaces
+            val raw = withSpaces.toByteArray(Charsets.UTF_8)
+            val out = java.io.ByteArrayOutputStream(raw.size)
             var i = 0
-            while (i < withSpaces.length) {
-                val c = withSpaces[i]
-                if (c == '%' && i + 2 < withSpaces.length) {
-                    val hex = withSpaces.substring(i + 1, i + 3)
-                    val code = hex.toIntOrNull(16)
-                    if (code != null) {
-                        out.append(code.toChar()); i += 3; continue
+            while (i < raw.size) {
+                if (raw[i].toInt() == '%'.code && i + 2 < raw.size) {
+                    val high = Character.digit(raw[i + 1].toInt(), 16)
+                    val low = Character.digit(raw[i + 2].toInt(), 16)
+                    if (high >= 0 && low >= 0) {
+                        out.write(high * 16 + low); i += 3; continue
                     }
                 }
-                out.append(c); i += 1
+                out.write(raw[i].toInt()); i += 1
             }
-            return out.toString()
+            return String(out.toByteArray(), Charsets.UTF_8)
         }
 
+        /** Every byte of the UTF-8 text is an escape, but ASCII letters, digits and `-._~`. */
         private fun percentEncode(s: String): String {
             val unreserved = "-._~"
             val out = StringBuilder()
-            for (c in s) {
-                if (c.isLetterOrDigit() && c.code < 128 || unreserved.contains(c)) out.append(c)
-                else out.append('%').append(c.code.toString(16).uppercase().padStart(2, '0'))
+            for (byte in s.toByteArray(Charsets.UTF_8)) {
+                val code = byte.toInt() and 0xFF
+                val c = code.toChar()
+                if (c.isLetterOrDigit() && code < 128 || unreserved.contains(c)) out.append(c)
+                else out.append('%').append(code.toString(16).uppercase().padStart(2, '0'))
             }
             return out.toString()
         }

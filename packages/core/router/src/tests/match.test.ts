@@ -153,6 +153,45 @@ describe('parseQueryMulti', () => {
   })
 })
 
+// The same rows are in the tests of the Kotlin router and of the Swift router.
+describe('a query is UTF-8 text', () => {
+  test.each([
+    ['caf%C3%A9', 'caf\u00e9'],
+    ['caf%c3%a9', 'caf\u00e9'],
+    ['caf\u00e9', 'caf\u00e9'],
+    ['%E2%82%AC', '\u20ac'],
+    ['%F0%9F%98%80', '\u{1f600}'],
+    ['50%', '50%'],
+    ['%4', '%4'],
+    ['%ZZ', '%ZZ'],
+    ['%-1', '%-1'],
+    ['two+words', 'two words'],
+    ['a%2Bb', 'a+b'],
+    ['a+b%', 'a b%'],
+    ['%C3%A9+%ZZ', '\u00e9 %ZZ'],
+    ['%E9t', '\ufffdt'],
+    ['%F0%9Fx', '\ufffdx'],
+  ])('%j is read as %j', (raw, text) => {
+    expect(parseQuery(`q=${raw}`)).toEqual({ q: text })
+    expect(new URLSearchParams(`q=${raw}`).get('q')).toBe(text)
+    expect(parseQuery(`${raw}=1`)).toEqual({ [text]: '1' })
+  })
+
+  test.each([
+    ['caf\u00e9', 'caf%C3%A9'],
+    ['\u20ac', '%E2%82%AC'],
+    ['\u{1f600}', '%F0%9F%98%80'],
+    ['%', '%25'],
+    ['%ZZ', '%25ZZ'],
+    ['a+b', 'a%2Bb'],
+    ['two words', 'two%20words'],
+    ['A-z_0.9~', 'A-z_0.9~'],
+  ])('%j is written as %j', (text, raw) => {
+    expect(stringifyQuery({ [text]: text })).toBe(`?${raw}=${raw}`)
+    expect(parseQuery(`${raw}=${raw}`)).toEqual({ [text]: text })
+  })
+})
+
 // ─── stringifyQuery — edge cases ─────────────────────────────────────────────
 
 describe('stringifyQuery — edge cases', () => {
