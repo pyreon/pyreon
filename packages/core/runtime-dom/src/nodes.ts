@@ -758,6 +758,8 @@ export interface ForAdoption {
     parent: Node,
     cache: Map<ListKey, ForEntry>,
   ) => ListKey[] | null
+  /** Said by `adoptRows`: it kept every row, and the browser has no other and no other order. */
+  isSame?: boolean
 }
 
 // One-shot synchronous handoff: hydrate.ts sets it immediately before it mounts
@@ -1401,24 +1403,25 @@ export function mountFor<T>(
     runMount(liveParent, _inParent, into && liveParent, runUntracked, () => {
       try {
         // Hydration adoption — first run only (one-shot). The SSR rows are adopted
-        // in place by their keys, and the normal dispatch goes on from them: with
-        // the same rows there is nothing left to do, else it is an update. When none
+        // in place by their keys. With the same rows there is nothing left to do, else
+        // the normal dispatch goes on from them: it is an update. When none
         // was adopted the SSR block is cleared (fresh render / fast clear).
         if (pendingAdoption) {
-          const { adoptRows } = pendingAdoption
+          const handover = pendingAdoption
           let keys: ListKey[] | null = null
           pendingAdoption = null
           if (n > 0) {
             startOver = true
             // Already now: when a row throws, those before it are in the cache, and the next run ends them.
             cleanupCount = n
-            keys = adoptRows(items, getKey, renderItem, liveParent, cache)
+            keys = handover.adoptRows(items, getKey, renderItem, liveParent, cache)
             startOver = false
           }
           if (keys?.length) {
             currentKeys = keys
             if (process.env.NODE_ENV !== 'production')
               _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
+            if (handover.isSame) return
           } else {
             cleanupCount = 0
             clearBetween(startMarker, tailMarker)

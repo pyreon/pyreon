@@ -15,7 +15,7 @@ import { For, h } from '@pyreon/core'
 import { createSelector, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { hydrateRoot } from '../index'
+import { _bindText, _tpl, hydrateRoot } from '../index'
 
 // ─── Local counter sink ──────────────────────────────────────────────────────
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
@@ -148,6 +148,33 @@ describe('For hydration — keyed adoption', () => {
     clientRows.set([...clientRows()].reverse()) // reorder
     expect(texts()).toEqual(['L4', 'L3', 'L1'])
     dispose()
+  })
+
+  it.each([
+    ['h()', (row: RowData) => h('b', null, () => row.label())],
+    ['a template', (row: RowData) => _tpl('<b> </b>', (b) => _bindText(row.label, b.firstChild as Text))],
+  ])('1,000 rows as the server sent them, from %s: `by` is asked once for each, and no update of the list follows', async (_, children) => {
+    const ids = Array.from({ length: 1000 }, (_row, i) => i)
+    const host = await ssrInto(mk(ids))
+    const sent = [...host.querySelectorAll('b')]
+    const rows = signal(mk(ids))
+    let asked = 0
+    const by = (row: RowData): number => {
+      asked++
+
+      return row.id
+    }
+    const end = hydrateRoot(host, h('div', null, h(For, { each: rows, by, children: children as never })))
+    expect(asked).toBe(1000)
+    expect(adopted()).toBe(1)
+
+    // The next run is an ordinary update of the same rows.
+    rows.set([...rows()].reverse())
+    expect(asked).toBe(2000)
+    expect([...host.querySelectorAll('b')]).toEqual(sent.reverse())
+    rows.set([])
+    expect(host.querySelectorAll('b').length).toBe(0)
+    end()
   })
 
   it('one other row: that one is new, the rows beside it stay', async () => {
