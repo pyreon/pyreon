@@ -30,7 +30,7 @@ import { bindReturnWalkLocal, inferType, namedEnum, normalizeNumericAlias, sameO
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
-import { forEachNestedStatement } from './statement-lists'
+import { forEachNestedStatement, mapNestedStatementLists } from './statement-lists'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
@@ -712,7 +712,7 @@ export function provenPresent(stmts: readonly StatementIR[], ctx: InferenceCtx):
   return { stmts: presentIn(stmts, ctx, locals), locals }
 }
 
-/** One list of `provenPresent`, and the ones in its `if`s. `locals` gets the names. */
+/** One list of `provenPresent`, and the lists in its statements (an `if`, a loop, a `switch`, a `try`). `locals` gets the names. */
 function presentIn(stmts: readonly StatementIR[], outer: InferenceCtx, locals: Map<string, TypeIR>): readonly StatementIR[] {
   const inner: InferenceCtx = { ...outer, locals: new Map(outer.locals), objectLocals: new Map(outer.objectLocals) }
   let left = stmts
@@ -721,8 +721,9 @@ function presentIn(stmts: readonly StatementIR[], outer: InferenceCtx, locals: M
     const s = left[0]!
     left = left.slice(1)
     if (s.kind === 'let') bindReturnWalkLocal(s, inner)
+    const within = (part: readonly StatementIR[]): StatementIR[] => [...presentIn(part, inner, locals)]
     if (s.kind !== 'if') {
-      out.push(s)
+      out.push(mapNestedStatementLists(s, within))
       continue
     }
     const test = narrowingFor(s.cond, inner, inner.propsParamName)
@@ -732,7 +733,7 @@ function presentIn(stmts: readonly StatementIR[], outer: InferenceCtx, locals: M
     const reads = (part: readonly StatementIR[]): readonly StatementIR[] => (test === null ? part : (narrowStmts(part, test.subject, name) ?? part))
     const then = test?.presentWhenTrue === true ? reads(s.then) : s.then
     const other = test?.presentWhenTrue === false && s.elseBody !== undefined ? reads(s.elseBody) : s.elseBody
-    out.push({ ...s, then: [...presentIn(then, inner, locals)], ...(other === undefined ? {} : { elseBody: [...presentIn(other, inner, locals)] }) })
+    out.push({ ...s, then: within(then), ...(other === undefined ? {} : { elseBody: within(other) }) })
     if (test?.presentWhenTrue === false && exits(s.then)) left = reads(left)
   }
 
