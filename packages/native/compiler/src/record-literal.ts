@@ -23,14 +23,24 @@ export function writtenTypeAt(place: TypeIR, value: ExprIR): TypeIR | undefined 
   return type.kind === 'map' || (type.kind === 'typeRef' && value.fields.length === 0) ? type : undefined
 }
 
-/** Notes for the emitter what an object literal is that goes into a list: `counts.push({})`. */
+/** Notes for the emitter what the object literals are that go into a list: `counts.push({})`, `counts.push(ok ? { a: 1 } : {})`. */
 export function noteAddedLiterals({ callee, args }: Extract<ExprIR, { kind: 'call' }>, ctx: InferenceCtx, types: WeakMap<object, TypeIR>): void {
   if (callee.kind !== 'member' || (callee.property !== 'push' && callee.property !== 'unshift')) return
-  const literals = args.filter((arg) => arg.kind === 'object')
-  const list = literals.length === 0 ? undefined : unwrapOptionalType(inferType(callee.object, ctx))
+  const list = args.length === 0 ? undefined : unwrapOptionalType(inferType(callee.object, ctx))
   if (list?.kind !== 'array') return
-  for (const literal of literals) {
-    const type = writtenTypeAt(list.element, literal)
-    if (type !== undefined) types.set(literal, type)
+  for (const arg of args) {
+    const type = writtenTypeAt(list.element, arg)
+    if (type !== undefined) noteLiterals(type, arg, types)
+  }
+}
+
+/** Notes `type` at each object literal that `value` can be, and the one of its items in a list. */
+function noteLiterals(type: TypeIR, value: ExprIR, types: WeakMap<object, TypeIR>): void {
+  if (value.kind === 'paren') noteLiterals(type, value.inner, types)
+  else if (value.kind === 'ternary') for (const side of [value.then, value.otherwise]) noteLiterals(type, side, types)
+  else if (value.kind === 'object') types.set(value, type)
+  else if (value.kind === 'array') {
+    const list = unwrapOptionalType(type)
+    if (list.kind === 'array') for (const item of value.elements) noteLiterals(list.element, item, types)
   }
 }

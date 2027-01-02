@@ -78,6 +78,8 @@ export function c_an_argument(): string { return String(first({})) + given() + g
 export function c_a_result(): string { return String(first(nothing())) }
 export function c_a_default(): string { const none: O | undefined = [1].length > 3 ? { a: 1 } : undefined; return String(first(none ?? {})) }
 export function c_an_element(): string { const os: O[] = [{}, { a: 1 }]; os.push({}); const rs: Record<string, number>[] = []; rs.push({}); rs.push({}); rs[1]!['a'] = 3; const ts: Record<string, number>[] = [{}, { a: 4 }]; ts.push({}); return String(os.length) + String(os.map(first).join()) + rs.concat(ts).map((r) => String(r['a'] ?? 0)).join() }
+export function c_added_in_a_choice(): string { const n = [1, 2].length; const rs: Record<string, number>[] = []; rs.push(n > 1 ? { a: 2 } : {}, n > 2 ? { a: 1 } : ({})); const os: O[] = []; os.push(n > 1 ? { a: 3 } : {}); return rs.map((r) => String(r['a'] ?? 0)).join() + os.map(first).join() }
+export function c_added_in_a_list(): string { const ls: Record<string, number>[][] = []; ls.push([{ a: 2 }], [{}]); ls.push([{ x: 1 }, {}]); return ls.map((rs) => rs.map((r) => String(r['a'] ?? 0)).join('+')).join() }
 export function c_a_choice(): string { const n = [1, 2].length; const o: O = n > 1 ? {} : { a: 1 }; const r: Record<string, number> = n > 1 ? { b: n } : {}; const no: Record<string, number> = n > 2 ? { b: 1 } : {}; return String(first(o)) + String(r['b'] ?? 0) + String(no['b'] ?? 0) }
 export function c_a_record(): string { let r: Record<string, number> = { a: 1 }; r = {}; r['b'] = 2; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
 export function c_a_record_with_entries(): string { let r: Record<string, number> = {}; r = { a: 1, b: 2 }; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
