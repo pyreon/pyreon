@@ -39,7 +39,7 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { _compatRuns, type CompatRun, _instanceScope, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { _compatRuns, type CompatRun, _isAppChild, _instanceScope, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { type EffectScope, signal } from '@pyreon/reactivity'
 import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
@@ -56,6 +56,10 @@ trackVisitorChanges()
 
 export interface RenderContext {
   hooks: unknown[]
+  /** Whether it shows what stands in a place of a component of ours (`_isAppChild`): see `keepsChildren`. */
+  isPlace?: boolean
+  /** The answer of `keepsChildren`, which its first child asked for. */
+  keeps?: boolean
   scheduleRerender: () => void
   /** Effect entries pending execution after render */
   pendingEffects: EffectEntry[]
@@ -322,6 +326,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     // not run them (see `onUnmount` below). This mount claims it; the teardown
     // of an earlier mount reads the count.
     const claimsAtMount = existing ? ++existing.claims : 0
+    ctx.isPlace = _isAppChild(solidComponent)
 
     const version = existing?.version ?? signal(0)
 
@@ -459,6 +464,13 @@ function createChildInstance(type: Function, key: string | number | null): Child
 }
 
 /**
+ * Whether the children of a component keep their instances over its renders. Not those in a place of ours whose function gives
+ * a value, `() => <Chip text={title()} />`: its element is new with each run, so the chip is mounted anew and the old one ends,
+ * as in an app without this layer. A function with a hook is a component of the app that stands there, as any other.
+ */
+const keepsChildren = (ctx: RenderContext): boolean => (ctx.keeps ??= !ctx.isPlace || ctx.hooks.length > 0)
+
+/**
  * During a parent component render, get or create the child instance at the
  * parent's current hook index.
  *
@@ -577,7 +589,7 @@ export function jsx(
       children !== undefined ? { ...propsWithKey, children } : { ...propsWithKey }
 
     const parentCtx = _currentCtx
-    if (parentCtx) {
+    if (parentCtx && keepsChildren(parentCtx)) {
       ;(componentProps as Record<symbol, unknown>)[_CHILD_INSTANCE] = resolveChildInstance(
         parentCtx,
         type,
