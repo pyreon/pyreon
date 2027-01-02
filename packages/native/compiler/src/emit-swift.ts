@@ -6938,9 +6938,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               const idx = swiftIdent(cb.params[1]!)
               // `reversed().first`, not `last`: an enumerated sequence has `last(where:)` only from iOS 26 on.
               // Parenthesised, so a following `?.n` reads the element and not a member of the pair's `element`.
-              const pairs = prop === 'find' ? 'enumerated()' : 'enumerated().reversed()'
+              const fromTheEnd = prop === 'find' ? '' : '.reversed()'
 
-              return `(${obj}${objDot}${pairs}.first(where: ${emitSwiftIndexedClosure(cb, idx, el, indent, e.callee.object)})?.element)`
+              return `(${obj}${objDot}enumerated()${fromTheEnd}.first(where: ${emitSwiftIndexedClosure(cb, idx, el, indent, e.callee.object)})?.element)`
             }
             if (prop === 'find') {
               if (e.args.length === 1) return `${obj}${objDot}first(where: ${argExprs[0]!})`

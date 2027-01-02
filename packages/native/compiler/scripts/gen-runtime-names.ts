@@ -25,10 +25,10 @@ const OUT = join(import.meta.dirname, '../src/runtime-names.ts')
 export const PLATFORM_FUNCTIONS: readonly string[] = [
   ...Object.values(SWIFT_MODULES).flat(),
   ...`
-  arrayOf awaitEachGesture awaitFirstDown delay derivedStateOf detectDragGestures detectHorizontalDragGestures
+  arrayOf awaitEachGesture awaitFirstDown compareBy delay derivedStateOf detectDragGestures detectHorizontalDragGestures
   detectTapGestures detectTransformGestures detectVerticalDragGestures drag emptyList emptyMap fadeIn fadeOut heading
   isSystemInDarkTheme listOf mapOf maxOf minOf mutableListOf mutableMapOf mutableSetOf mutableStateOf
-  objc_setAssociatedObject onDispose painterResource println remember rememberCoroutineScope
+  nullsLast objc_setAssociatedObject onDispose painterResource println remember rememberCoroutineScope
   rememberLauncherForActivityResult rememberScrollState repeat run runCatching scaleIn scaleOut setOf
   slideInHorizontally slideInVertically slideOutHorizontally slideOutVertically spring tween uname withCheckedContinuation
   withCheckedThrowingContinuation withContext withTaskCancellationHandler withUnsafePointer
