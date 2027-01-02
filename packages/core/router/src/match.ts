@@ -1605,7 +1605,7 @@ const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute
   [record.path, record.alias].flat().join('/').split('/').map(compileSegment).some(({ paramName }) => a.params[paramName] !== b.params[paramName])
 
 /** The key of a record's loader for a route (`_loaderMountKeyOf`), `undefined` without a loader. */
-type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
+export type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
 
 /**
  * Does the view at `depth` keep what it shows of a record that is in both
@@ -1616,21 +1616,18 @@ type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefi
 export const staysMounted = (a: ResolvedRoute, b: ResolvedRoute, depth: number): boolean =>
   depth < b.matched.length - 1 || sameParams(a.params, b.params)
 
+/** Does the view of `record`, at `depth` in `from`, go when `to` comes? */
+export const viewGoes = (record: RouteRecord, depth: number, from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): boolean =>
+  record !== to.matched[depth] || !staysMounted(from, to, depth) || keyOf(record, from) !== keyOf(record, to)
+
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
- * first one whose view goes (`staysMounted`) or with another value of a param
- * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
- * view), and every record inside it. `there`: the records of `from` that are
- * on the screen.
+ * first one whose view goes or with another value of a param of its own
+ * (`/users/1/edit` to `/users/2/edit`, where a layout can keep its view), and
+ * every record inside it. `there`: the records of `from` that are on the screen.
  */
 export function leftRecords(there: RouteRecord[], from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
-  const first = there.findIndex(
-    (record, depth) =>
-      record !== to.matched[depth] ||
-      !staysMounted(from, to, depth) ||
-      ownParamDiffers(record, from, to) ||
-      keyOf(record, from) !== keyOf(record, to),
-  )
+  const first = there.findIndex((record, depth) => viewGoes(record, depth, from, to, keyOf) || ownParamDiffers(record, from, to))
 
   return first < 0 ? [] : there.slice(first)
 }

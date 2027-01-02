@@ -238,6 +238,9 @@ describe("resetScope('user') and the router", () => {
     expect(left.sort()).toEqual(['feed ada', 'me ada'])
     await done
     await settle()
+    // The tab that is open loads its page again, the other one when it is opened.
+    expect(el.textContent).toBe('me bob')
+    await router.selectTab('feed')
     expect(el.textContent).toBe('feed bobme bob')
   })
 

@@ -144,6 +144,13 @@ export interface ResolvedRoute<
   _loaded?: Map<RouteRecord, LoaderAnswer> | undefined
 }
 
+/** @internal What a navigation leaves: a record on the screen, or the view of one in a tab (`TabController.leftBy`). */
+export interface Leaving {
+  beforeLeave?: NavigationGuard | NavigationGuard[] | undefined
+  /** In a tab: which record, which tab, and the route that is shown there. */
+  _view?: { record: RouteRecord; tab: string; from: ResolvedRoute } | undefined
+}
+
 /** @internal What a loader came to, and the loader key it ran for. */
 export interface LoaderAnswer {
   key: string
@@ -1116,8 +1123,12 @@ export interface Router<TNames extends string = string> {
   /**
    * Render `render()` as tab `name`'s content: a `<RouterView />` inside it
    * shows THAT tab's top entry, and `useRoute()` / `useParams()` read that
-   * tab's route — so a hidden tab keeps its own page. `<Tabs router>` from
+   * tab's route — so a hidden tab keeps its own page, and one that has not been
+   * opened yet shows none. `<Tabs router>` from
    * `@pyreon/primitives` calls this for each panel; app code rarely needs it.
+   * Keep what it renders when another tab opens, and hide it: a page is asked
+   * (`beforeLeave`) when a navigation replaces it in its tab, not when the tab
+   * changes.
    */
   withTab(name: string, render: () => VNodeChild): VNodeChild
   /** Remove all event listeners, clear caches, and abort in-flight navigations. Guards and hooks stay. */

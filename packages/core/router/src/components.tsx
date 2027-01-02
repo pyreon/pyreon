@@ -11,7 +11,7 @@ import { _appComponent, _readServerFallback, _showsChildren, createErrorBoundary
 import { computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
-import { hasLoader } from './loader-data-store'
+import { hasLoader, type LoaderView, viewOf } from './loader-data-store'
 import { _setDefaultChromeLayout, sameParams, staysMounted } from './match'
 import { isLazy, RouterContext, setActiveRouter } from './router'
 import { ViewScopeContext, viewScopeOf } from './tab-context'
@@ -140,20 +140,6 @@ interface DepthEntry {
    * delivered in place (#4814).
    */
   loaderKey: string | undefined
-}
-
-type LoaderView = 'page' | 'error' | undefined
-
-/**
- * What a route shows for what its loader came to (#5408): its page, or its
- * `errorComponent` when the loader failed. `undefined`: it has not answered
- * for `route`, so what is on screen stays.
- */
-function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
-  const key = router._loaderDataKeys.get(rec)
-  if (key === undefined || key !== router._loaderKeyOf(rec, route)) return undefined
-
-  return router._loaderData.has(rec) || !rec.errorComponent ? 'page' : 'error'
 }
 
 /**

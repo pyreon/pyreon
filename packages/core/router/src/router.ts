@@ -20,6 +20,7 @@ import {
   resolvePage,
   isInPlaceReplace,
   leftRecords,
+  type MountKeyOf,
   _readAddress,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
@@ -49,6 +50,7 @@ import {
   type InitialNavigationOutcome,
   isLazy,
   type LazyComponent,
+  type Leaving,
   _pendingSearches,
   type InferSearch,
   type AnyLoaderContext,
@@ -124,6 +126,8 @@ interface Step {
   pos?: number
   nth?: number
   isMiddleware?: boolean
+  /** Development: the route that the record of a `beforeLeave` shows. */
+  from?: ResolvedRoute
 }
 
 /** What the steps of one navigation share. */
@@ -133,10 +137,14 @@ interface Walk {
   from: ResolvedRoute
   /** It loads the first page. */
   isFirst: boolean
-  /** Who has been asked: a global guard, or a record for all its `beforeLeave`. */
-  asked: Set<GlobalGuard | RouteRecord>
+  /** Who has been asked: a global guard, or what goes, for all its `beforeLeave`. */
+  asked: Set<unknown>
+  /** The tab that shows `to`, in a router with tabs. */
+  tab?: string | undefined
   /** How many global guards have been. */
   nth: number
+  /** The step that was asked last is about the page that goes (`beforeLeave`, `onBeforeRouteLeave`). */
+  isLeaving?: boolean
 }
 
 /** A field that holds a function, a list of them, or none. A copy: an entry may leave the list while it runs. */
@@ -207,12 +215,12 @@ function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: R
 
 /**
  * `onBeforeRouteLeave` registered it, for a function with the text `_text`.
- * `_isLeft`: does a navigation ask it that these records go for, and that has asked `asked`? It takes out of `asked` what must
+ * `_isLeft`: does a navigation ask it that `left` go for, and that has asked `asked`? It takes out of `asked` what must
  * not count there.
  */
 type GlobalGuard = NavigationGuard & {
   _text?: string
-  _isLeft?: (left: RouteRecord[], asked: Set<unknown>, guards: GlobalGuard[]) => boolean
+  _isLeft?: (left: Leaving[], asked: Set<unknown>, guards: GlobalGuard[]) => boolean
 }
 
 /** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
@@ -554,21 +562,29 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     )
   // The record in whose component this is.
   const scope = viewScopeOf(router)
-  const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
+  const { tab, depth } = scope.around ?? scope
+  const own = (tab === null ? router.currentRoute() : router._tabRoute(tab)).matched[depth - 1]
+  /** What goes, if it is that record: in a tab, the one that this tab shows. */
+  const mineOf = (left: Leaving[]): Leaving | undefined =>
+    own ? left.find((it) => (tab === null ? it : it._view?.tab === tab && it._view.record) === own) : left[0]
 
   // One registration for all the runs of a body that runs again (the compat layers), so a navigation asks it once. A function that
   // the body writes is a new one in every run: it is known by its text, and two of one text by their order.
   const text = String(guard)
 
   return _lasting(text, guard, (now) => {
-    const wrappedGuard: GlobalGuard = async (to, from) => leaveAnswer(await now()(to, from), guard, 'onBeforeRouteLeave', from)
+    /** In a tab: the route that is shown there. */
+    let shown: ResolvedRoute | undefined
+    const wrappedGuard: GlobalGuard = async (to, from) => leaveAnswer(await now()(to, shown ?? from), guard, 'onBeforeRouteLeave', shown ?? from)
     /** What the last navigation has asked, and at that time: the function, and how many there were of its text. */
     let walk: Set<unknown> | undefined
     let last: NavigationGuard
     let count: number
     wrappedGuard._text = text
     wrappedGuard._isLeft = (left, asked, guards) => {
-      if (own ? !left.includes(own) : left.length === 0) return false
+      const mine = mineOf(left)
+      if (!mine) return false
+      shown = mine._view?.from
       walk = asked
       const beside = guards.filter((one) => one._text === text).length
       // The last run brought another one of this text, and may have put it before this one: nobody knows which has been asked.
@@ -1311,6 +1327,7 @@ export function createRouter<TNames extends string = string>(
       ? opts.tabs._attach({
           routes,
           normalize: (p) => normalizeTrailingSlash(p, trailingSlash),
+          shown: currentRoute,
           initialPath: currentPath.peek(),
           // A reload restores the stack stamped on the current history entry;
           // a memory router owns no browser history, so it starts fresh.
@@ -1620,13 +1637,24 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * The records on the screen that go when `to` comes. A loader that failed takes its page down as well: the `errorComponent`
-   * is another view (`sameDepth`).
+   * WHO is on the screen, and goes when `to` comes: records of the page at the path, and with tabs of the pages that the tabs
+   * show. Not one that shows an error, because its code or its data did not come, and nothing inside it. Behind the initial gate
+   * it is only the page that the server drew, until a step of the first page goes elsewhere (`isFirst`). Ask anew for each
+   * question: a page can come, or fail, during a navigation.
    */
-  const leftBy = (to: ResolvedRoute, { isFirst }: Walk): RouteRecord[] =>
-    leftRecords(recordsOnScreen(isFirst), untrack(routeAtPath), to, (record, route) =>
-      route === to && record.errorComponent && to._loaded?.get(record)?.hasFailed ? undefined : getMountKey(record, route),
+  function leftBy(to: ResolvedRoute, { isFirst, tab, asked }: Walk): Leaving[] {
+    const shown = router._shows
+    if (initialGate.peek() ? isFirst || shown !== 'drawn' : !shown) return []
+    const at = untrack(routeAtPath)
+    // A loader that failed takes its page down as well: the `errorComponent` is another view (`sameDepth`).
+    const keyOf: MountKeyOf = (record, route) =>
+      route === to && record.errorComponent && to._loaded?.get(record)?.hasFailed ? undefined : getMountKey(record, route)
+
+    // `>>> 0`: all of them when none shows an error (-1).
+    return (
+      (tab && tabCtl!.leftBy(router, { tab, asked: asked as Set<Leaving> }, at, to, keyOf)) || leftRecords(at.matched.slice(0, at.matched.indexOf(shown as RouteRecord) >>> 0), at, to, keyOf)
     )
+  }
 
   /**
    * THE order of a navigation, on every path: a `push`, Back, the first page, the server's render and its data endpoint
@@ -1641,10 +1669,11 @@ export function createRouter<TNames extends string = string>(
    * seen.
    */
   function* stepsOf(to: ResolvedRoute, walk: Walk, hasLoaded?: boolean): Generator<Step, void> {
-    for (const record of leftBy(to, walk)) {
-      if (walk.asked.has(record)) continue
-      walk.asked.add(record)
-      for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, walk.from) }
+    for (const one of leftBy(to, walk)) {
+      if (walk.asked.has(one)) continue
+      walk.asked.add(one)
+      const from = one._view?.from ?? walk.from
+      for (const fn of listOf(one.beforeLeave)) yield { fn, call: () => fn(to, from), ...(process.env.NODE_ENV !== 'production' && { from }) }
     }
     yield* globalSteps(to, walk, hasLoaded ? undefined : 0)
     if (hasLoaded) return
@@ -1683,10 +1712,12 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** Runs `steps` one after the other. The first that refuses ends it, and no later one runs. */
-  async function runSteps(steps: Iterable<Step>, to: ResolvedRoute, { gen, from }: Walk): Promise<GuardOutcome> {
+  async function runSteps(steps: Iterable<Step>, to: ResolvedRoute, walk: Walk): Promise<GuardOutcome> {
+    const { gen, from } = walk
     try {
-      for (const { fn, call, pos, nth, isMiddleware } of steps) {
+      for (const { fn, call, pos, nth, isMiddleware, from: left = from } of steps) {
         if (gen !== _navGen) return { action: 'cancel' }
+        walk.isLeaving = pos === undefined
         let value: unknown
         try {
           value = await callStep(call, process.env.NODE_ENV !== 'production' && stepName(fn, isMiddleware ? 'middleware' : 'guard', to.path))
@@ -1697,7 +1728,7 @@ export function createRouter<TNames extends string = string>(
           // The navigation decides what any other throw means (`stepThrew`, `initialThrow`).
           return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
         }
-        const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
+        const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', left) : value, fn, to, isMiddleware)
         if (answer.action === 'cancel') {
           answer.pos = pos
           if (process.env.NODE_ENV !== 'production') answer.by = isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
@@ -2318,20 +2349,6 @@ export function createRouter<TNames extends string = string>(
   const pageGone = (): boolean => _isEmptied !== false && initialGate.peek()
 
   /**
-   * WHO is on the screen, and can be left: the records of the page at the path. Not one that shows an error, because its code or
-   * its data did not come, and nothing inside it. Behind the initial gate it is only the page that the server drew, until a step
-   * of the first page goes elsewhere (`isFirst`). Ask anew for each question: a page can come, or fail, during a navigation.
-   */
-  function recordsOnScreen(isFirst: boolean): RouteRecord[] {
-    const { matched } = untrack(routeAtPath)
-    const shown = router._shows
-    const isThere = initialGate.peek() ? !isFirst && shown === 'drawn' : shown
-
-    // `>>> 0`: all of them when none shows an error (-1).
-    return isThere ? matched.slice(0, matched.indexOf(shown as RouteRecord) >>> 0) : []
-  }
-
-  /**
    * What the server-data client (`serverData()`, a separate module) needs of
    * this router; built on first use, so a router without server loaders never
    * does.
@@ -2433,9 +2450,10 @@ export function createRouter<TNames extends string = string>(
       // render that route's components (#5108); one that saw a stack whose top
       // disagrees with the path would show the wrong tab page.
       batch(() => {
+        // First: a tab that is left keeps what it shows, which is nothing behind the gate.
+        if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         initialGate.set(false)
         initialError.set(null)
-        if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         loaderNotFound.set(nf)
         // A guard's not-found page (#5114), or none.
         router._guardNotFound = to._guard
@@ -2864,7 +2882,7 @@ export function createRouter<TNames extends string = string>(
         to._coldStart = true
         firstGen = gen
       }
-      const walk: Walk = { gen, from, isFirst: coldStart, asked: new Set(), nth: 0 }
+      const walk: Walk = { gen, from, isFirst: coldStart, asked: new Set(), nth: 0, tab: tabPlan?.tab }
 
       _stepGen = gen
       const redirectTarget = callStep(() => resolveRedirect(to), process.env.NODE_ENV !== 'production' && `redirect (${to.path})`)
@@ -2893,6 +2911,8 @@ export function createRouter<TNames extends string = string>(
         // A navigation that started meanwhile wins, also over a page (or its chunk) that loaded.
         if (isOver(gen, outcome)) return 'superseded'
         if (!('action' in outcome) || outcome.action === 'continue') return
+        // The opening of the tab was refused: it is empty until it is opened. A leave guard's "stay" is about the other page.
+        if (tabPlan && !walk.isLeaving) tabCtl!.empty(tabPlan.tab)
         if (outcome.action === 'threw') return onThrow(outcome.error, path, coldStart, replace, redirectDepth)
 
         return outcome.action === 'redirect' ? applyRedirect(outcome.target, replace, redirectDepth + 1, coldStart) : 'cancelled'
@@ -2917,6 +2937,7 @@ export function createRouter<TNames extends string = string>(
       router._abortController = ac
 
       target._loaded = new Map()
+      walk.isLeaving = false
       end = ended(await loadPages(target, gen, ac, from), preparationFailed)
       if (end) return end
       // Now it is known which page shows, and who goes for it.
@@ -3240,6 +3261,7 @@ export function createRouter<TNames extends string = string>(
       // Nothing is shown, and nothing was before. A first load that has not started yet is over too.
       void startInitialNavigation('navigate')
       _commitCount = 0
+      tabCtl?.empty()
       router._shows = undefined
       committedFrom = null
       router._abortController?.abort()

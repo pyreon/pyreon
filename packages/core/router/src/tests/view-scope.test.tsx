@@ -163,8 +163,8 @@ describe('onBeforeRouteLeave belongs to the route in whose component it is calle
     expect(asked.splice(0)).toEqual(['feed → /feed/1'])
     await router.selectTab('me')
     await router.push('/me/settings')
-    // `post` was left for the other tab; it stays mounted there and has no say in this one.
-    expect(asked).toEqual(['post → /me', 'me → /me/settings'])
+    // `post` stays mounted in its own tab: it is not left, and has no say in this one.
+    expect(asked).toEqual(['me → /me/settings'])
   })
 
   test('with another router inside a page: each router asks its own', async () => {
