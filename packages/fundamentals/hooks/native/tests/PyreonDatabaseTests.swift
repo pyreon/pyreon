@@ -27,6 +27,7 @@ enum PyreonDatabaseTests {
         aFileThatIsGoneIsAnEmptyCollection()
         aFileThatHasComeBackIsReadAgain()
         eachCollectionHasAFileOfItsOwn()
+        twoNamesThatHadOneFileKeepTheirOwnRecords()
         theFileOfAnEarlierVersionGoesToOneCollection()
         onDiskFormatMatchesKotlinBytes()
         print("[PyreonDatabaseTests] all assertions passed")
@@ -363,7 +364,7 @@ enum PyreonDatabaseTests {
         }
     }
 
-    // PyreonDatabaseTest.kt has the same steps. The first three had one file before 0.63, `%0D.json`.
+    // PyreonDatabaseTest.kt has the same steps. The first three had one file before 0.64, `%0D.json`.
     static func eachCollectionHasAFileOfItsOwn() {
         withDirectory { dir in
             let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "list", "../list", "a/b", "a.b", String(repeating: "\u{540D}", count: 50)]
@@ -374,6 +375,31 @@ enum PyreonDatabaseTests {
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
             expect(files.count == names.count, "one file each: \(files)")
             expect(files.contains("list.json") && files.contains("my=0020list.json"), "they can be read by their names")
+        }
+    }
+
+    // U+4E2D and U+5F2D end in the same two digits, so both were in `%2D.json` before 0.64. Kotlin has the same steps.
+    static func twoNamesThatHadOneFileKeepTheirOwnRecords() {
+        withDirectory { dir in
+            let middle = "\u{4E2D}"
+            let end = "\u{5F2D}"
+            let db = FileDatabaseBackend(directory: dir)
+            // In turn, so that each write would take the file of the other one. Two records have the same id.
+            expect(db.insert(middle, PyreonRecord(id: "1", fields: ["of": "middle"])), "saved")
+            expect(db.insert(end, PyreonRecord(id: "1", fields: ["of": "end"])), "saved")
+            expect(db.insert(middle, PyreonRecord(id: "2")), "saved")
+            expect(db.insert(end, PyreonRecord(id: "3")), "saved")
+            let relaunched = FileDatabaseBackend(directory: dir)
+            expect(relaunched.all(middle).map(\.id) == ["1", "2"], "the first has its own: \(relaunched.all(middle))")
+            expect(relaunched.all(end).map(\.id) == ["1", "3"], "the second has its own: \(relaunched.all(end))")
+            expect(relaunched.get(middle, id: "1")?.fields == ["of": "middle"], "not the record of the other one")
+            expect(relaunched.get(end, id: "1")?.fields == ["of": "end"], "not the record of the other one")
+            expect(relaunched.delete(middle, id: "1"), "deleted")
+            let after = FileDatabaseBackend(directory: dir)
+            expect(after.all(middle).map(\.id) == ["2"], "gone from the first")
+            expect(after.all(end).map(\.id) == ["1", "3"], "and only from the first")
+            let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
+            expect(files == ["=4E2D.json", "=5F2D.json"], "two files: \(files)")
         }
     }
 

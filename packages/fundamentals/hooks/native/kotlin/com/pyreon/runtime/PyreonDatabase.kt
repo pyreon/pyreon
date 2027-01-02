@@ -342,7 +342,7 @@ public class FileDatabaseBackend private constructor(
     /** The file of a collection. No other name has it, but the empty one has that of `_`. Mirrors Swift. */
     private fun fileFor(collection: String): File {
         val file = fileNamed(collection) { String.format("=%04X", it.code) }
-        // Before 0.63 two names could have one file, because only the last two digits of a code were in it. It goes to
+        // Before 0.64 two names could have one file, because only the last two digits of a code were in it. It goes to
         // the one that asks first.
         val old = fileNamed(collection) { String.format("%%%02X", it.code and 0xFF) }
         val isMoved = old == file || file.exists() || old.renameTo(file) || !old.exists()

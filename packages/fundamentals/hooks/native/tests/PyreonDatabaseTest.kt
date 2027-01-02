@@ -399,7 +399,7 @@ fun testWhatIsSavedIsOnTheDisk() {
             it.dump(events)
         }
         val synced = jdk.jfr.consumer.RecordingFile.readAllEvents(events).map { File(it.getString("path")).name }
-        check(synced == listOf("notes.json.tmp")) { "before the file gets its name: $synced" }
+        check(synced == listOf("notes.tmp")) { "before the file gets its name: $synced" }
     } finally {
         dir.deleteRecursively()
     }
@@ -478,7 +478,7 @@ fun testAFileThatHasComeBackIsReadAgain() {
 }
 
 fun testEachCollectionHasAFileOfItsOwn() {
-    // PyreonDatabaseTests.swift has the same steps. The first three had one file before 0.63, `%0D.json`.
+    // PyreonDatabaseTests.swift has the same steps. The first three had one file before 0.64, `%0D.json`.
     val dir = tempDbDir("names")
     try {
         val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "list", "a/b", "a.b", "\u540D".repeat(50))
@@ -488,6 +488,33 @@ fun testEachCollectionHasAFileOfItsOwn() {
         for ((i, name) in names.withIndex()) check(relaunched.all(name).map { it.id } == listOf("$i")) { "$name has its own record" }
         check(dir.list()!!.size == names.size) { "one file each: ${dir.list()!!.toList()}" }
         check(File(dir, "list.json").exists() && File(dir, "my=0020list.json").exists()) { "they can be read by their names" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testTwoNamesThatHadOneFileKeepTheirOwnRecords() {
+    // U+4E2D and U+5F2D end in the same two digits, so both were in `%2D.json` before 0.64. Swift has the same steps.
+    val dir = tempDbDir("two-names")
+    try {
+        val middle = "\u4E2D"
+        val end = "\u5F2D"
+        val db = FileDatabaseBackend(dir)
+        // In turn, so that each write would take the file of the other one. Two records have the same id.
+        check(db.insert(middle, PyreonRecord("1", mapOf("of" to "middle")))) { "saved" }
+        check(db.insert(end, PyreonRecord("1", mapOf("of" to "end")))) { "saved" }
+        check(db.insert(middle, PyreonRecord("2"))) { "saved" }
+        check(db.insert(end, PyreonRecord("3"))) { "saved" }
+        val relaunched = FileDatabaseBackend(dir)
+        check(relaunched.all(middle).map { it.id } == listOf("1", "2")) { "the first has its own: ${relaunched.all(middle)}" }
+        check(relaunched.all(end).map { it.id } == listOf("1", "3")) { "the second has its own: ${relaunched.all(end)}" }
+        check(relaunched.get(middle, "1")?.fields == mapOf("of" to "middle")) { "not the record of the other one" }
+        check(relaunched.get(end, "1")?.fields == mapOf("of" to "end")) { "not the record of the other one" }
+        check(relaunched.delete(middle, "1")) { "deleted" }
+        val after = FileDatabaseBackend(dir)
+        check(after.all(middle).map { it.id } == listOf("2")) { "gone from the first" }
+        check(after.all(end).map { it.id } == listOf("1", "3")) { "and only from the first" }
+        check(dir.list()!!.sorted() == listOf("=4E2D.json", "=5F2D.json")) { "two files: ${dir.list()!!.toList()}" }
     } finally {
         dir.deleteRecursively()
     }
@@ -613,6 +640,7 @@ fun main() {
     testAFileThatIsGoneIsAnEmptyCollection()
     testAFileThatHasComeBackIsReadAgain()
     testEachCollectionHasAFileOfItsOwn()
+    testTwoNamesThatHadOneFileKeepTheirOwnRecords()
     testTheFileOfAnEarlierVersionGoesToOneCollection()
     testFileBackendRejectsPathTraversal()
     testFileBackendSurvivesCorruptFile()
