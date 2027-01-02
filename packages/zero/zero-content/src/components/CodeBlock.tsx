@@ -1,5 +1,5 @@
 import { signal } from '@pyreon/reactivity'
-import { onUnmount } from '@pyreon/core'
+import { nativeCompat, onUnmount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <CodeBlock> — Shiki-highlighted code wrapper ──────────────────────────
@@ -49,7 +49,7 @@ export interface CodeBlockProps {
   dangerouslySetInnerHTML: { __html: string }
 }
 
-export function CodeBlock(props: CodeBlockProps): VNodeChild {
+export const CodeBlock = /* @__PURE__ */ nativeCompat(function CodeBlock(props: CodeBlockProps): VNodeChild {
   const lang = props.lang ?? 'text'
   const copyable = props.copyable !== false && typeof props.source === 'string'
   const showLineNumbers = props.showLineNumbers === true
@@ -195,4 +195,4 @@ export function CodeBlock(props: CodeBlockProps): VNodeChild {
       </div>
     </div>
   )
-}
+})

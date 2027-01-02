@@ -11,13 +11,9 @@
  * `position`/`index`/`odd`/`even`) was LOST because the iteration loop
  * was never reached.
  *
- * Fix: unwrap eagerly at component-body entry — `typeof children ===
- * 'function' ? children() : children`. Mirrors kinetic's `resolveChildren`
- * pattern (PR #731 + top-level Transition/Stagger parallel fix).
- *
- * Bisect-verified: reverting the `typeof rawChildren === 'function'`
- * unwrap fails this spec — per-item `first`/`last` props arrive as
- * `undefined` because the iteration loop was skipped.
+ * The list reads such a function first, and its value are the children
+ * (`isBare` and `follow` in ui-core). The whole rule for a child is tested in
+ * `list-children.test.ts`.
  */
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
@@ -77,13 +73,8 @@ describe('<Iterator> — function-wrapped children', () => {
 
     const dispose = mount(tree as VNode, container)
 
-    // Function-valued children now route through the REACTIVE path (the
-    // body re-runs when a signal-reading children thunk changes). At mount,
-    // `mountChild` SAMPLES the accessor once (keyed-array detection) before
-    // the tracked effect run — so the iteration loop fires twice and the
-    // injectors run per pass: positions is one-or-more [1,2,3] groups.
-    // Injectors (itemProps/wrapProps/by) must be PURE — the framework
-    // may re-invoke them (documented in the reactive-Iterator changeset).
+    // Injectors (itemProps/wrapProps/by) must be PURE: they run again with
+    // every new value, so this asks for one or more [1,2,3] groups.
     expect(
       positions.length > 0 && positions.length % 3 === 0,
       `wrapProps was called for positions=${JSON.stringify(positions)}; ` +

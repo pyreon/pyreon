@@ -1049,7 +1049,6 @@ function facetGrid<T>(props: ChartProps<T>, readRows: () => readonly T[], base: 
 
     return spec.yScale === 'log' ? logBounds(spec) : resolveYDomain(spec)
   })
-  const cols = props.facetColumns ?? 2
   const panel = (key: string): VNode => {
     const rows = panelRows.get(key)!
     const resolved = computed<ResolvedGrammar<T>>(() => resolveGrammar(rows(), props, props.children))
@@ -1069,5 +1068,15 @@ function facetGrid<T>(props: ChartProps<T>, readRows: () => readonly T[], base: 
     p.showTitle = true
     return h(host as unknown as (p: Record<string, unknown>) => VNode, p)
   }
-  return h('div', { class: 'pyreon-plot-facets', style: `display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));gap:12px` }, () => keys().map(panel))
+
+  return h(
+    'div',
+    {
+      class: 'pyreon-plot-facets',
+      get style() {
+        return `display:grid;grid-template-columns:repeat(${props.facetColumns ?? 2},minmax(0,1fr));gap:12px`
+      },
+    },
+    () => keys().map(panel),
+  )
 }

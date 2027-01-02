@@ -155,6 +155,31 @@ describe('<Example> browser — basic mount', () => {
   })
 })
 
+describe('<Example> browser — another file', () => {
+  it('shows the example of the new file, and drops an older one that arrives late', async () => {
+    let arrive: (module: { default: ComponentFn }) => void = () => {}
+    const slow = new Promise<{ default: ComponentFn }>((done) => (arrive = done))
+    registerExamples({
+      './slow.tsx': () => slow,
+      './one.tsx': async () => ({ default: () => <b>one</b> }),
+      './two.tsx': async () => ({ default: () => <b>two</b> }),
+    })
+    const file = signal('./one')
+    const { container, unmount } = mountInBrowser(h(Example, { get file() { return file() } }))
+    const shown = () => container.querySelector('.pyreon-example__surface')?.textContent
+    await vi.waitFor(() => expect(shown()).toBe('one'))
+    file.set('./slow')
+    file.set('./two')
+    await vi.waitFor(() => expect(shown()).toBe('two'))
+    arrive({ default: () => <b>late</b> })
+    await flush()
+    expect(shown()).toBe('two')
+    file.set('./none')
+    expect(shown()).toContain('"./none" not found')
+    unmount()
+  })
+})
+
 describe('<Example> browser — error states', () => {
   it('shows a render error without blanking a sibling example', async () => {
     registerExamples({

@@ -10,6 +10,7 @@ import { extractLocaleFromPath } from './i18n-routing'
 import { registeredI18nConfig } from './i18n-routing-state'
 import { appAddress, pathInApp } from './join-base'
 import { ogImagePath } from './og-image-path'
+import { isLive } from './utils/is-live'
 
 // ─── Meta component ────────────────────────────────────────────────────────
 
@@ -136,20 +137,19 @@ export function Meta(props: MetaProps): VNodeChild {
   // Auto-canonical: with an `origin` and no explicit `canonical`, derive
   // the page's address from both, so every page carries `<link rel="canonical">`
   // (+ `og:url`, which buildMetaTags reads from `canonical`) without
-  // per-route boilerplate. Guarded — `useRoute()` throws outside a router
-  // context (isolated component tests), where auto-canonical simply
-  // degrades to the prior no-canonical behaviour.
+  // per-route boilerplate. The route is asked for in any case: `origin` can come
+  // and `autoCanonical` can be switched on after mount, when it is too late to ask.
+  // Guarded — `useRoute()` throws outside a router context (isolated component
+  // tests), where there is no address to derive.
   let routeAccessor: (() => { path: string }) | null = null
-  if (props.autoCanonical !== false && props.origin && !props.canonical) {
-    try {
-      routeAccessor = useRoute()
-    } catch {
-      routeAccessor = null
-    }
+  try {
+    routeAccessor = useRoute()
+  } catch {
+    routeAccessor = null
   }
   const deriveCanonical = (): string | undefined => {
     if (props.canonical) return props.canonical
-    if (!routeAccessor || !props.origin) return undefined
+    if (props.autoCanonical === false || !props.origin || !routeAccessor) return undefined
 
     return appAddress(props.origin, actionBase(getActiveRouter())) + routeAccessor().path
   }
@@ -170,10 +170,15 @@ export function Meta(props: MetaProps): VNodeChild {
     return input
   }
 
-  // A getter runs again when a signal in it changes: a title or description
-  // that is an accessor, or the theme, which a favicon can follow.
-  const isLive = typeof props.title === 'function' || typeof props.description === 'function' || !!props.favicon
-  useHead(isLive ? build : build())
+  // `useHead` runs a function again when a signal in it changes: one that a prop
+  // reads, a title or description that is an accessor, or the theme, which a
+  // favicon can follow.
+  const canChange =
+    Object.keys(props).some((name) => name !== 'children' && isLive(props, name)) ||
+    typeof props.title === 'function' ||
+    typeof props.description === 'function' ||
+    !!props.favicon
+  useHead(canChange ? build : build())
 
   return props.children ?? null
 }

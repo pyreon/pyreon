@@ -27,7 +27,6 @@ function span(zoom: number): number {
 }
 
 export function MapView(props: MapViewProps): VNode {
-  const height = props.height ?? 240
   const src = (): string => {
     const { latitude, longitude, zoom } = props.map.camera()
     const half = span(zoom) / 2
@@ -44,11 +43,11 @@ export function MapView(props: MapViewProps): VNode {
 
   return h(
     'div',
-    { class: 'pyreon-map-view', 'data-testid': props['data-testid'] },
+    { class: 'pyreon-map-view', 'data-testid': () => props['data-testid'] },
     h('iframe', {
       src,
       title: 'Map',
-      style: `border: 0; width: 100%; height: ${height}px`,
+      style: () => `border: 0; width: 100%; height: ${props.height ?? 240}px`,
       loading: 'lazy',
     }),
     h(

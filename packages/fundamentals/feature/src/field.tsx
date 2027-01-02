@@ -56,6 +56,22 @@ function toDateInputValue(v: unknown): string {
   return ''
 }
 
+/** What `<Field>` uses of the form, whose field names are not known here. */
+interface FormOfField {
+  register: (n: string, o?: { type: 'checkbox' | 'number' }) => Record<string, unknown>
+  labelProps: (n: string) => Record<string, unknown>
+  errorProps: (n: string) => Record<string, unknown>
+  fields: Record<
+    string,
+    {
+      error: () => unknown
+      touched: () => boolean
+      value: () => unknown
+      setValue: (v: unknown) => void
+    }
+  >
+}
+
 /**
  * Build the `<Field>` component bound to a feature's schema fields.
  *
@@ -84,25 +100,17 @@ export function createFieldComponent<TValues extends object>(
       )
     }
 
-    const form = props.form as unknown as {
-      register: (n: string, o?: { type: 'checkbox' | 'number' }) => Record<string, unknown>
-      labelProps: (n: string) => Record<string, unknown>
-      errorProps: (n: string) => Record<string, unknown>
-      fields: Record<
-        string,
-        {
-          error: () => unknown
-          touched: () => boolean
-          value: () => unknown
-          setValue: (v: unknown) => void
-        }
-      >
-    }
+    const form = props.form as unknown as FormOfField
     // Defined whenever we get past `form.register(name)` below, which throws
     // the actionable unknown-field error first.
     const state = form.fields[info.name]!
     const name = info.name
-    const inputType = props.type ?? inputTypeFor(info)
+    // Everything that an app can change is read in an accessor, so it follows a
+    // signal. Only the binding below is chosen once, with the first `type`.
+    const inputType = () => props.type ?? inputTypeFor(info)
+    const firstType = inputType()
+    const inputClass = () => props.inputClass
+    const options = () => props.options ?? info.enumValues ?? []
     // Required is conveyed PROGRAMMATICALLY, not only by the visual " *" (which
     // a screen reader reads as "star", if at all). `aria-required` rather than
     // native `required`: the native attribute makes the BROWSER block the
@@ -117,10 +125,10 @@ export function createFieldComponent<TValues extends object>(
     //  - date → a Date. `z.date()` rejects the `yyyy-mm-dd` string the input
     //    produces, so the value is converted in and out here.
     const textBinding = (): Record<string, unknown> => {
-      if (inputType === 'number') {
+      if (firstType === 'number') {
         return { ...form.register(name, { type: 'number' }), inputmode: 'decimal' }
       }
-      if (inputType === 'date' && info.type === 'date') {
+      if (firstType === 'date' && info.type === 'date') {
         const base = form.register(name)
         return {
           ...base,
@@ -136,40 +144,47 @@ export function createFieldComponent<TValues extends object>(
       return form.register(name)
     }
 
+    const selectBinding = (): Record<string, unknown> => {
+      const base = form.register(name)
+      return {
+        ...base,
+        // Asks for the options too: when they change, the browser selects one of
+        // its own choice, and the value of the form has to be set again.
+        value: () => {
+          options()
+          return state.value()
+        },
+      }
+    }
+
     const control =
       info.type === 'boolean'
         ? h('input', {
             type: 'checkbox',
             ...form.register(name, { type: 'checkbox' }),
-            ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
+            class: inputClass,
           })
         : info.type === 'enum'
           ? h(
               'select',
-              {
-                ...form.register(name),
-                ...a11y,
-                ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
-              },
-              (props.options ?? info.enumValues ?? []).map((v) =>
-                h('option', { value: String(v) }, String(v)),
-              ),
+              { ...selectBinding(), ...a11y, class: inputClass },
+              () => options().map((v) => h('option', { value: String(v) }, String(v))),
             )
           : h('input', {
               type: inputType,
               ...textBinding(),
               ...a11y,
-              ...(props.placeholder !== undefined ? { placeholder: props.placeholder } : {}),
-              ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
+              placeholder: () => props.placeholder,
+              class: inputClass,
             })
 
     return h(
       'div',
-      { class: props.class ?? 'field', 'data-field': name },
+      { class: () => props.class ?? 'field', 'data-field': name },
       h(
         'label',
         { ...form.labelProps(name) },
-        `${props.label ?? info.label}${info.optional ? '' : ' *'}`,
+        () => `${props.label ?? info.label}${info.optional ? '' : ' *'}`,
       ),
       control,
       h(

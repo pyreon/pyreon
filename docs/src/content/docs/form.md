@@ -1883,7 +1883,7 @@ function useFormContext<TValues>(): FormState<TValues>
 
 | Export | Description |
 | --- | --- |
-| `<Form of={form} disabled? readOnly?>` | Renders a `<form method="post">` wired to `form.handleSubmit` and provides the form to descendants (so `useField(name)` works). `disabled` / `readOnly` sync to the form-level signals. |
+| `<Form of={form} disabled? readOnly?>` | Renders a `<form method="post">` wired to `form.handleSubmit` and provides the form to descendants (so `useField(name)` works). `disabled` / `readOnly` sync to the form-level signals and follow a signal: `disabled={query.isFetching()}` (since 0.64) or `disabled={query.isFetching}`. |
 | `<Submit>` | A submit button disabled while the form is validating, submitting, or disabled. Must be inside `<Form>` / `<FormProvider>`. |
 | `nestValues(flat)` | Convert flat dot-path values (`{ 'address.city': 'x' }`) to a nested object. |
 | `flattenValues(nested)` | The inverse — flatten a nested object to dot-path keys. |

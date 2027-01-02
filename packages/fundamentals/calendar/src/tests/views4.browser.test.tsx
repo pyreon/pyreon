@@ -3,6 +3,7 @@ import { setLocale, setTimeZone } from '@pyreon/ambient'
 import type { VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { signal } from '@pyreon/reactivity'
+import { query } from '@pyreon/test-utils'
 import axe from 'axe-core'
 import type {} from '@vitest/browser-playwright'
 import { cdp, page, userEvent } from 'vitest/browser'
@@ -98,14 +99,14 @@ describe('the agenda', () => {
     const empty = make({ view: 'agenda' })
     expect(empty.root.querySelector('.pcal-agenda-empty')!.textContent).toBe('No events')
     const { root } = make({ view: 'agenda', events: () => list, onEventClick })
-    ;(root.querySelector('.pcal-agenda-event[data-key^="Retro:"]') as HTMLElement).click()
+    query(root, '.pcal-agenda-event[data-key^="Retro:"]').click()
     expect(onEventClick).toHaveBeenCalledTimes(1)
   })
 
   it('draws only the days near the viewport, and the others when it scrolls', async () => {
     const many = Array.from({ length: 300 }, (_, i) => ev(`E${i}`, `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}T10:00`, `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}T11:00`))
     const { root } = make({ view: 'agenda', events: () => many, date: '2026-01-01', agendaDays: 366 })
-    const box = root.querySelector('.pcal-agenda') as HTMLElement
+    const box = query(root, '.pcal-agenda')
     const drawn = root.querySelectorAll('.pcal-agenda-day').length
     expect(drawn).toBeGreaterThan(0)
     expect(drawn).toBeLessThan(30)
@@ -130,7 +131,7 @@ describe('the year', () => {
     const { root } = make({ view: 'year', events: () => [ev('A', '2026-11-18T10:00', '2026-11-18T11:00'), ev('B', '2026-11-18T12:00', '2026-11-18T13:00'), ev('C', '2026-03-02', '2026-03-03')] }, { onDayClick })
     expect(root.querySelectorAll('.pcal-year-month')).toHaveLength(12)
     expect(root.querySelectorAll('.pcal-year-day[data-date]')).toHaveLength(365)
-    const day = root.querySelector('[data-date="2026-11-18"]') as HTMLElement
+    const day = query(root, '[data-date="2026-11-18"]')
     expect(day.getAttribute('data-busy')).toBe('2')
     expect(day.textContent).toContain('Wednesday 18 November, 2 events')
     expect(root.querySelector('[data-date="2026-03-02"]')!.textContent).toContain('1 event')
@@ -142,7 +143,7 @@ describe('the year', () => {
   it('one tab stop, and the arrows move across the months with the focus', async () => {
     const { root } = make({ view: 'year', date: '2026-11-30' })
     expect(root.querySelectorAll('.pcal-year-day[tabindex="0"]')).toHaveLength(1)
-    const start = root.querySelector('[data-date="2026-11-30"]') as HTMLElement
+    const start = query(root, '[data-date="2026-11-30"]')
     start.focus()
     await userEvent.keyboard('{ArrowRight}')
     await sleep(60)
@@ -188,8 +189,8 @@ describe('the timeline', () => {
     expect(inRow('a').sort()).toEqual(['Both', 'Overlap', 'Standup'])
     expect(inRow('b')).toEqual(['Both'])
     expect(inRow('c')).toEqual(['Trip'])
-    const standup = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]') as HTMLElement
-    const overlap = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Overlap:"]') as HTMLElement
+    const standup = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]')
+    const overlap = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Overlap:"]')
     expect(overlap.getBoundingClientRect().top).toBeGreaterThan(standup.getBoundingClientRect().top + 10)
     expect(root.querySelector('.pcal-tl-row[data-resource="a"]')!.getBoundingClientRect().height).toBeGreaterThan(50)
     expect(root.querySelectorAll('.pcal-tl-row')[3]!.textContent).toContain('Unassigned')
@@ -223,22 +224,22 @@ describe('the timeline', () => {
 
   it('the header and the resource column stay in place when it scrolls', async () => {
     const { root } = make({ view: 'timeline', events: () => list, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00' }, {})
-    const box = root.querySelector('.pcal-timeline') as HTMLElement
+    const box = query(root, '.pcal-timeline')
     box.style.maxWidth = '600px'
     box.scrollLeft = 300
     await sleep(40)
-    const name = (root.querySelector('.pcal-tl-name') as HTMLElement).getBoundingClientRect()
+    const name = query(root, '.pcal-tl-name').getBoundingClientRect()
     expect(name.left).toBeGreaterThanOrEqual(box.getBoundingClientRect().left - 1)
     expect(name.left).toBeLessThan(box.getBoundingClientRect().left + 5)
-    const head = (root.querySelector('.pcal-tl-head') as HTMLElement).getBoundingClientRect()
+    const head = query(root, '.pcal-tl-head').getBoundingClientRect()
     expect(head.top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top - 1)
   })
 
   it('drag a bar to another row: the change names the resource it came from and the one it went to', async () => {
     const changes: EventChange[] = []
     const { root } = make({ view: 'timeline', events: () => list, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00', editable: true, onEventChange: (c) => void changes.push(c) })
-    const bar = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]') as HTMLElement
-    const lane = root.querySelector('.pcal-tl-row[data-resource="c"] .pcal-tl-lane') as HTMLElement
+    const bar = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]')
+    const lane = query(root, '.pcal-tl-row[data-resource="c"] .pcal-tl-lane')
     const from = centre(bar)
     const to = { x: from.x + 40, y: centre(lane).y }
     await drag(from, [{ x: from.x + 10, y: from.y + 20 }, to])
@@ -251,7 +252,7 @@ describe('the timeline', () => {
     let finish: (v: boolean) => void = () => undefined
     const changes: EventChange[] = []
     const { root } = make({ view: 'timeline', events: () => list, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00', editable: true, onEventChange: (c) => { changes.push(c); return new Promise<boolean>((r) => (finish = r)) } })
-    const bar = root.querySelector('.pcal-tl-row[data-resource="b"] .pcal-tl-block[data-key^="Both:"]') as HTMLElement
+    const bar = query(root, '.pcal-tl-row[data-resource="b"] .pcal-tl-block[data-key^="Both:"]')
     const from = centre(bar)
     await drag(from, [{ x: from.x, y: from.y + 5 }, { x: from.x + 60, y: from.y + 6 }])
     expect(changes[0]!.resourceId).toBeUndefined()
@@ -263,7 +264,7 @@ describe('the timeline', () => {
   it('keyboard: grab a bar, arrows give it to the row above or below and move it in time', async () => {
     const changes: EventChange[] = []
     const { root } = make({ view: 'timeline', events: () => list, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00', editable: true, onEventChange: (c) => void changes.push(c) })
-    const bar = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]') as HTMLElement
+    const bar = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]')
     bar.focus()
     await userEvent.keyboard('{Enter}')
     await userEvent.keyboard('{ArrowDown}')
@@ -277,8 +278,8 @@ describe('the timeline', () => {
   it('right to left: the same drag lands on the same row and the time under the pointer', async () => {
     const changes: EventChange[] = []
     const { root } = make({ view: 'timeline', events: () => list, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00', editable: true, onEventChange: (c) => void changes.push(c) }, {}, 'rtl')
-    const bar = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]') as HTMLElement
-    const lane = root.querySelector('.pcal-tl-row[data-resource="b"] .pcal-tl-lane') as HTMLElement
+    const bar = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="Standup:"]')
+    const lane = query(root, '.pcal-tl-row[data-resource="b"] .pcal-tl-lane')
     const from = centre(bar)
     await drag(from, [{ x: from.x - 10, y: from.y + 10 }, { x: from.x - 30, y: centre(lane).y }])
     expect(changes[0]).toMatchObject({ resourceId: 'b', fromResourceId: 'a' })
@@ -298,13 +299,13 @@ describe('the timeline: now line, per-row layout, select by dragging, one occurr
   it('draws the now line where the ambient clock says, and none when today is not shown', async () => {
     const { root, calendar } = make({ view: 'timeline', events: () => base, resources: () => rooms, dayStart: '08:00', dayEnd: '18:00' })
     // 12:00 in Prague on the 18th, the third of seven days: (2 + 0.4) / 7 of the axis
-    const line = root.querySelector('.pcal-tl-now') as HTMLElement
+    const line = query(root, '.pcal-tl-now')
     expect(line).not.toBeNull()
     expect(Number.parseFloat(line.style.insetInlineStart)).toBeCloseTo(((2 + 0.4) / 7) * 100, 1)
     expect(root.querySelector('.pcal-tl-nowarea')!.getAttribute('aria-hidden')).toBe('true')
     // The stylesheet draws it on screen, not only in print: a `}` lost from
     // the `@media print` block above these rules once made them print-only.
-    expect(getComputedStyle(root.querySelector('.pcal-tl-nowarea') as HTMLElement).position).toBe('absolute')
+    expect(getComputedStyle(query(root, '.pcal-tl-nowarea')).position).toBe('absolute')
     expect(getComputedStyle(line).borderInlineStartWidth).toBe('2px')
     calendar.goTo('2026-12-18')
     await sleep(60)
@@ -313,7 +314,7 @@ describe('the timeline: now line, per-row layout, select by dragging, one occurr
 
   it('moving the window lays the rows out again even when the events are the same ones', async () => {
     const { root, calendar } = make({ view: 'timeline', events: () => [ev('Long', '2026-11-20', '2026-11-27', { resourceId: 'a' })], resources: () => rooms, dayStart: '08:00', dayEnd: '18:00' })
-    const left = (): string => (root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block') as HTMLElement).style.insetInlineStart
+    const left = (): string => query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block').style.insetInlineStart
     const before = left()
     calendar.goTo('2026-11-23')
     await sleep(60)
@@ -342,7 +343,7 @@ describe('the timeline: now line, per-row layout, select by dragging, one occurr
   it('dragging on an empty stretch of a row selects it and onSelect says which resource', async () => {
     const onSelect = vi.fn()
     const { root } = make({ view: 'timeline', events: () => [], resources: () => rooms, dayStart: '08:00', dayEnd: '18:00', onSelect, editable: true })
-    const lane = root.querySelector('.pcal-tl-row[data-resource="b"] .pcal-tl-lane') as HTMLElement
+    const lane = query(root, '.pcal-tl-row[data-resource="b"] .pcal-tl-lane')
     const r = lane.getBoundingClientRect()
     const y = r.top + r.height / 2
     // the lane is seven days of ten hours: 280 px a day, 28 px an hour
@@ -371,8 +372,8 @@ describe('the timeline: now line, per-row layout, select by dragging, one occurr
         events.set(applyEventChange(c.event, c, 'Europe/Prague'))
       },
     })
-    const bar = root.querySelector('.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="W:2026-11-23"]') as HTMLElement
-    const lane = root.querySelector('.pcal-tl-row[data-resource="b"] .pcal-tl-lane') as HTMLElement
+    const bar = query(root, '.pcal-tl-row[data-resource="a"] .pcal-tl-block[data-key^="W:2026-11-23"]')
+    const lane = query(root, '.pcal-tl-row[data-resource="b"] .pcal-tl-lane')
     const from = centre(bar)
     await drag(from, [{ x: from.x + 5, y: from.y + 20 }, { x: from.x + 8, y: centre(lane).y }])
     await sleep(60)
@@ -394,11 +395,11 @@ describe('the "+N more" popover', () => {
 
   it('opens a dialog with every event of the day; focus goes in, Tab stays in, Escape returns focus to the button', async () => {
     const { root } = make({ view: 'month', events: () => crowded })
-    const more = root.querySelector('.pcal-more') as HTMLElement
+    const more = query(root, '.pcal-more')
     more.focus()
     more.click()
     await sleep(60)
-    const dialog = root.querySelector('[role="dialog"]') as HTMLElement
+    const dialog = query(root, '[role="dialog"]')
     expect(dialog).not.toBeNull()
     expect(dialog.getAttribute('aria-label')).toBe('Wednesday 18 November')
     expect(dialog.querySelectorAll('.pcal-popover-event')).toHaveLength(6)
@@ -418,7 +419,7 @@ describe('the "+N more" popover', () => {
   it('a press outside closes it without taking the focus; choosing an event closes it and reports the click', async () => {
     const onEventClick = vi.fn()
     const { root } = make({ view: 'month', events: () => crowded, onEventClick })
-    ;(root.querySelector('.pcal-more') as HTMLElement).click()
+    query(root, '.pcal-more').click()
     await sleep(60)
     const input = document.createElement('input')
     document.body.append(input)
@@ -428,9 +429,9 @@ describe('the "+N more" popover', () => {
     await sleep(40)
     expect(root.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(input)
-    ;(root.querySelector('.pcal-more') as HTMLElement).click()
+    query(root, '.pcal-more').click()
     await sleep(60)
-    ;(root.querySelector('.pcal-popover-event') as HTMLElement).click()
+    query(root, '.pcal-popover-event').click()
     await sleep(40)
     expect(onEventClick).toHaveBeenCalledTimes(1)
     expect(root.querySelector('[role="dialog"]')).toBeNull()
@@ -439,11 +440,11 @@ describe('the "+N more" popover', () => {
   it('moreDialog: false leaves it to onMore; has no axe violations while open', async () => {
     const onMore = vi.fn()
     const off = make({ view: 'month', events: () => crowded }, { moreDialog: false, onMore })
-    ;(off.root.querySelector('.pcal-more') as HTMLElement).click()
+    query(off.root, '.pcal-more').click()
     expect(onMore).toHaveBeenCalledTimes(1)
     expect(off.root.querySelector('[role="dialog"]')).toBeNull()
     const { root } = make({ view: 'month', events: () => crowded })
-    ;(root.querySelector('.pcal-more') as HTMLElement).click()
+    query(root, '.pcal-more').click()
     await sleep(60)
     expect(await noAxe(root)).toEqual([])
   })
@@ -455,7 +456,7 @@ describe('<Calendar> switches every view', () => {
     const shown = (): string | null => root.querySelector('[data-view]:not(.pcal):not(.pcal-view)')?.getAttribute('data-view') ?? null
     const seen: string[] = []
     for (const view of ['month', 'week', 'day', 'agenda', 'year', 'timeline'] as const) {
-      ;(root.querySelector(`.pcal-view[data-view="${view}"]`) as HTMLElement).click()
+      query(root, `.pcal-view[data-view="${view}"]`).click()
       await sleep(40)
       expect(calendar.view()).toBe(view)
       seen.push(shown() as string)
@@ -466,7 +467,7 @@ describe('<Calendar> switches every view', () => {
 
   it('a day of the year view opens that day', async () => {
     const { root, calendar } = make({ view: 'year' })
-    ;(root.querySelector('[data-date="2026-03-02"]') as HTMLElement).click()
+    query(root, '[data-date="2026-03-02"]').click()
     await sleep(40)
     expect(calendar.view()).toBe('day')
     expect(calendar.date()).toBe('2026-03-02')
@@ -504,7 +505,7 @@ describe('what it costs, on this machine (bounds, not claims)', () => {
     await sleep(0)
     const first = performance.now() - t0
     const drawn = root.querySelectorAll('.pcal-tl-row').length
-    const box = root.querySelector('.pcal-timeline') as HTMLElement
+    const box = query(root, '.pcal-timeline')
     const t1 = performance.now()
     box.scrollTop = 4000
     await sleep(60)

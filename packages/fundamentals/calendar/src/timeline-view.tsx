@@ -1,10 +1,10 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the WAI-ARIA grid pattern: rows are resources, a row has one cell per shown day under the day headers, the events of a day are buttons inside its cell, and the cells are the roving focus targets (exactly one has tabindex 0) */
-import { For, onMount } from '@pyreon/core'
+import { For, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatDate } from '@pyreon/format'
 import { computed, signal } from '@pyreon/reactivity'
 import { dayLabel } from './labels'
-import { occurrencesByKey, placedEvent } from './live-event'
+import { placedEvent, useOccurrences } from './live-event'
 import type { PlacedProps } from './live-event'
 import { Handles, colorStyle, dayWeekday, isRtl, usePointer } from './month-view'
 import type { ViewProps } from './month-view'
@@ -12,6 +12,7 @@ import type { Calendar } from './calendar-types'
 import type { TimelineBlock, TimelineRow } from './timeline'
 import type { TimelineModel } from './view-models'
 import type { EventOccurrence, PlainDate } from './types'
+import { once, useOneCalendar } from './once'
 import { windowRows } from './window'
 import type { RowWindow } from './window'
 
@@ -25,6 +26,7 @@ function Block<Meta>(props: PlacedProps<Meta, TimelineBlock>): VNodeChild {
   const placed = placedEvent(props)
   if (placed === null) return null
   const { key, place: b, event } = placed
+  const { resourceId } = once(props).first
 
   return (
     <button
@@ -33,7 +35,7 @@ function Block<Meta>(props: PlacedProps<Meta, TimelineBlock>): VNodeChild {
       tabIndex={-1}
       style={() => `inset-inline-start:${(b().left * 100).toFixed(4)}%;inline-size:${(b().width * 100).toFixed(4)}%;inset-block-start:${PAD + b().lane * LANE}px;block-size:${LANE - 4}px;--pyreon-calendar-room:${(b().room * 100).toFixed(4)}%${colorStyle(event().event.color)}`}
       data-key={key}
-      data-resource={props.first.resourceId}
+      data-resource={resourceId}
       data-all-day={() => (event().allDay ? '' : undefined)}
       data-continues-before={placed.before}
       data-continues-after={placed.after}
@@ -76,12 +78,12 @@ interface RowProps<Meta> {
 
 function Row<Meta>(props: RowProps<Meta>): VNodeChild {
   // the row is read through an accessor: a keyed row component is made once, and its layout changes under it
-  const r = { resource: props.row().resource }
-  const calendar = props.view.calendar
+  const { id } = once(props).row().resource
+  const { calendar } = once(props).view
   // the range selected by dragging on this row
   const selected = (): string | undefined => {
     const x = calendar.selection()
-    if (x === null || x.allDay || x.resourceId !== r.resource.id) return undefined
+    if (x === null || x.allDay || x.resourceId !== id) return undefined
     const a = axisFraction(props.model(), x.start)
     const b = axisFraction(props.model(), x.end)
 
@@ -96,11 +98,11 @@ function Row<Meta>(props: RowProps<Meta>): VNodeChild {
   }
 
   return (
-    <div class="pcal-tl-row" role="row" aria-rowindex={() => props.index()} data-resource={r.resource.id} style={() => `block-size:${rowHeight(props.row())}px`}>
+    <div class="pcal-tl-row" role="row" aria-rowindex={() => props.index()} data-resource={id} style={() => `block-size:${rowHeight(props.row())}px`}>
       <div class="pcal-tl-name" role="rowheader">
         {() => props.row().resource.title}
       </div>
-      <div class="pcal-tl-lane" role="none" data-resource={r.resource.id} style={() => `--pyreon-calendar-tl-days:${props.model().dates.length}`}>
+      <div class="pcal-tl-lane" role="none" data-resource={id} style={() => `--pyreon-calendar-tl-days:${props.model().dates.length}`}>
         {() => open().map((w) => <div class="pcal-tl-open" aria-hidden="true" style={`inset-inline-start:${(w.start * 100).toFixed(3)}%;inline-size:${(w.size * 100).toFixed(3)}%`} />)}
         {() => (selected() === undefined ? null : <div class="pcal-tl-selection" aria-hidden="true" style={selected()} />)}
         <For each={() => props.model().dates.map((date, i) => ({ date, i }))} by={(d: { date: PlainDate }) => d.date}>
@@ -119,7 +121,7 @@ function Row<Meta>(props: RowProps<Meta>): VNodeChild {
                 role="gridcell"
                 data-date={day.date}
                 data-business={() => business()}
-                tabIndex={() => (props.focus().id === r.resource.id && props.focus().date === day.date ? 0 : -1)}
+                tabIndex={() => (props.focus().id === id && props.focus().date === day.date ? 0 : -1)}
               >
                 <span class="pcal-sr">{() => dayLabel(day.date, calendar.locale())}</span>
                 <For each={() => props.row().blocks.filter((b) => dayOfBlock(b, props.model().dates.length) === index())} by={(b: TimelineBlock) => b.key}>
@@ -149,9 +151,9 @@ function drawnRow(id: string | undefined, m: TimelineModel, byId: Map<string, { 
  * The grid scrolled: record where. When the focused row scrolled out of the drawn window it is removed, so the focus goes
  * to the tab stop, now on a drawn row (after the window is redrawn, which the new scroll position schedules), not to <body>.
  */
-function gridScrolled(el: HTMLElement, scroll: { set(value: number): void }): void {
+function gridScrolled(el: HTMLElement, record: (top: number) => void): void {
   const hadFocus = el.contains(document.activeElement)
-  scroll.set(el.scrollTop)
+  record(el.scrollTop)
   if (!hadFocus) return
   queueMicrotask(() => {
     if (!el.contains(document.activeElement)) el.querySelector<HTMLElement>('[role=gridcell][tabindex="0"]')?.focus({ preventScroll: true })
@@ -167,7 +169,7 @@ function hourMarks(from: number, to: number): number[] {
 }
 
 /** The rows to draw: all of them, or (above the `windowed` threshold) the ones on screen, with their offset and the total height. */
-function rowWindow(windowed: () => boolean | number | undefined, model: () => TimelineModel, scroll: () => number, viewport: () => number): () => RowWindow {
+function useRowWindow(windowed: () => boolean | number | undefined, model: () => TimelineModel, scroll: () => number, viewport: () => number): () => RowWindow {
   const windowing = computed(() => {
     const w = windowed()
     const n = model().rows.length
@@ -190,7 +192,7 @@ export interface TimelineViewProps<Meta = unknown> extends ViewProps<Meta> {
    * Every row carries its `aria-rowindex` either way, but a screen reader's reading cursor reaches only the rows in the DOM, so
    * a short list is drawn whole.
    */
-  windowed?: boolean | number
+  windowed?: boolean | number | undefined
 }
 
 /** Draw all the rows up to this many resources (see `windowed`). */
@@ -206,16 +208,17 @@ const WINDOW_ABOVE = 100
  * so 200 resources cost the rows on screen, each still numbered by `aria-rowindex`; the resource column and the header stay
  * in place when the grid scrolls. Drag a bar to another row to give the event to that resource.
  */
-export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VNodeChild {
-  const calendar = props.calendar
+export const TimelineView = /* @__PURE__ */ nativeCompat(function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VNodeChild {
+  const view = useOneCalendar(props)
+  const { calendar } = view
   const scroll = signal(0)
   const viewport = signal(560)
   const model = computed(() => calendar.timeline())
-  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
+  const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   // the empty state is a value of its own, so a scroll or an edit does not rebuild the body
   const empty = computed(() => model().rows.length === 0)
   const byId = computed(() => new Map(model().rows.map((r, i) => [r.resource.id, { row: r, index: i }])))
-  const window = rowWindow(() => props.windowed, model, scroll, viewport)
+  const window = useRowWindow(() => props.windowed, model, scroll, viewport)
   // the cell with the grid's one tab stop: a resource and a day (the calendar's cursor day until the arrows move it)
   const focusAt = signal<{ id: string | undefined; date: PlainDate | undefined }>({ id: undefined, date: undefined })
   const focus = computed(() => {
@@ -245,7 +248,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
     'timeline',
   )
 
-  const keys = timelineKeyboard({ calendar, model, byId, window, viewport, scroll, focusAt, root: () => root })
+  const keys = createTimelineKeyboard({ calendar, model, byId, window, viewport, scroll, focusAt, root: () => root })
 
   return (
     <div
@@ -262,7 +265,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
       ref={(el: HTMLElement | null) => {
         root = el
       }}
-      onScroll={(e: Event) => gridScrolled(e.currentTarget as HTMLElement, scroll)}
+      onScroll={(e: Event) => gridScrolled(e.currentTarget as HTMLElement, (top) => scroll.set(top))}
       onKeyDown={(e: KeyboardEvent) => {
         const target = e.target as HTMLElement
         const hit = target.closest<HTMLElement>('.pcal-event[data-key]')
@@ -299,7 +302,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
                     row={() => byId().get(row.resource.id)?.row ?? row}
                     index={() => (byId().get(row.resource.id)?.index ?? 0) + 2}
                     occurrences={() => occurrences()}
-                    view={props}
+                    view={view}
                     model={() => model()}
                     focus={() => focus()}
                   />
@@ -311,12 +314,11 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
       }
     </div>
   )
-}
+})
 
 /** The header row: the resource column's head and a column header per shown day (with the hours along the top for one or two days). */
 function TimelineHead<Meta>(props: { calendar: Calendar<Meta>; model: () => TimelineModel }): VNodeChild {
-  const calendar = props.calendar
-  const model = props.model
+  const { calendar, model } = once(props)
 
   return (
   <div class="pcal-tl-head" role="row" aria-rowindex={1}>
@@ -379,7 +381,7 @@ interface KeyboardContext<Meta> {
  * resource, Home and End (with Ctrl, the first and last resource), PageUp and PageDown by ten, Enter into the day's events
  * (or selecting the day when it has none), Escape from an event back to its cell. Returns whether it handled the key.
  */
-function timelineKeyboard<Meta>(c: KeyboardContext<Meta>): (cell: HTMLElement, e: KeyboardEvent, fromEvent: boolean) => boolean {
+function createTimelineKeyboard<Meta>(c: KeyboardContext<Meta>): (cell: HTMLElement, e: KeyboardEvent, fromEvent: boolean) => boolean {
   /** Move the tab stop to a resource's day and focus it, scrolling a windowed row into the drawn rows first. */
   const moveTo = (rowIndex: number, dayIndex: number): void => {
     const m = c.model()

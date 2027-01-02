@@ -53,14 +53,15 @@ export function createTableComponent<TValues extends object>(): (
   props: TableProps<TValues>,
 ) => VNodeChild {
   return function Table(props: TableProps<TValues>): VNodeChild {
-    const sortable = props.sortable !== false
+    const head = () => {
+      const sortable = props.sortable !== false
 
-    const head = () =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (props.of.table as any).getHeaderGroups().map((group: any) =>
+      return (props.of.table as any).getHeaderGroups().map((group: any) =>
         h(
           'tr',
-          { key: group.id },
+          // A row with the same key keeps its headers, so the one without sort buttons has a key of its own.
+          { key: sortable ? group.id : `${group.id} plain` },
           group.headers.map((header: any) =>
             sortable
               ? h(
@@ -101,6 +102,7 @@ export function createTableComponent<TValues extends object>(): (
           ),
         ),
       )
+    }
 
     const body = () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -133,7 +135,7 @@ export function createTableComponent<TValues extends object>(): (
 
     return h(
       'table',
-      { ...(props.class !== undefined ? { class: props.class } : {}) },
+      { class: () => props.class },
       h('thead', null, head),
       h('tbody', null, body),
     )

@@ -5,6 +5,7 @@ import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { resetScope, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
@@ -102,10 +103,10 @@ describe('<F.Field> a11y', () => {
       const form = F.useForm()
       return h('div', null, h(F.Field, { form, name: 'email' }), h(F.Field, { form, name: 'count' }))
     })
-    const email = host.querySelector('[data-field=email] input') as HTMLInputElement
+    const email = query<HTMLInputElement>(host, '[data-field=email] input')
     expect(email.type).toBe('email')
     expect(email.getAttribute('aria-required')).toBe('true')
-    const count = host.querySelector('[data-field=count] input') as HTMLInputElement
+    const count = query<HTMLInputElement>(host, '[data-field=count] input')
     expect(count.getAttribute('inputmode')).toBe('decimal')
   })
 
@@ -375,8 +376,8 @@ describe('coverage of the new edge arms', () => {
       form = F.useForm()
       return h('div', null, h(F.Field, { form, name: 'site' }), h(F.Field, { form, name: 'due' }))
     })
-    expect((host.querySelector('[data-field=site] input') as HTMLInputElement).type).toBe('url')
-    const due = host.querySelector('[data-field=due] input') as HTMLInputElement
+    expect(query<HTMLInputElement>(host, '[data-field=site] input').type).toBe('url')
+    const due = query<HTMLInputElement>(host, '[data-field=due] input')
     form.setFieldValue('due', '2026-02-03T10:00:00Z' as never)
     expect(due.value).toBe('2026-02-03')
     form.setFieldValue('due', new Date('not a date'))

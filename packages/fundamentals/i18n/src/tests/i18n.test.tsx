@@ -913,19 +913,7 @@ describe('Trans', () => {
       },
     })
 
-    // Result is a Fragment VNode; check its children
-    expect(result).toBeTruthy()
-    expect(typeof result).toBe('object')
-    // The Fragment wraps: ["Click ", { type: 'a', ... }, " please"]
-    const vnode = result as any
-    expect(vnode.children.length).toBe(3)
-    expect(vnode.children[0]).toBe('Click ')
-    expect(vnode.children[1]).toEqual({
-      type: 'a',
-      props: { href: '/go' },
-      children: 'here',
-    })
-    expect(vnode.children[2]).toBe(' please')
+    expect(result).toEqual(['Click ', { type: 'a', props: { href: '/go' }, children: 'here' }, ' please'])
   })
 
   it('renders unmatched tags as plain text children (no raw HTML)', () => {
@@ -936,11 +924,8 @@ describe('Trans', () => {
       components: {}, // No matching component
     })
 
-    const vnode = result as any
-    expect(vnode.children.length).toBe(2)
-    expect(vnode.children[0]).toBe('Hello ')
     // Unmatched tags render children as plain text, stripping markup for safety
-    expect(vnode.children[1]).toBe('world')
+    expect(result).toEqual(['Hello ', 'world'])
   })
 
   it('works with values and components together', () => {
@@ -960,11 +945,7 @@ describe('Trans', () => {
       },
     })
 
-    const vnode = result as any
-    expect(vnode.children.length).toBe(3)
-    expect(vnode.children[0]).toBe('You have ')
-    expect(vnode.children[1]).toEqual({ type: 'strong', children: '42' })
-    expect(vnode.children[2]).toBe(' items')
+    expect(result).toEqual(['You have ', { type: 'strong', children: '42' }, ' items'])
   })
 })
 
@@ -1005,7 +986,7 @@ describe('i18n core subpath', () => {
 //
 // The mock-vnode tests above use `{ type, props, children }` literals as
 // the components-map return values and assert against the resulting
-// Fragment shape. That's the contract at the type level, but it skips
+// list. That's the contract at the type level, but it skips
 // the path a real consumer actually hits: `h('strong', null, child)` →
 // Fragment → `mount` → DOM. PR #197's silent metadata drop was caused
 // by exactly this gap (mock literals didn't exercise the real

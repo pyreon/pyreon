@@ -411,7 +411,7 @@ const field = useField(form, 'email')
 <TValues>(props: { of: FormState<TValues>; children?: VNodeChild; class?: string; disabled?: boolean | (() => boolean); readOnly?: boolean | (() => boolean) }) => VNodeChild
 ```
 
-A thin `<form>` wrapper that combines `FormProvider` (so descendants can call `useField`/`useFormContext` without prop-drilling) with wiring `onSubmit={form.handleSubmit}` automatically — the two things every form's root element needs. `disabled`/`readOnly` accept either a plain boolean or a reactive accessor (`query.isFetching`, `mutation.isPending`) and sync into the form's own `disabled`/`readOnly` signals; form-LEVEL always takes priority over any field-level `disabled`/`readOnly` set individually. This is sugar over `FormProvider` + a hand-written `<form method="post" onSubmit={form.handleSubmit}>` — use `FormProvider` directly when you need a non-`<form>` root element or extra attributes `Form` does not forward.
+A thin `<form>` wrapper that combines `FormProvider` (so descendants can call `useField`/`useFormContext` without prop-drilling) with wiring `onSubmit={form.handleSubmit}` automatically — the two things every form's root element needs. `disabled`/`readOnly` accept a boolean or an accessor and sync into the form's own `disabled`/`readOnly` signals: `disabled={query.isFetching}` and, since 0.64, `disabled={query.isFetching()}` follow the query; form-LEVEL always takes priority over any field-level `disabled`/`readOnly` set individually. This is sugar over `FormProvider` + a hand-written `<form method="post" onSubmit={form.handleSubmit}>` — use `FormProvider` directly when you need a non-`<form>` root element or extra attributes `Form` does not forward.
 
 **Example**
 
@@ -427,7 +427,7 @@ const form = useForm({ initialValues: { email: '' }, onSubmit: (values) => api.l
 **Common mistakes**
 
 - Also manually wiring `onSubmit={form.handleSubmit}` on a nested `<form>` — `Form` already renders the `<form>` element and wires submit; do not nest another `<form>` inside it
-- Passing `disabled` as a plain boolean when it should track a query/mutation — pass the ACCESSOR (`query.isFetching`, not `query.isFetching()`) so it stays reactive; a plain `boolean` value is read once at the render that produced it
+- Reading the signal ahead of the JSX (`const busy = query.isFetching()`, then `disabled={busy}`): that is one value. Read it in the prop, `disabled={query.isFetching()}`, or pass the accessor
 - Expecting `Form`'s `class` prop to accept an array/object like the styler `class` convention — it is a plain optional string here
 
 **See also:** `FormProvider` · `Submit` · `useForm`

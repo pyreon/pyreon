@@ -15,13 +15,13 @@ export interface FormProps<TValues extends object> extends Props {
   class?: string
   /**
    * Disable all form fields. Disabled fields are excluded from submit values.
-   * Accepts a boolean or a reactive accessor (e.g. `query.isFetching`).
+   * A boolean or an accessor: `query.isFetching()` and `query.isFetching` both follow the query.
    * Form-level disabled always takes priority over field-level.
    */
   disabled?: boolean | (() => boolean)
   /**
    * Make all form fields read-only. Read-only fields are included in submit values.
-   * Accepts a boolean or a reactive accessor (e.g. `mutation.isPending`).
+   * A boolean or an accessor: `mutation.isPending()` and `mutation.isPending` both follow the mutation.
    * Form-level readOnly always takes priority over field-level.
    */
   readOnly?: boolean | (() => boolean)
@@ -45,27 +45,16 @@ export interface FormProps<TValues extends object> extends Props {
 // so a fixed `Record<string, unknown>` prop type rejects every typed form
 // under `strict` (#4309). Locked by `tests/form-component.types.test.tsx`.
 function Form<TValues extends object>(props: FormProps<TValues>): VNodeChild {
-  // Sync disabled/readOnly props to form signals
-  const syncDisabled = () => {
+  // The form follows `disabled` and `readOnly`. Each is a value (`disabled={busy()}`
+  // is one that changes) or an accessor.
+  effect(() => {
     const v = props.disabled
     props.of.disabled.set(typeof v === 'function' ? v() : (v ?? false))
-  }
-  const syncReadOnly = () => {
+  })
+  effect(() => {
     const v = props.readOnly
     props.of.readOnly.set(typeof v === 'function' ? v() : (v ?? false))
-  }
-
-  // If accessor, track reactively
-  if (typeof props.disabled === 'function') {
-    effect(syncDisabled)
-  } else {
-    syncDisabled()
-  }
-  if (typeof props.readOnly === 'function') {
-    effect(syncReadOnly)
-  } else {
-    syncReadOnly()
-  }
+  })
 
   // `method="post"` always: before hydration the browser submits the form itself,
   // and a GET would put the fields into the address.
@@ -74,7 +63,7 @@ function Form<TValues extends object>(props: FormProps<TValues>): VNodeChild {
   return h(
     FormProvider,
     { form: props.of },
-    h('form', { method: 'post', onSubmit: props.of.handleSubmit, class: props.class }, props.children),
+    h('form', { method: 'post', onSubmit: props.of.handleSubmit, class: () => props.class }, props.children),
   )
 }
 
@@ -100,7 +89,7 @@ const Submit: ComponentFn<SubmitProps> = (props) => {
       // validation settles, so a slow async validator left the button live
       // for a second click during exactly the window that double-submitted.
       disabled: () => form.pending() || form.isValidating() || form.disabled(),
-      class: props.class,
+      class: () => props.class,
     },
     props.children ?? 'Submit',
   )

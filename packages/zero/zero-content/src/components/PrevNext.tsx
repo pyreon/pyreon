@@ -1,4 +1,5 @@
 import { computed } from '@pyreon/reactivity'
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { SidebarEntry } from './Sidebar'
 
@@ -44,7 +45,7 @@ export function resolvePrevNext(
   }
 }
 
-export function PrevNext(props: PrevNextProps): VNodeChild {
+export const PrevNext = /* @__PURE__ */ nativeCompat(function PrevNext(props: PrevNextProps): VNodeChild {
   const prevLabel = props.labels?.previous ?? 'Previous'
   const nextLabel = props.labels?.next ?? 'Next'
   const resolved = computed(() => resolvePrevNext(props.entries, props.currentPath()))
@@ -90,4 +91,4 @@ export function PrevNext(props: PrevNextProps): VNodeChild {
       }}
     </nav>
   )
-}
+})

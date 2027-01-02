@@ -1,6 +1,8 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
-import { _appComponent, _isVNode } from '@pyreon/core/internal'
+import { _appComponent, _childInLayer, _isVNode } from '@pyreon/core/internal'
+import { effect, signal } from '@pyreon/reactivity'
+import { _claimContextOwner } from '@pyreon/reactivity/internal'
 import { hasMarker } from './isPyreonComponent'
 import { withProps } from './withProps'
 
@@ -49,9 +51,52 @@ const render: Render = (content, attachProps) => show(content, attachProps, with
 export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChild =>
   show(content, attachProps, (one) => one as VNodeChild)
 
-/** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
-const isBare = (value: unknown): value is () => unknown =>
-  typeof value === 'function' && value.length === 0 && !hasMarker(value)
+/**
+ * A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`.
+ * A class with a `render`, a component of React or Preact, is not one: it cannot be called.
+ */
+export const isBare = (value: unknown): value is () => unknown =>
+  typeof value === 'function' && value.length === 0 && !value.prototype?.render && !hasMarker(value)
+
+interface Followed {
+  /** The function. It gives the child of now. */
+  read: () => unknown
+  /** What to put on the page for that child. */
+  put: (child: unknown) => VNodeChild
+}
+
+const Follow = ({ read, put }: Followed): VNodeChild => {
+  // A function that gives the child: a list which was changed in place counts as a new one, and an error is thrown where the
+  // child belongs, not in the effect.
+  const child = signal<() => unknown>(() => null)
+  // What the function provides is for the child, in every run. A later run would give it to the parent of this component.
+  _claimContextOwner()
+  // The first run is part of this setup: if the function is a component after all, its hooks work. An effect, because that
+  // runs again when the function writes a signal it has read, and it ends what the last run set up.
+  effect(() => {
+    try {
+      const value = read()
+      child.set(() => value)
+    } catch (error) {
+      child.set(() => {
+        throw error
+      })
+    }
+  })
+
+  return () => put(child()())
+}
+
+/**
+ * The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes.
+ * In a compat app the layer runs it, because it can be a component with the hooks of that layer.
+ */
+export const follow = (read: Followed['read'], put: Followed['put']): VNodeChild => {
+  // A promise is from an async component. Only a component may give one.
+  const shown: Followed['put'] = (value) => put(value instanceof Promise ? h((() => value) as unknown as ComponentFn, null) : value)
+
+  return _childInLayer(read, shown) ?? h(Follow, { read, put: shown })
+}
 
 /** What a parent gives to its children. */
 export interface Given {
@@ -72,15 +117,9 @@ export interface Given {
 export const renderChild = (content: unknown, given: Given): VNodeChild => {
   const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, given))
   if (Array.isArray(content)) return given.each ? (each(content) as VNodeChild) : content
-  if (isBare(content)) {
-    // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
-    // props from `h()`, where a value that changes becomes a getter. In a component, because it may be one itself.
-    const into = (result: unknown): VNodeChild =>
-      isBare(result) ? ((() => into(result())) as VNodeChild) : renderChild(result, given)
-    const Child = (): VNodeChild => into(content())
-
-    return h(Child, null)
-  }
+  // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
+  // props from `h()`, where a value that changes becomes a getter.
+  if (isBare(content)) return follow(content, (child) => renderChild(child, given))
   if (_isVNode(content)) {
     if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
 

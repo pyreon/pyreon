@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { resetClockState } from '@pyreon/ambient/testing'
 import { setClock } from '@pyreon/ambient'
 import { DateTime, Num, RelativeTime } from './components'
@@ -167,7 +168,7 @@ describe('<RelativeTime> hydrates with the server\'s clock and then updates once
     const cleanup = hydrateRoot(el, label() as never)
 
     off()
-    const time = el.querySelector('time') as HTMLElement
+    const time = query(el, 'time')
 
     expect(mismatches, 'hydration mismatches').toEqual([])
     expect(time.textContent).toBe('30 minutes ago') // the first client render read the server's instant
@@ -205,7 +206,7 @@ describe('<RelativeTime> hydrates with the server\'s clock and then updates once
 
     document.body.appendChild(el)
     const unmount = mount(h(RelativeTime, { value: Date.now() - 59_500, locale: 'en-US', timeZone: 'UTC' }) as never, el)
-    const time = el.querySelector('time') as HTMLElement
+    const time = query(el, 'time')
 
     expect(time.textContent).toBe('59 seconds ago')
     await new Promise((r) => setTimeout(r, 700))

@@ -3,6 +3,7 @@ import { h, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import axe from 'axe-core'
+import { query } from '@pyreon/test-utils'
 import { userEvent } from 'vitest/browser'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileDrop, FilePicker, type FileIntakeProps } from '../components'
@@ -154,7 +155,7 @@ describe('keyboard operation', () => {
       expect(spy.count()).toBe(2)
       const off = render(<FilePicker disabled>Choose</FilePicker>)
 
-      expect((off.querySelector('button') as HTMLButtonElement).disabled).toBe(true)
+      expect(query<HTMLButtonElement>(off, 'button').disabled).toBe(true)
     } finally {
       spy.restore()
     }
@@ -309,7 +310,7 @@ describe('intake: rules, reasons, live region and focus', () => {
   it('a file chosen in the dialog goes through the same rules, and the same file can be chosen twice', async () => {
     const taken: string[] = []
     const root = render(<FilePicker accept={['image/*']} onFiles={(f) => taken.push(...f.map((x) => x.name))}>Choose</FilePicker>)
-    const input = root.querySelector('input[type=file]') as HTMLInputElement
+    const input = query<HTMLInputElement>(root, 'input[type=file]')
     const same = png('same.png')
 
     for (let i = 0; i < 2; i++) {

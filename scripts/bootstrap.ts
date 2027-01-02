@@ -65,6 +65,7 @@ import {
   serializeManifest,
   staleReason,
 } from './bootstrap-hash'
+import { readCompiler } from './own-jsx.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -92,7 +93,9 @@ const ROOT = resolve(import.meta.dirname, '..')
 // from its API change is caught by the dependent's src-based typecheck. A
 // PRIVATE package without a build (`@pyreon/ansi`, `@pyreon/ai-guidance`) is the
 // exception: its code IS written into the lib/ of each package that imports it,
-// so its source is part of their hash (`findInlinedPackages`). The per-package hash
+// so its source is part of their hash (`findInlinedPackages`). So is our own
+// compiler for the packages whose JSX it compiles (`own-jsx.mjs`); they read its
+// source, so no build has to come before theirs. The per-package hash
 // salts in `bun.lock` (third-party dep versions can be BUNDLED) + this script's
 // own version, so a dep bump or build-tooling change rebuilds everything —
 // matching the prior exact-key semantics.
@@ -292,9 +295,10 @@ const manifest = readManifest()
 // post-build manifest update (avoids re-hashing).
 const currentHashes: Record<string, string> = {}
 const inlinedPackages = findInlinedPackages(ROOT)
+const ownJsx = readCompiler().version
 const dirty: MissingPackage[] = []
 for (const pkg of packages) {
-  const hash = computePkgHash(pkg.path, salt, inlinedPackages)
+  const hash = computePkgHash(pkg.path, salt, inlinedPackages, ownJsx)
   currentHashes[pkg.name] = hash
   // Lib-freshness checks apply ONLY to lib emitters. A non-lib package
   // (e.g. devtools → dist/) has no lib/ by design, so a missing lib/ is

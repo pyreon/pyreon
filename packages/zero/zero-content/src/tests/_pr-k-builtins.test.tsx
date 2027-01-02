@@ -14,6 +14,8 @@
 // without per-file `import` statements.
 
 import { describe, expect, it } from 'vitest'
+import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mountReactive, query, queryAll } from '@pyreon/test-utils'
 import { BUILT_IN_COMPONENTS } from '../_shared/built-ins'
 import {
@@ -48,6 +50,25 @@ describe('PR-K — built-in component catalogue', () => {
 })
 
 describe('PR-K — <Tabs>', () => {
+  it('shows the last tab when the list gets shorter than the choice, and the chosen one when it is back', () => {
+    const count = signal(3)
+    const { container, cleanup } = mountReactive(
+      h(Tabs, {
+        initial: 2,
+        get items() {
+          return ['a', 'b', 'c'].slice(0, count()).map((name) => ({ label: name, content: name }))
+        },
+      }),
+    )
+    const active = () => container.querySelector('.pyreon-tabs__panel--active')?.textContent
+    expect(active()).toBe('c')
+    count.set(2)
+    expect(active()).toBe('b')
+    count.set(3)
+    expect(active()).toBe('c')
+    cleanup()
+  })
+
   it('renders a tab list + panels from labels + children', () => {
     const { container, cleanup } = mountReactive(
       <Tabs

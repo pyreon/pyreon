@@ -28,8 +28,16 @@ export interface Sample {
   optional?: false
 }
 
+/**
+ * A prop that is read once, when the component is made: after a change the whole page still shows the first value. A part
+ * that follows beside a part that does not would show two things at once.
+ */
+export interface ReadOnce extends Pick<Sample, 'with' | 'probe'> {
+  once: readonly [unknown, unknown]
+}
+
 /** A sample for every prop, or the reason why the prop has none. */
-export type Samples<Props> = { [Name in keyof Props]-?: Sample | Sample['values'] | string }
+export type Samples<Props> = { [Name in keyof Props]-?: Sample | Sample['values'] | ReadOnce | string }
 
 export interface Finding {
   prop: string
@@ -94,8 +102,11 @@ const renameIds = (value: string, rename: (id: string) => string): string =>
     return end === 0 ? word : word.slice(0, start) + rename(word.slice(start, end)) + word.slice(end)
   })
 
-/** The page as text: elements, attributes, state of form fields and text, without what may differ from mount to mount. */
-export function pageOf(root: ParentNode): string {
+/**
+ * The page as text: elements, attributes, state of form fields and text, without what may differ from mount to mount.
+ * Of an element that `closed` matches only its tag is written.
+ */
+export function pageOf(root: ParentNode, closed?: string): string {
   const ids = new Map<string, string>()
   const plain = (value: string): string => renameIds(value, (id) => ids.get(id) ?? ids.set(id, `#${ids.size}`).get(id)!)
   const lines: string[] = []
@@ -119,7 +130,7 @@ export function pageOf(root: ParentNode): string {
         .filter((name) => el[name] !== undefined && el[name] !== '' && el[name] !== false)
         .map((name) => `.${name}=${plain(String(el[name]))}`)
       lines.push(`${'  '.repeat(depth)}<${[el.tagName.toLowerCase(), ...attributes, ...state].join(' ')}>`)
-      if (el.tagName !== 'TEXTAREA') walk(el, depth + 1)
+      if (el.tagName !== 'TEXTAREA' && !(closed && el.matches(closed))) walk(el, depth + 1)
     }
     flush()
   }
@@ -128,34 +139,78 @@ export function pageOf(root: ParentNode): string {
   return lines.join('\n')
 }
 
+type Around = (content: VNodeChild) => VNodeChild
+
 interface Setup {
   /** What stands around the component: a theme, a parent it needs. */
-  around?: (content: VNodeChild) => VNodeChild
+  around?: Around
   /** Props of every mount. */
   props?: Record<string, unknown>
+}
+
+/** Mounts the page, does something on it, and gives it as text. */
+async function pageAfter(vnode: VNodeChild, act?: (root: HTMLElement) => unknown, probe?: Sample['probe'], closed?: string): Promise<string> {
+  const root = document.body.appendChild(document.createElement('div'))
+  const end = dom.mount(vnode, root)
+  await settled()
+  await act?.(root)
+  const seen = probe ? await probe(root) : ''
+  await settled()
+  // What a portal or a head tag shows is outside of the root.
+  const page = `${pageOf(document.body, closed)}\n${pageOf(document.head)}\n${String(seen)}`
+  end()
+  root.remove()
+
+  return page
+}
+
+/** Something that changes while the component is on the page, other than a prop: a click, or a new state of what it shows. */
+export interface Act {
+  /** The component with the state it shows. The state outlives the page. */
+  page: () => VNodeChild
+  act: (root: HTMLElement) => unknown
+  /** The page it has to look like afterwards. Default: `page` again, which shows the state as `act` left it. */
+  like?: () => VNodeChild
+}
+
+/**
+ * Does a component follow what it shows? One line for each act after which the page does not look like one that is mounted
+ * then, or that changes nothing. It finds a row of a keyed list that keeps what it was made with.
+ */
+export async function followsActs(acts: Record<string, Act>): Promise<string[]> {
+  const findings: string[] = []
+  // A live region says what has just happened. A page that is mounted afterwards has nothing to say.
+  const show = (vnode: VNodeChild, act?: Act['act']): Promise<string> => pageAfter(vnode, act, undefined, '[aria-live]')
+  for (const [name, { page, act, like = page }] of Object.entries(acts)) {
+    const before = await show(page())
+    const after = await show(page(), act)
+    const fresh = await show(like())
+    if (before === after) findings.push(`${name}: no effect`)
+    else if (after !== fresh) findings.push(`${name}: ${apart(after, fresh)}`)
+  }
+
+  return findings
+}
+
+/** The first line where two pages part. */
+function apart(page: string, fresh: string): string {
+  const lines = page.split('\n')
+  const wanted = fresh.split('\n')
+  let at = 0
+  while (lines[at] === wanted[at]) at++
+
+  return `${lines[at]?.trim() ?? 'nothing more'} and not ${wanted[at]?.trim() ?? 'nothing more'}`
 }
 
 /** Every change of every prop after which the page differs from a fresh mount. An empty list: the component follows its props. */
 export async function follows<Props>(component: unknown, samples: Partial<Samples<Props>>, { around = (content) => content, props = {} }: Setup = {}): Promise<Finding[]> {
   const findings: Finding[] = []
-  const show = async (vnode: VNodeChild, probe: Sample['probe'], act: () => void | Promise<void> = () => {}): Promise<string> => {
-    const root = document.body.appendChild(document.createElement('div'))
-    const end = dom.mount(around(vnode), root)
-    await settled()
-    await act()
-    const seen = probe ? await probe(root) : ''
-    await settled()
-    // What a portal or a head tag shows is outside of the root.
-    const page = `${pageOf(document.body)}\n${pageOf(document.head)}\n${String(seen)}`
-    end()
-    root.remove()
+  const show = (vnode: VNodeChild, probe: Sample['probe'], act?: () => Promise<void>): Promise<string> => pageAfter(around(vnode), act, probe)
 
-    return page
-  }
-
-  for (const [prop, given] of Object.entries(samples) as [string, Sample | Sample['values'] | string][]) {
+  for (const [prop, given] of Object.entries(samples) as [string, Sample | Sample['values'] | ReadOnce | string][]) {
     if (typeof given === 'string') continue
-    const { values, with: needed, probe, optional } = (Array.isArray(given) ? { values: given } : given) as Sample
+    const isOnce = 'once' in given
+    const { values, with: needed, probe, optional } = (isOnce ? { ...given, values: given.once } : Array.isArray(given) ? { values: given } : given) as Sample
     const fixed = { ...props, ...needed }
     const [first, second] = values
     // The compiler hands an `on…` prop over as it is: `onClick={pick()}` is asked for once, on every element and component.
@@ -166,6 +221,17 @@ export async function follows<Props>(component: unknown, samples: Partial<Sample
       const after = await fresh(second)
       if (before === after) {
         findings.push({ prop, written, step: 'no effect', page: before, fresh: after })
+        continue
+      }
+      if (isOnce) {
+        const value = reactivity.signal<unknown>(first)
+        const page = await show(write(component as ComponentFn, fixed, prop, () => value()), probe, async () => {
+          value.set(second)
+          await settled()
+        })
+        // Mounted again: the state behind a prop (an editor that has loaded) can look different after its first page.
+        const wanted = await fresh(first)
+        if (page !== wanted) findings.push({ prop, written, step: 'read once, but a part of the page changed', page, fresh: wanted })
         continue
       }
       const steps: [string, unknown[]][] = [

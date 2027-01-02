@@ -1,3 +1,4 @@
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <PackageBadge> — npm package install card (PR-K audit H2) ────────────
@@ -62,7 +63,7 @@ export function renderInstallRows(
   return rows
 }
 
-export function PackageBadge(props: PackageBadgeProps): VNodeChild {
+export const PackageBadge = /* @__PURE__ */ nativeCompat(function PackageBadge(props: PackageBadgeProps): VNodeChild {
   const rows = renderInstallRows(props.name, props.managers)
   return (
     <div class="pyreon-pkgbadge">
@@ -87,4 +88,4 @@ export function PackageBadge(props: PackageBadgeProps): VNodeChild {
       )}
     </div>
   )
-}
+})

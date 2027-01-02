@@ -18,6 +18,7 @@ import * as reactivity from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
 import * as runtimeDom from '@pyreon/runtime-dom'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createCommands } from '../commands'
 import { CommandEmpty, CommandInput, CommandList, CommandLoading, CommandPalette, usePalette } from '../components'
@@ -176,11 +177,11 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
     p.setQuery('zzz')
     await tick()
 
-    const back = document.querySelector('.pcmd-back') as HTMLButtonElement
-    const close = document.querySelector('.pcmd-close') as HTMLButtonElement
-    const empty = document.querySelector('.pcmd-empty') as HTMLElement
-    const live = document.querySelector('dialog output') as HTMLOutputElement
-    const dialog = document.querySelector('dialog') as HTMLDialogElement
+    const back = query<HTMLButtonElement>(document, '.pcmd-back')
+    const close = query<HTMLButtonElement>(document, '.pcmd-close')
+    const empty = query<HTMLElement>(document, '.pcmd-empty')
+    const live = query<HTMLOutputElement>(document, 'dialog output')
+    const dialog = query<HTMLDialogElement>(document, 'dialog')
     expect([back.getAttribute('aria-label'), close.getAttribute('aria-label'), empty.textContent, live.textContent]).toEqual(['Back', 'Close', 'No results', 'No results'])
     expect(dialog.getAttribute('aria-label')).toBe('Commands')
 
@@ -237,7 +238,7 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
 
     p.open('search')
     await tick()
-    const loading = document.querySelector('.pcmd-loading') as HTMLElement
+    const loading = query<HTMLElement>(document, '.pcmd-loading')
     expect(loading.textContent).toBe('Načítání…')
     lang.set('en')
     await tick()
@@ -277,8 +278,8 @@ export function Layout() {
     render(h(CommandPalette, { palette: p }, h(Layout, null)))
     p.open()
     await tick()
-    const back = document.querySelector('.my-back') as HTMLButtonElement
-    const empty = document.querySelector('.my-empty') as HTMLElement
+    const back = query<HTMLButtonElement>(document, '.my-back')
+    const empty = query<HTMLElement>(document, '.my-empty')
     expect([back.getAttribute('aria-label'), empty.textContent]).toEqual(['Back', 'No results'])
     lang.set('cs')
     await tick()

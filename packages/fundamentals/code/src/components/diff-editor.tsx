@@ -3,7 +3,7 @@ import { getOriginalDoc, MergeView, originalDocChangeEffect, unifiedMergeView } 
 import { ChangeSet, Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { VNodeChild } from '@pyreon/core'
-import { onUnmount, cx } from '@pyreon/core'
+import { cx, nativeCompat, onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { effect } from '@pyreon/reactivity'
 import { loadLanguage } from '../languages'
@@ -30,7 +30,7 @@ const readText = (value: string | Signal<string>): string =>
  * />
  * ```
  */
-export function DiffEditor(props: DiffEditorProps): VNodeChild {
+export const DiffEditor = /* @__PURE__ */ nativeCompat(function DiffEditor(props: DiffEditorProps): VNodeChild {
   // Props are read through `props.*`, never destructured: components run once,
   // so a destructured `theme` / `language` / `original` froze at the first
   // render and `<DiffEditor theme={mode()} />` never followed the signal.
@@ -212,4 +212,4 @@ export function DiffEditor(props: DiffEditorProps): VNodeChild {
   return (
     <div ref={containerRef} class={cx(['pyreon-diff-editor', props.class])} style={baseStyle} />
   )
-}
+})
