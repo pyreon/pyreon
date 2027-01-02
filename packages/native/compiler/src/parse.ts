@@ -97,6 +97,7 @@ import type { Unknown } from './route-follow'
 import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
 import { exportWithRole, packageOf, valueOf } from './route-value'
 import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
+import { desugarMethodProps } from './method-props-desugar'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
@@ -551,6 +552,7 @@ function parsePyreonClassic(
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
   // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
+  ctx.warnings.push(...desugarMethodProps(ast.program as AnyNode))
   // `export default interface Row { … }` declares `Row`, as `export interface Row { … }` does.
   for (const stmt of ast.program.body as AnyNode[]) {
     if (stmt.type === 'ExportDefaultDeclaration' && stmt.declaration?.type === 'TSInterfaceDeclaration') Object.assign(stmt, { type: 'ExportNamedDeclaration', specifiers: [], source: null })
