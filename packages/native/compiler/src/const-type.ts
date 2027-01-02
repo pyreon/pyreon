@@ -7,42 +7,13 @@
 
 import { isAbsolute, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
+import { constInitializer } from './const-initializer'
 import type { ImportResolution } from './module-index'
 import type { TypeIR } from './types'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
 type Node = any
-
-/** `init` without the layers that do not change its value, and whether one of them keeps its literal types. */
-export function constInitializer(init: Node | undefined): { readonly node: Node | undefined; readonly literal: boolean } {
-  let node = init
-  let literal = false
-  for (;;) {
-    if (node?.type === 'ParenthesizedExpression' || node?.type === 'TSSatisfiesExpression') node = node.expression
-    else if (node?.type === 'TSAsExpression') {
-      if (node.typeAnnotation?.type !== 'TSTypeReference' || node.typeAnnotation.typeName?.name !== 'const') return { node: undefined, literal: false }
-      literal = true
-      node = node.expression
-    } else if (frozenLiteral(node) !== undefined) node = frozenLiteral(node)
-    else return { node, literal }
-  }
-}
-
-/**
- * The argument of `Object.freeze(<a literal>)`. A frozen literal is the literal: nothing else holds it, and a write to
- * it throws on the web, where TypeScript already refuses it.
- */
-export function frozenLiteral(call: Node | undefined): Node | undefined {
-  if (call?.type !== 'CallExpression' || call.arguments?.length !== 1) return undefined
-  const callee = call.callee
-  if (callee?.type !== 'MemberExpression' || callee.computed === true) return undefined
-  if (callee.object?.name !== 'Object' || callee.property?.name !== 'freeze') return undefined
-  let inner = call.arguments[0] as Node
-  while (['ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression'].includes(inner?.type)) inner = inner.expression
-
-  return inner?.type === 'ArrayExpression' || inner?.type === 'ObjectExpression' ? call.arguments[0] : undefined
-}
 
 /** The strings of a constant list that keeps its literal types, or undefined for any other initializer. */
 function constStringList(init: Node | undefined): string[] | undefined {

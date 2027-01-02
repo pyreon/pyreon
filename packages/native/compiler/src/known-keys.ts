@@ -2,7 +2,7 @@
 // known when the code is compiled becomes the field, and any other key is reported. A `Record`, a list and a text keep the
 // subscript: they have one.
 
-import { constInitializer, frozenLiteral } from './const-type'
+import { constInitializer, frozenLiteral } from './const-initializer'
 import { forEachExpr } from './expr-walk'
 import { type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
 import { placeOf } from './parsed-binding'
