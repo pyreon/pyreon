@@ -1315,14 +1315,15 @@ public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
     }
     return out
 }
-public func pyreonSchemaUntyped(_ value: Any) -> Any {
+public func pyreonSchemaUntyped(_ value: Any?) -> Any {
     pyreonSchemaOptional(value) ?? PyreonUndefined()
 }
 public func pyreonSchemaObject(_ input: [String: Any]?) throws -> [String: Any] {
     guard let input else { throw PyreonSchemaError.wrongType(field: "", expected: "object") }
     return input
 }
-public func pyreonSchemaOptional(_ value: Any) -> Any? {
+public func pyreonSchemaOptional(_ value: Any?) -> Any? {
+    guard let value else { return nil }
     let mirror = Mirror(reflecting: value)
     guard mirror.displayStyle == .optional else { return value }
     return mirror.children.first.flatMap { pyreonSchemaOptional($0.value) }

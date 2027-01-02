@@ -207,6 +207,7 @@ import {
   inferMapFromPairsType,
   inferReturnType,
   inferType,
+  isListOfNumbers,
   methodReceiverType,
   mapFromPairsTypeProblem,
   normalizeNumericAlias,
@@ -653,6 +654,13 @@ function swiftCaseName(enumName: string | undefined, value: string): string {
 function emitAtStringPosition(emit: () => string): string {
   return withoutEnumContext(() => withExpectedType(undefined, emit))
 }
+
+/**
+ * Whether the place has a type that says nothing about what a value there is read from: in `show(['a'].map((t) => of(t)))`
+ * the list holds texts, whatever `show` takes. A list of numbers does say it: where the place wants fractions, a whole
+ * number written in the list is one.
+ */
+const isPlaceOfResult = (): boolean => _activeEnumType !== undefined || (_expectedType !== undefined && !isListOfNumbers(_expectedType))
 
 /** A string literal in what `emit` writes is a text, whatever union stands around it. */
 function withoutEnumContext(emit: () => string): string {
@@ -2637,7 +2645,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // inline. Inference seeding (infer-type.ts `valueConsts`) keeps ALL of them —
   // a mutated counter's TYPE is still correct; only INLINING is unsafe.
   const mutatedVars = writtenOwnNames(c.decls, _componentScopes)
-  _componentConsts = new Map(c.decls.filter((d): d is ConstIR => d.kind === 'value' && !mutatedVars.has(d.name)).map((d) => [d.name, d]))
+  _componentConsts = new Map(c.decls.filter((d): d is ConstIR => d.kind === 'value' && !mutatedVars.has(d.name)).map((d) => [d.name, withItsWords(d)]))
   _componentValueConstExprs = new Map([..._componentConsts].map(([name, d]) => [name, d.expr]))
   _membersOfConsts = new Map()
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
@@ -3422,6 +3430,10 @@ function swiftMembersOfConsts(inferCtx: InferenceCtx): string[] {
   return members
 }
 
+/** A constant of the component. A list of words says of which union they are: where it is read, the start of a signal for one, it is written out. */
+const withItsWords = (d: ConstIR): ConstIR =>
+  isListOfWords(d, _enumTyping) && d.expr.kind === 'array' && d.type?.kind === 'array' ? { ...d, expr: { ...d.expr, elementType: d.type.element } } : d
+
 const untypedConstMemberWarning = (name: string): string =>
   `The constant \`${name}\` is read where something nearer has a name that its value reads, so on iOS it is a property of the view, and the compiler cannot tell its type: this does not compile. Give the parameter or the local that stands nearer another name.`
 
@@ -3452,8 +3464,7 @@ function inlineValueConsts(expr: ExprIR): ExprIR {
       const isHidden = (at: ExprIR): boolean => at.kind === 'identifier' && [...readsOfConst(name)].some((read) => ownerOfKey(read, at) === 'nested')
       const next = substituteMatching(cur, {
         matches: (e) => e.kind === 'identifier' && e.name === name && ownerHere(name, e) !== 'nested',
-        // A list of words written by itself would be one of strings.
-        replacement: (e) => (isHidden(e) || isListOfWords(d, _enumTyping) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
+        replacement: (e) => (isHidden(e) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
         shadow: name,
       })
       if (next !== null) cur = next
@@ -6758,7 +6769,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
       const isProp = propRefName(e.callee, isPropsRef) !== null
       if (e.callee.kind === 'member' && !isProp) {
-        const obj = emitSwiftExpr(e.callee.object, indent)
+        const receiver = e.callee.object
+        const obj = isPlaceOfResult() ? emitAtStringPosition(() => emitSwiftExpr(receiver, indent)) : emitSwiftExpr(receiver, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
         // but every array/string method below hard-coded a plain dot, so the
@@ -7575,15 +7587,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // The subscript of an enum-typed read (`box.tags['k'] === 'plain'`, a map of union values) sits inside a
       // comparison / funnel that set the ENUM context for its literal side; the container and its key are not that
       // enum (`'k'` is a String key, never `.k`). Emit them outside it.
-      if (_activeEnumType !== undefined) {
-        const prevEnum = _activeEnumType
-        _activeEnumType = undefined
-        try {
-          return emitSwiftExpr(e, indent)
-        } finally {
-          _activeEnumType = prevEnum
-        }
-      }
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitSwiftExpr(e, indent))
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7632,6 +7636,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
     }
     case 'member': {
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitSwiftExpr(e, indent))
       // Reads rooted at a plugin declaration's binding (`flow.config.zoom`), then reads a plugin recognises by shape.
       const rooted = lowerPluginReceiver(
         e,
@@ -8245,7 +8250,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         (r) => `[${r}]`,
       )
       if (spreadConcat !== null) return spreadConcat
-      const elT = _expectedType?.kind === 'array' ? _expectedType.element : elementOfTexts(e.elements, _activeInferCtx)
+      const elT = _expectedType?.kind === 'array' ? _expectedType.element : (e.elementType ?? elementOfTexts(e.elements, _activeInferCtx))
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
@@ -8257,7 +8262,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         return elT === undefined || listElementType(elT, swiftType(elT)) === 'Any?' ? `([${values.join(', ')}] as [Any?])` : `[${values.join(', ')}]`
       }
 
-      return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+      const list = `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+
+      // `.a` alone names no type: the words of a constant (`withItsWords`) that are written where it is read.
+      return namedEnum(e.elementType, _enumTyping) === undefined || namedEnum(elT, _enumTyping) === undefined ? list : `${list} as [${swiftType(e.elementType!)}]`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -13905,9 +13913,16 @@ function swiftCaseClause(result: TypeIR | undefined, given: readonly (ExprIR | u
   const own = result === undefined ? undefined : unwrapOptionalType(result)
   const name = namedEnum(own?.kind === 'array' ? own.element : own, _enumTyping)
   if (name === undefined) return ''
-  const isCase = (x: ExprIR | undefined): boolean => x !== undefined && (x.kind === 'array' ? x.elements.some(isCase) : spellsEnumCase(x, name, _activeInferCtx))
+  const isCase = (x: ExprIR): boolean => spellsEnumCase(x, name, _activeInferCtx)
+  const hasCase = (x: ExprIR): boolean => {
+    if (x.kind === 'array') return x.elements.some(isCase)
+    if (x.kind === 'paren') return hasCase(x.inner)
+    if (x.kind === 'ternary') return hasCase(x.then) || hasCase(x.otherwise)
 
-  return given.some(isCase) ? ` -> ${swiftType(result!)}` : ''
+    return x.kind === 'logical' && (hasCase(x.left) || hasCase(x.right))
+  }
+
+  return given.some((x) => x !== undefined && (isCase(x) || hasCase(x))) ? ` -> ${swiftType(result!)}` : ''
 }
 
 function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {

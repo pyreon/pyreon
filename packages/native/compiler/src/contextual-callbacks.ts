@@ -19,7 +19,7 @@ import { isUntypedEmptyArray, optionalLiteralCasts } from './expr-utils'
 import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
-import { inferComputedReturnType, inferType, localBindingType, namedEnum, registerComponentFnReturns, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { inferComputedReturnType, inferType, isListOfNumbers, isTextOfEnum, localBindingType, namedEnum, registerComponentFnReturns, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { isShape, typeByValue, type TypeObserver } from './literal-type'
 import type { ImportedDeclarations } from './module-index'
 import { declaredNames, shadowingNames } from './module-state'
@@ -347,13 +347,20 @@ class Pass {
     if (expected.kind === 'map' || (expected.kind === 'typeRef' && ctx.structs.has(expected.name))) recordPlaceType(e, expected)
   }
 
-  /** A call that makes the list wanted: what its callback gives is an element of it (`rows.map((row) => ({ … }))`). */
+  /**
+   * A call that makes the list wanted: what its callback gives is an element of it (`rows.map((row) => ({ … }))`), or for a
+   * `flatMap` a part of it.
+   */
   private list(e: Call, expected: TypeIR, ctx: InferenceCtx): void {
     if (expected.kind !== 'array' || !isKnown(expected.element) || e.callee.kind !== 'member') return
     const { object, property } = e.callee
     if (SAME_ELEMENTS.has(property)) this.place(object, expected, ctx)
-    const callback = property === 'map' ? e.args[0] : property === 'from' && object.kind === 'identifier' && object.name === 'Array' ? e.args[1] : undefined
-    if (callback?.kind === 'arrow' && !isKnown(callback.returnAnnot) && callback.async !== true) callback.returnAnnot = expected.element
+    const isMap = property === 'map' || property === 'flatMap'
+    const callback = isMap ? e.args[0] : property === 'from' && object.kind === 'identifier' && object.name === 'Array' ? e.args[1] : undefined
+    if (callback?.kind !== 'arrow' || isKnown(callback.returnAnnot) || callback.async === true) return
+    if (property !== 'flatMap') callback.returnAnnot = expected.element
+    // `number[]` does not say whether its numbers are whole, and a list in the callback is written for what it holds.
+    else if (!isListOfNumbers(expected)) callback.returnAnnot = expected
   }
 
   private arrow(e: Arrow, expected: TypeIR): void {
@@ -473,12 +480,22 @@ class Pass {
     const seed = isFold && e.args[1] !== undefined ? inferType(e.args[1], ctx) : list.element
     const given: readonly TypeIR[] = isFold ? [seed, list.element, { kind: 'number' }] : isOrder ? [list.element, list.element] : [list.element, { kind: 'number' }]
 
-    return { type: { kind: 'function', params: given.map((type, i) => ({ name: `pyreonGiven${i}`, type })), returnType: { kind: 'unknown' } }, takes: read === undefined ? 2 : 1, isCondition: read === 'condition' }
+    return { type: { kind: 'function', params: given.map((type, i) => ({ name: `pyreonGiven${i}`, type })), returnType: isFold && this.isOther(seed, inferType(e, ctx), ctx) ? seed : { kind: 'unknown' } }, takes: read === undefined ? 2 : 1, isCondition: read === 'condition' }
+  }
+
+  /** Whether one of the two is a union of texts and the other a text. To TypeScript both are a string, natively a value is one of them. */
+  private isOther(a: TypeIR, b: TypeIR, ctx: InferenceCtx): boolean {
+    return isTextOfEnum(a, b, ctx.enums) || isTextOfEnum(b, a, ctx.enums)
   }
 
   private itemArrow(arrow: Arrow, { type, takes: count, isCondition }: ItemCallback, ctx: InferenceCtx): void {
     takes(arrow, count, [])
-    const types = arrow.params.map((_, i) => arrow.paramTypes?.[i] ?? type.params[i]?.type)
+    const given = type.params.map((p) => p.type)
+    // A parameter is what the list hands over, and the result of a fold what it starts with.
+    const own = (written: TypeIR | undefined, item: TypeIR | undefined): TypeIR | undefined => (written !== undefined && item !== undefined && this.isOther(written, item, ctx) ? item : written)
+    arrow.paramTypes = arrow.paramTypes?.map((written, i) => own(written, given[i]))
+    if (type.returnType.kind !== 'unknown') arrow.returnAnnot = type.returnType
+    const types = arrow.params.map((_, i) => arrow.paramTypes?.[i] ?? given[i])
     this.arrowBody(arrow, ctx, types, isCondition ? { kind: 'condition' } : resultOf(arrow.returnAnnot))
   }
 

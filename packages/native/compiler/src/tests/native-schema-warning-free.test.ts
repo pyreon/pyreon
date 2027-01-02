@@ -60,6 +60,14 @@ export function check(name: string): boolean {
 }
 `
 
+/** A value whose type the compiler does not know is an optional on both targets. */
+const UNTYPED = `import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+export const Named = zodSchema(z.object({ name: z.string().optional() }))
+export function given(v: unknown) { return Named.parse({ name: v }).value.name ?? 'none' }
+export function chosen(v: unknown) { return Named.parse({ name: v ?? undefined }).value.name ?? 'none' }
+`
+
 const CORPUS: readonly [string, string][] = [
   ['zod', ZOD],
   ['valibot', VALIBOT],
@@ -106,4 +114,24 @@ describe('schema emit is warning-free on both toolchains', () => {
       300_000,
     )
   }
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: a value without a known type keeps its value or its nil, and swiftc reports no warning',
+    () => {
+      const { out, warnings } = runSwiftSchema(schemaCode(UNTYPED, 'swift').code, 'print(given("a"), given(nil), chosen("b"), chosen(nil))')
+      expect(out).toEqual(['a none b none'])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinSchema())(
+    'Kotlin: a value without a known type keeps its value or its nil, and kotlinc reports no warning',
+    () => {
+      const { out, warnings } = runKotlinSchema(schemaCode(UNTYPED, 'kotlin').code, '    println(listOf(given("a"), given(null), chosen("b"), chosen(null)).joinToString(" "))')
+      expect(out).toEqual(['a none b none'])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
 })

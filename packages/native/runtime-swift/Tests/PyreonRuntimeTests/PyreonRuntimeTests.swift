@@ -533,9 +533,11 @@ final class PyreonRuntimeTests: XCTestCase {
         // An untyped value: a boxed nil optional is `undefined` (not proven null), a boxed value unwraps, a JSON null stays.
         let boxedNil: Any = Optional<String>.none as Any
         XCTAssertTrue(pyreonSchemaUntyped(boxedNil) is PyreonUndefined)
+        XCTAssertTrue(pyreonSchemaUntyped(nil) is PyreonUndefined)
         XCTAssertTrue(pyreonSchemaUntyped(NSNull()) is NSNull)
         XCTAssertEqual(pyreonSchemaUntyped(Optional("v") as Any) as? String, "v")
         XCTAssertNil(pyreonSchemaOptional(boxedNil))
+        XCTAssertNil(pyreonSchemaOptional(nil))
         XCTAssertEqual(pyreonSchemaOptional(Optional(Optional("v")) as Any) as? String, "v")
     }
 

@@ -18,7 +18,7 @@ export function unifyTypes(types: readonly TypeIR[]): TypeIR | undefined {
   const values: TypeIR[] = []
   const nils: TypeIR[] = []
   for (const t of types) split(t, values, nils)
-  const value = types.some(isAny) ? anyOf(values) : values.reduce<TypeIR | undefined>((all, v) => (all === undefined ? undefined : unifyValues(all, v)), values[0])
+  const value = types.some(isAny) ? anyOf(values) : values.slice(1).reduce<TypeIR | undefined>((all, v) => (all === undefined ? undefined : unifyValues(all, v)), values[0])
   if (value === undefined || nils.length === 0) return value
   const nilKinds = [...new Map(nils.map((n) => [n.kind, n])).values()]
 

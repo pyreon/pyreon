@@ -621,9 +621,10 @@ function synthFieldType(
     const t = inferField(value)
     const inferred = inferredFieldType(value, t)
     if (inferred !== null) return inferred
-    // A value of a string-literal union (`{ mode: m }`): the field is that enum, which encodes as its raw string on
+    // A value of a string-literal union (`{ mode: m }`), or a list of them: the field is that enum, which encodes as its raw string on
     // both targets — the JSON the web sends (#4972). Without it the literal fell back to a tuple, which is no payload.
-    if (t.kind === 'typeRef' && t.args.length === 0 && isEnum?.(t.name) === true) return t
+    const held = t.kind === 'array' && value.kind !== 'array' ? t.element : t
+    if (held.kind === 'typeRef' && held.args.length === 0 && isEnum?.(held.name) === true) return t
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
@@ -631,10 +632,10 @@ function synthFieldType(
   }
   // Array literal → array of the (homogeneous) element type — nested objects
   // (`[{ sub: {…} }]`) synthesize an element struct; scalar-literal elements
-  // give a scalar element. A TYPED empty array (`[] as string[]`) says its
-  // element type itself.
+  // give a scalar element. A list that says its element type (`[] as string[]`,
+  // the words of a constant) has that one.
   if (value.kind === 'array') {
-    if (value.elements.length === 0 && value.elementType !== undefined && value.elementType.kind !== 'unknown') {
+    if (value.elementType !== undefined && value.elementType.kind !== 'unknown') {
       return { kind: 'array', element: value.elementType }
     }
     const el = synthArrayElementType(value.elements, structs, keys, inferField, isEnum)

@@ -197,6 +197,7 @@ import {
   inferMapFromPairsType,
   inferReturnType,
   inferType,
+  isListOfNumbers,
   methodReceiverType,
   mapFromPairsTypeProblem,
   normalizeNumericAlias,
@@ -595,6 +596,13 @@ let _activeEnumType: string | undefined
 function emitAtStringPosition(emit: () => string): string {
   return withoutEnumContext(() => withExpectedTypeKotlin(undefined, emit))
 }
+
+/**
+ * Whether the place has a type that says nothing about what a value there is read from: in `show(['a'].map((t) => of(t)))`
+ * the list holds texts, whatever `show` takes. A list of numbers does say it: where the place wants fractions, a whole
+ * number written in the list is one.
+ */
+const isPlaceOfResult = (): boolean => _activeEnumType !== undefined || (_expectedTypeKotlin !== undefined && !isListOfNumbers(_expectedTypeKotlin))
 
 /** A string literal in what `emit` writes is a text, whatever union stands around it. */
 function withoutEnumContext(emit: () => string): string {
@@ -5505,7 +5513,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
       const isProp = propRefName(e.callee, isPropsRef) !== null
       if (e.callee.kind === 'member' && !isProp) {
-        const obj = emitKotlinExpr(e.callee.object, indent)
+        const receiver = e.callee.object
+        const obj = isPlaceOfResult() ? emitAtStringPosition(() => emitKotlinExpr(receiver, indent)) : emitKotlinExpr(receiver, indent)
         // A method call whose RECEIVER chain is optional must keep the chain
         // optional: `m?.handles?.filter(…)`. The member emit already
         // propagates `?.` for a property read, but every array/string method
@@ -6155,15 +6164,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // The subscript of an enum-typed read (`box.tags['k'] === 'plain'`, a map of union values) sits inside a
       // comparison / funnel that set the ENUM context for its literal side; the container and its key are not that
       // enum (`'k'` is a String key, never `.k`). Emit them outside it.
-      if (_activeEnumType !== undefined) {
-        const prevEnum = _activeEnumType
-        _activeEnumType = undefined
-        try {
-          return emitKotlinExpr(e, indent)
-        } finally {
-          _activeEnumType = prevEnum
-        }
-      }
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitKotlinExpr(e, indent))
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -6194,6 +6195,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return `${emitKotlinExpr(e.object, indent)}[${kotlinListIndex(e.object, e.index, indent)}]`
     }
     case 'member': {
+      if (isPlaceOfResult()) return emitAtStringPosition(() => emitKotlinExpr(e, indent))
       // Reads rooted at a plugin declaration's binding (`flow.config.zoom`), then reads a plugin recognises by shape.
       const rooted = lowerPluginReceiver(
         e,

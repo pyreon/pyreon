@@ -23,6 +23,7 @@ Native: the place that a value or a function is written for gives it its type, a
 - A method after `?.` has the type of what it is called on: `names()?.map((name) => name.length)`. So `price?.toString()` and `price?.toFixed(2)` build.
 - `const label = function (n: number) { … }` is the function that the arrow is, in a component too.
 - A function with a parameter, `void` and no braces is part of the build: `const put = (v: number): void => count.set(v)`.
+- The list that a call starts from keeps its own type: in `show(['a', 'b'].map((text) => modeOf(text)))` the texts were written as words of the union that `show` takes.
 - A list of words in a component has its type: `const modes: Mode[] = ['grid', 'list']` there did not build for iOS.
 
 Upgrade: manual — nothing changes for an app whose types all have different fields. Where two types have the same fields and one object goes to places of both, a build for iOS or Android stops at the object and asks for its type: write it (`const home: Place = { id: 1, name: 'Home' }`), and give the places of the other type an object of their own. Swift or Kotlin that you wrote by hand and that reads a generated type sees `Any?` where the source has a union such as `string | number`, or `unknown`. A generated Swift `struct` with such a field is not `Codable`, and a service that stores it as JSON is named by a warning; give the field one kind.

@@ -179,6 +179,49 @@ export function Inputs(props: { onText: (s: string) => void; onMode: (m: Mode) =
   )
 }`
 
+const LISTS = `${HEAD}
+type Mode = 'list-view' | 'grid'
+function modeOf(s: string): Mode { return s === 'g' ? 'grid' : 'list-view' }
+export function Lists(props: { onModes: (ms: Mode[]) => void }) {
+  const modes = signal<Mode[]>([])
+  const sizes = signal<number[]>([1.5])
+
+  return (
+    <Stack>
+      <Button onPress={() => modes.set(['g', 'x'].map((s) => modeOf(s)))}>one</Button>
+      <Button onPress={() => modes.update((all) => all.concat(['g'].map((s) => modeOf(s))))}>two</Button>
+      <Button onPress={() => props.onModes((['grid', 'list-view'] as Mode[]).filter((m) => m !== 'grid'))}>three</Button>
+      <Button onPress={() => sizes.set([1, 2].filter((n) => n > 1))}>four</Button>
+      <Text>{modes().join()}{sizes().join()}</Text>
+    </Stack>
+  )
+}`
+
+const STARTS = `import { computed, signal } from '@pyreon/reactivity'
+import { Button, Stack, Text } from '@pyreon/primitives'
+type Mode = 'list-view' | 'grid'
+function show(ms: Mode[]): number { return ms.length }
+export function Starts() {
+  const modes: Mode[] = ['list-view', 'grid']
+  const chosen = signal<Mode[]>(modes)
+  const first = signal(modes[0]!)
+  const second = signal<Mode>(modes[1] ?? 'grid')
+  const many = signal(modes.length)
+  const texts = signal<string[]>(modes)
+  const has = signal(modes.includes('grid'))
+  const more = signal<Mode[]>([...modes, 'grid'])
+  const box = signal({ all: modes, n: 1 })
+  const others = computed(() => modes.filter((m) => m !== first()))
+  const at = computed(() => show(modes) + modes.indexOf(first()))
+
+  return (
+    <Stack>
+      <Text>{chosen().join()}{second()}{many()}{texts().join()}{has() ? 'y' : 'n'}{more().join()}{box().all.length}{others().join()}{at()}</Text>
+      <Button onPress={() => box.set({ all: modes, n: 2 })}>{modes.join()}</Button>
+    </Stack>
+  )
+}`
+
 describe('a component with functions and operators in every place', () => {
   it('a function has the parameters and the result of its place, and is called with what the place takes', () => {
     const swift = emit(FUNCTIONS, 'swift')
@@ -214,7 +257,20 @@ describe('a component with functions and operators in every place', () => {
     ]) expect(kotlin).toContain(text)
   })
 
-  for (const [name, source] of [['functions', FUNCTIONS], ['operators', OPERATORS], ['handlers', HANDLERS]] as const) {
+  it('a list that a call starts from keeps its own type; whole numbers in it are fractions where the place wants those', () => {
+    const swift = emit(LISTS, 'swift')
+    for (const text of ['modes = ["g", "x"].map(', 'modes = (modes + ["g"].map(', 'onModes((["grid", "list-view"]).filter(']) expect(swift).toContain(text)
+    const kotlin = emit(LISTS, 'kotlin')
+    for (const text of ['modes = listOf("g", "x").map(', 'modes = (modes + listOf("g").map(', 'onModes((listOf("grid", "list-view")).filter(', 'sizes = listOf(1.0, 2.0).filter(']) expect(kotlin).toContain(text)
+  })
+
+  it('the start of a signal can read a constant that is a list of words', () => {
+    const swift = emit(STARTS, 'swift')
+    for (const text of ['chosen: [Mode] = ([.listView, .grid] as [Mode])', 'first: Mode = ([.listView, .grid] as [Mode])[0]', 'texts: [String] = (["list-view", "grid"])', 'var all: [Mode]']) expect(swift).toContain(text)
+    expect(emit(STARTS, 'kotlin')).toContain('data class __Obj0(var all: List<Mode>, var n: Long)')
+  })
+
+  for (const [name, source] of [['functions', FUNCTIONS], ['operators', OPERATORS], ['handlers', HANDLERS], ['lists', LISTS], ['starts', STARTS]] as const) {
     it.runIf(isSwiftcAvailable())(`${name} compile for iOS`, () => {
       expect(validateSwiftWithStubs(emit(source, 'swift'))).toMatchObject({ ok: true })
     }, 600_000)

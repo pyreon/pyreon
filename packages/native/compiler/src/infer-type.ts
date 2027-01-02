@@ -1709,6 +1709,14 @@ export function isTextOfEnum(wanted: TypeIR, actual: TypeIR, enums: EnumTyping |
   return to.kind === 'string' && namedEnum(from, enums) !== undefined
 }
 
+/** Whether `t` is a list of numbers, or of such lists. */
+export function isListOfNumbers(t: TypeIR): boolean {
+  const list = unwrapOptionalType(t)
+  if (list.kind !== 'array') return false
+
+  return unwrapOptionalType(list.element).kind === 'number' || isListOfNumbers(list.element)
+}
+
 /** What a callback gives: the type of its body, or the text or union of texts its result is declared to be (`told`). */
 function callbackResult(told: TypeIR | undefined, body: TypeIR, enums: EnumTyping | undefined): TypeIR {
   if (told === undefined || told.kind === 'unknown') return body
@@ -2663,9 +2671,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // because the canonical `Array(n).fill(v)` shape has `Array(n)` as
         // the object, which does NOT infer as an array — so gating on
         // `objType.kind === 'array'` would miss it (→ `Any`). A generic
-        // `arr.fill(v)` on a real array also lands here with the same result.
+        // `arr.fill(v)` on a real array also lands here with the same result, and a word of a union stays one.
         if (method === 'fill' && expr.args.length === 1) {
-          return { kind: 'array', element: inferType(expr.args[0]!, ctx) }
+          const value = inferType(expr.args[0]!, ctx)
+
+          return { kind: 'array', element: callbackResult(objType.kind === 'array' ? objType.element : undefined, value, ctx.enums) }
         }
         // A date's `toJSON()` (no JavaScript number has one) is its ISO string; `valueOf()` is the receiver itself
         // (the emitters' lowering of both). An untyped receiver is a date too (a signal seeded with `new Date(…)`),
@@ -2744,6 +2754,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(cb.body, scratch)
                 }
+                bodyType = callbackResult(cb.returnAnnot, bodyType, ctx.enums)
                 if (bodyType.kind === 'array') return bodyType
               }
 
@@ -2811,6 +2822,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(reducer.body, scratch)
                 }
+                bodyType = callbackResult(reducer.returnAnnot, bodyType, ctx.enums)
                 if (bodyType.kind !== 'unknown') return bodyType
               }
 
@@ -3321,14 +3333,12 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // array is `[that]`; a heterogeneous / un-inferrable / empty array
       // degrades to `unknown` (safe — the prior behaviour).
       const els = expr.elements
-      // A TYPED-EMPTY array (`[] as T[]`) carries its element type — mirror it so
-      // a computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
-      if (els.length === 0) {
-        return expr.elementType !== undefined
-          ? { kind: 'array', element: expr.elementType }
-          : { kind: 'unknown' }
-      }
+      // `[] as T[]`, and the words of a constant with an annotation, carry their element type: a computed / reduce-seed
+      // over it types `[T]` instead of degrading to `Any`.
+      if (expr.elementType !== undefined) return { kind: 'array', element: expr.elementType }
+      if (els.length === 0) return { kind: 'unknown' }
       if (els.some((el) => isMixed(el, ctx))) return listOfSeveralKinds(els, ctx)
+
       let elemType: TypeIR | undefined
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.
