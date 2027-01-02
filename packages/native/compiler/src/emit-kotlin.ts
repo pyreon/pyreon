@@ -728,6 +728,12 @@ function intLiteralValue(e: ExprIR): number | undefined {
   return undefined
 }
 
+/** Is `e` a text that the source writes out, and not the empty one? */
+const isNonEmptyText = (e: ExprIR): boolean => e.kind === 'literal' && typeof e.value === 'string' && e.value !== ''
+
+/** The web reads `$$`, `$&`, `` $` `` and `$'` in a replacement as marks. Kotlin's own methods write them as they stand. */
+const mayHoldReplacementMark = (e: ExprIR): boolean => e.kind !== 'literal' || typeof e.value !== 'string' || e.value.includes('$')
+
 /**
  * An argument to a Kotlin API whose parameter is `Int` — a subscript,
  * `take`/`drop`, `padStart`, `String.repeat`, `List(n)`, a Compose param.
@@ -5586,6 +5592,21 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             break
           case 'indexOf':
           case 'lastIndexOf':
+            if (prop === 'lastIndexOf' && recvKind === 'string') {
+              // Kotlin starts at the last character, so an empty text is found one place before the end. The web
+              // starts at the end, and a position that is not a number is the end too.
+              const from = e.args[1]
+              if (from === undefined && !isNonEmptyText(e.args[0]!)) {
+                return kotlinLongOf(`${obj}${objDot}lastIndexOf(${argExprs[0]!}, Int.MAX_VALUE)`)
+              }
+              if (from !== undefined && e.args.length === 2) {
+                const at = kotlinFloatness(from) === 'double'
+                  ? `(${argExprs[1]!}).let { if (it.isNaN()) Int.MAX_VALUE else maxOf(0, it.toInt()) }`
+                  : `maxOf(0, ${kotlinIntArg(from, indent)})`
+
+                return kotlinLongOf(`${obj}${objDot}lastIndexOf(${argExprs[0]!}, ${at})`)
+              }
+            }
             if (e.args.length === 1) return kotlinLongOf(`${obj}${objDot}${prop}(${argExprs[0]!})`)
             if (prop === 'indexOf' && e.args.length === 2) {
               const lowered = kotlinPositionedSearch(
@@ -5824,10 +5845,12 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             break
           case 'replaceAll':
             // JS `str.replaceAll(a, b)` → Kotlin `String.replace(a, b)`
-            // (Kotlin's `replace` is replace-ALL — faithful; Swift uses
-            // `replacingOccurrences`).
-            if (e.args.length === 2)
+            // (Kotlin's `replace` is replace-ALL), or the runtime's where
+            // the replacement may hold a mark (`$&`).
+            if (e.args.length === 2) {
+              if (mayHoldReplacementMark(e.args[1]!)) return `${obj}${objDot}pyreonReplaceAll(${argExprs.join(', ')})`
               return `${obj}${objDot}replace(${argExprs[0]!}, ${argExprs[1]!})`
+            }
             break
           case 'replace':
             // JS `str.replace(a, b)` with a STRING pattern replaces only the
@@ -5844,6 +5867,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             // the other uncompilable, and no warning on either. "Deliberately
             // not mapped" only holds if something catches the shape.
             if (e.args.length === 2) {
+              if (mayHoldReplacementMark(e.args[1]!)) return `${obj}${objDot}pyreonReplace(${argExprs.join(', ')})`
               return `${obj}${objDot}replaceFirst(${argExprs[0]!}, ${argExprs[1]!})`
             }
             break

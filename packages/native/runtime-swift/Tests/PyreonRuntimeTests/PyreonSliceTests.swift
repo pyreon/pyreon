@@ -57,4 +57,54 @@ final class PyreonSliceTests: XCTestCase {
         XCTAssertTrue(pyreonEndsWith("a👍b", "👍", 3))
         XCTAssertFalse(pyreonEndsWith("ab", "abc", 2))
     }
+
+    // JavaScript compares code units, Swift's own methods compare visible characters.
+    func testTextIsComparedByCodeUnits() {
+        let accent = "e\u{301}"
+        XCTAssertTrue(accent.pyreonStartsWith("e"))
+        XCTAssertTrue(accent.pyreonEndsWith("\u{301}"))
+        XCTAssertTrue(accent.pyreonIncludes("e"))
+        XCTAssertFalse(accent.pyreonIncludes("\u{e9}"))
+        XCTAssertFalse(accent.pyreonStartsWith("\u{e9}"))
+        XCTAssertFalse("K".pyreonEndsWith("\u{212a}"))
+        XCTAssertTrue("a\r\nb".pyreonIncludes("\n"))
+        XCTAssertTrue("a-b".dropFirst().pyreonStartsWith("-"))
+        XCTAssertEqual("re\u{301}sume\u{301}".pyreonSplit("e").map(\.utf16.count), [1, 4, 1])
+        XCTAssertEqual(accent.pyreonReplace("e", "a").utf16.map { $0 }, "a\u{301}".utf16.map { $0 })
+        XCTAssertEqual("\u{e9}".pyreonReplaceAll(accent, "a"), "\u{e9}")
+    }
+
+    func testAnEmptySearchMatchesEverywhere() {
+        XCTAssertTrue("abc".pyreonStartsWith(""))
+        XCTAssertTrue("abc".pyreonEndsWith(""))
+        XCTAssertTrue("abc".pyreonIncludes(""))
+        XCTAssertTrue("".pyreonIncludes(""))
+        XCTAssertEqual(pyreonLastIndexOf("abc", ""), 3)
+        XCTAssertEqual("abc".pyreonSplit(""), ["a", "b", "c"])
+        XCTAssertEqual("".pyreonSplit(""), [])
+        XCTAssertEqual("".pyreonSplit(","), [""])
+        XCTAssertEqual("abc".pyreonReplace("", "-"), "-abc")
+        XCTAssertEqual("abc".pyreonReplaceAll("", "-"), "-a-b-c-")
+        XCTAssertEqual("".pyreonReplaceAll("", "-"), "-")
+    }
+
+    func testLastIndexOfMatchesJavaScript() {
+        XCTAssertEqual(pyreonLastIndexOf("🇨🇿a-b-a", "a"), 8)
+        XCTAssertEqual(pyreonLastIndexOf("a-b-c", "-", 2), 1)
+        XCTAssertEqual(pyreonLastIndexOf("a-b-c", "-", 2.9), 1)
+        XCTAssertEqual(pyreonLastIndexOf("a-b-c", "-", .nan), 3)
+        XCTAssertEqual(pyreonLastIndexOf("a-b-c", "a", -5), 0)
+        XCTAssertEqual(pyreonLastIndexOf("abc", "x"), -1)
+        XCTAssertEqual(pyreonLastIndexOf("a", "abc"), -1)
+    }
+
+    func testReplacementMarksMatchJavaScript() {
+        XCTAssertEqual("a-b-c".pyreonReplace("-", "[$&]"), "a[-]b-c")
+        XCTAssertEqual("a-b-c".pyreonReplaceAll("-", "$$"), "a$b$c")
+        XCTAssertEqual("a-b-c".pyreonReplaceAll("-", "$`"), "aaba-bc")
+        XCTAssertEqual("a-b-c".pyreonReplaceAll("-", "$'"), "ab-cbcc")
+        XCTAssertEqual("a-b".pyreonReplace("-", "$1$"), "a$1$b")
+        XCTAssertEqual("aaaa".pyreonReplaceAll("aa", "b"), "bb")
+        XCTAssertEqual("abc".pyreonReplace("x", "$&"), "abc")
+    }
 }

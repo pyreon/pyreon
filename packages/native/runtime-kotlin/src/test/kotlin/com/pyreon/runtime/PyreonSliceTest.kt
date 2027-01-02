@@ -25,5 +25,13 @@ fun main() {
     expect(pyreonSubstring("hello", 10), "", "substring(10) on a shorter string is empty")
     expect(pyreonSubstring("hello", -2, 2), "he", "a negative bound reads as 0")
     expect(pyreonSubstring("hello", 3, 1), "el", "start > end swaps")
+    expect("a-b-c".pyreonReplace("-", "[\$&]"), "a[-]b-c", "replace() reads \$& as the match, and only the first one")
+    expect("a-b-c".pyreonReplaceAll("-", "\$\$"), "a\$b\$c", "\$\$ is one \$")
+    expect("a-b-c".pyreonReplaceAll("-", "\$`"), "aaba-bc", "\$` is the text before the match")
+    expect("a-b-c".pyreonReplaceAll("-", "\$'"), "ab-cbcc", "\$' is the text after the match")
+    expect("a-b".pyreonReplace("-", "\$1\$"), "a\$1\$b", "any other \$ stays")
+    expect("abc".pyreonReplaceAll("", "-"), "-a-b-c-", "an empty search matches before every unit and at the end")
+    expect("".pyreonReplaceAll("", "-"), "-", "an empty text has one empty match")
+    expect("abc".pyreonReplace("x", "\$&"), "abc", "no match, no change")
     println("[PyreonSliceTest] all smoke tests passed")
 }

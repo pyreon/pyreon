@@ -1423,10 +1423,7 @@ function swiftPositionedSearch(
     case 'endsWith':
       return `pyreonEndsWith(${obj}, ${x}, ${pos})`
     case 'split':
-      return (
-        `{ () -> [String] in let __pyParts = ${obj}.components(separatedBy: ${x}); let __pyLimit = ${pos}; ` +
-        `return __pyLimit < 0 ? __pyParts : Array(__pyParts.prefix(__pyLimit)) }()`
-      )
+      return `pyreonSplit(${obj}, ${x}, ${pos})`
   }
 }
 
@@ -6770,8 +6767,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             }
             break
           case 'includes':
+            // A text holds a text unit by unit, and an empty one always: Swift's `contains` answers for whole characters,
+            // and `false` for an empty text. A receiver of no known type may be either, so the helper takes both.
             if (e.args.length === 1) {
-              return `${obj}${objDot}contains(${argExprs[0]!})`
+              return `${obj}${objDot}${recvKind === 'array' ? 'contains' : 'pyreonIncludes'}(${argExprs[0]!})`
             }
             if (e.args.length === 2) {
               const lowered = swiftPositionedSearch('includes', recvKind, e, argExprs)
@@ -6795,15 +6794,18 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           case 'lastIndexOf':
             // JS `.lastIndexOf(x)` → Swift `lastIndex(of:) ?? -1` (ARRAY form —
             // the mirror of indexOf's array branch). The raw emit was a
-            // SILENT fail ("no dynamic member 'lastIndexOf'"). String
-            // receivers keep the generic emit + a named warning below.
-            if (e.args.length === 1) {
+            // SILENT fail ("no dynamic member 'lastIndexOf'"). A string
+            // receiver goes through the runtime, like `indexOf`.
+            if (e.args.length === 1 || e.args.length === 2) {
               const liT = inferType(e.callee.object, _activeInferCtx)
-              if (liT.kind === 'array') {
+              if (liT.kind === 'string') return `pyreonLastIndexOf(${obj}, ${argExprs.join(', ')})`
+              if (liT.kind === 'array' && e.args.length === 1) {
                 return `(${obj}${objDot}lastIndex(of: ${argExprs[0]!}) ?? -1)`
               }
+            }
+            if (e.args.length === 1) {
               _emitWarnings.push(
-                `.lastIndexOf on a non-array receiver has no Swift lowering yet — emitting the raw call, which fails to compile. Use a supported shape or compute the index differently.`,
+                `.lastIndexOf on a receiver that is not known to be an array or a string has no Swift lowering yet — emitting the raw call, which fails to compile. Use a supported shape or compute the index differently.`,
               )
             }
             break
@@ -6865,16 +6867,16 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               return `Double(Array(${obj}${objDot}utf16)[Int(${argExprs[0]!})])`
             break
           case 'startsWith':
-            // JS String.startsWith → Swift `hasPrefix` (Kotlin's
+            // Not Swift's `hasPrefix`, which compares whole characters (Kotlin's
             // startsWith is valid as-is, no mapping there).
-            if (e.args.length === 1) return `${obj}${objDot}hasPrefix(${argExprs[0]!})`
+            if (e.args.length === 1) return `${obj}${objDot}pyreonStartsWith(${argExprs[0]!})`
             if (e.args.length === 2) {
               const lowered = swiftPositionedSearch('startsWith', recvKind, e, argExprs)
               if (lowered !== null) return lowered
             }
             break
           case 'endsWith':
-            if (e.args.length === 1) return `${obj}${objDot}hasSuffix(${argExprs[0]!})`
+            if (e.args.length === 1) return `${obj}${objDot}pyreonEndsWith(${argExprs[0]!})`
             if (e.args.length === 2) {
               const lowered = swiftPositionedSearch('endsWith', recvKind, e, argExprs)
               if (lowered !== null) return lowered
@@ -6905,11 +6907,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             }
             break
           case 'split':
-            // JS `str.split(sep)` → Swift `components(separatedBy:)`
-            // (Foundation; multi-char separator, returns [String], faithful
-            // to JS string-separator split). Kotlin's `split` matches JS
-            // as-is, so it needs no mapping there.
-            // A STRING separator goes through `pyreonSplit`: `components(separatedBy: "")` returned the whole string
+            // JS `str.split(sep)` with a STRING separator goes through `pyreonSplit`: Foundation's
+            // `components(separatedBy:)` compares whole characters, and an empty separator gives it the whole string
             // as one element, where the web splits into UTF-16 code units.
             if (
               recvKind === 'string' &&
@@ -6920,7 +6919,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               return `pyreonSplit(${obj}, ${argExprs.join(', ')})`
             }
             if (e.args.length === 1)
-              return `${obj}${objDot}components(separatedBy: ${argExprs[0]!})`
+              return `${obj}${objDot}pyreonSplit(${argExprs[0]!})`
             if (e.args.length === 2) {
               const lowered = swiftPositionedSearch('split', recvKind, e, argExprs)
               if (lowered !== null) return lowered
@@ -7154,40 +7153,11 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               return `(${obj}${objDot}firstIndex(where: ${argExprs[0]!}) ?? -1)`
             break
           case 'replaceAll':
-            // JS `str.replaceAll(a, b)` → Swift `replacingOccurrences(of:with:)`
-            // (both replace EVERY occurrence — faithful, unlike `replace`,
-            // which is first-only in JS and handled below). Kotlin's
-            // `String.replace(a, b)` is also replace-all.
-            if (e.args.length === 2) {
-              return `${obj}${objDot}replacingOccurrences(of: ${argExprs[0]!}, with: ${argExprs[1]!})`
-            }
-            break
           case 'replace':
-            // JS `str.replace(a, b)` with a STRING pattern replaces only the
-            // FIRST occurrence. Swift has no stdlib one-liner for that, so this
-            // is an IIFE (the same shape the single-spread object copy uses)
-            // over `replacingOccurrences(of:with:options:range:)` bounded to the
-            // first match: a non-nil range replaces INSIDE it, i.e. once; a nil
-            // range means the needle is absent, where replace-all is also a
-            // no-op. Every operand is bound as a parameter so the receiver and
-            // the search string are each evaluated exactly ONCE — the receiver
-            // appears twice in the body (as the string and to locate the range).
-            //
-            // This arm used to be absent on the reasoning that the first-vs-all
-            // mismatch made `replace` unmappable. The decision was right and the
-            // FALLTHROUGH was not: an unmapped method is emitted verbatim, so
-            // `s.replace(a, b)` became a Swift call with no such signature
-            // (`missing argument label 'with:'`) — a HARD compile error — while
-            // Kotlin compiled the identical-looking line and quietly replaced
-            // ALL occurrences. No warning on either. "Deliberately not mapped"
-            // only holds if something catches the shape.
-            if (e.args.length === 2) {
-              return (
-                `{ (s: String, f: String, r: String) -> String in ` +
-                `s.replacingOccurrences(of: f, with: r, options: [], range: s.range(of: f)) }` +
-                `(${obj}, ${argExprs[0]!}, ${argExprs[1]!})`
-              )
-            }
+            // JS `str.replace(a, b)` with a STRING pattern replaces the FIRST occurrence, `replaceAll` every one. The
+            // runtime does both: Foundation's `replacingOccurrences` finds the same letter spelled in another way,
+            // finds nothing for an empty pattern, and writes the web's marks (`$&`) as they stand.
+            if (e.args.length === 2) return `${obj}${objDot}${prop === 'replace' ? 'pyreonReplace' : 'pyreonReplaceAll'}(${argExprs.join(', ')})`
             break
           case 'flat':
             // JS `arr.flat()` (one level) → Swift `flatMap { $0 }` (Kotlin:

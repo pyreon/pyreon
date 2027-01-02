@@ -114,9 +114,9 @@ describe('seedless `.reduce(fn)` and `str.replace(a, b)`', () => {
     )
   })
 
-  it('str.replace(a, b) lowers to the FIRST-occurrence IIFE; a 1-arg call falls through', () => {
+  it('str.replace(a, b) lowers to the runtime\'s first-match replace; a 1-arg call falls through', () => {
     expect(decl(`  const a = computed(() => s().replace('a', 'b'))`).code).toContain(
-      'range: s.range(of: f)',
+      's.pyreonReplace("a", "b")',
     )
     expect(decl(`  const a = computed(() => s().replace('a'))`).code).toContain('s.replace("a")')
   })

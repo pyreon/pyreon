@@ -2033,6 +2033,19 @@ public func pyreonAt<T>(_ xs: [T?], _ i: Double) -> T? { nil }
 public func pyreonIndexOf(_ s: String, _ search: String, _ from: Int = 0) -> Int { 0 }
 public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> Bool { false }
 public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) -> Bool { false }
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Int = Int.max) -> Int { 0 }
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Double) -> Int { 0 }
+extension StringProtocol {
+  public func pyreonStartsWith(_ search: String) -> Bool { false }
+  public func pyreonEndsWith(_ search: String) -> Bool { false }
+  public func pyreonIncludes(_ search: String) -> Bool { false }
+  public func pyreonReplace(_ search: String, _ replacement: String) -> String { "" }
+  public func pyreonReplaceAll(_ search: String, _ replacement: String) -> String { "" }
+  public func pyreonSplit(_ separator: String) -> [String] { [] }
+}
+extension Sequence where Element: Equatable {
+  public func pyreonIncludes(_ element: Element) -> Bool { false }
+}
 public final class PyreonDatabase {
   public init() {}
   public func insert(_ collection: String, _ record: PyreonRecord) {}
