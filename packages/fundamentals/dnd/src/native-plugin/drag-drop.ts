@@ -18,6 +18,7 @@
 // time), and `canDrop` is evaluated when the drop lands rather than while hovering.
 
 import {
+  kotlinMapPair,
   staticPropKey,
   unwrapTypeLayers,
   type CallRecognizer,
@@ -300,7 +301,7 @@ const draggableDecl: DeclEmitter = {
     kotlin(decl, ctx) {
       const { fields, disabled } = draggableOf(decl)
       const name = ctx.ident(decl.name)
-      const data = fields.length === 0 ? 'emptyMap()' : `mapOf(${fields.map((f) => `${ctx.stringLiteral(f.name)} to ${ctx.expr(f.value, 2)}`).join(', ')})`
+      const data = fields.length === 0 ? 'emptyMap()' : `mapOf(${fields.map((f) => kotlinMapPair(ctx.stringLiteral(f.name), ctx.expr(f.value, 2))).join(', ')})`
       const off = disabled === null ? '' : `, { ${ctx.expr(disabled, 2)} }`
       return [`${name}.bind({ ${data} }${off})`]
     },

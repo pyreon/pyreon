@@ -13,6 +13,9 @@ const SWIFT_LOOSER = [' == ', ' != ', ' === ', ' !== ', ' < ', ' > ', ' <= ', ' 
 /** Operators that bind looser than Kotlin's `?:` (named checks, comparison, equality, logical, assignment). */
 const KOTLIN_LOOSER = [' == ', ' != ', ' === ', ' !== ', ' < ', ' > ', ' <= ', ' >= ', ' && ', ' || ', ' in ', ' !in ', ' is ', ' !is ', ' = ']
 
+/** What binds looser than Kotlin's `to`, an infix function: all of those, and `?:` itself. */
+const KOTLIN_LOOSER_THAN_INFIX = [...KOTLIN_LOOSER, ' ?: ']
+
 /** Kotlin expressions that run to the end of the text: `if (c) a else b ?: d` would put the `?: d` in the else branch. */
 const KOTLIN_OPEN_ENDED = /^(if|when|try)\b/
 
@@ -99,4 +102,18 @@ export function kotlinElvisOperand(code: string, side: 'left' | 'right'): string
   const open = side === 'left' && KOTLIN_OPEN_ENDED.test(code.trimStart())
 
   return open || hasTopLevelOperator(code, KOTLIN_LOOSER, '${') ? `(${code})` : code
+}
+
+/**
+ * One entry of a Kotlin map. `to` is an infix function: it binds tighter than `?:`, a comparison, `&&` and `||`, so
+ * `"a" to n > 1L` is `("a" to n) > 1L`, which does not build. A key or a value with such an operator at its top level is
+ * parenthesized, and so is a key that is an `if` / `when` / `try`, whose last branch would take the `to` with it. A value
+ * that is an `if` runs to the end of the entry by itself.
+ */
+export function kotlinMapPair(key: string, value: string): string {
+  const looser = (code: string): boolean => hasTopLevelOperator(code, KOTLIN_LOOSER_THAN_INFIX, '${')
+  const k = KOTLIN_OPEN_ENDED.test(key) || looser(key) ? `(${key})` : key
+  const v = !/^if\b/.test(value) && looser(value) ? `(${value})` : value
+
+  return `${k} to ${v}`
 }

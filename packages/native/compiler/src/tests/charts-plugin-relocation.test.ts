@@ -63,6 +63,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'kotlinHttpRequestArgs',
       'kotlinIdent',
       'kotlinKeyConstant',
+      'kotlinMapPair',
       'kotlinMember',
       'kotlinSendLines',
       'kotlinStr',

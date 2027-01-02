@@ -12,7 +12,7 @@ import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
-import { kotlinElvisOperand } from './coalesce-operand'
+import { kotlinElvisOperand, kotlinMapPair } from './coalesce-operand'
 import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, kotlinDateSerializer } from './date-json'
@@ -4447,7 +4447,7 @@ function emitKotlinMapFromPairs(
     )
     const v = emitKotlinAgainst(mt.kind === 'map' ? mt.value : undefined, pairs.value, indent)
 
-    return `${src}.associate { ${kotlinIdent(p)} -> ${k} to ${v} }.toMutableMap()`
+    return `${src}.associate { ${kotlinIdent(p)} -> ${kotlinMapPair(k, v)} }.toMutableMap()`
   } finally {
     _activeEnumType = prevEnum
     if (had) _kotlinExprInferCtx.locals.set(p, prev!)
@@ -6518,7 +6518,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // Seeded `new Map([[k,v],…])` → `mutableMapOf(k to v, …)`.
         if (e.entries && e.entries.length > 0) {
           const body = e.entries
-            .map(([k, v]) => `${emitKotlinExpr(k, indent)} to ${emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent)}`)
+            .map(([k, v]) => kotlinMapPair(emitKotlinExpr(k, indent), emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent)))
             .join(', ')
 
           return `mutableMapOf(${body})`
@@ -6611,7 +6611,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       if (mt?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
         // Kotlin infers an empty map's types from nowhere (`mutableStateOf(mutableMapOf())` does not build).
         if (e.fields.length === 0) return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>()`
-        const entries = e.fields.map((f) => kotlinMapEntry(f.name, f.value, mt, indent)).map(([k, v]) => `${k} to ${v}`)
+        const entries = e.fields.map((f) => kotlinMapEntry(f.name, f.value, mt, indent)).map(([k, v]) => kotlinMapPair(k, v))
 
         return `mutableMapOf(${entries.join(', ')})`
       }
