@@ -42,6 +42,8 @@ import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { ElementNames } from './written-names'
 import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
+import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
+import { EMPTY_OBJECT_LITERAL_WARNING, noteAddedLiterals, writtenTypeAt } from './record-literal'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
@@ -226,6 +228,7 @@ import {
   enumTyping,
   annotatedBindingType,
   keepsWrittenOptional,
+  presentRecordType,
   localBindingType,
   mapAnnotation,
   namedEnum,
@@ -757,7 +760,7 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
  * (`swiftIntoEnum`). An enum value under a `string` annotation is its raw value.
  */
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
+  const steer = d.type && (writtenTypeAt(d.type, d.expr) ?? (d.expr.kind === 'object' || d.expr.kind === 'array' ? d.type : undefined))
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
 
   return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
@@ -901,6 +904,13 @@ function expectedStructFor(fields: readonly { name: string }[]): string | null {
   for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
+}
+
+/** `value` where a place of type `place` takes it: a literal of a `Record`, and `{}`, are written as the type of the place. */
+function emitSwiftInto(place: TypeIR, value: ExprIR, indent: number): string {
+  const type = writtenTypeAt(place, value)
+
+  return type === undefined ? emitSwiftExpr(value, indent) : withExpectedType(type, () => emitSwiftExpr(value, indent))
 }
 
 function withExpectedType<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -4177,6 +4187,7 @@ function emitSwiftViewHelper(
  */
 function emitSwiftViewBlock(b: ViewBlock, indent: number): string[] {
   const pad = ' '.repeat(indent)
+  nameFields(b, _activeInferCtx)
   switch (b.kind) {
     case 'empty':
       return [`${pad}EmptyView()`]
@@ -4622,6 +4633,7 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 let _typedClosureLet = false
 
 function emitSwiftStatement(s: StatementIR, indent: number): string {
+  nameFields(s, _activeInferCtx)
   switch (s.kind) {
     // `let out: string` with no initializer. Always `var`: the whole point of
     // the shape is that a later statement assigns it. Swift's definite-
@@ -4689,7 +4701,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const bindsAnnotated = optionalEnumString || keepsWrittenOptional(s, inferType(s.expr, _activeInferCtx), _activeInferCtx)
       const spelledType =
-        (emptyLiteral || nilInit) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
+        (emptyLiteral || nilInit) && s.declaredType !== undefined ? (presentRecordType(s, _activeInferCtx) ?? s.declaredType) : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
       const absentAnn = absentInit ? ': Never?' : ''
       const ann = spelledType === undefined ? absentAnn : `: ${swiftType(spelledType)}`
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
@@ -4707,11 +4719,12 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // An array of enum elements is a String array the same way (`const xs: V[] = ['a']` is `["a"]`): steered to the
       // enum, its elements were cases with no type to resolve against (`[.a]`, which does not compile).
       const steer =
-        s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
+        (s.declaredType && writtenTypeAt(s.declaredType, s.expr)) ??
+        (s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
           ? s.declaredType.kind === 'array' && namedEnum(s.declaredType.element, _enumTyping) !== undefined
             ? { kind: 'array' as const, element: annotatedBindingType(s.declaredType.element, _enumTyping) }
             : s.declaredType
-          : undefined
+          : undefined)
       try {
         const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
         return `${kw} ${swiftIdent(s.name)}${ann} = ${swiftAtStringPosition(s.declaredType, s.expr, value)}`
@@ -4721,7 +4734,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftInto(inferType(s.target, _activeInferCtx), s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -5717,6 +5730,7 @@ function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent
 }
 
 function emitSwiftExpr(e: ExprIR, indent: number): string {
+  nameFields(e, _activeInferCtx)
   const guarded = guardedName(e)
   try {
     return guarded === undefined ? emitSwiftExprIn(e, indent) : guardedEmit(() => emitSwiftExprIn(e, indent), guarded)
@@ -5852,6 +5866,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         }
       }
       if (e.callee.kind === 'identifier' && (e.callee.name === ERROR_MESSAGE_FN || e.callee.name === ERROR_STRING_FN)) _needsSwiftThrown = true
+      noteAddedLiterals(e, _activeInferCtx, _argExpectedTypes)
       // `handle.dispatch(…)` and any other call on a binding a plugin's declaration created.
       const pluginLowered = lowerPluginMemberCall(e, 'swift', _pluginScope, () =>
         swiftEmitContext(indent),
@@ -7364,6 +7379,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      reportUnknownKey(e, _activeInferCtx, _emitWarnings)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7801,7 +7817,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent)))})`
+          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftInto(inferType(e.left, _activeInferCtx), e.right, indent)))})`
         } finally {
           _activeEnumType = prev
         }
@@ -8019,13 +8035,14 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           el.kind === 'spread' && inferType(el.argument, _activeInferCtx).kind === 'string' ? [el.argument] : [],
         ),
       )
+      const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
+      const beside = (el: ExprIR) => (elT === undefined ? emitSwiftExpr(el, indent) : emitSwiftInto(elT, el, indent))
       const spreadConcat = buildArraySpreadConcat(
         e.elements,
-        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitSwiftExpr(el, indent)})` : emitSwiftExpr(el, indent)),
+        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitSwiftExpr(el, indent)})` : beside(el)),
         (r) => `[${r}]`,
       )
       if (spreadConcat !== null) return spreadConcat
-      const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
@@ -8266,6 +8283,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
  * models), and the bail site already knows which field defeated it.
  */
 function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
+  if (fields.length === 0 && !_emitWarnings.includes(EMPTY_OBJECT_LITERAL_WARNING)) _emitWarnings.push(EMPTY_OBJECT_LITERAL_WARNING)
   const causes: string[] = []
   for (const f of fields) {
     const why = untypeableFieldReason(
@@ -9524,6 +9542,7 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
   // 'String' has no member 'id'"). Any OTHER by-shape (computed keys) has
   // no Swift KeyPath analog → NAMED warning + the \.id fallback so swiftc
   // names the site (never silent).
+  if (each && by?.value.kind === 'arrow') nameRowFields(unwrapAccessorArrow(each.value), by.value, _activeInferCtx, _emitWarnings)
   let idKey = 'id'
   if (by && by.value.kind === 'arrow') {
     const b = by.value
@@ -13444,6 +13463,7 @@ function swiftChildBranch(e: ExprIR): boolean {
 }
 
 function emitSwiftChild(c: ChildIR, indent: number): string {
+  nameFields(c, _activeInferCtx)
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`, #5253).
   if (c.expr.kind === 'paren') return emitSwiftChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)

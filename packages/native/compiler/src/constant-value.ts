@@ -6,7 +6,7 @@
  * would give its own to `timeout`. So a name of such a value that stands for a plain constant is replaced by it, and one that
  * the component has as well is reported.
  */
-import { frozenLiteral } from './const-type'
+import { frozenLiteral } from './const-initializer'
 import { staticPropKey, unwrapTypeLayers } from './plugin-ast'
 import { placeOf } from './parsed-binding'
 
