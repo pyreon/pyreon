@@ -61,8 +61,10 @@ export interface ServerDataHost {
   shownPath: () => string
   /** `shownPath` is not on screen any more: its last provider left, or `resetScope()` took it away. */
   pageGone: () => boolean
-  /** Whether navigation generation `gen` is still the current one. */
-  isCurrent: (gen: number) => boolean
+  /** Whether navigation generation `gen` is still the current one, and no later refresh has answered for `to`. */
+  isCurrent: (gen: number, to: ResolvedRoute) => boolean
+  /** The server has answered the refresh of `to`. */
+  hasAnswered: (to: ResolvedRoute) => void
 }
 
 /** The server-loader data client a router uses (see {@link serverData}). */
@@ -140,8 +142,9 @@ const httpError = (res: Response, cause?: unknown): Error =>
  * straight away and be refused again): otherwise the route shows its error
  * state, reported, until data comes back or a navigation commits.
  */
-function refuseShownData(host: ServerDataHost, href: string, status: number): ServerDataOutcome {
+function refuseShownData(host: ServerDataHost, { href, to }: ServerDataRequest, status: number): ServerDataOutcome {
   const { router } = host
+  host.hasAnswered(to)
   if (host.mode === 'history' && router._busy() === 0 && reloadOnce(host.shownPath())) return { action: 'cancel' }
   const error = new Error(
     `[Pyreon Router] revalidate() of "${href}": the server answered HTTP ${status} without the route's data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.`,
@@ -299,11 +302,11 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
-    if (!host.isCurrent(gen)) return { action: 'cancel' }
+    if (!host.isCurrent(gen, to)) return { action: 'cancel' }
     // A page, not the endpoint's JSON: never `res.json()` it.
     if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
-    if (!host.isCurrent(gen)) return { action: 'cancel' }
+    if (!host.isCurrent(gen, to)) return { action: 'cancel' }
     // A guard's `notFound()` (#5114): the data of the not-found page the
     // server chose, used only when this browser renders that same page (its
     // guards denied too); otherwise a denial as below.
@@ -341,7 +344,7 @@ function pageAnswer(host: ServerDataHost, request: ServerDataRequest, res: Respo
   // A proxy's 5xx page: the server failed, it refused nobody.
   if (!res.redirected && res.status >= 500) throw httpError(res)
 
-  return refuseShownData(host, request.href, res.status)
+  return refuseShownData(host, request, res.status)
 }
 
 /** A revalidate answered without data: a loader failure keeps the data on screen, anything else refuses it. */
@@ -358,7 +361,7 @@ function revalidateWithoutData(
     throw httpError(res)
   }
 
-  return refuseShownData(host, request.href, res.status)
+  return refuseShownData(host, request, res.status)
 }
 
 /** Data (or a not-found answer) for the chain: applied, and this tab's document-load belt released. */
@@ -370,6 +373,7 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   const data = payload.notFound === true ? {} : payload.data
   // Not the endpoint's answer (a proxy, a maintenance page): the page on screen keeps what it has.
   if (!data && request.revalidate) return
+  host.hasAnswered(to)
   for (let i = 0; i < to.matched.length; i++) {
     const r = to.matched[i]
     // Only the records this navigation flagged as remote get applied;

@@ -126,6 +126,8 @@ export interface ResolvedRoute<
    * nothing there, and the page keeps its data.
    */
   _failures?: unknown[] | undefined
+  /** @internal Set in a `revalidate()`: its number among the refreshes. Of two that overlap the later one counts. */
+  _since?: number | undefined
   /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
