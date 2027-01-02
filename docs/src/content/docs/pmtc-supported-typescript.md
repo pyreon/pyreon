@@ -140,7 +140,7 @@ function deleteAt(items: string[], index: number): string[] {
 | `const fn = (a, b) => expr` | ✅ Full | Expression-body arrow |
 | `const fn = (a, b) => { ... }` | ✅ Full | Block-body arrow |
 | `function fn(a, b) { ... }` | ✅ Full | Function declaration (PR landed Round-1) |
-| A value on some paths only (`if (…) return null; return 'x'`, `return;`, no `return` at the end) | ✅ Full (since 0.64) | The result is optional (`String?`), and a path without a value gives `undefined`. In a callback whose result nobody takes (an event handler, `onMount`, a timer, `forEach`) a `return` only leaves it |
+| A value on some paths only (`if (…) return null; return 'x'`, `return;`, no `return` at the end) | ✅ Full (since 0.64) | The result is optional (`String?`), and a path without a value gives `undefined`. A `switch` at the end that names every value of a union of texts or a `boolean` needs no `return` after it. In a callback of `filter`, `find`, `some` and the like such a path says no. In a callback whose result nobody takes (an event handler, `onMount`, a timer, `forEach`) a `return` only leaves it |
 | `return save()` where `save` gives nothing | ✅ Full (since 0.64) | The call runs, then the function returns |
 | `switch` | ✅ Full | Since 0.64 a case without a `break` runs on into the next one, `default` may stand anywhere, `break` leaves the `switch` and `continue` the loop around it |
 | `outer: for (…)`, `outer: while (…)`, `outer: do { … }` with `break outer` / `continue outer` | ✅ Full | On a counting `for` and on `do … while` since 0.64 |

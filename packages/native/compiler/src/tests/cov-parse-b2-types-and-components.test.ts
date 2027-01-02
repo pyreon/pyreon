@@ -188,9 +188,9 @@ describe('parse.ts — tryHelperFnFromArrowConst', () => {
     expect(r.code.match(/func Row\(/g)).toHaveLength(1)
   })
 
-  it('declines a VOID-bodied arrow (no top-level return)', () => {
+  it('makes a function of an arrow without a `return` too', () => {
     const r = swift(`const log = (x: number) => { console.log(x) }` + APP)
-    expect(r.code).not.toContain('func log')
+    expect(r.code).toContain('func log_(_ x: Int) {')
   })
 })
 

@@ -18,41 +18,43 @@ export function mapReturns(stmts: readonly StatementIR[], change: (s: Extract<St
 
 const LEAVES: ReadonlySet<StatementIR['kind']> = new Set(['return', 'throw', 'break', 'continue'])
 
-/**
- * Whether a path runs off the end of `stmts`, so the function gives `undefined` there. `namesAll` answers for a `switch`
- * without a `default` whether its cases are all there are.
- */
-export function runsOffEnd(stmts: readonly StatementIR[], namesAll: (s: Switch) => boolean = () => false): boolean {
+/** Whether the cases of a `switch` without a `default` are all there are. */
+type NamesAll = (s: Switch) => boolean
+
+/** Whether a path runs off the end of `stmts`, so the function gives `undefined` there. Nothing behind a `return` runs. */
+export const runsOffEnd = (stmts: readonly StatementIR[], namesAll: NamesAll = () => false): boolean => stmts.every((s) => goesOn(s, namesAll))
+
+/** Whether what stands behind `s` can run. */
+function goesOn(s: StatementIR, namesAll: NamesAll): boolean {
   const ends = (list: readonly StatementIR[]): boolean => runsOffEnd(list, namesAll)
-  const last = stmts.at(-1)
-  if (last === undefined) return true
-  switch (last.kind) {
+  switch (s.kind) {
     case 'if':
-      return last.elseBody === undefined || ends(last.then) || ends(last.elseBody)
+      return s.elseBody === undefined || ends(s.then) || ends(s.elseBody)
     case 'switch':
-      return last.cases.some((c) => ends(c.body) || breaksOut(c.body)) || !(last.cases.some((c) => c.tests.length === 0) || namesAll(last))
+      return s.cases.some((c) => ends(c.body) || breaksOut(c.body)) || !(s.cases.some((c) => c.tests.length === 0) || namesAll(s))
     case 'try':
-      return ends(last.finallyBody ?? []) && [last.body, last.catchBody ?? last.body].some(ends)
+      return ends(s.finallyBody ?? []) && [s.body, s.catchBody ?? s.body].some(ends)
     case 'while':
     case 'do-while':
-      return !(last.cond.kind === 'literal' && last.cond.value === true) || breaksOut(last.body, last.label)
+      return !(s.cond.kind === 'literal' && s.cond.value === true) || breaksOut(s.body, s.label)
     default:
-      return !LEAVES.has(last.kind)
+      return !LEAVES.has(s.kind)
   }
 }
 
 /** The `switch` that a body with a result ends in has no other way out, or TypeScript had asked for a `return` after it. */
 function withClosedSwitch(stmts: readonly StatementIR[]): StatementIR[] {
-  const last = stmts.at(-1)
-  if (last === undefined) return []
-  const closed = ((): StatementIR => {
-    if (last.kind === 'switch') return last.cases.some((c) => c.tests.length === 0) ? last : { ...last, isComplete: true }
-    if (last.kind === 'if') return last.elseBody === undefined ? last : mapNestedStatementLists(last, withClosedSwitch)
+  if (!runsOffEnd(stmts)) return [...stmts]
+  const isEnd = (s: StatementIR): boolean => !goesOn(s, () => true)
+  const last = stmts.findLast(isEnd) ?? stmts.at(-1)
 
-    return last.kind === 'try' ? { ...last, body: withClosedSwitch(last.body), ...(last.catchBody ? { catchBody: withClosedSwitch(last.catchBody) } : {}) } : last
-  })()
+  return stmts.map((s): StatementIR => {
+    if (s !== last) return s
+    if (s.kind === 'switch') return s.cases.some((c) => c.tests.length === 0) ? s : { ...s, isComplete: true }
+    if (s.kind === 'if') return s.elseBody === undefined ? s : mapNestedStatementLists(s, withClosedSwitch)
 
-  return [...stmts.slice(0, -1), closed]
+    return s.kind === 'try' ? { ...s, body: withClosedSwitch(s.body), ...(s.catchBody ? { catchBody: withClosedSwitch(s.catchBody) } : {}) } : s
+  })
 }
 
 /** What an app reports when a value that the types rule out reaches a `switch`. */
@@ -99,6 +101,30 @@ export function completedBody(stmts: readonly StatementIR[], { type, isAlwaysThe
   // One `return` too many is only unreachable; one too few does not build.
   return runsOffEnd(body) ? [...body, { kind: 'return', expr: absent() }] : body
 }
+
+/** Whether a body gives a value on one path and nothing on another. */
+export const givesSometimes = (stmts: readonly StatementIR[]): boolean => {
+  const gives = { value: false, nothing: runsOffEnd(stmts, () => true) }
+  mapReturns(stmts, (s) => {
+    gives[s.expr === undefined ? 'nothing' : 'value'] = true
+
+    return [s]
+  })
+
+  return gives.value && gives.nothing
+}
+
+/** The body of a callback that is asked a question: giving nothing says no. */
+export function completedAnswer(stmts: readonly StatementIR[]): StatementIR[] {
+  const no = (): ExprIR => ({ kind: 'literal', value: false })
+  const body = mapReturns(stmts, (s) => [s.expr === undefined ? { ...s, expr: no() } : s])
+
+  return runsOffEnd(body) ? [...body, { kind: 'return', expr: no() }] : body
+}
+
+/** The build stops: on Android the list would hold `kotlin.Unit` where the web has `undefined`. */
+export const openCallbackMessage = (method: string): string =>
+  `[Pyreon] The callback of \`${method}\` gives a value on one path and nothing on another, and the type of the value is not known. End every path with a \`return\`, and write the type of what it gives: \`(row): string | undefined => { … }\`.`
 
 /** The warning for a function that can end without a `return` and whose result type says nothing about `undefined`. */
 export const unsureEndWarning = (name: string, type: string): string =>

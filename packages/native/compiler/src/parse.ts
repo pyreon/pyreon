@@ -8085,14 +8085,17 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
   }
 }
 
+/** A block beside other statements (`{ const a = 1; say(a) } say(b)`) as a statement that always runs. */
+const asStatement = (st: AnyNode): AnyNode => (st.type === 'BlockStatement' ? { ...st, type: 'IfStatement', test: { ...st, type: 'Literal', value: true }, consequent: st } : st)
+
 /**
  * `switch (x) { case 'a': …; break; default: … }`. Consecutive empty `case`s share the body after them (Swift
  * `case "a", "b":`, Kotlin `"a", "b" ->`).
  *
  * A braced body (`case 1: { … }`) is the idiomatic way to scope a `const` to one case; Swift and Kotlin scope every case
- * body on their own, so the braces flatten away. The statements go through the BLOCK walker, not one `parseStatement` at
- * a time, so the shapes only it handles (a multi-declarator `const a = 1, b = 2`, a destructuring declaration) work in a
- * case exactly as in a function body.
+ * body on their own, so the braces flatten away, but for a body that runs on into the next one (`nativeCases`). The
+ * statements go through the BLOCK walker, not one `parseStatement` at a time, so the shapes only it handles (a
+ * multi-declarator `const a = 1, b = 2`, a destructuring declaration) work in a case exactly as in a function body.
  */
 function parseSwitch(node: AnyNode, ctx: ParseCtx): StatementIR {
   const groups: CaseGroup[] = []
@@ -8102,17 +8105,19 @@ function parseSwitch(node: AnyNode, ctx: ParseCtx): StatementIR {
   for (const sc of (node.cases as AnyNode[] | undefined) ?? []) {
     if (sc.test === null || sc.test === undefined) isDefault = true
     else tests.push(parseExpr(sc.test, ctx))
-    const flat = ((sc.consequent as AnyNode[] | undefined) ?? []).flatMap((st) => (st.type === 'BlockStatement' ? ((st.body as AnyNode[] | undefined) ?? []) : [st]))
+    const written = (sc.consequent as AnyNode[] | undefined) ?? []
+    const isBlock = written[0]?.type === 'BlockStatement' && written.slice(1).every((st) => st.type === 'BreakStatement')
+    const flat = isBlock ? [...((written[0]!.body as AnyNode[] | undefined) ?? []), ...written.slice(1)] : written.map(asStatement)
     if (flat.length === 0) continue
     // Nothing after a `break` of the case itself runs.
     const end = flat.findIndex((st) => st.type === 'BreakStatement' && !st.label)
     const body = parseStatementBlock({ type: 'BlockStatement', body: end === -1 ? flat : flat.slice(0, end) }, ctx)
-    groups.push({ tests: isDefault ? [] : tests, body, runsOn: end === -1 && runsOffEnd(body) })
+    groups.push({ tests: isDefault ? [] : tests, body, runsOn: end === -1 && runsOffEnd(body), isBlock })
     tests = []
     isDefault = false
   }
   // `case`s at the end without a body do nothing, which is not what the `default` does.
-  if (tests.length > 0 && !isDefault) groups.push({ tests, body: [], runsOn: false })
+  if (tests.length > 0 && !isDefault) groups.push({ tests, body: [], runsOn: false, isBlock: false })
 
   return { kind: 'switch', discriminant, cases: nativeCases(groups) }
 }

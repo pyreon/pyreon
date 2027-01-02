@@ -237,6 +237,8 @@ import {
   bodyOfFunction,
   helperResults,
   settledArrow,
+  settleListCallback,
+  settlePropCallback,
   unsureEnd,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
@@ -5748,6 +5750,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
   // string-literal union. Read on its raw value, typed as the String it is (enum-string.ts).
   const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitSwiftExpr(onString, indent)
+  settleListCallback(e, _activeInferCtx)
   switch (e.kind) {
     case 'literal':
       if (typeof e.value === 'string') {
@@ -13170,6 +13173,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // An enum-typed prop takes its case, an object literal for a record prop is the map (`<Badge mode="on" />` → `mode: .on`), as every other typed position does.
       // A String into an enum prop is looked up by its raw value (`swiftIntoEnum`).
       if (isUserComponent) refuseNilIntoUntyped(a.value, inferType(a.value, _activeInferCtx), expected, `the prop \`${a.name}\` of \`${e.tag}\``)
+      settlePropCallback(a.value, expected, _activeInferCtx)
       const raw = swiftAtStringPosition(
         expected,
         a.value,
@@ -13187,6 +13191,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // Recover the camelCase prop name by re-adding the `on` prefix +
       // upper-casing the first letter.
       const { name: propName, type } = callbackProp(a.name, _componentPropsMap.get(e.tag) ?? [])
+      settlePropCallback(a.handler, type, _activeInferCtx)
       argEntries.push({
         name: propName,
         part: `${swiftArgLabel(propName)}: ${emitSwiftCallbackArg(calledCallback(a.handler, type, swiftHandlerScope()), indent, readsResult(type))}`,

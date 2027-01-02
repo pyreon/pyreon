@@ -12,6 +12,7 @@ import { componentNames, pressInKotlin, pressInSwift, pressOnWeb } from './press
 const HEAD = `
 import { signal } from '@pyreon/reactivity'
 import { Button } from '@pyreon/primitives'
+type Kind = 'a' | 'b' | 'c'
 function say(line: string): void { console.log(line) }`
 
 const FILE = `
@@ -28,6 +29,12 @@ function runsOnIntoDefault(n: number): string {
 function runsOnWithItsOwn(n: number): string {
   let s = ''
   switch (n) { case 1: { const word = 'a'; s = s + word } case 2: { const word = 'b'; if (n > 5) break; s = s + word } case 3: { const word = 'c'; s = s + word } }
+  return s
+}
+function runsOnFromBraces(n: number): string {
+  const word = 'x'
+  let s = ''
+  switch (n) { case 1: { const word = 'inner'; s = s + word } case 2: s = s + word; case 3: { const word = 'last'; s = s + word } s = s + word }
   return s
 }
 function runsOnWithAnother(n: number): string {
@@ -107,7 +114,7 @@ function countsToALabel(n: number): string {
 const SRC = `${HEAD}${FILE}
 export function Cases() {
   const go = () => {
-    for (const n of [1, 2, 3, 4, 5]) say(runsOn(n) + '/ ' + runsOnIntoDefault(n) + runsOnWithItsOwn(n) + runsOnWithAnother(n))
+    for (const n of [1, 2, 3, 4, 5]) say(runsOn(n) + '/ ' + runsOnIntoDefault(n) + runsOnWithItsOwn(n) + runsOnFromBraces(n) + ' ' + runsOnWithAnother(n))
     say(runsOnSometimes(1, true) + ' ' + runsOnSometimes(1, false) + ' ' + runsOnSometimes(2, true) + ' ' + runsOnSometimes(3, true))
     for (const n of [1, 2, 3]) say(defaultFirst(n) + ' ' + emptyLast(n))
     say(leavesEarly(1, true) + ' ' + leavesEarly(1, false) + ' ' + leavesEarly(2, true))
@@ -129,10 +136,13 @@ export function Loops() {
 }
 export function InAHandler() {
   const n = signal(1)
+  const kind = signal<Kind>('c')
   const word = signal('')
   const go = () => {
     switch (n()) { case 1: word.set('one'); if (word() === 'one') break; say('never'); case 2: say('never') }
     say(word())
+    switch (n()) { case 1: { const word = 'hides'; say(word) } case 2: say(word()) }
+    switch (kind()) { case 'a': say('never'); break; case 'b': say('never') }
     switch (word()) { case 'one': say('matched'); case 'two': say('ran on'); break; default: say('never') }
     say('end')
   }

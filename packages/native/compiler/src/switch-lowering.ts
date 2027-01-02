@@ -24,16 +24,22 @@ export interface CaseGroup {
   readonly tests: Switch['cases'][number]['tests']
   readonly body: StatementIR[]
   readonly runsOn: boolean
+  /** Written in braces: no other body sees what it declares. */
+  readonly isBlock: boolean
 }
 
 const declaredIn = (stmts: readonly StatementIR[]): string[] => stmts.flatMap((s) => (s.kind === 'let' || s.kind === 'declare' ? [s.name] : []))
 
-/** Two bodies that each declare a name had braces of their own, which the second one gets back. */
-function inOneBody(body: StatementIR[], next: StatementIR[]): StatementIR[] {
-  const names = new Set(declaredIn(body))
-  if (!declaredIn(next).some((name) => names.has(name))) return [...body, ...next]
+const inBlock = (then: StatementIR[]): StatementIR => ({ kind: 'if', cond: { kind: 'literal', value: true }, then })
 
-  return [...body, { kind: 'if', cond: { kind: 'literal', value: true }, then: next }]
+/** What a body runs into stands behind it. What either of them declares in braces stays in a block of its own. */
+function inOneBody({ body, isBlock }: CaseGroup, next: StatementIR[]): StatementIR[] {
+  const names = new Set(declaredIn(body))
+  if (next.length === 0 || names.size === 0) return [...body, ...next]
+  if (isBlock) return [inBlock(body), ...next]
+
+  // Two bodies without braces cannot declare the same name.
+  return [...body, ...(declaredIn(next).some((name) => names.has(name)) ? [inBlock(next)] : next)]
 }
 
 /** Native cases: one that runs on carries what it runs into, and the `default` (no tests) comes last. */
@@ -41,7 +47,7 @@ export function nativeCases(groups: readonly CaseGroup[]): Switch['cases'] {
   const cases: Switch['cases'] = []
   for (const group of groups.toReversed()) {
     const next = group.runsOn ? cloneIr(cases[0]?.body ?? []) : []
-    cases.unshift({ tests: group.tests, body: inOneBody(group.body, next) })
+    cases.unshift({ tests: group.tests, body: inOneBody(group, next) })
   }
 
   return [...cases.filter((c) => c.tests.length > 0), ...cases.filter((c) => c.tests.length === 0)]

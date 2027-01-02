@@ -37,6 +37,12 @@ function allOf(mode: Mode) { switch (mode) { case 'grid': return 'G'; case 'list
 function allOfText(mode: 'a' | 'b'): string { switch (mode) { case 'a': return 'A'; case 'b': return 'B' } }
 function parsed(s: string) { try { if (s === 'bad') throw new Error('x'); return s + '!' } catch { return null } }
 function rowOrNull(n: number) { if (n > 0) return null; const row: Row = { id: n, name: 'zero' }; return row }
+function allOfFlag(on: boolean) { switch (on) { case true: return 'on'; case false: return 'off' } }
+function gridOnly(mode: Mode) { switch (mode) { case 'grid': return 'G' } }
+function neverSays(n: number) { return 'n' + String(n); say('never') }
+function neverSaysAfterBoth(n: number) { if (n > 0) { return 'x' } else { return 'y' } say('never') }
+function neverSaysAfterAll(mode: Mode) { switch (mode) { case 'grid': return 'G'; case 'list': return 'L' } say('never') }
+function neverSaysAfterOne(mode: Mode): string { switch (mode) { case 'grid': return 'G' } return 'other'; say('never') }
 const constText = (n: number) => { if (n > 0) return null; return 'text' }
 const constSay = (s: string) => { say(s) }
 const constSayValue = (s: string) => say('value ' + s)
@@ -86,7 +92,10 @@ const RUN = [
     say(String(findIndex(['a', 'b'], 'b') ?? -1)); say(String(findIndex(['a', 'b'], 'c') ?? -1))
     say(String(untilFive(1)))
     say(someOf(1) ?? 'none'); say(someOf(2) ?? 'none'); say(someOf(3) ?? 'none')
-    say(allOf('grid')); say(allOf('list')); say(allOfText('b'))
+    say(allOf('grid')); say(allOf('list')); say(allOfText('b')); say(allOfFlag(true).toUpperCase()); say(allOfFlag(false))
+    say(gridOnly('grid') ?? 'none'); say(gridOnly('list') ?? 'none')
+    say(neverSays(1).toUpperCase()); say(neverSaysAfterBoth(1).toUpperCase() + neverSaysAfterBoth(0))
+    say(neverSaysAfterAll('grid').toLowerCase() + neverSaysAfterAll('list') + neverSaysAfterOne('grid') + neverSaysAfterOne('list'))
     say('end')
   }`,
   ),
@@ -133,6 +142,22 @@ const RUN = [
   }`,
   ),
   component(
+    'Callbacks',
+    `const list = signal([1, 2, 3])
+  const go = () => {
+    const rows: Row[] = [{ id: 1, name: 'a' }, { id: 3, name: 'b' }]
+    say(rows.map((r) => { if (r.id > 2) return 'big' }).map((x) => x ?? 'none').join(','))
+    say(list().map((n) => { if (n > 2) return; return 'x' + String(n) }).map((x) => x ?? 'none').join(','))
+    say(list().map((n, i) => { if (i === 1) return n * 1 }).map((x) => x ?? 0).join(','))
+    say(rows.find((r) => { if (r.id > 2) return true })?.name ?? 'none')
+    say(String(rows.filter((r) => { if (r.id > 5) return; return r.id > 2 }).length))
+    say(String(rows.findIndex((r) => { if (r.id > 2) return true })))
+    say(rows.some((r) => { if (r.id > 5) return true }) ? 'some' : 'nobody')
+    say(rows.every((r) => { if (r.id < 5) return true }) ? 'all' : 'not all')
+    say('end')
+  }`,
+  ),
+  component(
     'StoreFunctions',
     `const cart = useCart()
   const go = () => {
@@ -149,6 +174,12 @@ export function InlineHandlerThatWrites() {
 export function HandlerGivenDown() {
   const word = signal('')
   return <Child onPick={(id) => { say('picked ' + id); if (id === 'b') return word.set('b'); say('end') }} />
+}
+export function CallbacksGivenDown() {
+  return <Row2 format={(k) => { if (k > 1) return 'f' + k }} onName={(k) => { if (k > 1) return; return 'n' + String(k) }} />
+}
+function Row2(props: { format: (k: number) => string | undefined; onName: (k: number) => string | undefined }) {
+  return <Button onPress={() => { for (const k of [1, 2]) { say(props.format(k) ?? 'none'); say(props.onName(k) ?? 'none') } say('end') }}>c</Button>
 }
 function Child(props: { onPick: (id: string) => void }) {
   const pick = (id: string) => { if (id === '') return; return props.onPick(id) }
@@ -198,6 +229,13 @@ describe.each(['swift', 'kotlin'] as const)('what is not known about a function 
 
     expect(code).toContain(NO_CASE_MATCHES)
     expect(warnings).toEqual([])
+  })
+
+  it('a callback of `map` that gives a value of an unknown type on some paths stops the build', () => {
+    const src = (end: string): string => `export function App(props: { load: (n: number) => unknown }) { const all = [1, 2].map((n) => { if (n > 1) return props.load(n)${end} }); return <Text>{String(all.length)}</Text> }`
+
+    expect(() => transform(src(''), { target })).toThrow('The callback of `map` gives a value on one path and nothing on another')
+    expect(() => transform(src('; return props.load(0)'), { target })).not.toThrow()
   })
 
   it('an arrow with a capital letter and no JSX is no helper', () => {

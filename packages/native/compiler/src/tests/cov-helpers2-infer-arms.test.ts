@@ -769,15 +769,10 @@ export function App() { return (<Stack><Text>{pick(2)}</Text></Stack>) }`,
     ).toContain('var lbl: String')
   })
 
-  it('but the for-of ITEM binding is NOT seeded, so returning it degrades to Any', () => {
-    // A documented asymmetry, locked so a future fix is a deliberate change:
-    // `findFirstReturnExpr` seeds `let` bindings it walks past but not a
-    // for-of item (unlike `widenFloatLocals`, which binds the item from the
-    // iterated element type). Degrading is SAFE — `Any` compiles for an
-    // interpolation — but it is a real gap for a typed consumer.
+  it('and the for-of ITEM has the type of the list, so returning it beside a text is a String', () => {
     expect(
       annot(`  const lbl = computed(() => { for (const x of ss()) { return x } return 'none' })`, 'lbl'),
-    ).toContain('var lbl: Any')
+    ).toContain('var lbl: String')
   })
 
   it('…and binds a `let` seen ABOVE the return, so the return resolves through it', () => {

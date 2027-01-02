@@ -223,6 +223,9 @@ import {
   bodyOfFunction,
   helperResults,
   settledArrow,
+  settleListCallback,
+  settlePropCallback,
+  leavesValueOut,
   unsureEnd,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
@@ -3966,8 +3969,9 @@ function emitKotlinStatement(stmt: StatementIR, indent: number, ctx: KotlinCtx):
           return `${pad}  ${labels} -> ${body}`
         })
         .join('\n')
-      // Kotlin `when` as a STATEMENT need not be exhaustive — no forced else.
-      const elseClause = s.isComplete === true ? `\n${pad}  else -> error("${NO_CASE_MATCHES}")` : ''
+      // A `when` as a STATEMENT names every value only of an enum or a Boolean: the others do nothing.
+      const rest = s.isComplete === true ? `error("${NO_CASE_MATCHES}")` : leavesValueOut(s, _kotlinExprInferCtx) ? '{}' : undefined
+      const elseClause = rest === undefined ? '' : `\n${pad}  else -> ${rest}`
       const when = `when (${disc}) {\n${caseLines}${elseClause}\n${pad}}`
 
       return inBlock ? `do {\n${pad}${when}\n${' '.repeat(indent)}} while (false)` : when
@@ -4636,6 +4640,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
   // Every view-helper call is emitted here, whatever position it sits in (a child, a ternary branch, a <For> row, a
   // render prop's body): THE place its scrollers are checked against the frames around it (#4970).
   if (e.kind === 'call' && e.callee.kind === 'identifier') viewHelperScrollHazards(e.callee.name)
+  settleListCallback(e, _kotlinExprInferCtx)
   if (e.kind === 'call' && !_kotlinSeededCalls.has(e)) {
     const bindings = kotlinCallbackParamBindings(e)
     if (bindings.length > 0) {
@@ -11800,6 +11805,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       if (isUserComponent) refuseNilIntoUntyped(a.value, inferType(a.value, _kotlinExprInferCtx), expected, `the prop \`${a.name}\` of \`${e.tag}\``)
       const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
       const before = _emitWarnings.length
+      settlePropCallback(a.value, expected, _kotlinExprInferCtx)
       // An enum-typed prop takes its case, an object literal for a record prop is the map (`<Badge mode="on" />` → `mode = Mode.on`).
       const value = kotlinAtStringPosition(
         expected,
@@ -11815,6 +11821,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       )
     } else if (a.kind === 'event' && isUserComponent) {
       const { name, type } = callbackProp(a.name, _componentPropsMapKotlin.get(e.tag) ?? [])
+      settlePropCallback(a.handler, type, _kotlinExprInferCtx)
       argParts.push(`${kotlinIdent(name)} = ${emitKotlinAction(calledCallback(a.handler, type, kotlinHandlerScope()), indent, readsResult(type))}`)
     } else if (a.kind === 'spread' && isUserComponent) {
       argParts.push(...expandKotlinSpread(a.argument, e.tag, explicitNames, indent))

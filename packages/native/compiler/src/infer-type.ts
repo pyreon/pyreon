@@ -20,7 +20,7 @@
 
 import { bodyReturnsValue } from './async-function'
 import { isSignalWrite } from './callback-body'
-import { completedBody, runsOffEnd, unsureEndWarning } from './function-results'
+import { completedAnswer, completedBody, givesAbsent, givesSometimes, openCallbackMessage, runsOffEnd, unsureEndWarning } from './function-results'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -29,6 +29,7 @@ import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
+import { thrownIn } from './source-location'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
@@ -904,16 +905,28 @@ function returnedType(e: ExprIR, ctx: InferenceCtx): TypeIR {
   return givesNothing(e, ctx) ? { kind: 'undefined' } : evidenceType(e, ctx)
 }
 
-/** Whether a `switch` names every value of the string union it reads. */
-function namesEveryValue(s: Extract<StatementIR, { kind: 'switch' }>, ctx: InferenceCtx): boolean {
-  const type = inferType(s.discriminant, ctx)
-  const name = typeIsOptional(type) ? undefined : namedEnum(type, ctx.enums)
-  if (name === undefined || ctx.enums === undefined) return false
-  const { cases, constStrings } = ctx.enums
-  const tested = new Set(s.cases.flatMap((c) => c.tests.map((t) => (t.kind === 'literal' ? t.value : t.kind === 'identifier' ? constStrings.get(t.name) : undefined))))
+type Switch = Extract<StatementIR, { kind: 'switch' }>
 
-  return [...(cases.get(name) ?? [])].every((value) => tested.has(value))
+/** All values of a type that has a known number of them: a union of texts, or a boolean. */
+function valuesOf(type: TypeIR, { enums }: InferenceCtx): readonly (string | boolean)[] | undefined {
+  if (type.kind === 'boolean') return [true, false]
+  const name = namedEnum(type, enums)
+
+  return name === undefined ? undefined : [...(enums?.cases.get(name) ?? [])]
 }
+
+/** Whether a `switch` names every value of what it reads, a union of texts or a boolean. */
+function namesEveryValue(s: Switch, ctx: InferenceCtx): boolean {
+  const type = inferType(s.discriminant, ctx)
+  const values = typeIsOptional(type) ? undefined : valuesOf(type, ctx)
+  const tested = new Set(s.cases.flatMap((c) => c.tests.map((t) => (t.kind === 'literal' ? t.value : t.kind === 'identifier' ? ctx.enums?.constStrings.get(t.name) : undefined))))
+
+  return values?.every((value) => tested.has(value)) === true
+}
+
+/** Whether a `switch` without a `default` leaves out a value that Kotlin knows of: a `when` over such a type names them all. */
+export const leavesValueOut = (s: Switch, ctx: InferenceCtx): boolean =>
+  s.cases.every((c) => c.tests.length > 0) && valuesOf(unwrapOptionalType(inferType(s.discriminant, ctx)), ctx) !== undefined && !namesEveryValue(s, ctx)
 
 /** Whether `e` is a call that has no result: a signal write, or a function that gives nothing. */
 export function givesNothing(e: ExprIR, ctx: InferenceCtx): boolean {
@@ -950,6 +963,43 @@ export function settledArrow(e: Extract<ExprIR, { kind: 'arrow' }>, ctx: Inferen
   const result = e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown' ? e.returnAnnot : inferReturnType(params, e.stmts, ctx)
 
   return { result, body: bodyOfFunction(params, e.stmts, result, ctx) }
+}
+
+/** Methods of a list whose callback answers a question: one that gives nothing says no. */
+const ASKING_METHODS: ReadonlySet<string> = new Set(['filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every'])
+
+/**
+ * What the callback of a list method gives on a path where it gives nothing on the web is written into it, because a
+ * native one gives something on every path: `undefined` for a `map` (`rows.map((r) => { if (r.n > 2) return 'big' })`),
+ * and `false` where the method asks.
+ */
+export function settleListCallback(e: ExprIR, ctx: InferenceCtx): void {
+  if (e.kind !== 'call' || e.callee.kind !== 'member') return
+  const [cb] = e.args
+  const { object, property } = e.callee
+  const asks = ASKING_METHODS.has(property)
+  if (cb?.kind !== 'arrow' || cb.async === true || cb.stmts === undefined || !(asks || property === 'map') || !givesSometimes(cb.stmts)) return
+  const list = unwrapOptionalType(inferType(object, ctx))
+  if (list.kind !== 'array' && list.kind !== 'unknown') return
+  if (asks) {
+    cb.stmts = completedAnswer(cb.stmts)
+
+    return
+  }
+  const given = [list.kind === 'array' ? list.element : list, { kind: 'number' as const }]
+  const settled = settledArrow(cb, { ...ctx, locals: new Map([...ctx.locals, ...cb.params.map((name, i) => [name, given[i] ?? list] as const)]) })
+  if (settled === undefined || settled.result.kind === 'unknown') throw thrownIn(cb, new Error(openCallbackMessage(property)))
+  cb.stmts = settled.body
+}
+
+/** The same for a function given to a prop of type `type`, which also says what its parameters are. */
+export function settlePropCallback(value: ExprIR, type: TypeIR | undefined, ctx: InferenceCtx): void {
+  const fn = type === undefined ? undefined : unwrapOptionalType(type)
+  if (value.kind !== 'arrow' || value.async === true || value.stmts === undefined || fn?.kind !== 'function') return
+  if (!givesAbsent(fn.returnType) || !givesSometimes(value.stmts)) return
+  const params = value.params.map((name, i) => ({ name, type: value.paramTypes?.[i] ?? fn.params[i]?.type ?? { kind: 'unknown' as const } }))
+  value.paramTypes = params.map((p) => p.type)
+  value.stmts = bodyOfFunction(params, value.stmts, fn.returnType, ctx)
 }
 
 /** The kinds of a type that is a value and never `null` or `undefined`. */
@@ -2655,8 +2705,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 scratch.locals.set(cb.params[0]!, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
-                  const ret = findFirstReturnExpr(cb.stmts, scratch)
-                  if (ret) bodyType = inferType(ret, scratch)
+                  const given = bodyReturnsValue(cb.stmts) ? inferReturnType([], cb.stmts, scratch) : bodyType
+                  const ret = given.kind === 'unknown' ? findFirstReturnExpr(cb.stmts, scratch) : null
+                  bodyType = ret ? inferType(ret, scratch) : given
                 } else {
                   bodyType = inferType(cb.body, scratch)
                 }

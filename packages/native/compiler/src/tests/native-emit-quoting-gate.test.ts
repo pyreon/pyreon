@@ -89,7 +89,6 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'native/compiler/src/emit-kotlin.ts': [
     ['.test(JSON.stringify(stmts))', STRUCTURAL],
-    ['const hasReturn = JSON.stringify(e.stmts)', STRUCTURAL],
     ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property", DIAGNOSTIC],
     ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
     ["kotlinJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
