@@ -59,6 +59,8 @@ const routes = [
   { path: '/counted', component: Counted },
   { path: '/file', component: lazy(async () => ({ default: Counted })) },
   { path: '/plain', component: () => h('p', null, 'Plain') },
+  { path: '/named', component: () => h('p', null, 'Named'), meta: { title: 'The name' } },
+  { path: '/both', component: page('Both'), meta: { title: 'The name' } },
   { path: '*', component: () => h('p', null, 'Not found') },
 ]
 
@@ -83,6 +85,18 @@ describe('useHead in an app that startClient started', () => {
   afterEach(() => {
     for (const cleanup of cleanups.splice(0).reverse()) cleanup()
     for (const el of document.head.querySelectorAll('[data-pyreon-head]')) el.remove()
+  })
+
+  it.each([
+    ['/named', 'The name', 'the server'],
+    ['/named', 'The name', 'the browser'],
+    ['/both', 'Both', 'the server'],
+    ['/both', 'Both', 'the browser'],
+  ])('%s, the first page, has the title "%s" when %s draws it', async (path, title, by) => {
+    history.replaceState(null, '', path)
+    const text = path === '/named' ? 'Named' : 'Both'
+    const { container } = await start(View, by === 'the server' ? serverPage(text, '') : undefined)
+    await expect.poll(() => [container.textContent, document.title]).toEqual([text, title])
   })
 
   it('keeps the nodes and the tags of the server, and follows a client navigation', async () => {

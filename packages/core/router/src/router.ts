@@ -332,11 +332,11 @@ function wantsViewTransition(
 interface NavigateCall {
   fromBrowser?: boolean
   tabPlan?: TabPlan
-  options?: NavigateOptions
+  options?: NavigateOptions & { _isAgain?: boolean }
   /**
-   * Part of a freshly loaded document's cold-start chain (its first
-   * navigation, the redirects that follow it): the only navigations whose
-   * document-load fallback consults the reload belt (`server-data.ts`).
+   * A redirect of the first page led here, so it loads the first page, too.
+   * Only the document loads on that way are counted, so that they come to an
+   * end (`server-data.ts`).
    */
   coldStart?: boolean
 }
@@ -955,8 +955,8 @@ export function createRouter<TNames extends string = string>(
   // Navigation generation counter — cancels in-flight navigations when a newer
   // one starts. Prevents out-of-order completion from stale async guards.
   let _navGen = 0
-  /** `_cancel` ran: while the initial gate is shut, no page is on screen. */
-  let _isEmptied = false
+  /** `_cancel` ran, or `_visit` loads the `first` page: while the initial gate is shut, no page is on screen. */
+  let _isEmptied: boolean | 'first' = false
   /** The turn of the last navigation that ended with none after it: none runs while it is `_navGen`. */
   let _idleGen = 0
 
@@ -1169,9 +1169,8 @@ export function createRouter<TNames extends string = string>(
   /**
    * A navigation failed and is cancelled: reported once. Nothing approved is
    * on screen yet (the initial gate is shut, nothing committed): when it is
-   * the first one (zero's cold-start replay of the URL on screen supersedes
-   * the router's own initial pipeline), or the first one has failed as well,
-   * the error state shows too. Not while the first page is still undecided:
+   * the first one (a navigation to the URL on screen loads the first page, too),
+   * or the first one has failed as well, the error state shows too. Not while the first page is still undecided:
    * that page is asked for again (`endNavigation`).
    */
   function navigationFailed(error: unknown, path: string, coldStart: boolean, kind: FailureKind): 'cancelled' {
@@ -1213,13 +1212,11 @@ export function createRouter<TNames extends string = string>(
 
   /**
    * A navigation failed before anything committed, whichever pipeline ran it
-   * (the router's initial pipeline, or a navigation that superseded it, such
-   * as zero's cold-start replay). A stale chunk on the cold-start chain (the
-   * URL on screen, or the final target of its redirects) reloads the
-   * document once per path per minute; otherwise the app hears of it
-   * (`onError`, the dev console) and RouterView renders the error state for
-   * the LATEST such failure. Only the cold-start replay of an already failed
-   * initial navigation is deduped (cancelled in `navigate`).
+   * (the router's initial pipeline, `_visit`, or a navigation that superseded
+   * them). A stale chunk on the way to the first page (`coldStart`: the URL on
+   * screen, or the final target of its redirects) reloads the document once
+   * per path per minute; otherwise the app hears of it (`onError`, the dev
+   * console) and RouterView renders the error state for the LATEST failure.
    */
   function firstNavigationFailed(error: unknown, path: string, coldStart: boolean, kind?: FailureKind): void {
     if (isLeaving) return
@@ -2220,6 +2217,8 @@ export function createRouter<TNames extends string = string>(
   // ── The data of the first page ────────────────────────────────────────────
 
   let firstLoad: Promise<void> | undefined
+  /** A page has come: the load of the first one is over, also when its loader goes on. */
+  let endFirstLoad: (() => void) | undefined
   /** The turn (`_navGen`) the loaders of the first page last started in. */
   let firstGen: number | undefined
   /** How often they have started, or the page was asked for again, since a navigation committed. */
@@ -2255,7 +2254,7 @@ export function createRouter<TNames extends string = string>(
           // A loader that navigates to a page that never comes would start for ever.
           if (firstRuns++ > 9) throw loopError()
           // Over as well once another page is there: a loader that does not listen to its signal must not hold it back.
-          await Promise.race([loadInPlace({ _coldStart: true }), new Promise((end) => router.afterEach(end))])
+          await Promise.race([loadInPlace({ _coldStart: true }), new Promise<void>((end) => (endFirstLoad = end))])
         } catch (error) {
           initialGate.set(true)
           firstNavigationFailed(error, currentPath.peek(), true)
@@ -2316,7 +2315,7 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** The page was taken away (its last provider left, or a reset), and none is shown since. */
-  const pageGone = (): boolean => _isEmptied && initialGate.peek()
+  const pageGone = (): boolean => _isEmptied !== false && initialGate.peek()
 
   /**
    * WHO is on the screen, and can be left: the records of the page at the path. Not one that shows an error, because its code or
@@ -2352,7 +2351,17 @@ export function createRouter<TNames extends string = string>(
       isCurrent: (g) => g === _navGen,
     })
 
-  function runAfterHooks(to: ResolvedRoute, from: ResolvedRoute): void {
+  /** The `afterEach` hooks have heard of a page: of the one at the path. On a server no page is shown. */
+  let isTold = !isClient
+
+  /**
+   * Whether the hooks hear of the page at the path as left. Not when a view is there and they have not heard of that page: a
+   * first one that never got on the screen (a guard sent elsewhere), or whose data is still on its way (`_isStored`).
+   */
+  const isLeft = (): boolean => isTold || router._shows === undefined
+
+  function runAfterHooks(to: ResolvedRoute, from: ResolvedRoute, navOptions?: NavigateCall['options']): void {
+    if (!isTold || navOptions?._isAgain) return
     for (const hook of stillIn(afterHooks)) {
       try {
         callStep(() => hook(to, from), process.env.NODE_ENV !== 'production' && stepName(hook, 'afterEach', to.path))
@@ -2364,6 +2373,11 @@ export function createRouter<TNames extends string = string>(
     }
   }
 
+  /** The title belongs to the page, not to a memory router in it. */
+  function titleDocument({ meta }: ResolvedRoute): void {
+    if (ownsPage && meta.title) document.title = meta.title
+  }
+
   async function commitNavigation(
     alive: () => boolean,
     path: string,
@@ -2372,7 +2386,7 @@ export function createRouter<TNames extends string = string>(
     from: ResolvedRoute,
     fromBrowser = false,
     tabPlan: TabPlan | null = null,
-    navOptions?: NavigateOptions,
+    navOptions?: NavigateCall['options'],
   ): Promise<NavigationResult> {
     // After a reset there was no page to come back to.
     if (from !== START_ROUTE) scrollManager.save(from.path)
@@ -2381,6 +2395,7 @@ export function createRouter<TNames extends string = string>(
     // `options` decides explicitly. See `navigationEffects`.
     // From nothing (after a reset) a replace is in place too.
     const effects = navigationEffects(replace, fromBrowser, to, from === START_ROUTE ? to : from, navOptions)
+    const left = isLeft() ? from : START_ROUTE
 
     const doCommit = () => {
       // Asked here: a browser calls a view transition back a frame later.
@@ -2389,8 +2404,11 @@ export function createRouter<TNames extends string = string>(
       // screen is now one the pipeline approved.
       _commitCount++
       firstRuns = 0
+      endFirstLoad?.()
+      // Before the app is mounted, the view that shows this page tells of it.
+      isTold = !router._isHeld
       // Unless a view says more: a layout that stays can show an error.
-      router._shows ??= 'page'
+      router._shows ||= 'page'
       // The `from` a later data request for this route sends (see
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
@@ -2442,10 +2460,7 @@ export function createRouter<TNames extends string = string>(
       else syncBrowserUrl(path, replace)
       memShown = memIdx
 
-      // The page's title belongs to the page, not to a memory router in it.
-      if (ownsPage && to.meta.title) {
-        document.title = to.meta.title
-      }
+      titleDocument(to)
 
       // Drop loader data for routes no longer matched — EXCEPT
       // `staleWhileRevalidate` ones, whose whole contract is "on return, serve the
@@ -2554,7 +2569,7 @@ export function createRouter<TNames extends string = string>(
     }
     if (!alive()) return 'superseded'
 
-    runAfterHooks(to, from)
+    runAfterHooks(to, left, navOptions)
 
     // Scroll ownership split (matches Vue Router semantics):
     //   - programmatic navigations (push/replace) always run ScrollManager
@@ -2736,12 +2751,12 @@ export function createRouter<TNames extends string = string>(
    * Somebody waits for the first page: a view, `isReady()`, a provider (an app can read the route without a view), or the page
    * of the server. So does an app whose page was taken away.
    */
-  const isAwaited = (): boolean => isWanted || router._providers > 0 || !!router._shows || _isEmptied
+  const isAwaited = (): boolean => isWanted || router._providers > 0 || !!router._shows || !!_isEmptied
 
   /** Nobody left the first page, before its steps had answered. */
   function askForFirst(): void {
     // After a provider had left, it is the page that was there then.
-    if (_isEmptied) void router._visit()
+    if (_isEmptied) void router._visit(_isEmptied === 'first')
     else {
       // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
       _answerInitial?.({ kind: 'superseded' })
@@ -2777,7 +2792,7 @@ export function createRouter<TNames extends string = string>(
             )
           }
           // Also not the one that the server drew.
-          router._shows = undefined
+          router._shows &&= ''
           initialError.set(failed ?? { error: new Error('[Pyreon] The page was refused'), path, isRefused: true })
         }
       }
@@ -2834,12 +2849,8 @@ export function createRouter<TNames extends string = string>(
     // commit, a cancel, a supersede, a redirect (the redirect's own
     // navigation has counted itself by then), and a throw from any step.
     loadingSignal.update((n) => n + 1)
-    // A fresh document's first navigation, which loads its first page (zero
-    // starts so, with the fragment of the URL), and the redirects that follow
-    // it. Not a redirect hop (`hops`), even when it started while the initial
-    // pipeline ran, not a click on the link of a page that is shown, and not
-    // one that leaves the page at the address for the document's first one.
-    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isOwnUrl(path))
+    // Nothing is on the screen, and it goes to the page at the address: it loads the first page, whoever starts it.
+    const coldStart = call.coldStart === true || (!router._shows && isOwnUrl(path))
     let failed: { error: unknown } | undefined
     try {
       const to = resolvePage(path, routes)
@@ -2853,12 +2864,6 @@ export function createRouter<TNames extends string = string>(
         to._coldStart = true
         firstGen = gen
       }
-      // A cold-start replay of the URL on screen after the initial navigation
-      // already failed (reported, or a stale-chunk reload under way): one
-      // attempt chain and one report, never a second retry series. A page that
-      // was refused is asked for again: the visitor may have signed in since.
-      const failure = initialError.peek()
-      if (coldStart && isClient && (isLeaving || (failure && !failure.isRefused))) return 'cancelled'
       const walk: Walk = { gen, from, isFirst: coldStart, asked: new Set(), nth: 0 }
 
       _stepGen = gen
@@ -2969,8 +2974,6 @@ export function createRouter<TNames extends string = string>(
   let _answerInitial: ((outcome: InitialNavigationOutcome) => void) | null = null
   let _initialEnd: Promise<InitialNavigationOutcome> | null = null
   let _commitCount = 0
-  /** Navigations started (the first one may be the cold-start replay). */
-  let _navigationsStarted = 0
 
   /** The initial route has steps to run before it may show. */
   function hasInitialWork(to: ResolvedRoute): boolean {
@@ -3244,13 +3247,36 @@ export function createRouter<TNames extends string = string>(
       // Replaced, not emptied: that ends the life of the router (`_lifeOf`), and what is in flight sees it.
       router._loaderInflight = new Map()
     },
-    _visit() {
+    _visit(isFirst) {
       const path = currentPath.peek()
-      // Another attempt, not the replay of a first load that failed.
+      if (isFirst) {
+        _isEmptied = 'first'
+        // The page shows when this has an answer.
+        initialGate.set(true)
+      }
+      // Another attempt.
       initialError.set(null)
       isLeaving = false
 
-      return navigate(path, true, 0, { coldStart: true }).catch((err: unknown) => navigationFailed(err, path, true, 'unawaited'))
+      // It is the page that the address names already: that keeps its fragment (after a click on a link, `path` has it), and
+      // nothing scrolls there.
+      return navigate(path + (mode === 'history' && isClient && !path.includes('#') ? window.location.hash : ''), true, 0, { options: { scroll: false, _isAgain: isTold } }).catch(
+        (err: unknown) => navigationFailed(err, path, true, 'unawaited'),
+      )
+    },
+    _show(what) {
+      // The first page, before it is built: a title that it sets by itself comes after this one.
+      if (!router._shows) titleDocument(untrack(routeAtPath))
+      router._shows = what
+      if (isTold) return
+      // Once it is mounted. Whoever registers a hook meanwhile hears of it too.
+      queueMicrotask(() => {
+        const to = currentRoute()
+        // A navigation has told of its page or will, or this one was taken away.
+        if (isTold || router._isStored || !to.matched[0]) return
+        isTold = true
+        runAfterHooks(to, START_ROUTE)
+      })
     },
     _enter() {
       router._destroyed = false

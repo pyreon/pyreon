@@ -240,13 +240,15 @@ describe('a guard that throws on the first navigation', () => {
     }
   })
 
-  it("then zero's cold-start replay of the URL: still one report, the error state stays", async () => {
+  it('then a click on its own link: the guard is asked again, and the error state stays while it throws', async () => {
     const onError = vi.fn()
     const { router, root } = start(onError)
     try {
-      expect(await router.replace('/g')).toBe('cancelled')
       await flush()
       expect(onError).toHaveBeenCalledTimes(1)
+      expect(await router.push('/g')).toBe('cancelled')
+      await flush()
+      expect(onError).toHaveBeenCalledTimes(2)
       expect(root.textContent).toContain('ERROR-STATE')
     } finally {
       router.destroy()

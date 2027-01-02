@@ -249,6 +249,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
   const { tab, depth } = viewScopeOf(router)
   // For the views and hooks inside: this one shows the record at `depth`.
   provide(ViewScopeContext, { router, tab, depth: depth + 1 })
+  router._shows ??= ''
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 
@@ -476,7 +477,7 @@ function liveRouteProps(
 
 /** A page is there with its last part, or a layout in the place of its error. */
 function showsPage(router: RouterInstance, record: RouteRecord, state: ViewState): void {
-  if (state.isLeaf || router._shows === record) router._shows = 'page'
+  if (state.isLeaf || router._shows === record) router._show('page')
 }
 
 function renderWithLoader(
@@ -547,7 +548,7 @@ function renderLoaderContent(
 ): VNodeChild {
   const show = (view: LoaderView): VNodeChild => {
     state.view = view
-    if (view === 'error') router._shows = record
+    if (view === 'error') router._show(record)
     else showsPage(router, record, state)
 
     return view === 'error'

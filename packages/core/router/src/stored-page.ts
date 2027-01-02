@@ -128,8 +128,14 @@ export function _hydrateStored<T>(router: RouterInstance, stated: string, data: 
   if (loads && differs) {
     // The router's path has no fragment, and `replace` writes what it is given.
     // The browser went to it with the page: no scroll.
+    // `afterEach` hears of the page at this address, and of the stored one only when that is what stays.
+    router._isStored = true
     // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- client-only: it runs after hydration
-    router.replace(here + location.hash, { scroll: false }).catch((error: unknown) => router._reportFailure(error, here))
+    const gone = router.replace(here + location.hash, { scroll: false }).catch((error: unknown) => router._reportFailure(error, here))
+    void gone.then(() => {
+      router._isStored = false
+      if (router._shows) router._show(router._shows)
+    })
   } else router._currentPath.set(here)
 
   return result

@@ -2,23 +2,19 @@
  * @vitest-environment happy-dom
  *
  * A deep link whose route code fails to load, through the REAL `startClient`
- * (#5085 follow-up). zero mounts and then replays the URL on screen
- * (`router.replace(currentPath)`) to run loaders on an SPA cold start; on a
- * page with server markup but no loader data it first runs the initial
- * navigation through `preloadComponents`. Whichever pipeline runs it, the
- * FIRST navigation failing before anything committed must:
+ * (#5085 follow-up). On an SPA cold start the router loads the first page when
+ * zero mounts the app; on a page with server markup but no loader data it does
+ * so before zero hydrates. Whichever way it is loaded, the FIRST navigation
+ * failing before anything is shown must:
  *
  * - render the error state (never a blank page);
  * - report exactly once, after exactly one retry series;
  * - reload once for a stale chunk (a deploy), then report on the reloaded page;
  * - leave the success path alone (one loader run).
- *
- * Tests that mount RouterView directly miss the replay: it supersedes the
- * router's own initial pipeline, so the failure arrives through `navigate`.
  */
 import { h } from '@pyreon/core'
 import type { RouteRecord, RouteSearch } from '@pyreon/router'
-import { lazy, lazySearch, RouterView } from '@pyreon/router'
+import { getActiveRouter, lazy, lazySearch, RouterView, serverData } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
 
@@ -193,5 +189,138 @@ describe('the first page of an SPA, its loader slow or failing', () => {
     expect(texts).not.toContain('PAGE')
     expect(loader).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the first page of a client-only app', () => {
+  const say = (text: string) => () => h('p', null, text)
+  const answers = (ms: number, answer: () => unknown = () => true) =>
+    vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+
+      return answer()
+    })
+
+  /** Opens `/x#part` in a layout; `page` is the record of the page. */
+  function open(page: Partial<RouteRecord>): { app: HTMLElement; guard: ReturnType<typeof answers> } {
+    window.history.replaceState(null, '', '/x#part')
+    document.body.innerHTML = '<div id="app"></div>'
+    const guard = answers(5)
+    stop = startClient({
+      routes: [
+        {
+          path: '/',
+          component: () => h('main', null, 'LAYOUT ', h(RouterView, null)),
+          beforeEnter: guard as never,
+          children: [
+            { path: 'x', component: say('PAGE'), pendingComponent: say('LOADING'), ...page },
+            { path: 'closed', component: say('CLOSED'), beforeEnter: () => false },
+          ],
+        },
+      ],
+    })
+
+    return { app: document.getElementById('app')!, guard }
+  }
+
+  it('its layout and its pendingComponent show while its loader runs, and its guard is asked once', async () => {
+    const loader = answers(500)
+    const { app, guard } = open({ loader })
+    const arrived = vi.fn()
+    getActiveRouter()!.afterEach(arrived)
+    await vi.advanceTimersByTimeAsync(3)
+    expect(app.textContent).toBe('')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(app.textContent).toBe('LAYOUT LOADING')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(app.textContent).toBe('LAYOUT PAGE')
+    expect([guard.mock.calls.length, loader.mock.calls.length]).toEqual([1, 1])
+    expect(arrived.mock.calls.map(([to, from]) => [to.path, from.matched.length])).toEqual([['/x', 0]])
+  })
+
+  describe('with middleware on the server', () => {
+    const marked = { hasServerMiddleware: true, serverData: serverData() }
+
+    it('the server is asked before anything of the page shows, once, and the address stays', async () => {
+      const fetched = vi.fn(async (_url: string) => (await new Promise((resolve) => setTimeout(resolve, 20)), Response.json({ data: {} })))
+      vi.stubGlobal('fetch', fetched)
+      const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const loader = answers(5)
+      const { app, guard } = open({ ...marked, loader })
+      const arrived = vi.fn()
+      getActiveRouter()!.afterEach(arrived)
+      await vi.advanceTimersByTimeAsync(20)
+      expect([app.textContent, loader.mock.calls.length]).toEqual(['', 0])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(app.textContent).toBe('LAYOUT PAGE')
+      expect(fetched.mock.calls.map(([url]) => url)).toEqual([expect.stringMatching(/path=%2Fx.*gate=1/)])
+      expect([guard.mock.calls.length, loader.mock.calls.length]).toEqual([1, 1])
+      expect(window.location.pathname + window.location.hash).toBe('/x#part')
+      expect(scrolled).not.toHaveBeenCalled()
+      expect(arrived).toHaveBeenCalledTimes(1)
+      vi.unstubAllGlobals()
+    })
+
+    it('in an app without a guard: the page shows when the server has answered, and `afterEach` runs once', async () => {
+      for (const flag of ['__ZERO_ISLANDS_ONLY__', '__ZERO_SESSION__']) vi.stubGlobal(flag, false)
+      const fetched = vi.fn(async () => (await new Promise((resolve) => setTimeout(resolve, 20)), Response.json({ data: {} })))
+      vi.stubGlobal('fetch', fetched)
+      window.history.replaceState(null, '', '/x')
+      document.body.innerHTML = '<div id="app"></div>'
+      stop = startClient({ routes: [{ path: '/x', component: say('PAGE'), ...marked }] })
+      const app = document.getElementById('app')!
+      const arrived = vi.fn()
+      getActiveRouter()!.afterEach(arrived)
+      await vi.advanceTimersByTimeAsync(10)
+      expect([app.textContent, arrived.mock.calls.length]).toEqual(['', 0])
+      await vi.advanceTimersByTimeAsync(100)
+      expect([app.textContent, fetched.mock.calls.length]).toEqual(['PAGE', 1])
+      expect(arrived.mock.calls.map(([to, from]) => [to.path, from.matched.length])).toEqual([['/x', 0]])
+      vi.unstubAllGlobals()
+    })
+
+    it('a click that is refused meanwhile: the server is asked again, still before anything of the page shows', async () => {
+      const fetched = vi.fn(async (_url: string) => (await new Promise((resolve) => setTimeout(resolve, 20)), Response.json({ data: {} })))
+      vi.stubGlobal('fetch', fetched)
+      const { app } = open(marked)
+      const arrived = vi.fn()
+      getActiveRouter()!.afterEach(arrived)
+      await vi.advanceTimersByTimeAsync(10)
+      const click = getActiveRouter()!.push('/closed')
+      await vi.advanceTimersByTimeAsync(20)
+      expect([await click, fetched.mock.calls.length, app.textContent]).toEqual(['cancelled', 2, ''])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(app.textContent).toBe('LAYOUT PAGE')
+      expect(window.location.pathname + window.location.hash).toBe('/x#part')
+      expect(arrived.mock.calls.map(([to]) => to.path)).toEqual(['/x'])
+      vi.unstubAllGlobals()
+    })
+
+    it('a server that refuses: the error state, and nothing of the page', async () => {
+      const fetched = vi.fn(async () => Response.json({ error: 'navigation denied' }, { status: 403 }))
+      vi.stubGlobal('fetch', fetched)
+      const page = vi.fn(say('PAGE'))
+      const { app } = open({ ...marked, component: page })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(app.textContent).toContain('This page could not be loaded')
+      expect([page.mock.calls.length, fetched.mock.calls.length]).toEqual([0, 1])
+      vi.unstubAllGlobals()
+    })
+  })
+
+  it('its guard has thrown: the first click on its own link asks again, and shows it', async () => {
+    let isDown = true
+    const { app } = open({
+      beforeEnter: () => {
+        if (isDown) throw new Error('the session service is down')
+      },
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(app.textContent).toContain('This page could not be loaded')
+    isDown = false
+    const click = getActiveRouter()!.push('/x')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(await click).toBe('committed')
+    expect(app.textContent).toBe('LAYOUT PAGE')
   })
 })
