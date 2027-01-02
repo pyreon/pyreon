@@ -3527,7 +3527,6 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   }
   // `= expr` above takes its type from the value; a block body needs it written.
   const isFunction = (value: ExprIR, isOwn: (name: string) => boolean): boolean => exprIsFunctionValued(value, (ref) => !isOwn(ref.name) && isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
-  if (d.returnType.kind === 'unknown' && returnsFunction(d, isFunction)) _pushKotlinEmitWarning(functionResultWarning(d.name, 'Android'))
   // Multi-statement block body. Unlike the concise `= expr` form (which
   // Kotlin type-infers) and the unwrapped-assignment form (which returns
   // Unit), a value-returning block body MUST declare its return type —
@@ -3540,6 +3539,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   if (blockRet.kind === 'unknown' && ctx.inferCtx !== undefined) {
     blockRet = inferReturnType(d.params, d.body, ctx.inferCtx)
   }
+  if (blockRet.kind === 'unknown' && returnsFunction(d, isFunction)) _pushKotlinEmitWarning(functionResultWarning(d.name, 'Android'))
   const blockRetType = blockRet.kind === 'unknown' ? '' : `: ${kotlinType(blockRet, ctx)}`
   // Seed this function's LOCAL `const`/`let` types into the infer ctx so a later
   // type-dependent emit in the body resolves them (named-handler analog of the

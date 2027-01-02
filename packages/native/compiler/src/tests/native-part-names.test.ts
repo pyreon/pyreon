@@ -162,13 +162,21 @@ describe('a name for a part', () => {
     expect([validateSwiftWithStubs(swift.code).error ?? '', validateKotlin(kotlin.code).error ?? '']).toEqual(['', ''])
   }, 240_000)
 
+  /** What these give is declared, so its type is known. */
+  const NAMED = ['function pick() { return top }', 'const pick = () => top', 'function pick() { return count() > 1 ? top : top }', 'function pick() { if (count() > 1) { return top } else { return top } }']
+
+  it('a function that returns one by its name builds without a stated type', () => {
+    const [swift, kotlin] = both(file(...NAMED.map((body, i) => component(body, '() => { pick()() }', `Gives${i}`))))
+    expect([validateSwiftWithStubs(swift.code).error ?? '', validateKotlin(kotlin.code).error ?? '']).toEqual(['', ''])
+  }, 240_000)
+
   it('a function that returns a function without a stated type is named where it does not build', () => {
     const warnings = (body: string, target: 'swift' | 'kotlin' = 'swift'): string[] => transform(file(component(body, 'top')), { target }).warnings.filter((w) => w.includes('returns a function'))
-    for (const body of ['function pick() { return top }', 'const pick = () => top', 'function pick() { return count() > 1 ? top : top }', 'function pick() { return () => { count.set(3) } }']) {
-      expect(warnings(body)).toEqual([expect.stringMatching(/^(?:Component App: )?function `pick` returns a function, and its result type is not stated/)])
-      expect(warnings(body, 'kotlin')).toEqual([])
-    }
-    for (const body of ['function pick() { if (count() > 1) { return top } else { return top } }', 'const pick = () => { if (count() > 1) return top; return undefined }', 'const pick = () => { const end = () => { count.set(0) }; return end }']) {
+    for (const body of NAMED) expect([...warnings(body), ...warnings(body, 'kotlin')]).toEqual([])
+    const made = 'function pick() { return () => { count.set(3) } }'
+    expect(warnings(made)).toEqual([expect.stringMatching(/^(?:Component App: )?function `pick` returns a function, and its result type is not stated/)])
+    expect(warnings(made, 'kotlin')).toEqual([])
+    for (const body of ['const pick = () => { if (count() > 1) return top; return undefined }', 'const pick = () => { const end = () => { count.set(0) }; return end }']) {
       expect([...warnings(body), ...warnings(body, 'kotlin')]).toHaveLength(2)
     }
     for (const body of ['function pick() { const top = 3; return top }', 'const pick = () => { names().forEach(() => { count.set(2); return top }); count.set(1) }', 'const pick = (pick: any) => { count.set(1); return pick }']) {
