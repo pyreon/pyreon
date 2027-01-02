@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
-import { h, splitProps } from '@pyreon/core'
+import { For, h, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
 import type { Calendar, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
@@ -13,7 +13,7 @@ import type { PopoverState } from './popover'
 import { TimeGridView } from './timegrid-view'
 import { TimelineView } from './timeline-view'
 import { YearView } from './year-view'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import type { ViewName } from './views'
 
 export type { CalendarMessages } from './messages'
@@ -62,6 +62,8 @@ export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta
   const { calendar } = once(props)
   const text = (): CalendarMessages => calendar.messages()
   const views = (): readonly ViewName[] => props.views ?? DEFAULT_VIEWS
+  /** An answer that stays the same makes no button again: that would take the focus away from somebody who uses the keyboard. */
+  const hasViews = computed(() => views().length > 0)
 
   return (
     <div class={props.class ?? 'pcal-toolbar'} role="toolbar" aria-label={() => text().monthGrid}>
@@ -77,15 +79,17 @@ export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta
         </button>
       </div>
       <h2 class="pcal-title">{() => calendar.title()}</h2>
-      {views().length === 0 ? null : (
+      {hasViews() ? (
         <div class="pcal-views" role="group">
-          {views().map((view) => (
-            <button type="button" class="pcal-btn pcal-view" data-view={view} aria-pressed={() => (calendar.view() === view ? 'true' : 'false')} onClick={() => calendar.setView(view)}>
-              {() => text().views[view] ?? view}
-            </button>
-          ))}
+          <For each={views} by={(view) => view}>
+            {(view) => (
+              <button type="button" class="pcal-btn pcal-view" data-view={view} aria-pressed={() => (calendar.view() === view ? 'true' : 'false')} onClick={() => calendar.setView(view)}>
+                {() => text().views[view] ?? view}
+              </button>
+            )}
+          </For>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -111,6 +115,8 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
 export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
   const [shared] = splitProps(useOneCalendar(props), ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
+  /** A computed, because the toolbar stays while the answer does (see its own `hasViews`). */
+  const hasToolbar = computed(() => props.toolbar !== false)
   const popover = signal<PopoverState | null>(null)
   let root: HTMLElement | null = null
 
@@ -136,7 +142,7 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
         root = el
       }}
     >
-      {props.toolbar === false ? null : <CalendarToolbar calendar={calendar} views={props.views} />}
+      {hasToolbar() ? <CalendarToolbar calendar={calendar} views={props.views} /> : null}
       {() => {
         // a view that changes also closes the popover
         const view = calendar.view()

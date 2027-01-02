@@ -18,7 +18,7 @@ const unchanged = <Meta,>(a: EventOccurrence<Meta>, b: EventOccurrence<Meta>): b
 /**
  * The occurrences of a list by key. One that did not change stays the same object, so only the element of an event that changed is drawn again.
  *
- * It is a `use…`, because it remembers: the compiler repeats `const x = f(props.y)` where the JSX reads `x`, but not the call of a `use…` or `create…`.
+ * It is a `use…`, because it remembers: the compiler never repeats the call of a `use…` or `create…`.
  */
 export function useOccurrences<Meta>(list: () => readonly EventOccurrence<Meta>[]): () => Map<string, EventOccurrence<Meta>> {
   let last = new Map<string, EventOccurrence<Meta>>()
