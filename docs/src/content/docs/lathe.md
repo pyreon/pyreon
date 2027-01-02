@@ -1287,7 +1287,7 @@ import { ListItemsData } from './gen/items.native'
   array, an object or a union, and one whose name cannot be a prop (`x-page`,
   `onSale`, `children`). `lathe generate` counts them under "native reach". A
   *required* parameter of this kind leaves the operation web-only, and so does a
-  path parameter that is not a text or a number.
+  path parameter that is not a text, a number or a boolean.
 - **A `number` parameter** takes a whole number on iOS and Android. A fraction
   (`km={0.5}`) works on the web only.
 
@@ -1924,11 +1924,12 @@ never touched. Commit the manifest with the rest of the output.
   stays on the web:
   - free-form JSON (no schema, a bare `type: object`,
     `additionalProperties: true`);
+  - an object without fields (`properties: {}`);
   - one of several types: a `oneOf` / `anyOf` of different shapes, with or
     without a `discriminator`, or an `enum` of texts and numbers. Types that
     are written alike are one type and no problem: a string or a `uuid`
-    string, a string or a string enum, the same `$ref` twice, two integer
-    enums, `X | null`;
+    string, a string or a string enum, the same `$ref` twice, an integer or a
+    number, `X | null`;
   - a field that is always `null`;
   - a model inside itself by value (`Node { next: Node | null }`). Through a
     list or a map it is no problem.
@@ -1939,6 +1940,9 @@ never touched. Commit the manifest with the rest of the output.
   give the value another type with `patches`. If the web is enough for it, set
   `operations.<id>.hook: false`, and `--strict-native` passes. The plain `swift`
   / `kotlin` model plugins do declare a union, as an enum / sealed interface.
+- **`null` in an optional field of a body** (`note?: string | null`) is left out
+  on iOS and Android, where `null` and "not there" are one value. Where `null`
+  clears the field on your server, make it required with `patches`.
 - **A tag can have no native file**, when no operation of it is left for one.
 - **A compile that ran outranks a prediction.** When `swiftc` / `kotlinc`
   compile a module, a warning that predicts a failure that compile could have

@@ -1,5 +1,5 @@
 /**
- * Answers, bodies and events, each with what Lathe says about it for iOS and Android: nothing, or the places that
+ * Answers, bodies, events and parameters, each with what Lathe says about it for iOS and Android: nothing, or the places that
  * native code has no type for. `native-gaps.test.ts` holds the words to `swiftc` and `kotlinc`.
  *
  * Every shape is one operation with a tag of its own, so it is one native file, and its models have names of their
@@ -12,7 +12,7 @@ type Json = Record<string, unknown>
 export interface NativeShape {
   /** The schema the operation carries, and where: in the answer unless it says otherwise. */
   readonly schema: Json
-  readonly as?: 'answer' | 'body' | 'result' | 'event'
+  readonly as?: 'answer' | 'body' | 'result' | 'event' | 'path' | 'query' | 'optionalQuery'
   readonly models?: Readonly<Record<string, Json>>
   /** The places without a native type. Without it the operation is built. */
   readonly gaps?: readonly string[]
@@ -24,12 +24,15 @@ export interface NativeShape {
   readonly built?: readonly ('swiftc' | 'kotlinc')[]
   /** Its types are fine, and it has no component for this reason. The endpoint is in the file. */
   readonly noComponent?: string
+  /** It has a component that does not send the optional parameter. */
+  readonly leftOut?: readonly string[]
 }
 
 const TEXT = { type: 'string' }
 const INT = { type: 'integer' }
 const NUM = { type: 'number' }
 const NULL = { type: 'null' }
+const NO_FIELDS = { type: 'object', properties: {} }
 const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` })
 const list = (items: Json): Json => ({ type: 'array', items })
 const map = (additionalProperties: Json | boolean): Json => ({ type: 'object', additionalProperties })
@@ -54,7 +57,9 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   knownTextsOrAny: { schema: ref('Colour'), models: { Colour: object({ value: { anyOf: [TEXT, { type: 'string', enum: ['red', 'blue'] }] } }) } },
   twoEnumsOfTexts: { schema: ref('Side'), models: { Side: object({ value: { oneOf: [{ type: 'string', enum: ['left'] }, { const: 'right' }] } }) } },
   twoEnumsOfNumbers: { schema: ref('Floor'), models: { Floor: object({ value: { oneOf: [{ type: 'integer', enum: [1] }, { type: 'integer', enum: [2] }] } }) } },
-  theSameModelTwice: { schema: ref('Pair'), models: { Pair: object({ value: { anyOf: [ref('Half'), ref('Half')] } }), Half: object({ size: NUM }) } },
+  theSameModelTwice: { schema: ref('Twins'), models: { Twins: object({ value: { anyOf: [ref('Half'), ref('Half')] } }), Half: object({ size: NUM }) } },
+  wholeOrNumber: { schema: ref('Count'), models: { Count: object({ value: { oneOf: [INT, NUM] }, several: { type: ['integer', 'number', 'null'] }, listed: list({ anyOf: [INT, NUM] }) }) } },
+  fractionsInAnEnum: { schema: ref('Ratio'), models: { Ratio: object({ value: { type: 'number', enum: [0.5, 1] }, half: { const: 0.5 }, step: { anyOf: [INT, { enum: [0.5] }] } }) } },
   aTextOrNull: { schema: ref('Name'), models: { Name: object({ value: { oneOf: [TEXT, NULL] } }) } },
   aListThatLeadsBack: { schema: ref('Branch'), models: { Branch: object({ name: TEXT, twigs: list(ref('Branch')) }) } },
   aMapThatLeadsBack: { schema: ref('Folder'), models: { Folder: object({ name: TEXT, folders: map(ref('Folder')) }) } },
@@ -89,13 +94,17 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
     models: { Nothing: { type: 'object', additionalProperties: false } },
     gaps: ['GET /aModelWithoutFields response.nothing{}'],
   },
+  anObjectWithoutFields: { schema: NO_FIELDS, gaps: ['GET /anObjectWithoutFields response'] },
+  aFieldWithoutFields: { schema: ref('Links'), models: { Links: object({ id: TEXT, links: NO_FIELDS, more: list(NO_FIELDS) }) }, gaps: ['Links.links', 'Links.more[]'] },
+  aNamedObjectWithoutFields: { schema: ref('Result'), models: { Result: NO_FIELDS }, gaps: ['GET /aNamedObjectWithoutFields response'] },
+  aResultWithoutFields: { as: 'result', schema: NO_FIELDS, gaps: ['POST /aResultWithoutFields response'] },
+  aBodyWithoutFields: { as: 'body', schema: NO_FIELDS, gaps: ['POST /aBodyWithoutFields body'], built: ['kotlinc'] },
   aFreeFieldBehindName: { schema: ref('Bag'), models: { Bag: object({ things: ref('Anything') }), Anything: list({}) }, gaps: ['Bag.things[]'] },
 
   // One of several types.
   textOrNumber: { schema: ref('Price'), models: { Price: object({ value: { oneOf: [TEXT, NUM] } }) }, gaps: ['Price.value'] },
   severalTypesAtOnce: { schema: ref('Cell'), models: { Cell: object({ value: { type: ['string', 'integer'] } }) }, gaps: ['Cell.value'] },
   textOrList: { schema: ref('Query'), models: { Query: object({ value: { oneOf: [TEXT, list(TEXT)] } }) }, gaps: ['Query.value'] },
-  wholeOrNumber: { schema: ref('Count'), models: { Count: object({ value: { oneOf: [INT, NUM] } }) }, gaps: ['Count.value'] },
   textsAndNumbersInAnEnum: { schema: ref('Mode'), models: { Mode: object({ value: { enum: ['auto', 1, 2] } }) }, gaps: ['Mode.value'], built: ['swiftc', 'kotlinc'] },
   oneOfTwoModels: {
     schema: ref('Shape'),
@@ -158,6 +167,34 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   aFreeBody: { as: 'body', schema: ref('Note'), models: { Note: object({ title: TEXT, extra: {} }) }, gaps: ['Note.extra'] },
   anEvent: { as: 'event', schema: ref('Tick'), models: { Tick: object({ at: INT }) } },
   aFreeEvent: { as: 'event', schema: ref('Beat'), models: { Beat: object({ at: INT, extra: {} }) }, gaps: ['Beat.extra'] },
+  ...parameters(),
+}
+
+/** Every type a parameter can have, in the path, in the query, and in the query as an optional one: each with `it` as its name. */
+function parameters(): Record<string, NativeShape> {
+  const sent: Record<string, Json> = {
+    Text: TEXT, Date: { type: 'string', format: 'date-time' }, Whole: INT, Big: { type: 'integer', format: 'int64' }, Number: NUM, Boolean: { type: 'boolean' }, Yes: { const: true },
+    Texts: { type: 'string', enum: ['a', 'b'] }, Numbers: { type: 'integer', enum: [1, 2] }, Fractions: { type: 'number', enum: [0.5, 1] }, Constant: { const: 'a' }, TextOrNull: { type: ['string', 'null'] },
+    EnumOrNull: { enum: ['a', null] }, AnyNumber: { anyOf: [INT, NUM] }, Named: ref('State'),
+  }
+  const unsent: Record<string, readonly [schema: Json, why: string]> = {
+    TwoTypes: [{ enum: ['all', 10] }, 'an enum of several types'],
+    List: [list(TEXT), 'an array'],
+    Object: [object({ a: TEXT }), 'an object'],
+    Empty: [NO_FIELDS, 'an object'],
+    Map: [map(TEXT), 'an object'],
+    Union: [{ oneOf: [TEXT, INT] }, 'a union'],
+    TextOrList: [{ oneOf: [TEXT, list(TEXT)] }, 'a union'],
+    OnlyNull: [NULL, 'a value without a declared type'],
+    Free: [{}, 'a value without a declared type'],
+  }
+  const models = { State: { type: 'string', enum: ['open', 'done'] } }
+  const places = ['path', 'query', 'optionalQuery'] as const
+
+  return Object.fromEntries([
+    ...places.flatMap((as) => Object.entries(sent).map(([name, schema]) => [`${as}${name}`, { as, schema, models }])),
+    ...places.flatMap((as) => Object.entries(unsent).map(([name, [schema, why]]) => [`${as}${name}`, { as, schema, ...(as === 'optionalQuery' ? { leftOut: ['it'] } : { noComponent: `parameter \`it\` is ${why}` }) }])),
+  ])
 }
 
 const json = (schema: Json): Json => ({ content: { 'application/json': { schema } } })
@@ -168,7 +205,11 @@ function operation(name: string, { schema, as = 'answer' }: NativeShape): Json {
   if (as === 'result') return { post: { ...own, responses: { 200: { description: 'x', ...json(schema) } } } }
   if (as === 'event') return { get: { ...own, responses: { 200: { description: 'x', content: { 'application/x-ndjson': { itemSchema: schema, schema } } } } } }
 
-  return { get: { ...own, responses: { 200: { description: 'x', ...json(schema) } } } }
+  if (as === 'answer') return { get: { ...own, responses: { 200: { description: 'x', ...json(schema) } } } }
+
+  const it = { name: 'it', in: as === 'path' ? 'path' : 'query', required: as !== 'optionalQuery', schema }
+
+  return { get: { ...own, parameters: [it], responses: { 200: { description: 'x', ...json(object({ ok: { type: 'boolean' } })) } } } }
 }
 
 /** One document with the operations of `names`, each beside an operation in the same file that always builds. */
@@ -177,7 +218,7 @@ export function specOf(names: readonly string[]): string {
   const schemas: Json = {}
   for (const name of names) {
     const shape = SHAPES[name] as NativeShape
-    paths[`/${name}`] = operation(name, shape)
+    paths[shape.as === 'path' ? `/${name}/at/{it}` : `/${name}`] = operation(name, shape)
     paths[`/${name}/beside`] = { get: { operationId: `${name}Beside`, tags: [name], responses: { 200: { description: 'x', ...json(object({ ok: { type: 'boolean' } })) } } } }
     Object.assign(schemas, shape.models)
   }

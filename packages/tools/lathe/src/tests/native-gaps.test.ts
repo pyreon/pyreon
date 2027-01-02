@@ -11,7 +11,7 @@ import { generate } from '../core/generate'
 import type { OperationReach } from '../core/ir'
 import { SHAPES, specOf, VALIDATORS } from './fixtures/native-shapes'
 import { hasSwiftc, kotlinCompileReal, kotlinRun, kotlinxSerialization } from './helpers/native-toolchain'
-import { transform, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './native-plugins'
+import { isKotlincAvailable, transform, validateKotlinFiles, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './native-plugins'
 
 const rule = vi.hoisted(() => ({ on: true }))
 
@@ -49,11 +49,12 @@ describe.each(VALIDATORS)('what Lathe says, with %s', (validator) => {
   const { files, reach } = filesOf(NAMES, validator)
 
   it.each(NAMES)('%s', (name) => {
-    const { gaps, noComponent } = SHAPES[name] as (typeof SHAPES)[string]
+    const { gaps, noComponent, leftOut } = SHAPES[name] as (typeof SHAPES)[string]
     const file = files.get(name) as string
     expect(reach.get(name)?.reach).toBe((gaps ?? noComponent) === undefined ? 'web+native' : 'web-only')
     if (noComponent !== undefined) expect(reach.get(name)?.reason).toContain(noComponent)
     expect(reach.get(name)?.noNativeType).toEqual(gaps)
+    expect(reach.get(name)?.leftOut).toEqual(leftOut)
     // The operation beside it is there in any case.
     expect(reach.get(`${name}Beside`)).toEqual({ reach: 'web+native' })
     expect(file).toContain(`export const ${name}Beside = `)
@@ -165,6 +166,12 @@ describe.each(VALIDATORS)('what the compilers say, with %s', { timeout: 400_000 
     const { code, refused } = emitted(filesOf(NAMES, validator).files, 'kotlin')
     expect(refused).toEqual([])
     expect(kotlinWrong(code)).toEqual([])
+  })
+
+  it('kotlinc builds the components, as one app', { skip: !isKotlincAvailable() }, () => {
+    const { code } = emitted(filesOf(NAMES, validator).files, 'kotlin')
+    const res = validateKotlinFiles([...code.values()])
+    expect(res.ok, res.error).toBe(true)
   })
 
   it('kotlinc builds nothing Lathe leaves out, unless only Swift has no type for it', { skip: !kx }, () => {

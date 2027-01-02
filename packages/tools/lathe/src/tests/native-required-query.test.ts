@@ -31,7 +31,8 @@ const SPEC = JSON.stringify({
     '/search/{scope}': get('search', [qp('scope', { type: 'string' }, true, 'path'), qp('q', { type: 'string' }), qp('limit', { type: 'integer' }), qp('page', { type: 'integer' }, false)]),
     '/tagged': get('tagged', [qp('tags', { type: 'array', items: { type: 'string' } })]),
     '/owned': get('owned', [qp('children', { type: 'string' })]),
-    '/flagged/{on}': get('flagged', [qp('on', { type: 'boolean' }, true, 'path')]),
+    '/flagged/{on}': { ...get('flagged', [qp('on', { type: 'boolean' }, true, 'path')]), put: { ...get('mark', [qp('on', { type: 'boolean' }, true, 'path')]).get } },
+    '/listed/{ids}': get('listed', [qp('ids', { type: 'array', items: { type: 'string' } }, true, 'path')]),
     '/keyed': get('keyed', [qp('x-api-key', { type: 'string' }, true, 'header')]),
   },
   components: { schemas: { Hit: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } },
@@ -50,12 +51,19 @@ describe('a GET with query parameters', () => {
     expect(mod).toContain('`page` is optional, and left out of the request while `undefined`.')
   })
 
+  it('a boolean goes into the path as its text', () => {
+    expect(mod).toContain('export function FlaggedData(props: { on: boolean; children:')
+    expect(mod).toContain('flagged.query({ params: { on: String(props.on) } })')
+    expect(mod).toContain('{ params: { on: string } }')
+    expect(transform(mod, { target: 'swift' }).code).toContain('/flagged/\\(PyreonURL.encodePathParam(String(on)))')
+  })
+
   it('names what the native component cannot send', () => {
     expect(out.reach.get('tagged')?.reason).toContain('`tags` is an array')
     expect(out.reach.get('owned')?.reason).toContain('`children` cannot be a prop')
     expect(out.reach.get('keyed')?.reason).toContain('required header parameter `x-api-key`')
-    expect(out.reach.get('flagged')?.reason).toContain('its path parameter `on` is a boolean')
-    for (const op of ['tagged', 'owned', 'flagged', 'keyed']) expect(mod, op).not.toContain(`${op[0]?.toUpperCase()}${op.slice(1)}Data`)
+    expect(out.reach.get('listed')?.reason).toContain('its path parameter `ids` is an array')
+    for (const op of ['tagged', 'owned', 'listed', 'keyed']) expect(mod, op).not.toContain(`${op[0]?.toUpperCase()}${op.slice(1)}Data`)
   })
 
   for (const target of ['swift', 'kotlin'] as const) {
@@ -130,8 +138,8 @@ describe('which parameters are props', () => {
     ['a number', { kind: 'number' } as IrType, undefined],
     ['an enum of numbers', { kind: 'enum', values: [1, 2] } as IrType, undefined],
     ['a model that is one', { kind: 'ref', name: 'State' }, undefined],
-    ['a boolean', { kind: 'boolean' }, 'a boolean'],
-    ['always `true`', { kind: 'enum', values: [true] } as IrType, 'a boolean'],
+    ['a boolean', { kind: 'boolean' }, undefined],
+    ['always `true`', { kind: 'enum', values: [true] } as IrType, undefined],
     ['an enum of several types', { kind: 'enum', values: ['a', 1] } as IrType, 'an enum of several types'],
     ['an array', { kind: 'array', items: text } as IrType, 'an array'],
     ['an object', { kind: 'ref', name: 'Range' }, 'an object'],
@@ -139,7 +147,7 @@ describe('which parameters are props', () => {
   ])('in the path: %s', (_, type, why) => {
     const answer = requestProps(op({ path: [param('it', type, true)] }), models, 'data')
     if (why === undefined) expect('path' in answer && answer.path.map((p) => p.name)).toEqual(['it'])
-    else expect(answer).toEqual({ blocker: `its path parameter \`it\` is ${why}, and the native data component puts a text or a number into the path only.` })
+    else expect(answer).toEqual({ blocker: `its path parameter \`it\` is ${why}, and the native data component puts a text, a number or a boolean into the path only.` })
   })
 
   it('a path parameter is never `null`', () => {
@@ -147,14 +155,10 @@ describe('which parameters are props', () => {
     expect('path' in answer && answer.path.map((p) => p.type)).toEqual([text])
   })
 
-  it('an array that the API takes as one value is for the web only', () => {
-    const array = { kind: 'array', items: text } as IrType
-    const styles: [Partial<IrParam>, boolean][] = [
-      [{}, false], [{ explode: true }, false], [{ explode: false }, true], [{ style: 'pipeDelimited' }, true], [{ style: 'pipeDelimited', explode: true }, false], [{ style: 'deepObject' }, false],
-    ]
-    for (const [style, isOne] of styles) {
-      const answer = requestProps(op({ query: [{ ...param('ids', array), ...style }] }), models, 'data')
-      expect('leftOut' in answer && answer.leftOut, JSON.stringify(style)).toEqual([isOne ? { name: 'ids', why: 'an array in one value', isWebOnly: true } : { name: 'ids', why: 'an array' }])
+  it('an array is for the hook, whatever its form: the endpoint says how it is written', () => {
+    for (const style of [{}, { explode: false }, { style: 'pipeDelimited' }] as Partial<IrParam>[]) {
+      const answer = requestProps(op({ query: [{ ...param('ids', { kind: 'array', items: text } as IrType), ...style }] }), models, 'data')
+      expect('leftOut' in answer && answer.leftOut, JSON.stringify(style)).toEqual([{ name: 'ids', why: 'an array' }])
     }
   })
 

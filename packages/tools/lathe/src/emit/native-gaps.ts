@@ -176,7 +176,9 @@ function collect(type: IrType, at: string, byValue: boolean, models: Models, int
     case 'object':
       for (const f of type.fields) collect(f.type, `${at}.${f.name}`, byValue, models, into)
       // Next to declared fields the other keys are not in the native type at all.
-      if (type.additional && type.fields.length === 0) collect(type.additional, `${at}{}`, false, models, into)
+      if (type.fields.length > 0) break
+      if (type.additional) collect(type.additional, `${at}{}`, false, models, into)
+      else into.gaps.push({ at, what: 'an object without fields' })
       break
     default:
       break

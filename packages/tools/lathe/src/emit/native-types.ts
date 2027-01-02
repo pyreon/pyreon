@@ -22,7 +22,8 @@
  *    same way (a cycle through non-struct aliases keeps the name: it has no
  *    finite inline form);
  *  - an inline object with fields that is an array item or a map value is
- *    HOISTED into a named declaration when the caller collects them.
+ *    HOISTED into a named declaration when the caller collects them;
+ *  - a union of numbers is the one number type that holds them all.
  */
 import type { IrField, IrType } from '../core/ir'
 import { isNullableStruct, isStructType } from '../core/walk'
@@ -98,12 +99,31 @@ function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrT
     case 'array':
       return { ...type, items: view(type.items, ctx, `${hint}Item`, true) }
     case 'union':
-      return { ...type, options: type.options.map((o, i) => view(o, ctx, `${hint}Option${i + 1}`, container)) }
+      return oneNumber(type.options) ?? { ...type, options: type.options.map((o, i) => view(o, ctx, `${hint}Option${i + 1}`, container)) }
     case 'object':
       return viewObject(type, ctx, hint, container)
     default:
       return type
   }
+}
+
+/** The one type that holds every option of a union of numbers (`anyOf: [integer, number]`), or `undefined` for another union. */
+export function oneNumber(options: readonly IrType[]): IrType | undefined {
+  const present = options.flatMap((o) => (o.kind === 'null' ? [] : [o.kind === 'nullable' ? o.inner : o]))
+  const whole = present.map(isWholeNumber)
+  if (whole.length === 0 || whole.includes(undefined)) return undefined
+  const number: IrType = { kind: 'number', integer: whole.every((w) => w === true) }
+
+  return options.some((o) => o.kind === 'null' || o.kind === 'nullable') ? { kind: 'nullable', inner: number } : number
+}
+
+/** Does a type of numbers hold whole ones only? `undefined` for a type of something else. */
+function isWholeNumber(type: IrType): boolean | undefined {
+  if (type.kind === 'bigint') return true
+  if (type.kind === 'number') return type.integer
+  if (type.kind !== 'enum' || !type.values.every((v) => typeof v === 'number')) return undefined
+
+  return type.values.every(Number.isInteger)
 }
 
 function viewObject(type: Extract<IrType, { kind: 'object' }>, ctx: ViewCtx, hint: string, container: boolean): IrType {

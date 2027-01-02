@@ -6,7 +6,9 @@
 
 Lathe: an operation with a type that iOS and Android have no counterpart for stays on the web, and the other operations of its tag reach native. Before, one such field stopped the whole file, and with it the app.
 
-- What has no counterpart: free-form JSON, a value of several types (`oneOf` / `anyOf` of different shapes, an `enum` of texts and numbers), a field that is always `null`, and a model inside itself by value. Through a list or a map a model may lead back to itself.
+- What has no counterpart: free-form JSON, an object without fields, a value of several types (`oneOf` / `anyOf` of different shapes, an `enum` of texts and numbers), a field that is always `null`, and a model inside itself by value. Through a list or a map a model may lead back to itself.
+- An `enum` of numbers with a fraction (`0.5 | 1`) and a value that is an integer or a number are a `Double`. Before, a fraction in the answer could not be read.
+- A boolean in the path is a prop.
 - The top of the `.native.tsx` file lists what is not in it. `lathe generate` names the place (`Order.meta`) under "native reach", and `--json` has it as `noNativeType`. `--strict-native` fails for it, unless `operations.<id>.hook` is `false`.
 - A field that only the native schema leaves out or checks differently (a map of lists, a list with `null` in it) no longer makes the file `partial`. The report names such fields once, in the line `schema`. An answer has them in full.
 - A `.native.tsx` file that has only endpoints is no longer reported as broken.
