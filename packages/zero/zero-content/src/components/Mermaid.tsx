@@ -1,7 +1,7 @@
 // oxlint-disable-next-line typescript/triple-slash-reference -- docs/ compiles this file from source and finds the types only this way
 /// <reference path="../optional-libraries.d.ts" />
 import { isServer } from '@pyreon/reactivity'
-import { createUniqueId, cx } from '@pyreon/core'
+import { createUniqueId, cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { textOf, useDrawn } from '../_shared/drawn'
 import { loadOptionalLibrary } from '../_shared/optional-library'
@@ -33,7 +33,7 @@ export interface MermaidProps {
   id?: string
 }
 
-export function Mermaid(props: MermaidProps): VNodeChild {
+export const Mermaid = /* @__PURE__ */ nativeCompat(function Mermaid(props: MermaidProps): VNodeChild {
   const source = (): string => textOf(props.children)
 
   const svg = useDrawn(async (isLate) => {
@@ -44,6 +44,7 @@ export function Mermaid(props: MermaidProps): VNodeChild {
     const mermaid = await loadOptionalLibrary('Mermaid', 'mermaid', () => import('mermaid'))
     if (!mermaid || isLate()) return undefined
 
+    const name = id ?? `pyreon-mermaid-${createUniqueId()}`
     try {
       // `securityLevel: 'strict'` is mermaid's OWN sanitizer: it escapes label text and refuses the `foreignObject` HTML
       // injection path. Pyreon's sanitized `innerHTML` prop is not an option here: it deliberately excludes `foreignObject`
@@ -51,8 +52,11 @@ export function Mermaid(props: MermaidProps): VNodeChild {
       // working diagrams. Set explicitly rather than relying on the library default, which is a version-dependent promise.
       mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
 
-      return (await mermaid.render(id ?? `pyreon-mermaid-${createUniqueId()}`, diagram)).svg
+      return (await mermaid.render(name, diagram)).svg
     } catch (error) {
+      // Mermaid draws in an element at the end of the page and leaves it there, with a picture of the error, when a text is
+      // wrong. That would be one more for each step of somebody who types.
+      document.getElementById(`d${name}`)?.remove()
       if (process.env.NODE_ENV !== 'production') console.warn('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error)
 
       return undefined
@@ -72,4 +76,4 @@ export function Mermaid(props: MermaidProps): VNodeChild {
       }}
     </div>
   )
-}
+})

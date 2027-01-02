@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <CompatMatrix> — feature/platform compatibility table (PR-K) ─────────
@@ -58,7 +58,7 @@ export function renderCompatCell(value: CompatCellValue): {
   return { display: value, status: 'custom' }
 }
 
-export function CompatMatrix(props: CompatMatrixProps): VNodeChild {
+export const CompatMatrix = /* @__PURE__ */ nativeCompat(function CompatMatrix(props: CompatMatrixProps): VNodeChild {
   return (
     <div
       class={cx(['pyreon-compatmatrix', props.class])}
@@ -97,4 +97,4 @@ export function CompatMatrix(props: CompatMatrixProps): VNodeChild {
       </table>
     </div>
   )
-}
+})

@@ -1,4 +1,5 @@
 import { computed } from '@pyreon/reactivity'
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { SidebarEntry } from './Sidebar'
 
@@ -90,7 +91,7 @@ export function humanize(segment: string): string {
     .join(' ')
 }
 
-export function Breadcrumbs(props: BreadcrumbsProps): VNodeChild {
+export const Breadcrumbs = /* @__PURE__ */ nativeCompat(function Breadcrumbs(props: BreadcrumbsProps): VNodeChild {
   const crumbs = computed(() =>
     buildBreadcrumbs(props.currentPath(), props.homeLabel ?? 'Home', props.homeUrl ?? '/', props.entries),
   )
@@ -126,4 +127,4 @@ export function Breadcrumbs(props: BreadcrumbsProps): VNodeChild {
       </ol>
     </nav>
   )
-}
+})

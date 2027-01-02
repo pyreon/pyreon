@@ -1,10 +1,10 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the WAI-ARIA grid pattern: the grid's keyboard is handled once on the grid element and its cells are the roving focus targets (exactly one has tabindex 0), which a <table> without grid semantics does not give */
-import { For, onMount } from '@pyreon/core'
+import { For, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, effect } from '@pyreon/reactivity'
 import type { Calendar, DayCell, MonthWeek } from './calendar-types'
 import { dayLabel } from './labels'
-import { newest, placedEvent, useOccurrences } from './live-event'
+import { createSlot, newest, placedEvent, useOccurrences } from './live-event'
 import type { PlacedProps } from './live-event'
 import type { EventOccurrence, EventSegment, PlainDate } from './types'
 import { formatDate } from '@pyreon/format'
@@ -186,6 +186,8 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
     <div class="pcal-week" role="row" style={() => `--pyreon-calendar-lanes:${lanesCount()}`}>
       {first.days.map((cell, column) => {
         const inMonth = computed(() => week().days[column]?.inMonth ?? cell.inMonth)
+        const head = createSlot(() => (view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : view.renderDay({ ...cell, inMonth: inMonth() })))
+        const more = (): number => layout().more[column] ?? 0
 
         return (
           <div
@@ -214,13 +216,16 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
           >
             <span class="pcal-sr">{() => `${dayLabel(cell.date, calendar.locale())}${calendar.todayDate() === cell.date ? `, ${calendar.messages().today}` : ''}`}</span>
             <span class="pcal-day-head" aria-hidden="true">
-              {() => (view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : view.renderDay({ ...cell, inMonth: inMonth() }))}
+              {head}
             </span>
             <For each={() => layout().lanes.flat().filter((s) => s.startColumn === column)} by={(s: EventSegment) => s.key}>
               {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={occurrences} view={view} />}
             </For>
-            {() =>
-              (layout().more[column] ?? 0) > 0 ? (
+            {() => {
+              if (more() === 0) return null
+              const text = createSlot(() => (view.renderMore === undefined ? calendar.messages().more(more()) : view.renderMore(more(), cell.date)))
+
+              return (
                 <button
                   type="button"
                   class="pcal-more"
@@ -231,10 +236,10 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
                     ;(view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
                   }}
                 >
-                  {() => (view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : view.renderMore(layout().more[column] ?? 0, cell.date))}
+                  {text}
                 </button>
-              ) : null
-            }
+              )
+            }}
           </div>
         )
       })}
@@ -248,7 +253,7 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
  * buttons inside the cell they start in, spanning the days they last, in lanes, with "+N more". Today and the selection are
  * marked in the markup and in the cell's name; focus stays on the cursor cell across moves, view changes and range changes.
  */
-export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChild {
+export const MonthView = /* @__PURE__ */ nativeCompat(function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChild {
   const view = useOneCalendar(props)
   const { calendar } = view
   let root: HTMLElement | null = null
@@ -300,7 +305,7 @@ export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChi
       </For>
     </div>
   )
-}
+})
 
 /** A weekday's name (1 Monday ... 7 Sunday) in the locale. */
 export function dayWeekday(weekday: number, locale: string, width: 'long' | 'short' | 'narrow' = 'long'): string {

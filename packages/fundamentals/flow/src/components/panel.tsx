@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { PanelProps } from '../types'
 
@@ -21,7 +21,7 @@ const positionStyles: Record<string, string> = {
  * </Flow>
  * ```
  */
-export function Panel(props: PanelProps): VNodeChild {
+export const Panel = /* @__PURE__ */ nativeCompat(function Panel(props: PanelProps): VNodeChild {
   // Components run ONCE: destructuring `position`/`style` captured them at setup,
   // so `<Panel position={corner()} />` stayed wherever it first rendered. The
   // style attribute is an accessor now, which the compiler binds reactively.
@@ -36,4 +36,4 @@ export function Panel(props: PanelProps): VNodeChild {
       {props.children}
     </div>
   )
-}
+})

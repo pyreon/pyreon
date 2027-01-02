@@ -1,7 +1,7 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
-import { h, splitProps } from '@pyreon/core'
+import { For, h, nativeCompat, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
-import type { Calendar, DayCell } from './calendar-types'
+import type { Calendar as CalendarState, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
 import type { CalendarMessages } from './messages'
 import { AgendaView } from './agenda-view'
@@ -13,7 +13,7 @@ import type { PopoverState } from './popover'
 import { TimeGridView } from './timegrid-view'
 import { TimelineView } from './timeline-view'
 import { YearView } from './year-view'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import type { ViewName } from './views'
 
 export type { CalendarMessages } from './messages'
@@ -34,22 +34,22 @@ const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padd
 type Slots<Meta> = Pick<ViewProps<Meta>, 'renderEvent' | 'renderDay' | 'renderMore'> & Pick<MonthViewProps<Meta>, 'onMore'>
 
 export interface CalendarViewProps<Meta = unknown> extends Slots<Meta> {
-  calendar: Calendar<Meta>
+  calendar: CalendarState<Meta>
   class?: string
 }
 
 /** The time grid of the week: use it with `view: 'week'` (or 'workWeek'); it shows the dates the calendar's window has. */
-export function WeekView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
+export const WeekView = /* @__PURE__ */ nativeCompat(function WeekView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
   return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
-}
+})
 
 /** The time grid of one day (or `days(n)` days): the same view as `WeekView` with the window of the calendar's `day` view. */
-export function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
+export const DayView = /* @__PURE__ */ nativeCompat(function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeChild {
   return h(TimeGridView<Meta>, props as CalendarViewProps<Meta> & Props)
-}
+})
 
 export interface CalendarToolbarProps<Meta = unknown> {
-  calendar: Calendar<Meta>
+  calendar: CalendarState<Meta>
   /** The views the switch offers, in order. Default month, week and day; an empty list hides the switch. */
   views?: readonly ViewName[] | undefined
   class?: string
@@ -58,10 +58,12 @@ export interface CalendarToolbarProps<Meta = unknown> {
 const DEFAULT_VIEWS: readonly ViewName[] = ['month', 'week', 'day']
 
 /** The title with Today, Previous and Next buttons and an optional switch of the view (buttons, `aria-pressed`). */
-export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta>): VNodeChild {
+export const CalendarToolbar = /* @__PURE__ */ nativeCompat(function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
   const text = (): CalendarMessages => calendar.messages()
   const views = (): readonly ViewName[] => props.views ?? DEFAULT_VIEWS
+  /** An answer that stays the same makes no button again: that would take the focus away from somebody who uses the keyboard. */
+  const hasViews = computed(() => views().length > 0)
 
   return (
     <div class={props.class ?? 'pcal-toolbar'} role="toolbar" aria-label={() => text().monthGrid}>
@@ -77,18 +79,20 @@ export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta
         </button>
       </div>
       <h2 class="pcal-title">{() => calendar.title()}</h2>
-      {views().length === 0 ? null : (
+      {hasViews() ? (
         <div class="pcal-views" role="group">
-          {views().map((view) => (
-            <button type="button" class="pcal-btn pcal-view" data-view={view} aria-pressed={() => (calendar.view() === view ? 'true' : 'false')} onClick={() => calendar.setView(view)}>
-              {() => text().views[view] ?? view}
-            </button>
-          ))}
+          <For each={views} by={(view) => view}>
+            {(view) => (
+              <button type="button" class="pcal-btn pcal-view" data-view={view} aria-pressed={() => (calendar.view() === view ? 'true' : 'false')} onClick={() => calendar.setView(view)}>
+                {() => text().views[view] ?? view}
+              </button>
+            )}
+          </For>
         </div>
-      )}
+      ) : null}
     </div>
   )
-}
+})
 
 export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
   /** Render the toolbar above the view. Default true. */
@@ -108,9 +112,11 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
  * days; the agenda; the year; the resource timeline), the "+N more" popover of the month, and a polite live region that says
  * where navigation went ("December 2026, month").
  */
-export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
+export const Calendar = /* @__PURE__ */ nativeCompat(function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
   const [shared] = splitProps(useOneCalendar(props), ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
+  /** A computed, because the toolbar stays while the answer does (see its own `hasViews`). */
+  const hasToolbar = computed(() => props.toolbar !== false)
   const popover = signal<PopoverState | null>(null)
   let root: HTMLElement | null = null
 
@@ -136,7 +142,7 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
         root = el
       }}
     >
-      {props.toolbar === false ? null : <CalendarToolbar calendar={calendar} views={props.views} />}
+      {hasToolbar() ? <CalendarToolbar calendar={calendar} views={props.views} /> : null}
       {() => {
         // a view that changes also closes the popover
         const view = calendar.view()
@@ -158,4 +164,4 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
       </output>
     </div>
   )
-}
+})

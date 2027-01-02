@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the rows are ARIA options inside the combobox's listbox */
-import { createContext, h, mergeProps, Show, splitProps, useContext } from '@pyreon/core'
+import { createContext, h, mergeProps, nativeCompat, Show, splitProps, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { MatchRange } from './match'
 import type { Palette, ResultGroup, ResultItem } from './palette-types'
@@ -24,7 +24,7 @@ export interface HighlightProps {
 }
 
 /** A text with its matched runs in `<mark>`: the ranges of a result row. */
-export function Highlight(props: HighlightProps): VNodeChild {
+export const Highlight = /* @__PURE__ */ nativeCompat(function Highlight(props: HighlightProps): VNodeChild {
   return () => {
     const { ranges, text } = props
     const out: VNodeChild[] = []
@@ -38,14 +38,14 @@ export function Highlight(props: HighlightProps): VNodeChild {
 
     return out
   }
-}
+})
 
 /** The shortcut of a row, as keys. */
-export function CommandShortcut(props: { shortcut?: string; class?: string; children?: VNodeChild }): VNodeChild {
+export const CommandShortcut = /* @__PURE__ */ nativeCompat(function CommandShortcut(props: { shortcut?: string; class?: string; children?: VNodeChild }): VNodeChild {
   return <kbd class={props.class ?? 'pcmd-kbd'}>{props.children ?? props.shortcut}</kbd>
-}
+})
 
-export function CommandEmpty(props: { class?: string; children?: VNodeChild }): VNodeChild {
+export const CommandEmpty = /* @__PURE__ */ nativeCompat(function CommandEmpty(props: { class?: string; children?: VNodeChild }): VNodeChild {
   const palette = usePalette()
 
   const shown = (): boolean => palette.results().length === 0 && palette.status() !== 'loading' && palette.status() !== 'error' && (palette.query().trim() !== '' || palette.page().length > 0)
@@ -55,9 +55,9 @@ export function CommandEmpty(props: { class?: string; children?: VNodeChild }): 
       <div class={props.class ?? 'pcmd-empty'}>{props.children ?? (() => palette.messages.noResults)}</div>
     </Show>
   )
-}
+})
 
-export function CommandLoading(props: { class?: string; children?: VNodeChild }): VNodeChild {
+export const CommandLoading = /* @__PURE__ */ nativeCompat(function CommandLoading(props: { class?: string; children?: VNodeChild }): VNodeChild {
   const palette = usePalette()
 
   return (
@@ -67,7 +67,7 @@ export function CommandLoading(props: { class?: string; children?: VNodeChild })
       </div>
     </Show>
   )
-}
+})
 
 export interface CommandErrorProps {
   class?: string
@@ -90,7 +90,7 @@ export interface CommandErrorProps {
 /** Ids of error messages, for the `aria-describedby` of their retry buttons. A counter, not a registry: nothing to evict. */
 let errorIds = 0
 
-export function CommandError(props: CommandErrorProps): VNodeChild {
+export const CommandError = /* @__PURE__ */ nativeCompat(function CommandError(props: CommandErrorProps): VNodeChild {
   const palette = usePalette()
   const messageId = `pcmd-error-${++errorIds}`
   const message: VNodeChild = props.children ?? (() => palette.messages.failed(palette.error()))
@@ -127,7 +127,7 @@ export function CommandError(props: CommandErrorProps): VNodeChild {
       </Show>
     </Show>
   )
-}
+})
 
 // ---------------------------------------------------------------- rows
 
@@ -141,7 +141,7 @@ export interface CommandItemProps {
 }
 
 /** One row (`role="option"`), with the ARIA wiring and the pointer and click handling of the palette. */
-export function CommandItem(props: CommandItemProps): VNodeChild {
+export const CommandItem = /* @__PURE__ */ nativeCompat(function CommandItem(props: CommandItemProps): VNodeChild {
   const palette = usePalette()
   // `let` on purpose: the compiler repeats what a `const` takes from props where it is used. The title would follow another
   // item while the id, the state and the click stay with this one.
@@ -180,7 +180,7 @@ export function CommandItem(props: CommandItemProps): VNodeChild {
       </>
     ),
   )
-}
+})
 
 export interface CommandGroupProps {
   /** Read once, like the `item` of a row. */
@@ -191,7 +191,7 @@ export interface CommandGroupProps {
 }
 
 /** A group (`role="group"`) with its heading and its rows. */
-export function CommandGroup(props: CommandGroupProps): VNodeChild {
+export const CommandGroup = /* @__PURE__ */ nativeCompat(function CommandGroup(props: CommandGroupProps): VNodeChild {
   const palette = usePalette()
   // `let` on purpose, as in `CommandItem`.
   // oxlint-disable-next-line prefer-const
@@ -208,7 +208,7 @@ export function CommandGroup(props: CommandGroupProps): VNodeChild {
       {props.children ?? group.items.map((item) => <CommandItem item={item} />)}
     </div>
   )
-}
+})
 
 /** The key of a group or a row: everything that decides how it renders, so a changed one is drawn again. */
 export const itemKey = (item: ResultItem): string => `${item.id}|${item.index}|${item.title}|${item.subtitle ?? ''}|${item.ranges.join(',')}|${item.subtitleRanges.join(',')}|${item.enabled}|${item.shortcuts.join('+')}`

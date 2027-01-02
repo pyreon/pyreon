@@ -40,10 +40,18 @@ export const _tabKey = (t: Tab): string => t.id ?? t.name
 export function createTabbedEditor(config: TabbedEditorConfig = {}): TabbedEditorInstance {
   const { tabs: initialTabs = [], theme, editorConfig = {} } = config
 
-  // Ensure all tabs have IDs
+  // Ensure all tabs have IDs. Two files can have one name (`index.ts` of two folders), and each is a tab of its own.
+  const taken = new Set(initialTabs.map((t) => t.id).filter((id) => id !== undefined))
+  const idFor = (name: string): string => {
+    let id = name
+    for (let n = 2; taken.has(id); n++) id = `${name} (${n})`
+    taken.add(id)
+
+    return id
+  }
   const tabsWithIds = initialTabs.map((t) => ({
     ...t,
-    id: t.id ?? t.name,
+    id: t.id ?? idFor(t.name),
     closable: t.closable ?? true,
   }))
 

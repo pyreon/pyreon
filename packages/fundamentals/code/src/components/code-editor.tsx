@@ -1,4 +1,4 @@
-import { cx, useProvidedColorMode } from '@pyreon/core'
+import { cx, nativeCompat, useProvidedColorMode } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import type { VNodeChild } from '@pyreon/core'
 import type { CodeEditorProps, EditorInstance } from '../types'
@@ -17,7 +17,7 @@ import type { CodeEditorProps, EditorInstance } from '../types'
  * <CodeEditor instance={editor} style="height: 400px" />
  * ```
  */
-export function CodeEditor(props: CodeEditorProps): VNodeChild {
+export const CodeEditor = /* @__PURE__ */ nativeCompat(function CodeEditor(props: CodeEditorProps): VNodeChild {
   // Read once. The editor in the element is the one that was mounted, so the
   // colour mode of the app goes to that one too, also when the prop changes.
   const instance = props.instance as EditorInstance & {
@@ -47,4 +47,4 @@ export function CodeEditor(props: CodeEditorProps): VNodeChild {
   return (
     <div ref={containerRef} class={cx(['pyreon-code-editor', props.class])} style={baseStyle} />
   )
-}
+})

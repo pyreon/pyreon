@@ -1,4 +1,4 @@
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <APICard> — API signature card (PR-K audit H2) ───────────────────────
@@ -54,7 +54,7 @@ export function deriveApiId(name: string): string {
   return slug.slice(start, end)
 }
 
-export function APICard(props: APICardProps): VNodeChild {
+export const APICard = /* @__PURE__ */ nativeCompat(function APICard(props: APICardProps): VNodeChild {
   const id = props.id ?? deriveApiId(props.name)
   return (
     <section
@@ -93,4 +93,4 @@ export function APICard(props: APICardProps): VNodeChild {
       )}
     </section>
   )
-}
+})

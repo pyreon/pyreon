@@ -1,4 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus, jsx-a11y/no-static-element-interactions -- the WAI-ARIA grid pattern: one tab stop for the whole year, the arrows move the focus by day and week across the months */
+import { nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatDate } from '@pyreon/format'
 import { computed } from '@pyreon/reactivity'
@@ -79,7 +80,7 @@ function MonthCard<Meta>(props: { month: YearMonth; view: YearViewProps<Meta> })
  * clicking a day (or Enter) calls `onDayClick`. One tab stop for the whole year, arrows by day and week across the months,
  * Home and End within the week, PageUp and PageDown by a month.
  */
-export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild {
+export const YearView = /* @__PURE__ */ nativeCompat(function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild {
   const view = useOneCalendar(props)
   const { calendar } = view
   let root: HTMLElement | null = null
@@ -110,4 +111,4 @@ export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild
       {() => year().months.map((m) => <MonthCard month={m} view={view} />)}
     </div>
   )
-}
+})

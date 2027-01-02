@@ -1,4 +1,4 @@
-import { cx, type VNodeChild } from '@pyreon/core'
+import { cx, nativeCompat, type VNodeChild } from '@pyreon/core'
 import type { RichTextProps } from '../types'
 
 /**
@@ -18,14 +18,16 @@ import type { RichTextProps } from '../types'
  * <RichText instance={editor} style="min-height: 12rem" />
  * ```
  */
-export function RichText(props: RichTextProps): VNodeChild {
-  // The element gets its editor when it is mounted, and keeps it: `instance` is read once.
+export const RichText = /* @__PURE__ */ nativeCompat(function RichText(props: RichTextProps): VNodeChild {
+  // The element gets its editor when it is mounted, and keeps it: `instance` is read once, here, so that an app that comes
+  // from React or Preact gets a new element for another one.
+  const { instance } = props
   const containerRef = (el: Element | null): void => {
     if (!el) return
-    void props.instance._mount(el as HTMLElement)
+    void instance._mount(el as HTMLElement)
   }
 
   return (
     <div ref={containerRef} class={cx(['pyreon-rich-text', props.class])} style={props.style ?? ''} />
   )
-}
+})

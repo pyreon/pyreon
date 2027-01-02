@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the WAI-ARIA grid pattern: rows are resources, a row has one cell per shown day under the day headers, the events of a day are buttons inside its cell, and the cells are the roving focus targets (exactly one has tabindex 0) */
-import { For, onMount } from '@pyreon/core'
+import { For, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatDate } from '@pyreon/format'
 import { computed, signal } from '@pyreon/reactivity'
@@ -208,7 +208,7 @@ const WINDOW_ABOVE = 100
  * so 200 resources cost the rows on screen, each still numbered by `aria-rowindex`; the resource column and the header stay
  * in place when the grid scrolls. Drag a bar to another row to give the event to that resource.
  */
-export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VNodeChild {
+export const TimelineView = /* @__PURE__ */ nativeCompat(function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VNodeChild {
   const view = useOneCalendar(props)
   const { calendar } = view
   const scroll = signal(0)
@@ -314,7 +314,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
       }
     </div>
   )
-}
+})
 
 /** The header row: the resource column's head and a column header per shown day (with the hours along the top for one or two days). */
 function TimelineHead<Meta>(props: { calendar: Calendar<Meta>; model: () => TimelineModel }): VNodeChild {

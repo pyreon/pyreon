@@ -4,7 +4,9 @@
  */
 import { setLocale, setTimeZone } from '@pyreon/ambient'
 import { h } from '@pyreon/core'
+import type { Props } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
 import { queryAll } from '@pyreon/test-utils'
 import { type Act, type Sample, type Samples, follows, followsActs, summary } from '@pyreon/test-utils/follows'
 import { beforeEach, expect, it } from 'vitest'
@@ -120,6 +122,47 @@ it('<CalendarToolbar>', async () => {
   expect(await sweep(CalendarToolbar, 'month', toolbar)).toEqual([])
 })
 
+// The page looks the same when a button is made again, but somebody who uses the keyboard starts from the top of the page.
+it.each(['toolbar', 'views', 'the same views'])('the toolbar keeps its buttons and the focus while the answer stays the same: %s', (name) => {
+  const own = calendarOn('month')
+  const isYear = () => own.view() === 'year'
+  const list: readonly ViewName[] = ['month', 'week', 'year']
+  const cases: Record<string, CalendarProps> = {
+    toolbar: {
+      calendar: own,
+      get toolbar() {
+        return !isYear()
+      },
+    },
+    views: {
+      calendar: own,
+      get views() {
+        return isYear() ? list : list.slice(0, 2)
+      },
+    },
+    'the same views': {
+      calendar: own,
+      get views() {
+        return isYear() ? list : [...list]
+      },
+    },
+  }
+  const root = document.body.appendChild(document.createElement('div'))
+  const end = mount(h(Calendar, cases[name] as CalendarProps & Props), root)
+  const buttons = () => queryAll<HTMLButtonElement>(root, '.pcal-toolbar button')
+  const before = buttons()
+  const week = root.querySelector<HTMLButtonElement>('[data-view="week"].pcal-view')!
+  week.focus()
+  week.click()
+  expect(buttons()).toEqual(before)
+  expect(document.activeElement).toBe(week)
+  // it still follows
+  own.setView('year')
+  expect(buttons()).toHaveLength(name === 'toolbar' ? 0 : 6)
+  end()
+  root.remove()
+})
+
 it('<MonthView> and <YearView>', async () => {
   const month: Samples<MonthViewProps> = { ...slots, onMore }
   expect(await sweep(MonthView, 'month', month)).toEqual([])
@@ -134,10 +177,17 @@ it('<MonthView> and <YearView>', async () => {
   expect(await sweep(YearView, 'year', year)).toEqual([])
 })
 
-it('<TimeGridView>, <WeekView> and <DayView>', async () => {
+it('<TimeGridView>', async () => {
   expect(await sweep(TimeGridView, 'week', inTime)).toEqual([])
-  const grid: Samples<CalendarViewProps> = { ...inTime, onMore: inMonth }
+})
+
+const grid: Samples<CalendarViewProps> = { ...inTime, onMore: inMonth }
+
+it('<WeekView>', async () => {
   expect(await sweep(WeekView, 'week', grid)).toEqual([])
+})
+
+it('<DayView>', async () => {
   expect(await sweep(DayView, 'day', grid)).toEqual([])
 })
 

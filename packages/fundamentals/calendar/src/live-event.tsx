@@ -1,4 +1,5 @@
 import type { VNodeChild } from '@pyreon/core'
+import { _childInLayer } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import type { Calendar } from './calendar-types'
 import type { EditKind } from './editing'
@@ -18,7 +19,7 @@ const unchanged = <Meta,>(a: EventOccurrence<Meta>, b: EventOccurrence<Meta>): b
 /**
  * The occurrences of a list by key. One that did not change stays the same object, so only the element of an event that changed is drawn again.
  *
- * It is a `use…`, because it remembers: the compiler repeats `const x = f(props.y)` where the JSX reads `x`, but not the call of a `use…` or `create…`.
+ * It is a `use…`, because it remembers: the compiler never repeats the call of a `use…` or `create…`.
  */
 export function useOccurrences<Meta>(list: () => readonly EventOccurrence<Meta>[]): () => Map<string, EventOccurrence<Meta>> {
   let last = new Map<string, EventOccurrence<Meta>>()
@@ -50,11 +51,20 @@ export function newest<T>(item: { first: T; find: () => T | undefined }): () => 
   })
 }
 
-/** What is inside an event: its title, or what the app draws there (again when the event, its name or its edges change). */
-export function eventContent<Meta>(slot: ViewProps<Meta>['renderEvent'], event: () => EventOccurrence<Meta>, label: () => string, before: () => boolean, after: () => boolean): VNodeChild {
-  if (slot === undefined) return <span class="pcal-event-title">{() => event().title}</span>
+/**
+ * A place where the app can draw. `read` says what is there now. In an app that comes from React or Preact its layer shows it,
+ * because there `renderEvent={(e) => <Chip … />}` is another function with each render: the layer changes the chip and keeps its state.
+ */
+export const createSlot = (read: () => VNodeChild): VNodeChild => _childInLayer(read, (value) => value as VNodeChild) ?? read
 
-  return slot({ occurrence: event(), label: label(), continuesBefore: before(), continuesAfter: after() })
+/** What is inside an event: its title, or what the app draws there (again when the event, its name or its edges change). */
+export function createEventContent<Meta>(view: () => ViewProps<Meta>, event: () => EventOccurrence<Meta>, label: () => string, before: () => boolean, after: () => boolean): VNodeChild {
+  return createSlot(() => {
+    const { renderEvent } = view()
+    if (renderEvent === undefined) return <span class="pcal-event-title">{() => event().title}</span>
+
+    return renderEvent({ occurrence: event(), label: label(), continuesBefore: before(), continuesAfter: after() })
+  })
 }
 
 /** Whether an event can be moved and resized, is being dragged or grabbed, waits for the app. Each one is its own computed, so a drag re-runs only the dragged event's bindings. */
@@ -109,7 +119,7 @@ export function placedEvent<Meta, P extends Place>(props: PlacedProps<Meta, P>) 
     place,
     event,
     label,
-    content: () => eventContent(view.renderEvent, event, label, before, after),
+    content: createEventContent(() => view, event, label, before, after),
     // the edges that can be dragged: not where the event goes on in another place
     startEdge: () => state.resizable() && !before(),
     endEdge: () => state.resizable() && !after(),

@@ -1,10 +1,10 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role, jsx-a11y/no-noninteractive-element-interactions -- a non-modal dialog that keeps its keyboard (Tab stays inside, Escape closes) on its own element: <dialog> is modal or top-layer, which would trap the page and block the calendar behind it */
-import { For, onMount } from '@pyreon/core'
+import { For, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { Calendar } from './calendar-types'
 import { dayLabel, eventLabel } from './labels'
-import { eventContent, newest, useOccurrences } from './live-event'
+import { createEventContent, newest, useOccurrences } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import { once } from './once'
@@ -28,7 +28,7 @@ function PopoverEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => E
   const event = newest(props)
   const label = (): string => eventLabel(event() as EventOccurrence, calendar.locale(), calendar.messages())
 
-  const content = (): VNodeChild => eventContent(props.view.renderEvent, event, label, never, never)
+  const content = createEventContent(() => props.view, event, label, never, never)
 
   return (
     <li>
@@ -54,7 +54,7 @@ function PopoverEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => E
  * stay inside, Escape closes it and gives the focus back to the "+N more" button (or the day when that button is gone), and a
  * press outside closes it without taking the focus. Choosing an event closes it and reports the click like any other.
  */
-export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: PopoverState; view: ViewProps<Meta>; onClose: () => void }): VNodeChild {
+export const DayPopover = /* @__PURE__ */ nativeCompat(function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: PopoverState; view: ViewProps<Meta>; onClose: () => void }): VNodeChild {
   const { calendar } = once(props)
   const date = (): PlainDate => props.state.date
 
@@ -132,4 +132,4 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
       </ul>
     </div>
   )
-}
+})

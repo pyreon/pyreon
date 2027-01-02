@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the ARIA combobox and listbox pattern: a native <select> or <datalist> cannot hold grouped rows with highlighted text, subtitles and shortcuts */
-import { For, h, onMount, Portal, provide, Show, splitProps } from '@pyreon/core'
+import { For, h, nativeCompat, onMount, Portal, provide, Show, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { lockScroll, showModal, trapTab } from './dialog'
@@ -24,7 +24,7 @@ export interface CommandListProps {
 }
 
 /** The listbox. Its groups and rows come from the palette; long lists are windowed. */
-export function CommandList(props: CommandListProps): VNodeChild {
+export const CommandList = /* @__PURE__ */ nativeCompat(function CommandList(props: CommandListProps): VNodeChild {
   const palette = usePalette()
 
   const rowHeight = (): number => props.rowHeight ?? 40
@@ -59,15 +59,15 @@ export function CommandList(props: CommandListProps): VNodeChild {
       )}
     </div>
   )
-}
+})
 
 // ---------------------------------------------------------------- input and dialog
 
-export function CommandInput(props: { class?: string }): VNodeChild {
+export const CommandInput = /* @__PURE__ */ nativeCompat(function CommandInput(props: { class?: string }): VNodeChild {
   const palette = usePalette()
 
   return <input class={props.class ?? 'pcmd-input'} {...(palette.inputProps as Record<string, unknown>)} />
-}
+})
 
 export interface CommandPaletteProps extends PaletteOptions {
   /** A palette you made with `createPalette`. Without one, the component makes its own from the other props. */
@@ -183,7 +183,7 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
  * `hotkey` you give). Closed, it renders nothing, on the server and the client alike. Import `@pyreon/command/style.css` for
  * a default look, or style the `pcmd-*` classes and `data-*` attributes.
  */
-export function CommandPalette(props: CommandPaletteProps): VNodeChild {
+export const CommandPalette = /* @__PURE__ */ nativeCompat(function CommandPalette(props: CommandPaletteProps): VNodeChild {
   // `let`, not `const`: the compiler inlines a `const` derived from props at every use, which would make a palette per use.
   // oxlint-disable-next-line prefer-const
   let palette = props.palette ?? createPalette(props)
@@ -191,5 +191,5 @@ export function CommandPalette(props: CommandPaletteProps): VNodeChild {
 
   // A function child: the dialog is only built while open. The server renders nothing for a Portal.
   return (() => (palette.isOpen() ? <Portal>{h(PaletteDialog, props as CommandPaletteProps & Props)}</Portal> : null)) as unknown as VNodeChild
-}
+})
 

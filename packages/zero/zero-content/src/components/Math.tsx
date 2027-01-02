@@ -1,7 +1,7 @@
 // oxlint-disable-next-line typescript/triple-slash-reference -- docs/ compiles this file from source and finds the types only this way
 /// <reference path="../optional-libraries.d.ts" />
 import { isServer } from '@pyreon/reactivity'
-import { cx } from '@pyreon/core'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { textOf, useDrawn } from '../_shared/drawn'
 import { loadOptionalLibrary } from '../_shared/optional-library'
@@ -34,7 +34,7 @@ export interface MathProps {
   class?: string
 }
 
-export function Math(props: MathProps): VNodeChild {
+export const Math = /* @__PURE__ */ nativeCompat(function Math(props: MathProps): VNodeChild {
   const source = (): string => textOf(props.children)
 
   const html = useDrawn(async () => {
@@ -70,4 +70,4 @@ export function Math(props: MathProps): VNodeChild {
       }}
     </span>
   )
-}
+})

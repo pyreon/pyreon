@@ -1,5 +1,5 @@
-import { signal } from '@pyreon/reactivity'
-import { cx } from '@pyreon/core'
+import { isServer, signal } from '@pyreon/reactivity'
+import { cx, nativeCompat } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <Playground> — code editor + preview iframe (PR-K audit H2) ──────────
@@ -60,7 +60,7 @@ ${js}
 </html>`
 }
 
-export function Playground(props: PlaygroundProps): VNodeChild {
+export const Playground = /* @__PURE__ */ nativeCompat(function Playground(props: PlaygroundProps): VNodeChild {
   const html = signal(props.html ?? '')
   const css = signal(props.css ?? '')
   const js = signal(props.js ?? '')
@@ -116,9 +116,10 @@ export function Playground(props: PlaygroundProps): VNodeChild {
         class="pyreon-playground__preview"
         title="Preview"
         sandbox="allow-scripts"
-        srcdoc={buildSrcdoc(html(), css(), js())}
+        // Not on the server: the browser would load the page of the preview twice, and run its scripts twice.
+        srcdoc={isServer ? undefined : buildSrcdoc(html(), css(), js())}
         style={`height: ${height}px;`}
       />
     </div>
   )
-}
+})
