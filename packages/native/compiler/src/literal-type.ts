@@ -7,8 +7,8 @@
  * and results. Where a value of a made-up type meets a place of a declared one, the place asks for that one.
  *
  * One type asked for is the type of the literal. When two are asked for, the native build stops and says to write the
- * type. When none is, each of them gives the same program, and it is the first. A field of an object that fits no type
- * (`const table = { first: { id: 1, name: 'a' } }`) needs none there: it has a struct of its own.
+ * type. Where none is, the emitters take a type whose fields have the types of the values, as for any literal. A field of
+ * an object that fits no type (`const table = { first: { id: 1, name: 'a' } }`) has a struct of its own there.
  */
 
 import { placeType, placeTypeName, recordPlaceType, refuseLiteral } from './argument-types'
@@ -229,8 +229,7 @@ class Groups implements TypeObserver {
       const asked = g.fitting.filter((s) => g.asked.has(s.name))
       // Where no place asks, the author can mean only a type that has a name.
       const possible = asked.length > 0 ? asked : g.fitting.filter((s) => isExact(s, g.literals[0]!) && !nameless.has(s))
-      const isClear = possible.length === 1 || (asked.length === 0 && possible.length > 1 && g.holder !== undefined && !g.isInShape)
-      const type = isClear ? made(possible[0]!.name) : undefined
+      const type = possible.length === 1 ? made(possible[0]!.name) : undefined
       const message = asked.length > 1 ? unsettled(g, asked) : undefined
       for (const literal of g.literals) {
         recordPlaceType(literal, type)

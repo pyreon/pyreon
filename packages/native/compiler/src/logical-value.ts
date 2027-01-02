@@ -197,3 +197,13 @@ function asCondition(e: ExprIR, ctx: InferenceCtx): ExprIR | null {
 
   return { kind: 'unary', op: '!', argument: { kind: 'unary', op: '!', argument: e } }
 }
+
+/**
+ * The text of `value` in front of Swift's `as` or behind Kotlin's `to`, which bind closer than a comparison, `&&` and `||`:
+ * `"a" to n > 1` is `("a" to n) > 1`.
+ */
+export function asOperand(text: string, value: ExprIR, ctx: InferenceCtx): string {
+  const isCondition = value.kind === 'comparison' || (value.kind === 'logical' && inferType(value, ctx).kind === 'boolean')
+
+  return isCondition ? `(${text})` : text
+}

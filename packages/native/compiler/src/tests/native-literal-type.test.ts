@@ -1,7 +1,7 @@
 // `const t = { id: 1, name: 'a' }; return t`: on the web two types of one shape are one type, natively each is its own.
 // The object has the type that the places of its variable ask for (literal-type.ts), wherever the variable is: a local, a
 // constant of the file, a signal, a store, a model, another file. Two types asked for end the build with what to write;
-// where no place asks, each of them gives the same program. What the values are is `fixtures/place-type-cases.ts.txt`; the sources here are compiled for both targets.
+// where no place asks, it is a type whose fields have the types of the values. What the values are is `fixtures/place-type-cases.ts.txt`; the sources here are compiled for both targets.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -217,9 +217,30 @@ describe('an object without one type', () => {
     ['a signal with its shape written', "export function P() { const t = signal<{ id: number; name: string }>({ id: 1, name: 'a' }); return <Text>{t().name}</Text> }"],
     ['a list in a signal', "export function P() { const t = signal([{ id: 1, name: 'a' }]); return <Text>{t().length}</Text> }"],
     ['a computed', "export function P() { const t = computed(() => ({ id: 1, name: 'a' })); return <Text>{t().name}</Text> }"],
-  ])('%s that no place asks about is the first type of its shape', (_, code) => {
+  ])('%s that no place asks about has a type of its shape', (_, code) => {
     expect(refusals(code)).toEqual(['swift builds', 'kotlin builds'])
     for (const target of TARGETS) expect(emit(HEAD + code, target)).toMatch(/\bUser_?\(id( =|:) /)
+  })
+
+  // `Draft` stands first and has the same fields, and `a.note.toUpperCase()` builds only for a `Note`.
+  it('among types of one shape it is the one whose fields have the types of the values', () => {
+    const code = `import { signal } from '@pyreon/reactivity'
+import { Button, Text } from '@pyreon/primitives'
+type Draft = { k: number; note?: string }
+type Loose = { k: number; note: string | number }
+type Note = { k: number; note: string }
+const ROWS = [{ k: 1, note: 'n' }]
+export function P() {
+  const a = { k: 1, note: 'n' }
+  const s = signal({ k: 1, note: 'n' })
+
+  return <Button onPress={() => { const b = { k: 2, note: 'm' }; s.set({ k: 3, note: 'o' }); console.log(b.note.toUpperCase()) }}><Text>{a.note.trim() + s().note.trim() + ROWS[0]!.note.trim()}</Text></Button>
+}`
+    for (const target of TARGETS) {
+      const out = emit(code, target)
+      expect(out.match(/\bNote\(k( =|:) /g), target).toHaveLength(5)
+      expect(out).not.toMatch(/\b(Draft|Loose)\(k( =|:) /)
+    }
   })
 
   it.each([

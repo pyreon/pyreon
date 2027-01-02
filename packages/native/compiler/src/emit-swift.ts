@@ -48,7 +48,7 @@ import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { anyType, holdsFunctions, listElementType } from './function-types'
-import { logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
+import { asOperand, logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
 import { mixedValue, type MixedPlace } from './mixed-text'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -5762,12 +5762,14 @@ function emitSwiftIndexedClosure(
  * order on every launch, and a repeated key trapped. The pair list keeps the web's rule for a repeated key (first
  * position, last value). Without a known map type the generic arguments are left to Swift's inference.
  */
-function swiftMapLiteral(pairs: (readonly [string, string])[], mt: Extract<TypeIR, { kind: 'map' }> | undefined): string {
+function swiftMapLiteral(pairs: (readonly [key: string, text: string, value: ExprIR])[], mt: Extract<TypeIR, { kind: 'map' }> | undefined): string {
   const ctor = mt === undefined ? 'PyreonMap' : swiftType(mt)
   if (pairs.length === 0) return `${ctor}()`
   // Swift gives a list of pairs of two kinds no type of its own.
-  const ofAny = mt !== undefined && isAny(mt.value) ? ' as Any?' : ''
-  return `${ctor}([${pairs.map(([k, v]) => `(${k}, ${v}${ofAny})`).join(', ')}])`
+  const isOfAny = mt !== undefined && isAny(mt.value)
+  const valueText = (text: string, value: ExprIR): string => (isOfAny ? `${asOperand(text, value, _activeInferCtx)} as Any?` : text)
+
+  return `${ctor}([${pairs.map(([k, text, value]) => `(${k}, ${valueText(text, value)})`).join(', ')}])`
 }
 
 /**
@@ -8185,6 +8187,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             e.entries.map(([k, v]) => [
               withExpectedType(mt?.key, () => emitSwiftExpr(k, indent)),
               emitSwiftAgainst(mt?.value, mt ? asFloatLiteral(v, mt.value) : v, indent),
+              v,
             ]),
             mt,
           )
@@ -8289,7 +8292,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       const mt = _expectedType === undefined ? undefined : unwrapOptionalType(_expectedType)
       if (mt?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
         return swiftMapLiteral(
-          e.fields.map((f) => swiftMapEntry(f.name, f.value, mt, indent)),
+          e.fields.map((f) => [...swiftMapEntry(f.name, f.value, mt, indent), f.value]),
           mt,
         )
       }
@@ -13890,7 +13893,8 @@ function emitSwiftCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result:
   const closure = emitSwiftArrow(arrow, indent, result)
   const mark = _swiftThrowCtx !== 'none' && statementsThrowUncaught(arrow.stmts ?? [], _swiftThrowingFns) ? 'try ' : ''
 
-  return `${mark}${closure}(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
+  // A condition cannot start with the brace of a closure.
+  return `${mark}(${closure})(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
 }
 
 /**

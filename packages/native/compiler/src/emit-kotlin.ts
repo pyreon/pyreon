@@ -76,7 +76,7 @@ import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { anyType, givesFunctions, holdsFunctions, listElementType } from './function-types'
-import { logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
+import { asOperand, logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
 import { mixedValue, type MixedPlace } from './mixed-text'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -919,6 +919,9 @@ function kotlinMapEntry(name: string, value: ExprIR, mt: Extract<TypeIR, { kind:
 
   return [key, emitKotlinAgainst(mt.value, asFloatLiteral(value, mt.value), indent)]
 }
+
+/** A key and the text of `value`, as a pair of a map. */
+const kotlinPair = (key: string, text: string, value: ExprIR): string => `${key} to ${asOperand(text, value, _kotlinExprInferCtx)}`
 
 /** Mirror of emit-swift's `swiftMapSpread`. `also` with a named receiver: `apply` would shadow the `this` a source reads. */
 function kotlinMapSpread(e: Extract<ExprIR, { kind: 'object' }>, indent: number): string | undefined {
@@ -4604,7 +4607,7 @@ function emitKotlinMapFromPairs(
     )
     const v = emitKotlinAgainst(mt.kind === 'map' ? mt.value : undefined, pairs.value, indent)
 
-    return `${src}.associate { ${kotlinIdent(p)} -> ${k} to ${v} }.toMutableMap()`
+    return `${src}.associate { ${kotlinIdent(p)} -> ${kotlinPair(k, v, pairs.value)} }.toMutableMap()`
   } finally {
     _activeEnumType = prevEnum
     if (had) _kotlinExprInferCtx.locals.set(p, prev!)
@@ -6659,7 +6662,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // Seeded `new Map([[k,v],…])` → `mutableMapOf(k to v, …)`.
         if (e.entries && e.entries.length > 0) {
           const body = e.entries
-            .map(([k, v]) => `${emitKotlinExpr(k, indent)} to ${emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent)}`)
+            .map(([k, v]) => kotlinPair(emitKotlinExpr(k, indent), emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent), v))
             .join(', ')
 
           return `mutableMapOf${e.valueType !== undefined && isAny(e.valueType) ? `<${kotlinType(e.keyType!)}, Any?>` : ''}(${body})`
@@ -6756,7 +6759,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       if (mt?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
         // Kotlin infers an empty map's types from nowhere (`mutableStateOf(mutableMapOf())` does not build).
         if (e.fields.length === 0) return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>()`
-        const entries = e.fields.map((f) => kotlinMapEntry(f.name, f.value, mt, indent)).map(([k, v]) => `${k} to ${v}`)
+        const entries = e.fields.map((f) => kotlinPair(...kotlinMapEntry(f.name, f.value, mt, indent), f.value))
 
         return `mutableMapOf${isAny(mt.value) ? `<${kotlinType(mt.key)}, Any?>` : ''}(${entries.join(', ')})`
       }

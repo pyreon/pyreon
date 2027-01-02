@@ -119,6 +119,7 @@ export function Table() {
 describe('a component whose state is a value of several kinds', () => {
   const SOURCE = `
 import { computed, signal } from '@pyreon/reactivity'
+import { Show } from '@pyreon/core'
 import { Button, For, Stack, Text } from '@pyreon/primitives'
 type Cell = string | number
 type Row = { id: string | number; label: string }
@@ -150,6 +151,8 @@ export function Form() {
       <Text>{one()}</Text>
       <Text>{\`\${one()} \${none()} \${any()}\`}</Text>
       {isLast() && <Text>last</Text>}
+      {cells().includes(rows().length / 2) && <Text>half</Text>}
+      <Show when={() => cells().includes(rows()[0]!.label.trim())}><Text>named</Text></Show>
       <Text>{some()}{cells().length > 2 ? cells().length : 'few'}</Text>
       <For each={cells()} by={(cell) => cell}>{(cell) => <Text>{cell}</Text>}</For>
       <For each={rows()} by={(row) => row.id}>{(row) => <Text>{row.label}</Text>}</For>
