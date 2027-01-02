@@ -12,6 +12,7 @@ import { getRegisteredHotkeys } from '@pyreon/hotkeys'
 import { _resetHotkeys } from '@pyreon/hotkeys/internal'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCommands } from '../commands'
 import {
@@ -77,7 +78,7 @@ async function openPalette(options: Parameters<typeof createPalette>[0] = {}, pr
 }
 
 const dialog = (): HTMLDialogElement | null => document.querySelector('dialog')
-const input = (): HTMLInputElement => document.querySelector<HTMLInputElement>('dialog input[role=combobox]') as HTMLInputElement
+const input = (): HTMLInputElement => query<HTMLInputElement>(document, 'dialog input[role=combobox]')
 const options = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[role=option]')]
 const titles = (): string[] => options().map((o) => o.querySelector('.pcmd-title')?.textContent ?? '')
 const activeOption = (): HTMLElement | null => document.getElementById(input().getAttribute('aria-activedescendant') ?? '')
@@ -254,8 +255,8 @@ describe('the dialog', () => {
     const p = await openPalette()
     p.open('theme')
     await tick()
-    const close = dialog()?.querySelector('.pcmd-close') as HTMLButtonElement
-    const back = dialog()?.querySelector('.pcmd-back') as HTMLButtonElement
+    const close = query<HTMLButtonElement>(dialog()!, '.pcmd-close')
+    const back = query<HTMLButtonElement>(dialog()!, '.pcmd-back')
     expect(back.hidden).toBe(false)
     close.focus()
     const tab = key(close, 'Tab')
@@ -293,7 +294,7 @@ describe('the combobox and the listbox', () => {
   it('wires the input to the list: role, aria-controls, aria-expanded, aria-activedescendant, and each option its position', async () => {
     registry.register([cmd('open', { group: 'file' }), cmd('save', { group: 'file' }), cmd('zoom', { group: 'view' })])
     await openPalette()
-    const list = document.querySelector('[role=listbox]') as HTMLElement
+    const list = query<HTMLElement>(document, '[role=listbox]')
     expect(input().getAttribute('role')).toBe('combobox')
     expect(input().getAttribute('aria-controls')).toBe(list.id)
     expect(input().getAttribute('aria-autocomplete')).toBe('list')
@@ -473,7 +474,7 @@ describe('pages', () => {
   it('Enter on a row with children opens its page: the back button shows, Escape and Backspace walk back, restoring the query', async () => {
     registry.register([cmd('theme', { title: 'Change theme', children: [cmd('dark'), cmd('light')] }), cmd('other')])
     const p = await openPalette()
-    const back = (): HTMLButtonElement => dialog()?.querySelector('.pcmd-back') as HTMLButtonElement
+    const back = (): HTMLButtonElement => query<HTMLButtonElement>(dialog()!, '.pcmd-back')
     expect(back().hidden).toBe(true)
     await type('them')
     key(input(), 'Enter')
@@ -514,7 +515,7 @@ describe('pages', () => {
     registry.register([cmd('theme', { children: [cmd('dark')] })])
     const p = await openPalette({ messages: { close: 'Schließen' } })
     p.open('theme')
-    const close = dialog()?.querySelector('.pcmd-close') as HTMLButtonElement
+    const close = query<HTMLButtonElement>(dialog()!, '.pcmd-close')
     expect(close.getAttribute('aria-label')).toBe('Schließen')
     close.click()
     expect(p.isOpen()).toBe(false)
@@ -758,13 +759,13 @@ describe('the retry button (#4976)', () => {
     await tick()
     s.settleAll()
     await tick()
-    const plain = document.querySelector('.plain') as HTMLElement
+    const plain = query<HTMLElement>(document, '.plain')
     expect(plain.getAttribute('aria-hidden')).toBe('true')
     expect(plain.querySelector('button')).toBeNull()
     expect(plain.textContent).toBe('Failed: offline')
     expect(document.querySelector('.with .again')?.textContent).toBe('Retry')
     s.up = true
-    ;(document.querySelector('.again') as HTMLButtonElement).click()
+    query<HTMLButtonElement>(document, '.again').click()
     await tick()
     s.settleAll()
     await tick()
@@ -819,8 +820,8 @@ describe('a long list is windowed', () => {
   it('renders only the rows in view (headings as presentation), keeps aria-setsize, and follows the active row to the end and back', async () => {
     registry.register([...many(400, 'file')])
     await openPalette({}, { virtualizeAfter: 50, rowHeight: 20 })
-    const list = document.querySelector('[role=listbox]') as HTMLElement
-    const win = list.querySelector('.pcmd-window') as HTMLElement
+    const list = query<HTMLElement>(document, '[role=listbox]')
+    const win = query<HTMLElement>(list, '.pcmd-window')
     // 400 rows and one heading, 20px each.
     expect(win.style.height).toBe('8020px')
     expect(list.querySelector('[role=group]')).toBeNull()
@@ -847,7 +848,7 @@ describe('a long list is windowed', () => {
   it('redraws the window on scroll, once per frame, and cancels a pending frame on unmount', async () => {
     registry.register(many(200))
     const p = await openPalette({}, { virtualizeAfter: 10, rowHeight: 10 })
-    const list = document.querySelector('[role=listbox]') as HTMLElement
+    const list = query<HTMLElement>(document, '[role=listbox]')
     // happy-dom has no layout: give the listbox the height a stylesheet would.
     Object.defineProperty(list, 'clientHeight', { configurable: true, value: 100 })
     const raf = vi.spyOn(globalThis, 'requestAnimationFrame')

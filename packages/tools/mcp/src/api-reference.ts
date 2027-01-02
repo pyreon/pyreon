@@ -14377,7 +14377,7 @@ import checkRaw from './check.svg?raw'
   },
 
   'zero/createIcon': {
-    signature: 'function createIcon(source: string | SvgComponent): (props: SvgAttributes) => VNodeChild',
+    signature: `function createIcon(source: string | SvgComponent): (props: Omit<IconProps, 'as' | 'svg'>) => VNodeChild`,
     example: `import { createIcon } from '@pyreon/zero'
 import StarSvg from './star.svg?component'
 import checkRaw from './check.svg?raw'

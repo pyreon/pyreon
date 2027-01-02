@@ -436,6 +436,7 @@ It is a native `<dialog>` shown with `showModal()`, in a portal in `<body>`:
 - **It works inside an open modal.** A modal dialog opened later goes on top and makes the earlier one inert; closing it makes the earlier one live again, and focus goes back into it.
 - **Escape goes back one page, then closes.** It is handled on `keydown`, not through the browser's `cancel` event, because a cancelled `cancel` is not honoured a second time in a row without an interaction in between (three pages deep, Escape must walk back three times). A click on the backdrop closes.
 - **Direction**: the dialog takes the direction (`dir`) of the element that had focus when it opened (the portal would otherwise lose a direction set on a container), or the `dir` prop.
+- **Props that follow a signal** change the open dialog in place, since 0.64: `class`, `panelClass`, `dir`, `rowHeight` and `virtualizeAfter`. Focus stays where it is. `CommandList` and `CommandItem` in a layout of your own follow theirs. The class names of the other parts and the options that make the palette are read once.
 
 ### Keyboard
 

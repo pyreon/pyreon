@@ -1,6 +1,7 @@
-import type { PyreonHTMLAttributes, SvgAttributes, VNodeChild } from '@pyreon/core'
-import { splitProps } from '@pyreon/core'
+import type { SvgAttributes, VNodeChild } from '@pyreon/core'
+import { h, mergeProps, splitProps } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
+import { isLive, madeFrom } from './utils/is-live'
 
 // ─── Icon ───────────────────────────────────────────────────────────────────
 //
@@ -31,6 +32,10 @@ import { _appComponent } from '@pyreon/core/internal'
 //   1. createIcon(source) — factory: one component per loaded glyph
 //   2. Icon               — generic shell for a one-off loaded svg
 //
+// Props are handed on with `h` and `mergeProps`, not with a JSX spread: this
+// file is published without Pyreon's compiler, and there a spread reads every
+// prop once. The icon would keep its first `class`, `name` or `svg`.
+//
 // There is intentionally no `useIcon` — an icon has no composable behaviour
 // (no async, no state, no router). A hook layer would be surface for its
 // own sake.
@@ -46,7 +51,9 @@ export type SvgComponent = (props: SvgAttributes) => VNodeChild
  * straight through and overriding the container-fill defaults — plus the
  * two source props.
  */
-export interface IconProps extends SvgAttributes {
+export interface IconProps extends Omit<SvgAttributes, 'fill'> {
+  /** Default `currentColor`. `null` leaves it out, as `style={null}` leaves the default style out. */
+  fill?: SvgAttributes['fill'] | null
   /**
    * An imported SVG component, e.g. `import X from './icon.svg?component'`.
    * Rendered directly with no host wrapper. Recommended over `svg`.
@@ -90,33 +97,29 @@ export interface IconProps extends SvgAttributes {
 export function Icon(props: IconProps): VNodeChild {
   const [own, rest] = splitProps(props, ['as', 'svg'])
 
-  // Component form — render the imported SVG directly, no host wrapper.
-  // Defaults first so consumer `rest` (spread) overrides them; JSX spread
-  // is reactivity-safe (compiler wraps it with `_wrapSpread`).
-  if (own.as) {
-    const As = _appComponent(own.as)
-    return <As fill="currentColor" style={FILL_STYLE} {...rest} />
+  const icon = () => {
+    // Component form — render the imported SVG directly, no host wrapper.
+    // Defaults first, so the consumer's props override them.
+    if (own.as) return h(_appComponent(own.as), mergeProps({ fill: 'currentColor', style: FILL_STYLE }, rest))
+
+    // Raw-markup form — the string already contains its own <svg>, so we
+    // inline it via a single <span> host. The markup comes last, so a prop
+    // cannot replace it. svg-only props (`fill`, `viewBox`, …) do not apply to
+    // the host and cannot reach the markup.
+    if (own.svg) {
+      const host = mergeProps({ style: FILL_STYLE }, rest)
+      const markup = { dangerouslySetInnerHTML: { __html: own.svg } }
+      const beside = isLive(rest, 'children') ? () => rest.children : rest.children
+
+      // An element holds markup or children: the server writes one of them only. With children, the markup has its own element.
+      return beside === undefined ? h('span', mergeProps(host, markup)) : h('span', host, h('span', { ...markup, style: 'display:contents' }), beside)
+    }
+
+    return null
   }
 
-  // Raw-markup form — the string already contains its own <svg>, so we
-  // inline it via a single <span> host. `dangerouslySetInnerHTML` last so
-  // it can't be clobbered by a stray spread key.
-  if (own.svg) {
-    // svg-only props (`fill`, `viewBox`, …) are inapplicable to the host
-    // span AND can't reach the opaque inlined markup — only host-level
-    // attrs (`class`, `style`, `aria-*`, events) are meaningfully
-    // forwardable here. Narrow the spread to the host's real surface.
-    const hostRest = rest as unknown as PyreonHTMLAttributes<HTMLElement>
-    return (
-      <span
-        style={FILL_STYLE}
-        {...hostRest}
-        dangerouslySetInnerHTML={{ __html: own.svg }}
-      />
-    )
-  }
-
-  return null
+  // Another glyph is another element. Every other prop changes the one that is there.
+  return isLive(own, 'as') || isLive(own, 'svg') ? icon : icon()
 }
 
 /**
@@ -136,13 +139,10 @@ export function Icon(props: IconProps): VNodeChild {
  */
 export function createIcon(
   source: string | SvgComponent,
-): (props: SvgAttributes) => VNodeChild {
-  return (props: SvgAttributes) =>
-    typeof source === 'string' ? (
-      <Icon svg={source} {...props} />
-    ) : (
-      <Icon as={source} {...props} />
-    )
+): (props: Omit<IconProps, 'as' | 'svg'>) => VNodeChild {
+  const loaded = typeof source === 'string' ? { svg: source } : { as: source }
+
+  return (props: Omit<IconProps, 'as' | 'svg'>) => h(Icon, mergeProps(loaded, props))
 }
 
 // ─── createNamedIcon — typed icon-set runtime ────────────────────────────────
@@ -185,16 +185,14 @@ export function createNamedIcon<R extends Record<string, string>>(
   options: { mode?: IconMode } = {},
 ): (props: NamedIconProps<R>) => VNodeChild {
   const mode = options.mode ?? 'inline'
+
   return (props: NamedIconProps<R>) => {
-    const [own, rest] = splitProps(props, ['name', 'alt'])
-    const source = registry[own.name]
-    if (mode === 'image') {
-      // svg-only props can't apply to an <img>; only host attrs forward.
-      const hostRest = rest as unknown as PyreonHTMLAttributes<HTMLImageElement>
-      return (
-        <img src={source} alt={own.alt ?? ''} style={FILL_STYLE} {...hostRest} />
-      )
-    }
-    return <Icon svg={source} {...rest} />
+    const source = (as: string) => madeFrom(props, 'name', as, () => registry[props.name])
+
+    // svg-only props can't apply to an <img>; only host attrs forward.
+    if (mode === 'image') return h('img', mergeProps(source('src'), { alt: '', style: FILL_STYLE }, splitProps(props, ['name'])[1]))
+
+    // `alt` is the text of an <img>: it is no attribute of an inline <svg>.
+    return h(Icon, mergeProps(source('svg'), splitProps(props, ['name', 'alt'])[1]))
   }
 }
