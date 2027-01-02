@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { transformWithOxc, type Plugin } from 'vite'
 import { ownJsx, packagesWithOwnJsx } from '../../../../scripts/own-jsx.mjs'
 
-const IS_TEST = /\/(?:tests|__tests__)\/|\.test\.tsx$/
+const isTest = (id: string): boolean => /\/(?:tests|__tests__)\//.test(id) || id.endsWith('.test.tsx')
 
 /**
  * The plugin of the package build, for tests: the source of each package that compiles its JSX with our own compiler
@@ -23,7 +23,7 @@ export function ownJsxInTests(root: string): Plugin {
     transform: {
       filter: { id: /\/packages\/.+\.tsx$/ },
       async handler(code, id) {
-        if (IS_TEST.test(id) || !sources.some((source) => id.startsWith(source))) return null
+        if (isTest(id) || !sources.some((source) => id.startsWith(source))) return null
         const { code: compiled, map } = await transform.handler(code, id)
 
         return transformWithOxc(compiled, id, { jsx: { runtime: 'automatic', importSource: '@pyreon/core' } }, map ?? undefined)

@@ -64,7 +64,9 @@ function stateOf(intake: Intake): FileIntakeState {
 
 /** The hidden input. It is only the carrier of the system dialog; the visible control is the zone or the button. */
 function Input(props: { intake: Intake; accept: () => readonly string[] | undefined; multiple: () => boolean; directories: () => boolean | undefined }): VNodeChild {
-  const p = props.intake.picker.inputProps as { onChange: (e: Event) => void; onCancel: () => void; ref: (el: HTMLInputElement | null) => void }
+  // `let` on purpose: see FileDrop.
+  // oxlint-disable-next-line prefer-const
+  let p = props.intake.picker.inputProps as { onChange: (e: Event) => void; onCancel: () => void; ref: (el: HTMLInputElement | null) => void }
 
   return (
     <input
@@ -83,7 +85,7 @@ function Input(props: { intake: Intake; accept: () => readonly string[] | undefi
 
 function LiveRegion(props: { intake: Intake; show: () => boolean; class: () => string | undefined }): VNodeChild {
   // A computed, so the region stays while the answer does: a screen reader says a new text only in a region that was there before.
-  const isShown = computed(() => props.show())
+  const isShown = computed(props.show)
 
   return (
     <>
