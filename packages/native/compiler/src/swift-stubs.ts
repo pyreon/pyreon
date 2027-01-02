@@ -986,6 +986,18 @@ extension AppStorage where Value == Double {
 extension AppStorage where Value == Bool {
   public init(wrappedValue: Value, _ key: String) { self._key = key }
 }
+extension AppStorage where Value: RawRepresentable, Value.RawValue == String {
+  public init(wrappedValue: Value, _ key: String) { self._key = key }
+}
+// An OPTIONAL has no \`wrappedValue:\` in SwiftUI: \`@AppStorage("k") var x: String?\` builds, the same line with \`= nil\`
+// does not.
+extension AppStorage where Value == String? { public init(_ key: String) { self._key = key } }
+extension AppStorage where Value == Int? { public init(_ key: String) { self._key = key } }
+extension AppStorage where Value == Double? { public init(_ key: String) { self._key = key } }
+extension AppStorage where Value == Bool? { public init(_ key: String) { self._key = key } }
+extension AppStorage {
+  public init<R: RawRepresentable>(_ key: String) where Value == R?, R.RawValue == String { self._key = key }
+}
 // PyreonNetworkStatus — mirror of @pyreon/native-runtime-swift's
 // PyreonNetworkStatus.swift surface the emit touches: the no-arg constructor
 // plus the isOnline Bool read (bare, since the real type is @Observable).

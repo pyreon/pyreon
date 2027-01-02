@@ -1,7 +1,8 @@
 // How `@pyreon/storage` crosses to native: a signal that outlives the process, and the two that do not.
 //
-//   `useStorage<T>('key', initial)`      → a PERSISTED signal: SwiftUI's `@AppStorage` for scalars / enums / optionals of
-//                                          them, the library's `@PyreonAppStorage` Codable bridge for everything else;
+//   `useStorage<T>('key', initial)`      → a PERSISTED signal: SwiftUI's `@AppStorage` for scalars and enums, the
+//                                          library's `@PyreonNullableStorage` for optionals of them and its
+//                                          `@PyreonAppStorage` Codable bridge for everything else;
 //                                          the library's file-backed `rememberPyreonStorage` on Compose for every type
 //   `useSessionStorage` / `useMemoryStorage` → PLAIN state: the process IS the session, so in-memory state is the exact
 //                                          analogue rather than an approximation of one
@@ -56,9 +57,11 @@ const persistence: SignalPersistence = {
     // can hold. Anything else routes through the Codable bridge in the library's runtime: the real `@AppStorage` slot
     // stores a JSON `Data` blob, a computed property wraps it. Consumer apps `import PyreonRuntime`, the same convention
     // as `@AppStorage` requiring `import SwiftUI` — the compiler does not auto-emit imports.
-    return site.nativeType
-      ? `@AppStorage(${key}) private var ${name}: ${site.type} = ${site.initial}`
-      : `@PyreonAppStorage(${key}) private var ${name}: ${site.type} = ${site.initial}`
+    if (!site.nativeType) return `@PyreonAppStorage(${key}) private var ${name}: ${site.type} = ${site.initial}`
+    // `@AppStorage` takes no default for an optional, not even `= nil`, and its `nil` is a key that is not there. The
+    // library's own wrapper takes any default and keeps a stored `null` apart from "nothing stored".
+    const wrapper = site.type.endsWith('?') ? 'PyreonNullableStorage' : 'AppStorage'
+    return `@${wrapper}(${key}) private var ${name}: ${site.type} = ${site.initial}`
   },
   kotlin(site, ctx) {
     // EVERY type goes through `rememberPyreonStorage` (the file-backed store, installed on first use), scalars included.

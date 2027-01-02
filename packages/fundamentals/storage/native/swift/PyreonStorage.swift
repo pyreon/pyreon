@@ -166,6 +166,79 @@ public struct PyreonAppStorage<Value: Codable>: DynamicProperty {
     }
 }
 
+/// A stored text, number, boolean or enum that can be `nil`: `useStorage<string | null>('k', null)`.
+///
+/// SwiftUI's `@AppStorage` takes no default for an optional (`@AppStorage("k") var x: String? = "a"` does not build), and
+/// its `nil` is a key that is not there, so a stored `nil` and "nothing stored yet" would be the same. They are not:
+/// nothing stored is the default, a stored `nil` is `nil`, also after a restart, as on the web.
+///
+/// ```swift
+/// @PyreonNullableStorage("draft") private var draft: String? = "Dear …"
+/// ```
+///
+/// A value is stored the way `@AppStorage` stores it, so a key keeps its value when an app update makes its type
+/// optional. `nil` is stored as the bytes `null`, as `@PyreonAppStorage` stores it; other bytes under the key are decoded
+/// the way `@PyreonAppStorage` decodes them.
+@propertyWrapper
+public struct PyreonNullableStorage<Wrapped: Codable>: DynamicProperty {
+    private let defaultValue: Wrapped?
+    // Two views of one key, both observed: the value itself, and the bytes of a stored `nil`.
+    @AppStorage private var stored: Wrapped?
+    @AppStorage private var bytes: Data?
+
+    private init(_ defaultValue: Wrapped?, _ stored: AppStorage<Wrapped?>, _ bytes: AppStorage<Data?>) {
+        self.defaultValue = defaultValue
+        self._stored = stored
+        self._bytes = bytes
+    }
+
+    public var wrappedValue: Wrapped? {
+        get {
+            // The bytes first: `AppStorage<Int?>` reads a key that holds bytes as 0, not as `nil`.
+            if let bytes { return PyreonStorage.decodeOrDefault(bytes, default: defaultValue) }
+
+            return stored ?? defaultValue
+        }
+        nonmutating set {
+            if let newValue { stored = newValue } else { bytes = Data("null".utf8) }
+        }
+    }
+
+    public var projectedValue: Binding<Wrapped?> {
+        Binding(
+            get: { wrappedValue },
+            set: { newValue in wrappedValue = newValue }
+        )
+    }
+}
+
+// `AppStorage` has one initialiser for each type it can hold, so this has the same ones.
+extension PyreonNullableStorage where Wrapped == Bool {
+    public init(wrappedValue: Bool?, _ key: String, store: UserDefaults? = nil) {
+        self.init(wrappedValue, AppStorage(key, store: store), AppStorage(key, store: store))
+    }
+}
+extension PyreonNullableStorage where Wrapped == Int {
+    public init(wrappedValue: Int?, _ key: String, store: UserDefaults? = nil) {
+        self.init(wrappedValue, AppStorage(key, store: store), AppStorage(key, store: store))
+    }
+}
+extension PyreonNullableStorage where Wrapped == Double {
+    public init(wrappedValue: Double?, _ key: String, store: UserDefaults? = nil) {
+        self.init(wrappedValue, AppStorage(key, store: store), AppStorage(key, store: store))
+    }
+}
+extension PyreonNullableStorage where Wrapped == String {
+    public init(wrappedValue: String?, _ key: String, store: UserDefaults? = nil) {
+        self.init(wrappedValue, AppStorage(key, store: store), AppStorage(key, store: store))
+    }
+}
+extension PyreonNullableStorage where Wrapped: RawRepresentable, Wrapped.RawValue == String {
+    public init(wrappedValue: Wrapped?, _ key: String, store: UserDefaults? = nil) {
+        self.init(wrappedValue, AppStorage(key, store: store), AppStorage(key, store: store))
+    }
+}
+
 /// Free-function escape hatches for non-View callers (background
 /// migrations, snapshot-on-launch logic, test setup).
 ///

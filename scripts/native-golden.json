@@ -5782,8 +5782,8 @@
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|swift": {
-      "sha": "b3e0fdde1703567eb48d77ca345c383da7532550d153ef7857e61353974ba8ee",
-      "bytes": 2141,
+      "sha": "f59e89f769ae77e80dd04bb1e0b3b670a43c161354fee0229c5459477529a05c",
+      "bytes": 2152,
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|kotlin": {
