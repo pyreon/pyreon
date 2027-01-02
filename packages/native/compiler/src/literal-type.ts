@@ -6,9 +6,9 @@
  * literal has a made-up type; the inference carries it to wherever the value goes, through variables, lists, callbacks
  * and results. Where a value of a made-up type meets a place of a declared one, the place asks for that one.
  *
- * One type asked for is the type of the literal. When two are asked for, or none and the shape is that of several types,
- * the native build stops and says to write the type. Nothing picks one of them silently. A field of an object that fits
- * no type (`const table = { first: { id: 1, name: 'a' } }`) needs none: where no place asks, it has a struct of its own.
+ * One type asked for is the type of the literal. When two are asked for, the native build stops and says to write the
+ * type. When none is, each of them gives the same program, and it is the first. A field of an object that fits no type
+ * (`const table = { first: { id: 1, name: 'a' } }`) needs none there: it has a struct of its own.
  */
 
 import { placeType, placeTypeName, recordPlaceType, refuseLiteral } from './argument-types'
@@ -229,8 +229,9 @@ class Groups implements TypeObserver {
       const asked = g.fitting.filter((s) => g.asked.has(s.name))
       // Where no place asks, the author can mean only a type that has a name.
       const possible = asked.length > 0 ? asked : g.fitting.filter((s) => isExact(s, g.literals[0]!) && !nameless.has(s))
-      const type = possible.length === 1 ? made(possible[0]!.name) : undefined
-      const message = possible.length > 1 && (asked.length > 0 || (g.holder !== undefined && !g.isInShape)) ? unsettled(g, possible, asked.length > 0) : undefined
+      const isClear = possible.length === 1 || (asked.length === 0 && possible.length > 1 && g.holder !== undefined && !g.isInShape)
+      const type = isClear ? made(possible[0]!.name) : undefined
+      const message = asked.length > 1 ? unsettled(g, asked) : undefined
       for (const literal of g.literals) {
         recordPlaceType(literal, type)
         if (message !== undefined) refuseLiteral(literal, message)
@@ -253,14 +254,10 @@ const listed = (structs: readonly StructIR[]): string => structs.map((s) => (nam
 
 const shapeText = ({ fields }: { readonly fields: readonly { readonly name: string }[] }): string => `\`{ ${fields.map((f) => f.name).join(', ')} }\``
 
-/** What the build says of a group that can be each of `types`. */
-function unsettled(g: Group, types: readonly StructIR[], isAsked: boolean): string {
-  const shape = shapeText(g.literals[0]!)
+/** What the build says of a group that places of each of `types` ask for. */
+function unsettled(g: Group, types: readonly StructIR[]): string {
   const advice = g.holder?.written === undefined ? 'Write its type' : `Write the type: \`${g.holder.written}\``
-  if (!isAsked) {
-    return `[Pyreon] The object ${shape} of \`${g.holder!.name}\` has the shape of ${listed(types)}. On iOS and Android each is a type of its own, and no place it goes to says which one it is. ${advice}.`
-  }
-  const what = g.holder === undefined ? `The object ${shape}` : `\`${g.holder.name}\``
+  const what = g.holder === undefined ? `The object ${shapeText(g.literals[0]!)}` : `\`${g.holder.name}\``
   const isNamed = types.some((s) => !nameless.has(s))
   const repair = isNamed ? `${advice}, and give the places of the other type a value of their own` : 'Declare one type for these places, and write its name there'
 

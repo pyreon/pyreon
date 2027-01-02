@@ -1,7 +1,7 @@
 // `const t = { id: 1, name: 'a' }; return t`: on the web two types of one shape are one type, natively each is its own.
 // The object has the type that the places of its variable ask for (literal-type.ts), wherever the variable is: a local, a
-// constant of the file, a signal, a store, a model, another file. Two types asked for, or none, end the build with what
-// to write. What the values are is `fixtures/place-type-cases.ts.txt`; the sources here are compiled for both targets.
+// constant of the file, a signal, a store, a model, another file. Two types asked for end the build with what to write;
+// where no place asks, each of them gives the same program. What the values are is `fixtures/place-type-cases.ts.txt`; the sources here are compiled for both targets.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -204,20 +204,22 @@ describe('an object without one type', () => {
 
       return `${target} builds`
     })
-  const NOBODY = 'has the shape of `User` and `Team`. On iOS and Android each is a type of its own, and no place it goes to says which one it is. Write the type: '
   const BOTH = 'goes to places of the types `User` and `Team`. On the web they are one type, on iOS and Android each is its own, and one value cannot be both. Write the type: '
 
   it.each([
-    ['a local', "export function f(): string { const t = { id: 1, name: 'a' }; return t.name }", '`t`', '`const t: User = …`'],
-    ['a list', "export function f(): number { const ts = [{ id: 1, name: 'a' }]; return ts.length }", '`ts`', '`const ts: User[] = …`'],
-    ['a constant of the file', "const HOME = { id: 1, name: 'a' }\nexport function f(): string { return HOME.name }", '`HOME`', '`const HOME: User = …`'],
-    ['the result of a function', "export function made(id: number) { return { id, name: 'a' } }", '`made`', '`function made(…): User`'],
-    ['a signal', "export function P() { const t = signal({ id: 1, name: 'a' }); return <Text>{t().name}</Text> }", '`t`', '`const t = signal<User>(…)`'],
-    ['a list in a signal', "export function P() { const t = signal([{ id: 1, name: 'a' }]); return <Text>{t().length}</Text> }", '`t`', '`const t = signal<User[]>(…)`'],
-    ['a computed', "export function P() { const t = computed(() => ({ id: 1, name: 'a' })); return <Text>{t().name}</Text> }", '`t`', '`const t = computed<User>(…)`'],
-  ])('%s that no place says the type of ends the build', (_, code, name, advice) => {
-    const message = `[Pyreon] The object \`{ id, name }\` of ${name} ${NOBODY}${advice}.`
-    expect(refusals(code)).toEqual([message, message])
+    ['a local', "export function f(): string { const t = { id: 1, name: 'a' }; return t.name }"],
+    ['a local of a component', "export function P() { const t = { id: 1, name: 'a' }; return <Text>{t.name}</Text> }"],
+    ['one with its shape written', "export function f(): string { const t: { id: number; name: string } = { id: 1, name: 'a' }; return t.name }"],
+    ['a list', "export function f(): number { const ts = [{ id: 1, name: 'a' }]; return ts.length }"],
+    ['a constant of the file', "const HOME = { id: 1, name: 'a' }\nexport function f(): string { return HOME.name }"],
+    ['the result of a function', "export function made(id: number) { return { id, name: 'a' } }\nexport function f(): string { return made(1).name }"],
+    ['a signal', "export function P() { const t = signal({ id: 1, name: 'a' }); return <Text>{t().name}</Text> }"],
+    ['a signal with its shape written', "export function P() { const t = signal<{ id: number; name: string }>({ id: 1, name: 'a' }); return <Text>{t().name}</Text> }"],
+    ['a list in a signal', "export function P() { const t = signal([{ id: 1, name: 'a' }]); return <Text>{t().length}</Text> }"],
+    ['a computed', "export function P() { const t = computed(() => ({ id: 1, name: 'a' })); return <Text>{t().name}</Text> }"],
+  ])('%s that no place asks about is the first type of its shape', (_, code) => {
+    expect(refusals(code)).toEqual(['swift builds', 'kotlin builds'])
+    for (const target of TARGETS) expect(emit(HEAD + code, target)).toMatch(/\bUser_?\(id( =|:) /)
   })
 
   it.each([

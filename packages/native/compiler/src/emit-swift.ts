@@ -237,6 +237,8 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   annotatedBindingType,
+  isListOfWords,
+  keepsWrittenType,
   keepsWrittenOptional,
   mapAnnotation,
   namedEnum,
@@ -792,7 +794,7 @@ function swiftConstValue(d: ConstIR, value: ExprIR, indent: number): string {
 function emitSwiftValueLet(d: ConstIR, indent: number): string {
   const value = swiftConstValue(d, d.expr, indent)
 
-  return `let ${swiftIdent(d.name)}${holdsFunctions(d.type) ? `: ${swiftType(d.type!)}` : ''} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${keepsWrittenType(d, _enumTyping) ? `: ${swiftType(d.type!)}` : ''} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
@@ -1658,7 +1660,7 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       if (cmp === undefined) return undefined
       const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
 
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftOrder(cmp, c.e, c.indent)}) < 0 })`, value: obj }
     }
     default:
       return undefined
@@ -1785,6 +1787,14 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
   }
 
   return e.args.map((a) => emitSwiftExpr(a, indent))
+}
+
+/** What the comparator of `list.sort(…)` gives. Two elements of any type are read as such: `String(a) < String(b)`. */
+function emitSwiftOrder(comparator: Extract<ExprIR, { kind: 'arrow' }>, { callee }: Extract<ExprIR, { kind: 'call' }>, indent: number): string {
+  const type = callee.kind === 'member' ? unwrapOptionalType(inferType(callee.object, _activeInferCtx)) : undefined
+  const elements = type?.kind === 'array' && isAny(type.element) ? comparator.params.map((p): [string, TypeIR] => [p, type.element]) : []
+
+  return withSwiftLocals(elements, () => emitSwiftExpr(comparator.body, indent))
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -3442,7 +3452,8 @@ function inlineValueConsts(expr: ExprIR): ExprIR {
       const isHidden = (at: ExprIR): boolean => at.kind === 'identifier' && [...readsOfConst(name)].some((read) => ownerOfKey(read, at) === 'nested')
       const next = substituteMatching(cur, {
         matches: (e) => e.kind === 'identifier' && e.name === name && ownerHere(name, e) !== 'nested',
-        replacement: (e) => (isHidden(e) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
+        // A list of words written by itself would be one of strings.
+        replacement: (e) => (isHidden(e) || isListOfWords(d, _enumTyping) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
         shadow: name,
       })
       if (next !== null) cur = next
@@ -5754,7 +5765,9 @@ function emitSwiftIndexedClosure(
 function swiftMapLiteral(pairs: (readonly [string, string])[], mt: Extract<TypeIR, { kind: 'map' }> | undefined): string {
   const ctor = mt === undefined ? 'PyreonMap' : swiftType(mt)
   if (pairs.length === 0) return `${ctor}()`
-  return `${ctor}([${pairs.map(([k, v]) => `(${k}, ${v})`).join(', ')}])`
+  // Swift gives a list of pairs of two kinds no type of its own.
+  const ofAny = mt !== undefined && isAny(mt.value) ? ' as Any?' : ''
+  return `${ctor}([${pairs.map(([k, v]) => `(${k}, ${v}${ofAny})`).join(', ')}])`
 }
 
 /**
@@ -7483,7 +7496,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 break
               }
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
+              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftOrder(cmp!, e, indent)}) < 0 })`
             }
             // Every OTHER shape — `sort()` with no comparator above all —
             // used to break out silently into the verbatim re-emit. `sort` is

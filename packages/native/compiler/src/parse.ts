@@ -88,6 +88,7 @@ import {
   returnedLiteralType,
   inferType,
   moduleConstType,
+  type EnumTyping,
   type InferenceCtx,
   unwrapOptionalType,
 } from './infer-type'
@@ -140,7 +141,7 @@ import { type Binding, BOUND, bindingOf, boundIdentifier, madeIdentifier } from 
 import { ParsedNames, tagBinding } from './binding-resolve'
 import { declaredExport } from './package-exports'
 import { elementTag, parsedBinding } from './parsed-binding'
-import { withoutReturnedValues } from './callback-body'
+import { bodyWithoutResult, isVoidType, withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset, sourceOffsetOf } from './source-location'
 import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
@@ -828,7 +829,7 @@ function parsePyreonClassic(
   let moduleConsts = moduleConstsNow()
   // File-scope signatures must settle before component signal/struct inference consumes them.
   refinePluginItemMembers(moduleItems, structs, helperReturnSeed, moduleConsts)
-  const componentCtx = (c: ComponentIR): InferenceCtx =>
+  const componentCtx = (c: ComponentIR, enumsHere?: EnumTyping): InferenceCtx =>
     buildInferenceCtx(
       c.decls,
       structs,
@@ -837,6 +838,8 @@ function parsePyreonClassic(
       helperReturnSeed,
       moduleConsts,
       moduleItems,
+      undefined,
+      enumsHere,
     )
 
   // Double-type follow-up: a `type X = { rate: number }` annotation can't
@@ -1005,7 +1008,7 @@ function parsePyreonClassic(
       moduleDecls: at.moduleDecls,
       members: at.moduleItems.flatMap(pluginItemScopes).map((scope) => ({ scope, ctx: memberCtx(scope) })),
       imported,
-      inferenceCtx: (c) => ({ ...(c === null ? fileCtx() : componentCtx(c)), enums: enumsHere }),
+      inferenceCtx: (c) => ({ ...(c === null ? fileCtx() : componentCtx(c, enumsHere)), enums: enumsHere }),
       warn: (node, message) => types === undefined && ctx.warnings.push(`[${writtenLocation(ctx.source, sourceOffsetOf(node) ?? 0)}] ${message}`),
       types,
     })
@@ -3233,7 +3236,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   )
   // No `return` at the top of the body: a helper like the `function` of the same body is, when it returns from every
   // branch or returns nothing. As a closure at file scope its parameters would have no type natively.
-  if (topLevelReturns.length === 0 && !hasNestedValueReturns(arrow, name, ctx) && !isVoidHelper(arrow, name)) return false
+  if (topLevelReturns.length === 0 && !isVoidType(decl.returnType) && !hasNestedValueReturns(arrow, name, ctx) && !isVoidHelper(arrow, name)) return false
   if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
   // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
   // natively, so it is not emitted, and named; its calls render nothing with their own warning.
@@ -5329,7 +5332,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // (Kotlin). The arrow's body can be a BlockStatement (multi-statement)
   // OR a single expression (concise arrow); we normalize both to
   // StatementIR[] so the emitter has one shape to handle.
-  if (init.type === 'ArrowFunctionExpression') {
+  if (init.type === 'ArrowFunctionExpression' || (init.type === 'FunctionExpression' && init.generator !== true && !functionNeedsOwnBinding(init))) {
     return tryFunctionDecl(name, init, ctx)
   }
 
@@ -7245,6 +7248,7 @@ function tryFunctionDeclBody(
     // the explicit `return` keyword on Swift.
     stmts = [{ kind: 'return', expr: parseExpr(body, ctx) }]
   }
+  if (isVoidType(returnType)) stmts = bodyWithoutResult(stmts)
 
   typeNilLocalsFromReturn(stmts, returnType)
 

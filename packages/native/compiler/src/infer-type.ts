@@ -21,7 +21,7 @@
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
-import { ANY, fits, fullyKnown, hasWebText, isAny, sameType, typesClash, unifyTypes } from './type-unify'
+import { ANY, fits, fullyKnown, hasWebText, isAny, sameType, typesClash, unifyTypes, isToldType } from './type-unify'
 import { functionTypes, holdsFunctions } from './function-types'
 import { placeType } from './argument-types'
 import { choiceOfKinds, logicalValueType } from './logical-value'
@@ -184,6 +184,13 @@ export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undef
 
   return { ...declared, branches: declared.branches.map((b) => (b.kind === 'null' || b.kind === 'undefined' ? b : { kind: 'string' })) }
 }
+
+/** Whether a constant of a component is a list of words of a union: `const modes: Mode[] = ['grid', 'list']`. */
+export const isListOfWords = ({ type, expr }: Extract<DeclIR, { kind: 'value' }>, enums: EnumTyping | undefined): boolean =>
+  type?.kind === 'array' && expr.kind === 'array' && namedEnum(type.element, enums) !== undefined
+
+/** Whether a constant of a component is written with the type it has in the source. */
+export const keepsWrittenType = (d: Extract<DeclIR, { kind: 'value' }>, enums: EnumTyping | undefined): boolean => holdsFunctions(d.type) || isListOfWords(d, enums)
 
 /**
  * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
@@ -648,7 +655,7 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named || holdsFunctions(d.type) ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      ctx.valueConsts.set(d.name, named || keepsWrittenType(d, ctx.enums) ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1506,9 +1513,6 @@ export function namesOfStatement(s: StatementIR, ctx: InferenceCtx): LocalNames 
 
 /** The `let`s that a body has given their types before its statements are emitted. */
 const seededLets = new WeakSet<StatementIR>()
-
-/** Whether a type is known: a value of any type has one too. */
-const isToldType = (t: TypeIR | undefined): t is TypeIR => t !== undefined && (t.kind !== 'unknown' || isAny(t))
 
 /** Give `name` the type `t` in this scope. When `t` is not known, the name still hides what an outer one is. */
 export function bindLocal(ctx: InferenceCtx, name: string, t: TypeIR | undefined): void {

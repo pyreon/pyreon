@@ -230,6 +230,7 @@ import {
   spellsEnumCase,
   bindsCallable,
   exprIsFunctionValued,
+  keepsWrittenType,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
@@ -267,7 +268,7 @@ import {
 } from './integer-field-coercion'
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { argumentFitWarning, isAny, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { argumentFitWarning, isAny, isToldType, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -2629,7 +2630,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
         : undefined
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
-    return `val ${kotlinIdent(d.name)}${holdsFunctions(d.type) ? `: ${kotlinType(d.type!)}` : ''} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
+    return `val ${kotlinIdent(d.name)}${keepsWrittenType(d, _enumTypingKotlin) ? `: ${kotlinType(d.type!)}` : ''} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
   if (d.kind === 'signal') {
     // When the signal's declared type is a known enum, set the active-
@@ -12237,6 +12238,7 @@ function withKotlinArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: Typ
 
 /** A function that is called where it stands, written with the types it states. */
 function emitKotlinCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR, args: readonly ExprIR[], indent: number): string {
+  _typedLambdaLet = true
   const fn = emitKotlinArrow(arrow, indent, result)
 
   return `(${fn})(${args.map((arg) => emitKotlinExpr(arg, indent)).join(', ')})`
@@ -12257,7 +12259,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
           standaloneLambda &&
           types !== undefined &&
           types.length === e.params.length &&
-          types.every((t) => t !== undefined && t.kind !== 'unknown')
+          types.every((t) => isToldType(t))
         ) {
           return e.params
             .map((n, i2) => `${kotlinIdent(n)}: ${kotlinType(types[i2]!, undefined, n)}`)
@@ -12289,7 +12291,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
           const allTyped =
             types !== undefined &&
             types.length === e.params.length &&
-            types.every((t) => t !== undefined && t.kind !== 'unknown')
+            types.every((t) => isToldType(t))
           const isVoid = e.returnAnnot?.kind === 'unknown' && e.returnAnnot.isVoid === true
           if (allTyped && e.returnAnnot !== undefined && (e.returnAnnot.kind !== 'unknown' || isVoid)) {
             const savedAF = seedHandlerLocals(e.stmts, _kotlinExprInferCtx)

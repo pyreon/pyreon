@@ -20,26 +20,47 @@ export function comparesAny(e: Extract<ExprIR, { kind: 'comparison' }>, ctx: Inf
   return isAny(inferType(e.left, ctx)) || isAny(inferType(e.right, ctx))
 }
 
+/** The names in the functions that the search is written with. */
+const ELEMENT = 'pyreonElement'
+const LIST = 'pyreonList'
+const WANTED = 'pyreonWanted'
+
 const SEARCHES: ReadonlyMap<string, string> = new Map([
   ['includes', 'some'],
   ['indexOf', 'findIndex'],
   ['lastIndexOf', 'findLastIndex'],
 ])
 
-/** `cells.includes(x)` and `cells.indexOf(x)` on a list of several kinds, as the search by a comparison that they are. */
+/**
+ * `cells.includes(x)` and `cells.indexOf(x)` on a list of several kinds, as the search by a comparison that they are. An
+ * `x` that is worked out (`n() / 2`, `name().trim()`) is so once, as on the web: the search is a function of the two.
+ */
 export function searchOfAny(e: Extract<ExprIR, { kind: 'call' }>, ctx: InferenceCtx): ExprIR | null {
   const value = e.args[0]
   if (e.callee.kind !== 'member' || value === undefined || e.args.length !== 1) return null
   const search = SEARCHES.get(e.callee.property)
-  if (search === undefined || !(value.kind === 'literal' || isNarrowablePath(value, ctx.propsParamName, ctx))) return null
+  if (search === undefined) return null
   const list = inferType(e.callee.object, ctx)
   if (list.kind !== 'array' || !isAny(list.element)) return null
-  const element = 'pyreonElement'
+  const { callee } = e
+  const searchIn = (object: ExprIR, wanted: ExprIR): ExprIR => ({
+    ...e,
+    callee: { ...callee, object, property: search },
+    args: [{ kind: 'arrow', params: [ELEMENT], body: { kind: 'comparison', op: '==', left: madeIdentifier(ELEMENT), right: wanted } }],
+  })
+  if (value.kind === 'literal' || isNarrowablePath(value, ctx.propsParamName, ctx)) return searchIn(callee.object, value)
+  const type = inferType(value, ctx)
 
   return {
-    ...e,
-    callee: { ...e.callee, property: search },
-    args: [{ kind: 'arrow', params: [element], body: { kind: 'comparison', op: '==', left: madeIdentifier(element), right: value } }],
+    kind: 'call',
+    callee: {
+      kind: 'arrow',
+      params: [LIST, WANTED],
+      paramTypes: [list, type.kind === 'unknown' ? list.element : type],
+      returnAnnot: callee.property === 'includes' ? { kind: 'boolean' } : { kind: 'number' },
+      body: searchIn(madeIdentifier(LIST), madeIdentifier(WANTED)),
+    },
+    args: [callee.object, value],
   }
 }
 

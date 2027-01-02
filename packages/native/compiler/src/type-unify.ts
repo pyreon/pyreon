@@ -302,6 +302,9 @@ export function isAny(t: TypeIR): boolean {
   return values.some(isAny) || (values.every((b) => SCALARS.has(b.kind)) && new Set(values.map((b) => b.kind)).size > 1)
 }
 
+/** Whether a type is known: a value of any type has one too. */
+export const isToldType = (t: TypeIR | undefined): t is TypeIR => t !== undefined && (t.kind !== 'unknown' || isAny(t))
+
 const TEXT_KINDS: ReadonlySet<TypeIR['kind']> = new Set(['array', 'boolean', 'number', 'string'])
 
 /** Whether `x.toString()` is the text `String(x)` on both platforms. A struct and a function have none that is the web's. */
