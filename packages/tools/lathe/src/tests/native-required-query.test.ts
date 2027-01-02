@@ -115,6 +115,8 @@ describe('which parameters are props', () => {
     ['an enum of several types', { kind: 'enum', values: ['a', 1] } as IrType, 'an enum of several types'],
     ['an array', { kind: 'array', items: text } as IrType, 'an array'],
     ['an array or null', { kind: 'nullable', inner: { kind: 'array', items: text } as IrType }, 'an array'],
+    ['an array of objects', { kind: 'array', items: { kind: 'ref', name: 'Range' } } as IrType, 'an array of objects'],
+    ['an array of arrays', { kind: 'array', items: { kind: 'array', items: text } } as IrType, 'an array of arrays'],
     ['an object', { kind: 'ref', name: 'Range' }, 'an object'],
     ['a union', { kind: 'union', options: [text, { kind: 'boolean' }] } as IrType, 'a union'],
     ['no type', { kind: 'unknown', reason: 'none' }, 'a value without a declared type'],
@@ -164,7 +166,7 @@ describe('which parameters are props', () => {
   })
 
   it('a name the component cannot use', () => {
-    const names = ['children', 'enabled', 'json', 'body', 'x-page', 'taken', '_', '$top', '2nd', 'onSale', 'self', 'String', 'Range']
+    const names = ['children', 'enabled', 'json', 'body', 'x-page', 'taken', '_', '$top', '2nd', 'onSale', 'self', 'String', 'Data', 'Body', 'Range']
     const unusable = (kind: NativeComponentKind): string[] => {
       const answer = requestProps(op({ path: [param('taken', text, true)], query: names.map((name) => param(name, text)) }), models, kind)
 
@@ -270,8 +272,8 @@ export function Screen() {
     expect(note(where, theme)).toEqual(['', 'Not sent: `where` (an object), `theme` (a cookie). Only the web can send them.'])
     expect(note(list, where)).toEqual(['', 'Not sent: `ids` (an array), `where` (an object). To send `ids`, use `useQuery` with `find`.'])
 
-    const answer = requestProps(op({ query: [param('ids', { kind: 'array', items: text } as IrType), param('where', { kind: 'ref', name: 'Range' }), param('x', { kind: 'unknown', reason: 'none' })], cookie: [param('theme', text)] }), models, 'data')
-    expect('leftOut' in answer && answer.leftOut.filter((p) => p.isWebOnly === true).map((p) => p.name)).toEqual(['where', 'x', 'theme'])
+    const answer = requestProps(op({ query: [param('ids', { kind: 'array', items: text } as IrType), param('ranges', { kind: 'array', items: { kind: 'ref', name: 'Range' } } as IrType), param('where', { kind: 'ref', name: 'Range' }), param('x', { kind: 'unknown', reason: 'none' })], cookie: [param('theme', text)] }), models, 'data')
+    expect('leftOut' in answer && answer.leftOut.filter((p) => p.isWebOnly === true).map((p) => p.name)).toEqual(['ranges', 'where', 'x', 'theme'])
   })
 
   it('a stream sends them, and a required one it cannot send keeps it on the web', () => {
