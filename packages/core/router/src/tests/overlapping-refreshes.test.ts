@@ -38,6 +38,10 @@ const SERVER: Record<string, (nth: number) => Response> = {
   'not found': () => Response.json({ notFound: true }),
   'another page': () => Response.json({ redirect: { to: '/other' } }),
   'a failure': () => Response.json({ failed: 'loader' }, { status: 500 }),
+  'no connection': () => {
+    throw new TypeError('Failed to fetch')
+  },
+  'data in a slow body': (nth) => Object.assign(Response.json({}), { json: async () => (await wait(20), { data: { 0: `data ${nth}` } }) }),
   'a document': () => new Response('<p></p>', { headers: { 'content-type': 'text/html' } }),
 }
 
@@ -61,8 +65,8 @@ const WHERE: Record<string, { answers: Record<string, (nth: number) => unknown>;
   },
 }
 
-/** Opens `/page` and refreshes it twice. The first refresh gets its answer after 20 ms, the one that starts later after 5 ms. */
-async function refreshTwice(where: string, first: string, last: string) {
+/** Opens `/page` and refreshes it twice. The first refresh gets its answer after `ms`, the one that starts later after 5 ms. */
+async function refreshTwice(where: string, first: string, last: string, ms = 20) {
   const { answers, open } = WHERE[where]!
   const says = ['data', first, last]
   let nth = 0
@@ -71,7 +75,7 @@ async function refreshTwice(where: string, first: string, last: string) {
     component: Page,
     ...open(async () => {
       const mine = nth++
-      await wait([1, 20, 5][mine] ?? 1)
+      await wait([1, ms, 5][mine] ?? 1)
 
       return answers[says[mine] ?? 'data']!(mine)
     }),
@@ -102,6 +106,12 @@ describe.each(Object.keys(WHERE))('%s', (where) => {
   it('fails for the later refresh, and then has data for the first one: the page shows that', async () => {
     expect(await refreshTwice(where, 'data', 'a failure')).toEqual({ ends: ['done', 'failed'], path: '/page', isNotFound: false, isShown: true, data: hasLoader ? 'data 1' : undefined, errors: 1 })
   })
+})
+
+it.each(['a loader on the server', 'middleware on the server'])('%s: the later answer comes while the body of the first one is on its way, and counts', async (where) => {
+  expect(await refreshTwice(where, 'data in a slow body', 'not found', 2)).toMatchObject({ ends: ['done', 'done'], isNotFound: true, errors: 0 })
+  router.destroy()
+  expect(await refreshTwice(where, 'data in a slow body', 'a document', 2)).toMatchObject({ ends: ['done', 'done'], isShown: false, errors: 1 })
 })
 
 it.each(['a loader on the server', 'middleware on the server'])('%s: a document for the later refresh, and then data for the first one: the later one counts', async (where) => {

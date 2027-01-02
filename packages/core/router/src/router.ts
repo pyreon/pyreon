@@ -2249,8 +2249,10 @@ export function createRouter<TNames extends string = string>(
           }
         })
         .catch((err: unknown) => {
-          // Not the page's refresh any more.
-          if (!refreshes.delete(turn)) return
+          // Not the page's refresh any more, or a later load has answered.
+          const isWanted = counts(turn, to, r)
+          refreshes.delete(turn)
+          if (!isWanted) return
           // Background revalidation failed — the stale data remains valid and on
           // screen, so this MUST NOT cancel or redirect the already-settled
           // navigation. But an empty catch is the silent-failure anti-pattern: a
