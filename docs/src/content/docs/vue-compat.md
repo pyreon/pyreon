@@ -107,6 +107,9 @@ It does not make an app smaller. A page with one counter is about 30 KB (gzip) w
 | `onBeforeUnmount` of the components in a page that goes | All of them still find the whole page | A component leaves the page after its hook, so the next one does not find it there |
 | Order of the watchers of a component | The order in which they were made | The same, but after a change that only some of them follow, those can have another place in the order |
 | A `computed` that a watcher follows | Evaluated once per tick | Evaluated at each write. The watcher runs once |
+| Writing to `props` in a component | Development ignores it and warns | The component shows what was written until the parent gives another value. TypeScript refuses it |
+| `title={true}`, `href={false}` and other attributes that are no switch | Written as `true` and `false` | Empty, and left out. `data-` and `aria-` attributes say `true` and `false` as in Vue |
+| `innerHTML` on an element | Written as it is | Cleaned first. `dangerouslySetInnerHTML={{ __html: html }}` writes it as it is |
 | A render that throws, no boundary | Production shows nothing in its place, development keeps the old content | Keeps the old content and reports the error |
 
 ## How a component updates
@@ -696,6 +699,7 @@ function watch<T>(
 
 interface WatchOptions {
   immediate?: boolean // Fire cb immediately with current value
+  once?: boolean // Stop after the first call of cb
   deep?: boolean | number // Track what is inside the value the source returns, at every depth or so many levels
   flush?: 'pre' | 'post' | 'sync' // 'pre' (default) batches one tick's changes into one call; 'sync' fires per change
 }
@@ -1266,7 +1270,7 @@ type SetupContext = {
 
 Defines a component. Accepts either an options object with a `setup` function, or a plain function component.
 
-**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`, and the component's re-renders get the same object back. A `Boolean` prop is `false` when absent (and it has no default), and `true` when passed `''` or its own hyphenated name (`disabled="disabled"`, `ariaHidden="aria-hidden"`), unless `String` comes before `Boolean` in its type list. A `Boolean` prop passed `undefined` explicitly takes its default, or stays `undefined` without one, as in Vue. `Object.keys(props)` names a prop that is written as `camel-case` twice, also as `camelCase`. A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, not on later updates. Without `props`, `ctx.attrs` holds every passed prop.
+**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`, and the component's re-renders get the same object back. A `Boolean` prop is `false` when absent (and it has no default), and `true` when passed `''` or its own hyphenated name (`disabled="disabled"`, `ariaHidden="aria-hidden"`), unless `String` comes before `Boolean` in its type list. A `Boolean` prop passed `undefined` explicitly takes its default, or stays `undefined` without one, as in Vue. A prop can be given and declared with dashes: `my-prop` is `props.myProp`, as in Vue. `Object.keys(props)` has the names that are not declared too. A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, and again when the parent gives it other props. Without `props`, `ctx.attrs` holds every passed prop.
 
 **Types.** `setup` gets the types of its props from the `props` option, as in Vue. `PropType` says more than the constructor can:
 

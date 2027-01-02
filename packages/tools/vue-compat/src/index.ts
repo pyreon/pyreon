@@ -71,7 +71,7 @@ import {
   V_IS_REF,
   V_IS_SHALLOW,
 } from './reactive'
-import { type EffectScopeCompat, Scope } from './scope'
+import { CALLBACKS, type EffectScopeCompat, Scope, SCOPES } from './scope'
 import { waitFor } from './server-prefetch'
 
 export { isProxy, isReactive, isReadonly, isRef, isShallow, markRaw, type Ref, toRaw } from './reactive'
@@ -345,6 +345,8 @@ export interface WatchOptions {
   deep?: boolean | number
   /** `'sync'` calls back on every change; `'pre'` (default) and `'post'` batch the changes of one tick into one call, as in Vue. */
   flush?: 'pre' | 'post' | 'sync'
+  /** The watcher ends after its first call. */
+  once?: boolean
 }
 
 type WatchSource<T> = Ref<T> | (() => T)
@@ -516,7 +518,7 @@ function watcherCleanups(): [onCleanup: (fn: () => void) => void, runCleanups: (
 
 /** One watcher of all `sources`. With `single` the callback gets the value itself, not a list. */
 function _watch(sources: unknown[], single: boolean, cb: WatchCallback, options: WatchOptions): () => void {
-  const { deep, flush, immediate } = options
+  const { deep, flush, immediate, once } = options
   const inComponent = currentInstance() !== null
   const callback = inComponent ? guardedHook('watcher callback', cb) : cb
   const getters = sources.map((source) => {
@@ -545,15 +547,17 @@ function _watch(sources: unknown[], single: boolean, cb: WatchCallback, options:
     last = now
     runCleanup()
     inWatcher(() => (single ? callback(now[0], before?.[0], onCleanup) : callback(now, before ?? [], onCleanup)))
+    if (once) stop()
   }
   const follower = new Follower(scheduled(run, flush))
+  const stop = (): void => {
+    follower.stop()
+    runCleanup()
+  }
   if (immediate) run()
   else last = read()
 
-  return endWith(() => {
-    follower.stop()
-    runCleanup()
-  })
+  return endWith(stop)
 }
 
 /**
@@ -1164,7 +1168,7 @@ export type { EffectScopeCompat } from './scope'
 export function effectScope(detached?: boolean): EffectScopeCompat {
   return hooked(() => {
     const scope = new Scope()
-    if (!detached) endWith(() => scope.stop())
+    if (!detached) endWith(() => scope.stop(), SCOPES)
 
     return scope
   })
@@ -1183,7 +1187,7 @@ export function getCurrentScope(): EffectScopeCompat | undefined {
  * being set up.
  */
 export function onScopeDispose(fn: () => void): void {
-  hooked(() => endWith(fn))
+  hooked(() => endWith(fn, CALLBACKS))
 }
 
 // ─── onErrorCaptured / onRenderTracked / onRenderTriggered ───────────────────

@@ -555,6 +555,118 @@ const pages: Record<string, (page: Element) => Page> = {
       () => void (values[40]!.value = 7),
     ]
   },
+  'emit finds the handler in each spelling, a list of them, and one for the first time': (page) => ({ make, h, say }) => {
+    const names = ['my-event', 'myEvent', 'save', 'close', 'update:some-value']
+    const Child = make([], (_props, { emit }) => () =>
+      h('p', null, names.map((name) => h('button', { onClick: () => emit(name, 1, 2) }, [name]))))
+    const press = (at: number) => () => page.querySelectorAll('button')[at]!.click()
+
+    return [
+      make([], () => () =>
+        h(Child, {
+          onMyEvent: (...given: unknown[]) => say(`my ${given}`),
+          onSave: [() => say('save'), null, () => say('and more')],
+          onSaveOnce: () => say('save, once'),
+          onCloseOnce: [() => say('close, once'), () => say('and then')],
+          'onUpdate:someValue': (value: unknown) => say(`some ${value}`),
+        })),
+      ...[0, 1, 2, 2, 3, 3, 4].map(press),
+    ]
+  },
+  'handlers of an element: lists, options in the name, and a stop for the rest': (page) => ({ make, h, ref, say }) => {
+    const n = ref(0)
+    const press = () => page.querySelector('button')!.click()
+    const type = () => page.querySelector('input')!.dispatchEvent(new Event('input', { bubbles: true }))
+
+    return [
+      make([], () => () =>
+        h('div', { onClick: () => say('outer'), onClickCapture: () => say('capture'), onClickCaptureOnce: () => say('capture, once') }, [
+          h('button', { onClick: [() => say(`first ${n.value}`), undefined, () => say('second')], onClickOnce: () => say(`once ${n.value}`) }, [String(n.value)]),
+          h('input', {
+            onInputPassive: () => say('input'),
+            onInputOnce: [() => say('once'), (event: Event) => event.stopImmediatePropagation(), () => say('never')],
+          }),
+        ])),
+      press,
+      () => void n.value++,
+      press,
+      type,
+      type,
+    ]
+  },
+  'a watcher with `once`': () => ({ make, h, ref, watch, say }) => {
+    const n = ref(0)
+    const tell = (name: string) => (now: unknown, before: unknown, onCleanup: (end: () => void) => void) => {
+      say(`${name} ${before} to ${now}`)
+      onCleanup(() => say(`${name} ends`))
+    }
+
+    return [
+      make([], () => {
+        watch(n, tell('once'), { once: true })
+        watch(n, tell('at once, once'), { once: true, immediate: true })
+        watch([n, () => n.value > 1], tell('sync, once'), { once: true, flush: 'sync' })
+        watch(n, tell('each'))
+
+        return () => h('p', null, [String(n.value)])
+      }),
+      () => void n.value++,
+      () => void n.value++,
+    ]
+  },
+  'a prop that is given or declared with dashes': () => ({ make, h, ref }) => {
+    const n = ref(1)
+    const shown = (props: Props): string => JSON.stringify([props.myProp, props.isOn, props['my-prop'], 'my-prop' in props])
+    const Listed = make(['my-prop', 'isOn'], (props) => () => h('i', null, [shown(props)]))
+
+    return [
+      make([], () => () => h('div', null, [
+        h(Listed, { 'my-prop': n.value, 'is-on': n.value > 1 }),
+        h(Listed, { myProp: n.value, ...(n.value > 1 ? { 'is-on': 'yes' } : {}) }),
+      ])),
+      () => void n.value++,
+      () => void (n.value = 1),
+    ]
+  },
+  '`data-` attributes say true and false, and a select without a value shows none': (page) => ({ make, h, ref }) => {
+    const on = ref<boolean | null>(true)
+    const chosen = ref<string | null | undefined>('b')
+    const options = () => ['a', 'b', 'c'].map((value) => h('option', { value, key: value }, [value]))
+
+    return [
+      make([], () => () => h('div', { 'data-on': on.value, 'aria-busy': on.value }, [
+        h('select', { value: chosen.value }, options()),
+        h('select', { value: null }, options()),
+        h('select', { value: chosen.value }, [h('option', { value: '', key: '' }, ['none']), ...options()]),
+        h('select', null, options()),
+      ])),
+      () => void (on.value = false),
+      () => void (on.value = null),
+      () => {
+        for (const select of page.querySelectorAll('select')) select.value = 'c'
+      },
+      () => void (chosen.value = null),
+      () => void (chosen.value = 'a'),
+      () => void (chosen.value = undefined),
+    ]
+  },
+  'a scope ends its watchers, then its callbacks, then the scopes in it': () => ({ make, h, ref, effectScope, onScopeDispose, watchEffect, say }) => {
+    const isOn = ref(true)
+    const follow = (name: string) => watchEffect((onCleanup) => onCleanup(() => say(`${name}, a watcher`)))
+    const Scoped = make([], () => {
+      onScopeDispose(() => say('component, a callback'))
+      effectScope().run(() => {
+        onScopeDispose(() => say('inner, a callback'))
+        effectScope().run(() => onScopeDispose(() => say('innermost')))
+        follow('inner')
+      })
+      follow('component')
+
+      return () => h('i', null, ['scoped'])
+    })
+
+    return [make([], () => () => h('div', null, isOn.value ? [h(Scoped)] : [])), () => void (isOn.value = false)]
+  },
 }
 
 /** What stays different, by the name of the page. The docs say it in the table of the differences from Vue. */

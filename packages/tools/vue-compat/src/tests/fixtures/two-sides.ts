@@ -88,6 +88,8 @@ export class Side {
     const el = node as Element
     if (!this.ids.has(el)) this.ids.set(el, this.count++)
     const attrs = [...el.attributes].map(({ name, value }) => ` ${name}=${value}`).sort()
+    // Vue writes an attribute for it too, which says nothing in HTML. What counts is the option that is chosen.
+    if (el.localName === 'select') attrs.splice(0, Infinity, ...attrs.filter((it) => !it.startsWith(' value=')), ` shows=${(el as HTMLSelectElement).value}`)
 
     return `<${el.localName}#${this.ids.get(el)}${attrs.join('')}>${kids()}</>`
   }

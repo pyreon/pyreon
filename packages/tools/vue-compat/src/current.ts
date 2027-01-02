@@ -91,8 +91,8 @@ export function registerAgain(slots: unknown[]): void {
 }
 
 /** Hand over what has to end with the scope or the component whose code runs. */
-export function endWith(end: () => void): () => void {
-  currentScope()?.add(end)
+export function endWith(end: () => void, turn?: Parameters<Scope['add']>[1]): () => void {
+  currentScope()?.add(end, turn)
 
   return end
 }

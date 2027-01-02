@@ -223,6 +223,61 @@ function withLooks(props: Props): Props {
   return own
 }
 
+// ─── Attributes and listeners ────────────────────────────────────────────────
+
+type Handler = (event: Event) => unknown
+
+/** One handler for a list of them. As in Vue, `stopImmediatePropagation()` in one is for the rest of the list too. */
+const inTurn =
+  (handlers: unknown[]): Handler =>
+  (event) => {
+    const stop = event.stopImmediatePropagation
+    let isStopped = false
+    event.stopImmediatePropagation = () => {
+      isStopped = true
+      stop.call(event)
+    }
+    for (const handler of handlers) if (!isStopped && typeof handler === 'function') handler(event)
+  }
+
+/** The `on…Once` props that an element has called. A render makes a new handler, and none of them is called again. */
+const called = new WeakMap<EventTarget, Set<string>>()
+
+const once =
+  (name: string, handler: unknown): Handler =>
+  (event) => {
+    const el = event.currentTarget as EventTarget
+    const names = called.get(el) ?? new Set()
+    if (names.has(name)) return
+    called.set(el, names.add(name))
+    if (typeof handler === 'function') handler(event)
+  }
+
+/** `onClickOnce` and `onScrollPassive`. The renderer knows `onClickCapture`. */
+const OPTIONS_RE = /(?:Capture|Once|Passive)+$/
+
+/**
+ * What Vue takes on an element and the renderer does not: a list of handlers, options in the name of an event, and `true` and `false`
+ * as the text of a `data-` attribute. A `<select>` without a value shows none.
+ */
+function asInVue(tag: string, props: Props): void {
+  for (const name of Object.keys(props)) {
+    const value = props[name]
+    if (typeof value === 'boolean' && name.startsWith('data-')) props[name] = String(value)
+    if (!name.startsWith('on')) continue
+    const handler = Array.isArray(value) ? inTurn(value) : value
+    const [options = ''] = OPTIONS_RE.exec(name) ?? []
+    const to = name.slice(0, name.length - options.length) + (options.includes('Capture') ? 'Capture' : '')
+    if (to === name) props[name] = handler
+    else {
+      const own = options.includes('Once') ? once(name, handler) : handler
+      props[to] = props[to] ? inTurn([props[to], own].flat()) : own
+      delete props[name]
+    }
+  }
+  if (tag === 'select' && 'value' in props) props.value ??= ''
+}
+
 // ─── JSX functions ───────────────────────────────────────────────────────────
 
 /** An error in an event handler goes to the components above the one that renders the element. */
@@ -271,6 +326,7 @@ export function jsx(
   const { children, ...rest } = props as typeof given
   if (typeof type === 'string') {
     if (rest.ref != null) rest.ref = toElementRef(rest.ref)
+    asInVue(type, rest)
     if (capturesErrors && currentInstance()) guardHandlers(rest)
   }
 

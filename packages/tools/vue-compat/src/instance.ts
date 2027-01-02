@@ -17,7 +17,7 @@ import { registerAgain, runAs } from './current'
 import { type ErrorCapturedHook, isStopped, raise, tell } from './errors'
 import { Jobs } from './jobs'
 import { ignoringOwnWrites } from './own-writes'
-import { type NormalizedProps, resolveProp, warnInvalidProps } from './prop-options'
+import { byDeclaredNames, camelCase, type NormalizedProps, resolveProp, warnInvalidProps } from './prop-options'
 import { toShallowReactive, trigger } from './reactive'
 import { Scope } from './scope'
 
@@ -100,6 +100,8 @@ export class Instance {
   /** Its `updated` hooks wait. They are called once, however often it renders until then. */
   private updating = false
   private readonly defaults: Map<string, unknown> = new Map()
+  /** The events whose `on…Once` handler was called. */
+  private readonly emitted = new Set<string>()
   /** The render function, if the setup returned one. */
   private view: (() => VNodeChild) | null = null
   /** What the calls of a body without one made. */
@@ -130,9 +132,14 @@ export class Instance {
     return this.options?.name || this.setup.name || 'Anonymous'
   }
 
+  /** Calls the handler of the parent: `onMyEvent` for `myEvent` and for `my-event`, and `onMyEventOnce` the first time. */
   readonly emit = (event: string, ...args: unknown[]): void => {
-    const handler = this.seen[`on${event.charAt(0).toUpperCase()}${event.slice(1)}`]
-    if (typeof handler === 'function') handler(...args)
+    const { seen, emitted } = this
+    const names = [event, camelCase(event)].map((name) => `on${name.charAt(0).toUpperCase()}${name.slice(1)}`)
+    const name = names.find((it) => seen[it]) ?? (names[1] as string)
+    const first = emitted.has(name) ? undefined : seen[`${name}Once`]
+    if (first) emitted.add(name)
+    for (const handler of [seen[name], first].flat()) if (typeof handler === 'function') handler(...args)
   }
 
   /** Ends with the component: its watchers, and what it gave to `onScopeDispose()`. */
@@ -158,8 +165,9 @@ export class Instance {
   }
 
   /** Take what the parent gives now instead of `old`. */
-  private take(old: Props, given: Props): void {
+  private take(before: Props, now: Props): void {
     const declared = this.options?.props
+    const [old, given] = declared ? [byDeclaredNames(before, declared), byDeclaredNames(now, declared)] : [before, now]
     const changed = changedProps(old, given)
     for (const key of this.isMounted || !declared ? changed : new Set([...declared.names, ...changed])) {
       this.show(key, given)

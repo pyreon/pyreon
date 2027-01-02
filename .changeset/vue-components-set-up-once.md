@@ -26,7 +26,8 @@ const Counter = defineComponent({
 - Hooks and watchers run in Vue's order: watchers before the render, `updated` once for all changes of a tick, `onBeforeMount` before the first render, `onBeforeUnmount` while the elements are still there.
 - **One that fails alone.** A `setup()` or a first render that throws leaves the rest of the page, and a render that fails comes back with the next change.
 - **`style` takes a list**, `style={[base, { color: color.value }]}`, as `class` does. Its entries are objects, CSS text or lists, and a later one wins. A list set nothing before, and a `class` or `style` object that changed in place was not seen.
-- New: `app.unmount()`.
+- New: `app.unmount()`, and `once` for `watch()`.
+- An element takes a list of handlers, `onClick={[save, close]}`, and `onClickOnce` and `onScrollPassive`. `emit('my-event')` calls `onMyEvent`, and a prop can be given as `my-prop`. `data-open={false}` says `false`, and a `<select>` whose value goes back to `null` shows no option.
 - A component that asks for a render in every render is stopped after 100, and the message names it.
 
 In React and Preact mode a ref and a layout effect now find their element in the document also when the component stands inside an element of a Pyreon component, and an error in a ref function goes to the error boundary around the element. `memo()` answers before its component runs, so a parent with many children that stay the same renders faster. An element whose class is `undefined` or `null` has no `class` attribute, as in React, Preact and Vue; it had an empty one.

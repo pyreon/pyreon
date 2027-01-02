@@ -3,6 +3,7 @@
  * declared names, `default` (a value or a factory), Boolean casting, and the
  * development-only `required` / `type` / `validator` warnings.
  */
+import type { Props } from '@pyreon/core'
 
 /** A prop type: a constructor (`String`, `Number`, `Date`, a class) or a callable one (`Symbol`, `BigInt`). */
 export type PropConstructor = (abstract new (...args: never[]) => unknown) | ((...args: never[]) => unknown)
@@ -125,12 +126,13 @@ function toTypes(type: PropTypeOption | undefined): NormalizedProp['types'] {
   return Array.isArray(type) ? (type as readonly (PropConstructor | null)[]) : [type as PropConstructor]
 }
 
+export const camelCase = (name: string): string => name.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
+
 export function normalizeProps(option: PropsOption): NormalizedProps {
-  if (Array.isArray(option)) {
-    return { names: [...(option as readonly string[])], props: new Map() }
-  }
+  if (Array.isArray(option)) return { names: (option as readonly string[]).map(camelCase), props: new Map() }
   const props = new Map<string, NormalizedProp>()
-  for (const [name, raw] of Object.entries(option as Record<string, PropTypeOption | PropOptions>)) {
+  for (const [written, raw] of Object.entries(option as Record<string, PropTypeOption | PropOptions>)) {
+    const name = camelCase(written)
     const decl: PropOptions = isDeclaration(raw) ? raw : { type: raw as PropTypeOption }
     const types = toTypes(decl.type)
     const boolAt = types ? types.indexOf(Boolean) : -1
@@ -150,6 +152,19 @@ export function normalizeProps(option: PropsOption): NormalizedProps {
   }
 
   return { names: [...props.keys()], props }
+}
+
+/** The given props with the names of the declaration: `my-prop` is given for `myProp`. */
+export function byDeclaredNames(given: Props, { names }: NormalizedProps): Props {
+  const others = Object.keys(given).filter((key) => key.includes('-') && names.includes(camelCase(key)))
+  if (others.length === 0) return given
+  const own: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(given)
+  for (const key of others) {
+    own[camelCase(key)] = own[key] as PropertyDescriptor
+    delete own[key]
+  }
+
+  return Object.defineProperties({}, own)
 }
 
 /** A default, made once per component instance: `made` keeps it. */
