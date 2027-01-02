@@ -417,11 +417,32 @@ describe('buildPath — edge cases', () => {
     expect(result).toBe('/user/42')
   })
 
-  test('splat param preserves slashes', () => {
-    // buildPath regex captures the full param name including * via [^/]+
-    // so the key in params must match what the regex captures
-    const result = buildPath('/docs/:path*', { 'path*': 'api/reference/types' })
-    expect(result).toBe('/docs/api/reference/types')
+  const both = { rest: 'a', 'rest*': 'b' }
+
+  test.each<[pattern: string, params: Record<string, string>, path: string]>([
+    ['/files/:rest*', { rest: 'a/b c' }, '/files/a/b%20c'],
+    ['/files/:rest*', { rest: '50%/a?b#c' }, '/files/50%25/a%3Fb%23c'],
+    ['/files/:rest*', { 'rest*': 'a/b c' }, '/files/a/b%20c'],
+    // Both names: the one that the page reads wins, also when it is empty.
+    ['/files/:rest*', both, '/files/a'],
+    ['/files/:rest*', { ...both, rest: '' }, '/files/'],
+    ['/files/:rest*', { rest: '' }, '/files/'],
+    ['/files/:rest*', {}, '/files/'],
+    ['/files/:rest*', { rest: '/a/b' }, '/files/a/b'],
+    ['/:rest*', { rest: '//a/b' }, '/a/b'],
+    ['/users/:id/:rest*', { id: 'a/b', rest: 'a/b' }, '/users/a%2Fb/a/b'],
+    ['/:lang?/:rest*', { rest: 'a/b' }, '/a/b'],
+    ['/:lang?/:rest*', { lang: 'cs', rest: 'a/b' }, '/cs/a/b'],
+    ['/users/:id?', { id: '' }, '/users'],
+  ])('%s with %j is %s', (pattern, params, path) => {
+    expect(buildPath(pattern, params)).toBe(path)
+  })
+
+  test('a page reads from the path what was written into it', () => {
+    const routes: RouteRecord[] = [{ path: '/files/:rest*', component: Home }]
+    for (const rest of ['a', 'a/b c', '50%/a?b#c', 'caf\u00e9/\u20ac']) {
+      expect(resolveRoute(buildPath('/files/:rest*', { rest }), routes).params).toEqual({ rest })
+    }
   })
 
   test('encodes special characters in params', () => {
@@ -437,12 +458,6 @@ describe('buildPath — edge cases', () => {
   test('handles root path', () => {
     const result = buildPath('/', {})
     expect(result).toBe('/')
-  })
-
-  test('encodes splat param segments individually', () => {
-    // buildPath regex captures full param name including * via [^/]+
-    const result = buildPath('/files/:path*', { 'path*': 'dir/my file.txt' })
-    expect(result).toBe('/files/dir/my%20file.txt')
   })
 })
 

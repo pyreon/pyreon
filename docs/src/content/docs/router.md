@@ -1518,6 +1518,7 @@ Named routes avoid hardcoding paths. Give routes a `name` and navigate with an o
 const routes = [
   { path: '/user/:id', component: UserPage, name: 'user' },
   { path: '/user/:id/posts/:postId', component: PostPage, name: 'post' },
+  { path: '/files/:rest*', component: FilesPage, name: 'files' },
 ]
 
 // Navigate by name
@@ -1526,6 +1527,10 @@ router.push({ name: 'user', params: { id: '42' } })
 
 router.push({ name: 'post', params: { id: '42', postId: '7' } })
 // => /user/42/posts/7
+
+// The rest of a path keeps its slashes
+router.push({ name: 'files', params: { rest: 'docs/read me.md' } })
+// => /files/docs/read%20me.md
 
 // With query params
 router.push({ name: 'user', params: { id: '42' }, query: { tab: 'posts' } })

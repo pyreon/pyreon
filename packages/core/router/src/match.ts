@@ -1641,7 +1641,12 @@ export function isInPlaceReplace(
   return replace && !fromBrowser && to.hash === from.hash && sameMatchedRoute(to, from)
 }
 
-/** Build a path string from a named route's pattern and params */
+/**
+ * Build a path string from a named route's pattern and params.
+ *
+ * A catch-all `:rest*` takes its value as `rest`, the name that the page reads.
+ * `rest*`, as in the pattern, works too; `rest` wins when both are given.
+ */
 export function buildPath(pattern: string, params: Record<string, string>): string {
   const built = pattern.replace(/\/:([^/]+)\?/g, (_match, key) => {
     const val = params[key]
@@ -1650,11 +1655,11 @@ export function buildPath(pattern: string, params: Record<string, string>): stri
     return `/${encodeURIComponent(val)}`
   })
 
-  return built.replace(/:([^/]+)\*?/g, (match, key) => {
-    const val = params[key] ?? ''
-    // Splat params contain slashes — don't encode them
-    if (match.endsWith('*')) return val.split('/').map(encodeURIComponent).join('/')
-    return encodeURIComponent(val)
+  return built.replace(/:([^/]+)/g, (_match, key: string) => {
+    if (!key.endsWith('*')) return encodeURIComponent(params[key] ?? '')
+    const val = params[key.slice(0, -1)] ?? params[key] ?? ''
+    // Its slashes stay, but the pattern has the one in front of it
+    return val.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')
   })
 }
 

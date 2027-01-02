@@ -350,6 +350,20 @@ describe('router navigation', () => {
     expect(router.currentRoute().path).toBe('/user/42')
   })
 
+  test('push with named route and a catch-all param', async () => {
+    const namedRoutes: RouteRecord[] = [
+      { path: '/', component: Home },
+      { path: '/files/:rest*', component: About, name: 'files' },
+    ]
+    const router = createRouter({ routes: namedRoutes, url: '/' })
+    await router.push({ name: 'files', params: { rest: 'docs/read me.md' } })
+    expect(router.currentRoute().path).toBe('/files/docs/read%20me.md')
+    expect(router.currentRoute().params).toEqual({ rest: 'docs/read me.md' })
+    // What a page reads can go back into a push.
+    await router.push({ name: 'files', params: router.currentRoute().params })
+    expect(router.currentRoute().params).toEqual({ rest: 'docs/read me.md' })
+  })
+
   test('push with named route and query', async () => {
     const namedRoutes: RouteRecord[] = [
       { path: '/', component: Home, name: 'home' },
@@ -2370,13 +2384,13 @@ describe('matchPath splat params', () => {
 
 describe('buildPath splat params', () => {
   test('builds path with splat param', () => {
-    // buildPath regex captures "path*" as key (including the asterisk)
+    // `path` works too, and is the name that the page reads
     const result = buildPath('/files/:path*', { 'path*': 'a/b/c' })
     expect(result).toBe('/files/a/b/c')
   })
 
   test('encodes individual segments in splat', () => {
-    // buildPath regex captures "path*" as key (including the asterisk)
+    // `path` works too, and is the name that the page reads
     const result = buildPath('/files/:path*', { 'path*': 'hello world/file name' })
     expect(result).toBe('/files/hello%20world/file%20name')
   })
