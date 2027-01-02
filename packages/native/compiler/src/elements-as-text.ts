@@ -9,7 +9,7 @@ import { resolveForElementKey } from './expr-utils'
 import { inferType, type InferenceCtx } from './infer-type'
 import { walkScoped } from './scope-resolve'
 import { irSideTable, thrownIn } from './source-location'
-import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR } from './types'
 
 /** The reads of a name that gives elements: of a `const`, a computed or a function, the `rows` of `{rows}` and of `{rows()}`. */
 const givingReads = irSideTable(new WeakSet<object>())
