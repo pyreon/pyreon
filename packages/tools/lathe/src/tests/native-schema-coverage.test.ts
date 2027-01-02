@@ -143,9 +143,10 @@ describe.skipIf(compiler() === null)('a cross-model $ref on the native path', ()
   })
 
   it('s.* drops the field, and says so', () => {
-    // Recorded rather than treated as acceptable. The verifier reports this
-    // module `broken`; what this pins is WHY, so a future PMTC change that
-    // fixes it makes this test fail rather than leaving the README stale.
+    // Only the schema misses the field: an answer is decoded into the model's
+    // type, which has it, and the verifier names it as `unchecked`. A future
+    // PMTC change that fixes it makes this test fail rather than leaving the
+    // README stale.
     const out = run(nativeModule('pyreon'))
     expect(out.warnings.join(' ')).toMatch(/field `author`.*dropping/)
     const book = out.code.split('struct PyreonZodSchema_BookValue:')[1]?.split('static func')[0] ?? ''
@@ -154,6 +155,8 @@ describe.skipIf(compiler() === null)('a cross-model $ref on the native path', ()
   })
 
   it('a CYCLIC $ref terminates instead of inlining forever', () => {
+    // Through a list: a model inside itself by value is no native type.
+    //
     // There is no finite nesting for a cycle, so the emitter falls back to
     // naming the target. PMTC drops that one field with a warning, which is
     // the honest outcome — and, crucially, the generator does not hang.
@@ -167,7 +170,7 @@ describe.skipIf(compiler() === null)('a cross-model $ref on the native path', ()
       required: [name]
       properties:
         name: { type: string }
-        favourite: { $ref: '#/components/schemas/Book' }`,
+        favourites: { type: array, items: { $ref: '#/components/schemas/Book' } }`,
     )
     const src = nativeModule('zod', cyclic)
     expect(src).toContain('export const Book ')

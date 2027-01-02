@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
 /**
- * A web app with `target: 'multiplatform'` runs the `.native.tsx` module as well, and the schema there checks every
- * answer. Free-form JSON and `null` stood in it as `string()`, so a correct answer was refused, and the component of
- * the operation stayed at its loading state.
+ * Neither iOS nor Android has a type for free-form JSON, so an operation that answers with it is not in the
+ * `.native.tsx` file of its tag. The web files have it, and give the app the answer as it is.
  */
 import { h, type VNodeChild } from '@pyreon/core'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { mount } from '@pyreon/runtime-dom'
 import { cleanEmitted, emitToDisk } from './helpers/emit-to-disk'
 
-type DataComponent = (props: { children: (thing: unknown) => VNodeChild }) => VNodeChild
+type Hook = () => { data: () => unknown }
 
 const spec = (answer: unknown): string =>
   JSON.stringify({
@@ -34,9 +33,6 @@ const SHAPES: [string, unknown, unknown[]][] = [
   ['only `null`', { type: 'null' }, [null]],
 ]
 
-// No type to decode into, or an answer that natively looks like none.
-const withoutComponent = ['any value', 'only `null`']
-
 const realFetch = globalThis.fetch
 
 afterEach(() => {
@@ -49,23 +45,21 @@ function serverAnswers(answer: unknown): void {
   globalThis.fetch = (async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })) as typeof fetch
 }
 
-/** What the component hands to its children at the end, for an answer of the server. */
-async function shown(component: DataComponent, answer: unknown): Promise<unknown> {
+/** What a component that uses the hook shows at the end, for an answer of the server. */
+async function shown(useThing: Hook, answer: unknown): Promise<unknown> {
   serverAnswers(answer)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   let last: unknown = 'never called'
-  const dispose = mount(
-    h(QueryClientProvider, { client }, () =>
-      h(component, {
-        children: (thing) => {
-          last = thing
-          return null
-        },
-      }),
-    ),
-    host,
-  )
+  const Thing = (): VNodeChild => {
+    const thing = useThing()
+
+    return (() => {
+      last = thing.data()
+      return null
+    }) as VNodeChild
+  }
+  const dispose = mount(h(QueryClientProvider, { client }, () => h(Thing, {})), host)
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
   dispose()
   client.clear()
@@ -73,29 +67,22 @@ async function shown(component: DataComponent, answer: unknown): Promise<unknown
   return last
 }
 
-describe.each(['zod', 'pyreon'] as const)('free-form JSON in a native module, on the web, with %s', (validator) => {
+describe.each(['zod', 'pyreon'] as const)('free-form JSON on the web, with %s', (validator) => {
   const config = { target: 'multiplatform', validator, plugins: ['schemas', 'client', 'queries'] } as const
-  const folder = (name: string): string => `native-free-form/${validator}-${name.replace(/[^a-z]+/gi, '-')}`
+  const emit = (name: string, answer: unknown) => emitToDisk(`native-free-form/${validator}-${name.replace(/[^a-z]+/gi, '-')}`, spec(answer), config)
 
   it.each(SHAPES)('%s, in a field', async (name, schema, values) => {
-    const out = emitToDisk(folder(`${name}-field`), spec({ type: 'object', properties: { f: schema }, required: ['f'] }), config)
-    const { GetThingData } = await out.load<{ GetThingData: DataComponent }>('things.native.tsx')
-    for (const value of values) expect(await shown(GetThingData, { f: value })).toEqual({ f: value })
+    const out = emit(`${name}-field`, { type: 'object', properties: { f: schema }, required: ['f'] })
+    expect(out.result.files.map((f) => f.path)).not.toContain('things.native.tsx')
+    const { useGetThing } = await out.load<{ useGetThing: Hook }>('queries/things.ts')
+    for (const value of values) expect(await shown(useGetThing, { f: value })).toEqual({ f: value })
   })
 
-  it.each(SHAPES.filter(([name]) => !withoutComponent.includes(name)))('%s, as the whole answer', async (name, schema, values) => {
-    const out = emitToDisk(folder(`${name}-whole`), spec(schema), config)
-    const { GetThingData } = await out.load<{ GetThingData: DataComponent }>('things.native.tsx')
-    for (const value of values) expect(await shown(GetThingData, value)).toEqual(value)
-  })
-
-  it.each(SHAPES.filter(([name]) => withoutComponent.includes(name)))('%s, as the whole answer: the endpoint gives it as it is, and there is no component', async (name, schema, values) => {
-    const out = emitToDisk(folder(`${name}-whole`), spec(schema), config)
-    const things = await out.load<{ getThing: () => Promise<unknown> }>('things.native.tsx')
-    expect(Object.keys(things)).toEqual(['getThing'])
-    for (const value of values) {
-      serverAnswers(value)
-      expect(await things.getThing()).toEqual(value)
-    }
+  it.each(SHAPES)('%s, as the whole answer', async (name, schema, values) => {
+    const out = emit(`${name}-whole`, schema)
+    // An answer without any schema is not checked anywhere, so the endpoint alone is in the native file.
+    expect(out.result.files.some((f) => f.path === 'things.native.tsx')).toBe(name === 'any value')
+    const { useGetThing } = await out.load<{ useGetThing: Hook }>('queries/things.ts')
+    for (const value of values) expect(await shown(useGetThing, value)).toEqual(value)
   })
 })

@@ -40,7 +40,23 @@ afterEach(() => {
 
 afterAll(() => cleanEmitted('native-union-web'))
 
-describe('a union field in a native module validates on the web', () => {
+/** `file` has the endpoint, and it accepts each value of the field `f`. */
+async function accepts(file: string, name: string, field: unknown, values: unknown[]): Promise<void> {
+  const e = emitToDisk(`native-union-web/${name.replace(/[^a-z]+/gi, '-')}`, withField(field), {
+    target: 'multiplatform',
+    validator: 'zod',
+    plugins: ['schemas', 'client', 'queries'],
+  })
+  expect(e.result.files.some((f) => f.path === 'things.native.tsx')).toBe(file === 'things.native.tsx')
+  const mod = await e.load<{ getThing: () => Promise<unknown> }>(file)
+  for (const f of values) {
+    const body = { id: '1', f }
+    globalThis.fetch = (async () => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+    await expect(mod.getThing()).resolves.toEqual(body)
+  }
+}
+
+describe('a union with no native type is only in the web files, and validates there', () => {
   it.each<[string, unknown, unknown[]]>([
     [
       'a discriminated `oneOf` of two object shapes',
@@ -48,20 +64,13 @@ describe('a union field in a native module validates on the web', () => {
       [{ kind: 'circle', r: 1 }, { kind: 'square', side: 2 }],
     ],
     ['a string or an integer', { anyOf: [{ type: 'string' }, { type: 'integer' }] }, ['a', 3]],
+  ])('%s', (name, field, values) => accepts('endpoints/things.ts', name, field, values))
+})
+
+describe('a union field in a native module validates on the web', () => {
+  it.each<[string, unknown, unknown[]]>([
     ['two integer enums', { oneOf: [{ type: 'integer', enum: [1] }, { type: 'integer', enum: [2] }] }, [1, 2]],
     ['the same `$ref` twice', { anyOf: [ref('Leaf'), ref('Leaf')] }, [{ v: 'x' }]],
     ['a string or a uuid string', { anyOf: [{ type: 'string' }, { type: 'string', format: 'uuid' }] }, ['plain', '0b7e4c2a-3f5d-4c1e-9a8b-1d2c3e4f5a6b']],
-  ])('%s', async (name, field, values) => {
-    const e = emitToDisk(`native-union-web/${name.replace(/[^a-z]+/gi, '-')}`, withField(field), {
-      target: 'multiplatform',
-      validator: 'zod',
-      plugins: ['schemas', 'client', 'queries'],
-    })
-    const mod = await e.load<{ getThing: () => Promise<unknown> }>('things.native.tsx')
-    for (const f of values) {
-      const body = { id: '1', f }
-      globalThis.fetch = (async () => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })) as typeof fetch
-      await expect(mod.getThing()).resolves.toEqual(body)
-    }
-  })
+  ])('%s', (name, field, values) => accepts('things.native.tsx', name, field, values))
 })
