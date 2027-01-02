@@ -149,7 +149,7 @@ function deleteAt(items: string[], index: number): string[] {
 | A callback without types of its own: an argument, a field, an element of a list, a value of a `Record`, a returned function | ✅ Full | Since 0.64. The place it is written for gives the types: `run((n) => 'x' + n)`, `{ format: (n) => 'x' + n }` |
 | A handler of a primitive (`<Field onChangeText={(v) => …}>`, `<Tabs onChange>`, `<Toggle onChange>`, `<WebView onMessage>`) | ✅ Full | Since 0.64 its parameter has a type, so `v \|\| 'none'` and `'on: ' + v` build. A function given by its name gets the text or the case that it takes |
 | An object literal where two declared types have the same fields (`type User`, `type Team`) | ✅ Full | Since 0.64 it is the type of its place, also in `teams.push({ … })` and `ids.map((id) => ({ … }))`. Before, it was the first type with those fields |
-| The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.64 it is the type that the places of the variable name. Where they name two types, the build stops: write the type, `const t: Team = …`, and give the places of the other type a value of their own. Where they name none, it is the first type with those fields |
+| The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.64 it is the type that the places of the variable name. Where they name two types, the build stops: write the type, `const t: Team = …`, and give the places of the other type a value of their own. Where they name none, it is a type whose fields have the types of the values |
 | A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.64 |
 | A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.64 |
 | A parameter that is called and has no type (`<Row wrap={(make) => make()} />`, where `wrap` is `any`) | ⚠️ Warns | Since 0.64 the call stays and is named. Write the type on the parameter or on the prop |
@@ -209,7 +209,7 @@ Since 0.64, a union of `string`, `number` and `boolean` is a type of its own: `A
 | `{cell}` in `<Text>` | ✅ Full | `true`, `false` and a missing value show nothing, as on the web |
 | As the key of a `<For>` (`by={(cell) => cell}`, `by={(row) => row.id}`) | ✅ Full | Kind and value, so `1` and `'1'` are two keys |
 | Truth: `if (cell)`, `cell ? a : b`, `cell \|\| 'none'`, `cell ?? 'none'` | ✅ Full | `''`, `0`, `false` and a missing value are falsy |
-| `===`, `!==`, `switch (cell)`, `cells.includes(v)`, `cells.indexOf(v)` | ✅ Full | Kind and value, so `'1' === 1` is false |
+| `===`, `!==`, `switch (cell)`, `cells.includes(v)`, `cells?.indexOf(v)` | ✅ Full | Kind and value, so `'1' === 1` is false |
 | `return 'a'` beside `return 1` in a function without a declared result | ⚠️ Warns | Declare the result: `function f(n: number): string \| number` |
 | `typeof cell === 'string'` | ⚠️ Warns | The compiler does not narrow such a value. Keep the kind in a field of its own |
 | `cell + 1`, `cell.length` | ❌ | Needs one kind; TypeScript asks for a `typeof` there |
