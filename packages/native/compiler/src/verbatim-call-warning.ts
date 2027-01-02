@@ -198,6 +198,20 @@ export function verbatimPyreonCallWarnings(
 }
 
 /**
+ * Whether `body` (code without text and comments) names the type `local` and does not declare it itself (a struct
+ * synthesized from the shape, an enum from a string union).
+ */
+function isUndeclaredIn(body: string, local: string): boolean {
+  const name = escapeRegExp(local)
+  if (!new RegExp(`(?<![\\w.$])${name}(?![\\w$])`).test(body)) return false
+
+  return !new RegExp(`\\b(?:struct|class|enum|protocol|typealias|interface|object)\\s+${name}\\b`).test(body)
+}
+
+/** Whether the emitted `code` names the type `local`, which nothing in it declares. */
+export const typeSurvivesInOutput = (local: string, code: string): boolean => isUndeclaredIn(codeOnly(code), local)
+
+/**
  * Warnings for a TYPE imported from a Pyreon package that survives into the emitted code undeclared.
  *
  * `(s: TransitionStage) => …` is copied through with its annotation, and no Swift or Kotlin type of that name exists, so
@@ -218,10 +232,7 @@ export function verbatimPyreonTypeWarnings(
   for (const [local, imp] of typeImports) {
     if (reported.has(imp.imported) || runtimeTypes.has(local) || runtimeTypes.has(imp.imported)) continue
     if (new RegExp(`(?<![\\w$])${escapeRegExp(imp.imported)}(?![\\w$])`).test(existingWarnings.join('\n'))) continue
-    const name = escapeRegExp(local)
-    if (!new RegExp(`(?<![\\w.$])${name}(?![\\w$])`).test(body)) continue
-    // The emitted file declares it itself (a struct synthesized from the shape, an enum from a string union).
-    if (new RegExp(`\\b(?:struct|class|enum|protocol|typealias|interface|object)\\s+${name}\\b`).test(body)) continue
+    if (!isUndeclaredIn(body, local)) continue
     reported.add(imp.imported)
     out.push(
       `type ${imp.imported} (from ${imp.source}) has no native counterpart — the annotation is reproduced verbatim in the ` +
