@@ -7694,7 +7694,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         }
       }
 
-      return `${leftStr} ${e.op} ${rightStr}`
+      // `n() > 1 === on()`: Swift has one precedence for every comparison, and no two of them stand beside each other.
+      return `${swiftCoalesceOperand(leftStr)} ${e.op} ${swiftCoalesceOperand(rightStr)}`
     }
     case 'unary': {
       // `typeof x`: the word for x's static type (typeof-lowering.ts).
