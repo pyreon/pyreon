@@ -107,6 +107,7 @@ import {
   _setPendingForAdoption,
   clearBetween,
   detachNode,
+  type ForAdoption,
   type ListKey,
   mountKeyedList,
   mountReactive,
@@ -1277,19 +1278,28 @@ function keyText(raw: string): string {
   }
 }
 
-/** The place of each row of the server in the browser's list (`keys`), found by the text of its key. */
-function placesOf(keys: ListKey[], raws: string[], path: string): (row: number) => number | undefined {
+/**
+ * The place of each row of the server in the browser's list (`keys`), found by
+ * the text of its key. `null` in the usual case, the same rows in the same
+ * order: compared row by row, and nothing is built for it. A row without a key
+ * is not one of them: the update that follows then warns about it.
+ */
+function placesOf(keys: ListKey[], raws: string[], path: string): ((row: number) => number | undefined) | null {
+  let same = 0
+  while (same < raws.length && keys[same] != null && typeof keys[same] !== 'symbol' && keyText(raws[same] as string) === String(keys[same])) same++
+  if (same === raws.length && same === keys.length) return null
+
   const texts = raws.map(keyText)
   // One that shows nothing has no key, and the server left it out.
   const shown = keys.filter((key) => typeof key !== 'symbol')
   const other = texts.findIndex((text, row) => text !== String(shown[row]))
   const differs = (browser: string, server: string): void => warnHydrationMismatch('tag', browser, server, path)
   if (shown.length === texts.length) {
-    // The usual case: the same rows in the same order.
-    if (other < 0 && shown.length === keys.length) return (row) => row
     if (other >= 0) differs(`row ${String(shown[other])}`, `row ${texts[other]}`)
   } else differs(`${shown.length} rows`, `${texts.length} rows`)
-  const places = new Map(keys.map((key, at) => [String(key), at]))
+  // Of two rows with one key the first one stays, as in every other update.
+  const places = new Map<string, number>()
+  for (const [at, key] of keys.entries()) if (!places.has(String(key))) places.set(String(key), at)
 
   return (row) => places.get(texts[row] as string)
 }
@@ -1451,19 +1461,20 @@ function hydrateVNode(
         let planTried = false
         let isHalf = false
         const before = _b.u
-        _setPendingForAdoption({
+        const adoption: ForAdoption = {
           startMarker: domNode as Comment,
           tailMarker: end as Comment,
           adoptRows: (items, getKey, renderItem, rowParent, cache) => expecting(before, () => {
             if (!parseOk) return null
-            const keys = items.map((item) => getKey(item as never))
+            const keys = new Array<ListKey>(items.length)
+            for (let i = 0; i < keys.length; i++) keys[i] = getKey(items[i] as never)
             const placeOf = placesOf(keys, rowKeysRaw, `${path} > For`)
             const found: ListKey[] = []
             isHalf = true
             for (let i = 0; i < rowKeysRaw.length; i++) {
               const rowMarker = rowMarkers[i] as ChildNode
               const rowAfter: Node = rowMarkers[i + 1] ?? (end as Comment)
-              const at = placeOf(i) ?? -1
+              const at = placeOf === null ? i : (placeOf(i) ?? -1)
               const key = keys[at] as ListKey
               if (at < 0 || cache.has(key)) {
                 clearBetween(rowMarker, rowAfter)
@@ -1531,10 +1542,12 @@ function hydrateVNode(
               cache.set(key, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos, end: endNode, seen: 0 })
             }
             isHalf = false
+            adoption.isSame = placeOf === null && found.length === keys.length
 
             return found
           }),
-        })
+        }
+        _setPendingForAdoption(adoption)
         const cleanup = mountRows(vnode, parent, end)
         // A row failed: the list knows the rows before it. Its next run clears the block, its end does not.
         if (isHalf) keep(domNode.nextSibling, end as Comment)

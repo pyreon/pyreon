@@ -14,8 +14,8 @@
 import { For, h } from '@pyreon/core'
 import { createSelector, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { hydrateRoot } from '../index'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _bindText, _tpl, hydrateRoot } from '../index'
 
 // ─── Local counter sink ──────────────────────────────────────────────────────
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
@@ -148,6 +148,67 @@ describe('For hydration — keyed adoption', () => {
     clientRows.set([...clientRows()].reverse()) // reorder
     expect(texts()).toEqual(['L4', 'L3', 'L1'])
     dispose()
+  })
+
+  it.each([
+    ['h()', (row: RowData) => h('b', null, () => row.label())],
+    ['a template', (row: RowData) => _tpl('<b> </b>', (b) => _bindText(row.label, b.firstChild as Text))],
+  ])('1,000 rows as the server sent them, from %s: `by` is asked once for each, and no update of the list follows', async (_, children) => {
+    const ids = Array.from({ length: 1000 }, (_row, i) => i)
+    const host = await ssrInto(mk(ids))
+    const sent = [...host.querySelectorAll('b')]
+    const rows = signal(mk(ids))
+    let asked = 0
+    const by = (row: RowData): number => {
+      asked++
+
+      return row.id
+    }
+    const end = hydrateRoot(host, h('div', null, h(For, { each: rows, by, children: children as never })))
+    expect(asked).toBe(1000)
+    expect(adopted()).toBe(1)
+
+    // The next run is an ordinary update of the same rows.
+    rows.set([...rows()].reverse())
+    expect(asked).toBe(2000)
+    expect([...host.querySelectorAll('b')].map((b) => sent.indexOf(b))).toEqual(ids.reverse())
+    rows.set([])
+    expect(host.querySelectorAll('b').length).toBe(0)
+    end()
+  })
+
+  it.each([null, undefined])('one row has the key %s: that is told when the page hydrates, and the rows stay', async (none) => {
+    const by = (row: RowData): number => (row.id === 2 ? none : row.id) as number
+    const app = (rows: RowData[]) =>
+      h('div', null, h(For, { each: () => rows, by, children: (row: RowData) => h('b', null, () => row.label()) }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = document.createElement('div')
+    host.innerHTML = await renderToString(app(mk([1, 2, 3])))
+    const sent = [...host.querySelectorAll('b')]
+    warn.mockClear()
+    const end = hydrateRoot(host, app(mk([1, 2, 3])))
+    const told = warn.mock.calls.map(([text]) => text)
+    warn.mockRestore()
+    expect(told).toEqual([expect.stringContaining('`by` function returned null/undefined')])
+    expect([...host.querySelectorAll('b')].map((b) => sent.indexOf(b))).toEqual([0, 1, 2])
+    end()
+  })
+
+  // Each row as its key and its text.
+  it.each([
+    ['no row has a key', [[undefined, 'a'], [undefined, 'b'], [undefined, 'c']], [[undefined, 'a'], [undefined, 'b'], [undefined, 'c']], ['a'], [0]],
+    ['the browser has a key twice', [[1, 'a'], [2, 'c']], [[1, 'a'], [1, 'b'], [2, 'c']], ['a', 'c'], [0, 1]],
+  ])('%s: the first row with a key stays, as in any other update', async (_, server, browser, texts, kept) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const rows = (all: unknown[][]): RowData[] => all.map(([id, text]) => ({ id: id as number, label: signal(text as string) }))
+    const host = await ssrInto(rows(server))
+    const sent = [...host.querySelectorAll('b')]
+    const end = hydrateRoot(host, makeApp(() => rows(browser)))
+    warn.mockRestore()
+    const shown = [...host.querySelectorAll('b')]
+    expect(shown.map((b) => b.textContent)).toEqual(texts)
+    expect(shown.map((b) => sent.indexOf(b))).toEqual(kept)
+    end()
   })
 
   it('one other row: that one is new, the rows beside it stay', async () => {
