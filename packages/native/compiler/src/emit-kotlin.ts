@@ -214,6 +214,7 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   holdsFunction,
+  mayBeNoMember,
   localBindingType,
   mapAnnotation,
   namedEnum,
@@ -234,6 +235,7 @@ import {
   isStringKeyedIndex,
   knownNonMemberString,
   nonMemberEnumWarning,
+  searchAmongTexts,
   stringMemberOfEnum,
 } from './enum-string'
 import {
@@ -4662,7 +4664,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
   // A read whose web answer depends on which nil a value holds is a named error (see the Swift twin, nil-only.ts).
   refuseNilKindDependentRead(e, (x) => inferType(x, _kotlinExprInferCtx))
   // A member of an enum value is a STRING member, read on its raw value (see the Swift twin, enum-string.ts).
-  const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _kotlinExprInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
+  const onString = searchAmongTexts(e, _kotlinExprInferCtx) ?? stringMemberOfEnum(e, (x) => (isSignalRef(x, _kotlinExprInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitKotlinExpr(onString, indent)
   // Every view-helper call is emitted here, whatever position it sits in (a child, a ternary branch, a <For> row, a
   // render prop's body): THE place its scrollers are checked against the frames around it (#4970).
@@ -6401,6 +6403,11 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // written as the literal the union declares, and Kotlin rejects the
         // raw string just as swiftc does.
         const enumType = enumTypeOfExpr(e.left)
+        if (enumType !== undefined && mayBeNoMember(e.right, enumType, _kotlinExprInferCtx)) {
+          const text = emitKotlinExpr(e.left, indent)
+
+          return `(${kotlinEnumRaw(e.left, text) ?? text} ?: ${kotlinElvisOperand(emitKotlinExpr(e.right, indent), 'right')})`
+        }
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {

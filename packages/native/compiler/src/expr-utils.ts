@@ -10,7 +10,7 @@ import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
 import { authorsNames } from './own-names'
-import { irSideTable } from './source-location'
+import { irSideTable, withFactsOf } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
 import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
@@ -1078,7 +1078,8 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
         args.push(sub)
       }
 
-      return { ...expr, callee, args }
+      // What the parse settled for `out.unshift(x)` is asked of the call itself.
+      return withFactsOf(expr, { ...expr, callee, args })
     }
     case 'member': {
       const hit = subst.narrowing === true && expr.optional === true && subst.matches(expr.object)

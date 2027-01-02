@@ -17,6 +17,8 @@ return <Button onPress={() => { seen.set('a', 1); runs++ }}>Count</Button>
 - `const other = seen` is the same value on iOS too. Where something else holds a value that changes (`const box = { log }`, `signal(log)`), the iOS build stops and names both places: Swift copies the value there, and the change was lost without a message.
 - A `let` that may be `null` later (`let name: string | null = 'a'`, `let mode: 'on' | 'off' | null = null`) builds, and so does `signal<string | null>('a')` on Android.
 - A list of a union in a component (`const modes: Mode[] = ['on', 'off']`) builds on iOS. `modes.includes(mode)` and `modes.push('on')` build on both.
+- A text beside a value of a union (`row.mode ?? 'none'`, `row.mode ?? name()`) gives that text on both. On iOS `?? 'none'` gave `nil`, and the others did not build.
+- A list that is changed inside a check (`if (last !== null) { names.unshift(last); names.reverse() }`) changes in place on both.
 - A `let` can hold a function: `let stop: (() => void) | undefined = undefined`, and `stop?.()` calls it.
 - A list that such a variable holds can be sorted with a comparator that reads the list. On iOS that ended the app.
 - A function that is kept (`const jobs = [() => log.length]`) reads the values of the time it runs.

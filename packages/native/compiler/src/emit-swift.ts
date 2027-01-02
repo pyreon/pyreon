@@ -225,6 +225,7 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   holdsFunction,
+  mayBeNoMember,
   listOfItsAnnotation,
   annotatedBindingType,
   keepsWrittenOptional,
@@ -248,6 +249,7 @@ import {
   isStringKeyedIndex,
   knownNonMemberString,
   nonMemberEnumWarning,
+  searchAmongTexts,
   stringMemberOfEnum,
 } from './enum-string'
 import {
@@ -1489,7 +1491,7 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, e.args, _exprInferCtx)
-    args = e.args.map((a) => emitSwiftExpr(a, c.indent))
+    args = emitSwiftMemberCallArgs(e, c.indent)
   }
   const lowered = swiftInPlaceForm(c, args)
   if (lowered === undefined) return undefined
@@ -5801,7 +5803,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
   refuseNilKindDependentRead(e, (x) => inferType(x, _activeInferCtx))
   // A member of an enum value is a STRING member (`m.length`, `m.toUpperCase()`): TypeScript has no other on a
   // string-literal union. Read on its raw value, typed as the String it is (enum-string.ts).
-  const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
+  const onString = searchAmongTexts(e, _activeInferCtx) ?? stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitSwiftExpr(onString, indent)
   switch (e.kind) {
     case 'literal':
@@ -6015,7 +6017,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // An absent argument prints the web's `undefined` / `null`, not Swift's `nil` / `Optional(…)` (optional-text.ts).
         const parts = e.args.map((a) => {
           const spelling = interpolandAbsentSpelling(a, (x) => inferType(x, _activeInferCtx))
-          const text = emitSwiftExpr(a, indent)
+          // `print` writes the name of a case (`inUse`), and the web its text.
+          const text = swiftAtStringPosition({ kind: 'string' }, a, emitSwiftExpr(a, indent))
           return spelling !== null ? optionalTextCall(text, spelling) : text
         })
 
@@ -7863,6 +7866,11 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // the comparison and return positions take — this is the third and
         // last place a bare literal stands in for a case.
         const enumType = enumTypeOfExpr(e.left)
+        if (enumType !== undefined && mayBeNoMember(e.right, enumType, _activeInferCtx)) {
+          const text = emitSwiftExpr(e.left, indent)
+
+          return `(${swiftEnumRaw(e.left, text) ?? text} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.right, indent))})`
+        }
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {

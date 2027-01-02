@@ -8,7 +8,7 @@
 // original is not found for its copy. `cloneIr` maps every registered table entry by entry onto the clone
 // (a value that holds nodes of the module is mapped to their copies). A node a pass rebuilds has no entry: the
 // location warning then names the function alone, and a parse fact reads as not settled. `locatedAs` gives it the
-// place, for an error.
+// place, for an error, and `withFactsOf` every entry.
 
 import { writtenLocation } from './source-trace'
 
@@ -92,6 +92,18 @@ export function cloneIr<T>(value: T): T {
   carryIrSideTables(value, copy)
 
   return copy
+}
+
+/** `to`, a node that is rebuilt from `from` and means the same: it gets the entries of `from`. Its parts have their own. */
+export function withFactsOf<T extends object>(from: object, to: T): T {
+  if (from === to) return to
+  for (const table of sideTables) {
+    if (!table.has(from)) continue
+    if (table instanceof WeakSet) table.add(to)
+    else table.set(to, table.get(from))
+  }
+
+  return to
 }
 
 /** Give each node of `to`, a structural clone of `from` (`structuredClone`), every side-table entry and symbol key of its original. */

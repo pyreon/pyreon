@@ -209,6 +209,27 @@ export function AMemberThatIsLookedFor() {
   let i = 0
   return <Button onPress={() => { console.log(mode ?? shown()); if (mode !== null && open.includes(mode)) console.log('open'); if (mode !== null) { past.push(mode); console.log(all().indexOf(mode)) } past.push('free'); console.log(past.join('-')); mode = seats[i % 2]!.next ?? first(); i++ }}>x</Button>
 }
+export function ATextThatIsLookedFor() {
+  const modes: Mode[] = ['in-use', 'free']
+  const all = signal<Mode[]>(['free', 'in-use'])
+  const text = signal('in-use')
+  return <Button onPress={() => { console.log(modes.includes(text() as Mode) ? 'yes' : 'no'); console.log(modes.indexOf(text() as Mode)); console.log(all().lastIndexOf(text() as Mode)); console.log(all()[1]!); text.set(text() + '!') }}>x</Button>
+}
+export function AMemberOrAnotherText() {
+  const seats: Seat[] = [{ id: 1, mode: 'free', next: 'in-use' }, { id: 2, mode: 'free' }]
+  const open = signal<Seat[]>([{ id: 1, mode: 'free', next: 'in-use' }, { id: 2, mode: 'free' }])
+  const text = signal('other')
+  const modes: Mode[] = ['in-use', 'free']
+  let i = 0
+  return <Button onPress={() => { const at = i % 2; console.log(seats[at]!.next ?? 'none'); const next: string = seats[at]!.next ?? text(); console.log(next); const shown = open()[at]!.next ?? 'some'; console.log(shown + '!'); console.log(open()[at]!.next ?? 'free'); modes.fill('free'); console.log(modes.join('-')); i++ }}>x</Button>
+}
+export function AListThatChangesInACheck() {
+  const name = signal<string | null>('n')
+  const first: Mode[] = []
+  let last: string | null = null
+  let mode: Mode = 'free'
+  return <Button onPress={() => { const out: string[] = ['a', 'b']; let all: string[] = ['z']; const held: Mode[] = []; if (last !== null) { console.log(last); out.unshift('x'); out.reverse(); all = [...all, last]; held.push(mode); held.unshift('in-use') } if (name() !== null) { out.unshift(name()!); out.sort((a, b) => (a < b ? -1 : 1)) } console.log(out.join('-')); console.log(all.join('-')); console.log(held.join('-')); first.unshift(mode); first.unshift('in-use'); console.log(first.join('-')); last = 'q' }}>x</Button>
+}
 export function ACleanUpFunction() {
   let stop: (() => void) | undefined = undefined
   let end: (() => void) | null = null
@@ -327,6 +348,13 @@ describe('a value that a component changes in place is kept', () => {
     expect(emit('kotlin', last)).toContain('if (last != shown.rawValue) {')
     expect(emit('swift', last)).toContain('last = (([.a, .b] as [Mode])[0]).rawValue')
     expect(emit('kotlin', last)).toContain('last = (modes[0]).rawValue')
+  })
+
+  it('is changed in a list where a check for it gives the body a name of its own', () => {
+    const last = ['let last: string | null = null', "const out: string[] = ['a']; if (last !== null) { console.log(last); out.unshift('x'); out.reverse() } last = out[0]!"]
+
+    expect(emit('swift', last)).toMatch(/if let last \{[^}]*out\.insert\("x", at: 0\)\s+out\.reverse\(\)/)
+    expect(emit('kotlin', last)).toMatch(/out\.add\(0, "x"\)\s+out\.reverse\(\)/)
   })
 
   it('is called where it holds a function, and a signal that holds one is read', () => {

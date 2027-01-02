@@ -218,6 +218,13 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
 }
 
 /**
+ * Is `e` a text that may be no member of the union `enumName`? Beside a member it makes both a text, as TypeScript says:
+ * `row.mode ?? 'none'`, `row.mode ?? name()`, `modes.includes(name())`. (`.none` of a Swift optional is `nil`.)
+ */
+export const mayBeNoMember = (e: ExprIR, enumName: string, ctx: InferenceCtx): boolean =>
+  !spellsEnumCase(e, enumName, ctx) && unwrapOptionalType(inferType(e, ctx)).kind === 'string'
+
+/**
  * A type is SAFE to seed for a file-scope binding only when it names the value
  * the native declaration actually holds. An inferred OBJECT (or a container of
  * one) is not: the emit synthesizes a struct for the literal, and a seeded
@@ -3079,8 +3086,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) {
           // `s ?? maybe(1)`: a fallback that may be a nil leaves the result one, with the fallback's nils.
           const nils = nilKindsOf(fallback)
+          const union = namedEnum(unwrapped, ctx.enums)
 
-          return withNils(unwrapped, nils)
+          return withNils(union !== undefined && mayBeNoMember(expr.right, union, ctx) ? { kind: 'string' } : unwrapped, nils)
         }
 
         return fallback
