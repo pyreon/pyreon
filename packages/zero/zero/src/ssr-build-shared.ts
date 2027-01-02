@@ -28,7 +28,8 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { _processTemplate } from '@pyreon/server/internal'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import { type AppSettings, appSettings } from './app-settings'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -209,33 +210,26 @@ export interface BuildSsrBundleOptions {
    */
   base?: string
   /**
-   * The OUTER build's `mode`, `envDir` and `envPrefix`: which `.env` files
-   * there are and what `import.meta.env` and `publicEnv()` have from them, the
-   * same in the server's bundle as in the browser's.
+   * What the app wrote in its Vite config, as far as it counts for a server.
+   * The values of this build go over it: see `packagesOf` and `define` below.
    */
-  env?: Pick<ResolvedConfig, 'mode' | 'envDir' | 'envPrefix'> | undefined
+  app?: AppSettings | undefined
+  /** The OUTER build's `mode`: which `.env` files there are, the same for the server's bundle as for the browser's. */
+  mode?: string
   assetsInlineLimit?: BuildOptions['assetsInlineLimit']
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
-   * The OUTER build's resolved `publicDir` (`''`: none). `import logo from '/logo.svg'` and
-   * `url(/logo.svg)` in a stylesheet name a file of this folder. The sub-build has to find it to
-   * write its address, and does not copy the folder.
-   */
-  publicDir?: string | undefined
-  /**
-   * The OUTER build's resolved `build.cssTarget` and `build.cssMinify`, and
-   * the user's raw `css` option. A stylesheet imported with `?url` is emitted
+   * The OUTER build's resolved `build.cssTarget` and `build.cssMinify` (the
+   * `css` option comes with `app`). A stylesheet imported with `?url` is emitted
    * by BOTH builds and its URL is baked into the server-rendered HTML, so the
    * two builds must produce byte-identical CSS or the hashes differ and the
    * page links a file that was never written (the docs site's every page lost
    * its stylesheet). The inner build's `target: 'esnext'` would otherwise
-   * become its `cssTarget` (no lowering of nesting, `oklch()`, …), and
-   * `configFile: false` drops the user's `css` block.
+   * become its `cssTarget` (no lowering of nesting, `oklch()`, …).
    */
   cssTarget?: BuildOptions['cssTarget']
   cssMinify?: BuildOptions['cssMinify']
-  css?: UserConfig['css']
   /**
    * The OUTER build's plugins, from which the USER plugins are forwarded into
    * the inner SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
@@ -641,11 +635,28 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
   }
 }
 
-/** How the npm packages get into a server bundle that holds all of them. */
-function packagePlugins({ edge, selfContained, warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
-  if (edge) return [edgeNodeBuiltinsPlugin()]
+/** Whether a server bundle holds its npm packages: its host has none, or the app wants it so (`ssr.noExternal: true`). */
+const holdsPackages = ({ selfContained, app }: BuildSsrBundleOptions): boolean => selfContained === true || app?.ssr.noExternal === true
 
-  return selfContained ? [bundledPackagesPlugin(warn)] : []
+/**
+ * What to say when the app wants a package outside (`ssr.external`), and the
+ * host of the bundle has no `node_modules` to load it from.
+ */
+export function heldAllTheSame(external: true | readonly string[] | undefined, bundle: string): string | undefined {
+  if (!external || (external !== true && external.length === 0)) return undefined
+  const names = external === true ? undefined : [...new Set(external)].map((name) => `"${name}"`).join(', ')
+
+  return (
+    `[Pyreon] Your Vite config has ${names ? `${names} in \`ssr.external\`` : '`ssr.external: true`'}. ` +
+    `The ${bundle} holds every package, because its host has no node_modules, so it holds ${names ?? 'yours'} too.`
+  )
+}
+
+/** How the npm packages get into a server bundle that holds all of them. */
+function packagePlugins(options: BuildSsrBundleOptions): Plugin[] {
+  if (options.edge) return [edgeNodeBuiltinsPlugin()]
+
+  return holdsPackages(options) ? [bundledPackagesPlugin(options.warn ?? console.warn)] : []
 }
 
 /**
@@ -658,17 +669,24 @@ export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilitie
 }
 
 /**
- * Which npm packages the server bundle holds, beside `@pyreon/*`, and which
- * build of them: the one for the place the server runs in. (A package linked
- * from a workspace gives its source, see `linked-source.ts` of the Vite plugin.)
+ * Which npm packages the server bundle holds, beside `@pyreon/*` and what is
+ * built on it, and which build of them: the one for the place the server runs
+ * in. (A package linked from a workspace gives its source, see
+ * `linked-source.ts` of the Vite plugin.) What the app says itself is added. But
+ * the adapter knows the runtime, so `ssr.target` is not up to the app, and a
+ * bundle for a host without `node_modules` holds everything (`heldAllTheSame`).
  */
-function packagesOf({ edge, selfContained, conditions = runtimeConditions() }: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
-  const resolve = { conditions: ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production'] }
-  if (edge) return { target: 'webworker', noExternal: true, resolve }
+function packagesOf(options: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
+  const { app, edge, selfContained, conditions = runtimeConditions() } = options
+  const { external = [], noExternal = [], ...ssr }: Partial<AppSettings['ssr']> = app?.ssr ?? {}
+  const own = ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production']
+  const resolve = { ...ssr.resolve, conditions: [...new Set([...own, ...(ssr.resolve?.conditions ?? [])])] }
+  if (edge) return { ...ssr, target: 'webworker', noExternal: true, resolve }
+  const outside = [...OPTIONAL_NATIVE_PEERS, ...(selfContained || external === true ? [] : external)]
   // `@pyreon/zero/server` names Vite in build code, which a server never runs.
-  if (selfContained) return { external: [...OPTIONAL_NATIVE_PEERS, 'vite'], noExternal: true, resolve }
+  if (holdsPackages(options)) return { ...ssr, target: 'node', external: [...outside, 'vite'], noExternal: true, resolve }
 
-  return { external: [...OPTIONAL_NATIVE_PEERS], resolve }
+  return { ...ssr, target: 'node', external: external === true || outside, noExternal, resolve }
 }
 
 /**
@@ -750,6 +768,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // Category 1 — re-added by the inner build:
       'pyreon',
       'pyreon-zero',
+      'pyreon-zero-app-settings',
       'pyreon-zero-ssg',
       'pyreon-zero-ssr',
       'pyreon-zero-images',
@@ -791,16 +810,15 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ? { ...options.userConfig, base: options.base }
         : options.userConfig
 
-    const { mode = 'production', envDir, envPrefix } = options.env ?? {}
+    // A copy: one `zero build` can make several bundles of the same settings.
+    const app = options.app && appSettings(options.app)
 
     await build({
+      ...app,
       root: options.root,
-      mode,
-      ...(envDir === undefined ? {} : { envDir }),
-      ...(envPrefix === undefined ? {} : { envPrefix }),
+      mode: options.mode ?? 'production',
       logLevel: 'error',
       configFile: false,
-      publicDir: options.publicDir || false,
       // Also pass at top-level for any non-zero consumer that reads
       // `resolvedConfig.base` directly (forwarded plugins, etc.).
       ...(options.base !== undefined ? { base: options.base } : {}),
@@ -820,19 +838,12 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ...userPlugins,
       ] as Plugin[],
       ssr: packagesOf(options),
-      // NOTE the user's `resolve` block is not carried over, so a
-      // `resolve.alias` from their vite.config does not reach this build. That
-      // is an un-threaded surface, NOT a known failure — if an alias ever turns
-      // out to be load-bearing for a prerendered route, thread it the way
-      // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
-      // with the bug that motivated it.
-      ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so
       // the deployed server ran in development mode: dev-only diagnostics
       // on, server-action errors returning raw `err.message`. This bundle is
       // a production artifact by definition.
-      define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
+      define: { ...app?.define, 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
       build: buildInnerBuildOptions(options),
     })
   } finally {

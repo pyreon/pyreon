@@ -60,6 +60,7 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
+import { appPackages, broughtAlong, installedPyreonPackages, pyreonFolders } from './app-packages'
 import { clientCommonjs } from './client-commonjs'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
@@ -104,6 +105,8 @@ import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { ModuleSyntax } from './module-syntax'
 import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { isPyreon, librariesOn, nameOf } from './libraries'
+import { ownVersions } from './own-version'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type SourceMapLike } from './source-map-chain'
@@ -518,47 +521,19 @@ export interface PyreonLpihOptions {
 }
 
 /**
- * Scan the consumer's package.json for `@pyreon/*` deps. Result is the
- * list of names to exclude from Vite's deps optimizer (avoids
- * `.vite/deps/@pyreon_*.js: File does not exist` runtime errors caused
- * by esbuild trying to pre-bundle the TypeScript source files that a
- * linked package exposes, see `linked-source.ts`).
- *
- * Reads dependencies + devDependencies + peerDependencies. Best-effort:
- * missing/malformed package.json returns an empty list so a typo in
- * the consumer's manifest doesn't break the build.
- */
-function scanPyreonDeps(root: string): string[] {
-  const pkgPath = pathJoin(root, 'package.json')
-  if (!existsSync(pkgPath)) return []
-  try {
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
-      dependencies?: Record<string, string>
-      devDependencies?: Record<string, string>
-      peerDependencies?: Record<string, string>
-    }
-    const all = {
-      ...pkg.dependencies,
-      ...pkg.devDependencies,
-      ...pkg.peerDependencies,
-    }
-
-    return Object.keys(all).filter((name) => name.startsWith('@pyreon/'))
-  } catch {
-    return []
-  }
-}
-
-/**
  * Walk up from `root` looking for the nearest `node_modules/@pyreon`
  * directory, then return every subdirectory name as `@pyreon/<name>`.
  *
  * This is the TRANSITIVE @pyreon/* dependency list — direct + every
- * indirect dep that any direct dep pulled in. Required for `resolve.dedupe`
- * because the original `scanPyreonDeps()` reads `package.json` only and
- * misses anything a direct dep transitively requires (a user with only
- * `@pyreon/zero` declared transitively pulls @pyreon/core, @pyreon/router,
- * @pyreon/runtime-dom, etc. — none of which appear in their package.json).
+ * indirect dep that any direct dep pulled in. `resolve.dedupe` needs it:
+ * a user with only `@pyreon/zero` declared transitively pulls @pyreon/core,
+ * @pyreon/router, @pyreon/runtime-dom, etc. — none of which appear in their
+ * package.json.
+ *
+ * It stops at the nearest folder, unlike `installedPyreonPackages`: a name in
+ * `dedupe` is resolved from the app. When another app of the workspace put
+ * `@pyreon/query` 0.60 at the top, and `@pyreon/http` 0.61 of this app brought
+ * its own `@pyreon/query` 0.61, the name in the list would give http the 0.60 one.
  *
  * Bun / npm / pnpm all create `node_modules/@pyreon/<name>` entries for
  * every resolved version, so a filesystem walk gives the exact set the
@@ -713,7 +688,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // consumer running `vite dev` isn't left wondering why nothing collapsed.
   let warnedDevCollapse = false
   let projectRoot = ''
+  let installedIn: ReadonlyMap<string, string> = new Map()
   let compatServer: CompatPackages | undefined
+  /** The installed packages that are built on Pyreon. */
+  let libraries: ReadonlySet<string> = new Set()
+  const newVersions = () => ownVersions((name) => libraries.has(name))
+  let versions = newVersions()
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -840,6 +820,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
       checkWritten(this, bundle)
+      versions.checkBundle(this, bundle)
     },
 
     config(userConfig, env) {
@@ -852,19 +833,23 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // they resolve to workspace packages via our resolveId hook, not node_modules.
       const compatExclude = compat ? Object.keys(COMPAT_ALIASES[compat]) : []
       // The server must not hand the framework, or a library that imports it, to Node: see `compat-libraries.ts`.
-      compatServer = compat ? compatPackages(compat, projectRoot) : undefined
-      // Auto-detect `@pyreon/*` deps in the consumer's package.json and add
-      // them to optimizeDeps.exclude. Vite's deps optimizer pre-bundles
-      // node_modules deps via esbuild, but a linked `@pyreon/*` package is
-      // read from its source `.ts(x)` files (`linked-source.ts`). Esbuild's
-      // pre-bundler can't process those and silently produces broken bundles in
-      // `.vite/deps/`, surfacing as `File does not exist at
-      // .../node_modules/.vite/deps/@pyreon_styler.js` errors at runtime.
-      // Excluding them sidesteps the optimizer entirely — they're resolved
-      // on demand via the plugin's resolveId hook + Vite's normal source
-      // pipeline. Workspace-linked apps in this monorepo aren't affected
-      // because Vite never tries to pre-bundle workspace deps.
-      const pyreonExclude = scanPyreonDeps(projectRoot)
+      const packages = appPackages(projectRoot)
+      compatServer = compat ? compatPackages(compat, projectRoot, packages) : undefined
+      libraries = new Set(librariesOn(isPyreon, packages).map(nameOf))
+      // New for each build: one plugin object can build two apps, which can have other versions.
+      versions = newVersions()
+      // Every `@pyreon/*` package that is installed for the app goes to
+      // optimizeDeps.exclude, listed in its package.json or not. Vite's deps
+      // optimizer pre-bundles node_modules deps, but a linked `@pyreon/*`
+      // package is read from its source `.ts(x)` files (`linked-source.ts`),
+      // which the pre-bundler can't process (`File does not exist at
+      // .../node_modules/.vite/deps/@pyreon_styler.js` at runtime). And a
+      // pre-bundled package brings the core and the signals it imports with it,
+      // while the other packages of the app load theirs from their own files.
+      // Excluded, all of them are resolved on demand via the plugin's resolveId
+      // hook + Vite's normal source pipeline.
+      installedIn = pyreonFolders(packages)
+      const pyreonExclude = installedPyreonPackages(projectRoot, packages)
       const optimizeDepsExclude = Array.from(new Set([...compatExclude, ...pyreonExclude]))
 
       // Transitive @pyreon/* dedupe — default-on. Eliminates the dual-load
@@ -875,11 +860,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // detection layer for any case this misses. Together they form the
       // defense-in-depth — bundler PREVENTS, sentinel DETECTS.
       //
-      // scanPyreonDeps() reads the consumer's direct package.json only and
-      // therefore misses anything a direct dep transitively pulls in (a user
-      // with only @pyreon/zero declared transitively pulls @pyreon/core,
-      // @pyreon/router, @pyreon/runtime-dom — none of which appear in their
-      // package.json). scanPyreonDepsTransitive() walks node_modules to
+      // The app's package.json is not enough: a user with only @pyreon/zero
+      // declared transitively pulls @pyreon/core, @pyreon/router,
+      // @pyreon/runtime-dom. scanPyreonDepsTransitive() walks node_modules to
       // capture the full set.
       //
       // Escape hatch: PYREON_DISABLE_DEDUPE turns the injection off — rare
@@ -939,16 +922,23 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // chains (zero → runtime-server → core; user `_layout.tsx` →
         // ui-core → core) all converge on the same module instance.
         //
+        // A library that is built on Pyreon goes with them, or Node gives it a copy of its own: see `./libraries`.
+        //
         // The drag library of `@pyreon/dnd` goes with it. Its entries are folders with a package.json of their own, which
         // Node's loader refuses (ERR_UNSUPPORTED_DIR_IMPORT). npm puts the library at the app's root, where Vite would
         // keep it outside the bundle, and the built server would not start.
         ssr: {
-          noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
+          noExternal: [
+            /@pyreon\//,
+            /^@atlaskit\/pragmatic-drag-and-drop/,
+            ...libraries,
+            ...(compatServer?.noExternal ?? []),
+          ],
         },
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
-          include: clientCommonjs(projectRoot),
+          include: clientCommonjs(projectRoot, packages),
         },
         // The JSX setting of everything that is served or built.
         oxc: {
@@ -1109,6 +1099,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
           return resolved ?? undefined
         }
+        const file = await versions.fileOf(env, id, importer)
+        if (file) return this.resolve(file, importer, { skipSelf: true })
       }
 
       // The dev-error-printer virtual module imports `@pyreon/compiler/diagnose`,
@@ -1149,7 +1141,11 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           this.warn(_unaliasedImportWarning(compat, id))
         }
 
-        return linked.resolve(this, id, importer, how)
+        const own = await linked.resolve(this, id, importer, how)
+        if (own || !importer) return own
+        const dir = broughtAlong(env, id, importer, installedIn)
+
+        return dir ? this.resolve(id, pathJoin(dir, 'package.json'), { ...how, skipSelf: true }) : own
       }
 
       const resolved = (await linked.resolve(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
@@ -1158,6 +1154,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     load(id) {
+      versions.checkFile(this, id)
       if (id === HMR_RUNTIME_ID) {
         return HMR_RUNTIME_SOURCE
       }

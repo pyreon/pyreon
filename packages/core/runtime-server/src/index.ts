@@ -31,6 +31,7 @@ import {
   _childText,
   _createVNode,
   _entered,
+  _fromOtherCopy,
   _hostVNode,
   _isVNode,
   _isVNodeLike,
@@ -2507,7 +2508,8 @@ async function streamComponentNode(
  */
 const WHOLE_ELEMENTS = [...CLOSED_ELEMENTS, 'colgroup', 'math', 'select', 'svg']
 const _wholeElements = new Set(WHOLE_ELEMENTS)
-const isWhole = (tag: string): boolean => _wholeElements.has(tag.toLowerCase())
+// Not for a symbol: `streamElementNode` says what is wrong with it.
+const isWhole = (tag: string | symbol): boolean => typeof tag === 'string' && _wholeElements.has(tag.toLowerCase())
 
 /** Render the element `tag` into one string, and write it when it is complete, or when the render threw. */
 async function inOneString(
@@ -5439,10 +5441,14 @@ const SAFE_TAG_RE = /^[a-zA-Z][a-zA-Z0-9-]*$/
 // `const _IS_PROD` alias does NOT achieve (Bun.build keeps the string; locked
 // by `dev-gate-treeshake.test.ts`). Both consumers win: bundled builds ship no
 // warning text, unbundled Node pays the env read once instead of per element.
-const warnIfUnsafeTag: (tag: string) => void =
+const warnIfUnsafeTag: (tag: string | symbol) => void =
   process.env.NODE_ENV === 'production'
     ? () => {}
-    : (tag: string): void => {
+    : (tag: string | symbol): void => {
+        // It cannot be written, and the error of the runtime would name neither the element nor the cause.
+        if (typeof tag === 'symbol') {
+          throw new Error(_fromOtherCopy(tag) ?? `[Pyreon] An element has the type ${String(tag)}, which nothing renders. Pass the name of a tag, or a component.`)
+        }
         if (SAFE_TAG_RE.test(tag)) return
         // oxlint-disable-next-line no-console
         console.warn(

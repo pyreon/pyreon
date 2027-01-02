@@ -68,6 +68,7 @@ import {
   _t,
 } from '@pyreon/reactivity/internal'
 import { _at, _call, _enter, _inParent, _into, _rootAt, childNsOfForeign, MATHML_NS, NS_HTML, NS_MATHML, NS_SVG, readChildNs, SVG_NS, warnPlaced } from './child-ns'
+import { invalidTypeMessage } from './invalid-type'
 import { _take } from './late'
 import { setupDelegation } from './delegate'
 import type { LiveFragment } from './live-fragment'
@@ -345,14 +346,6 @@ export function mountChild(
   }
 
   return mountElement(_hostVNode(vnode), parent, anchor)
-}
-
-function invalidTypeMessage(type: unknown): string {
-  return (
-    `[Pyreon] Invalid VNode type: expected a string tag or component function, ` +
-    `received ${typeof type} (${String(type)}). ` +
-    `This usually means you passed an object or class instead of a component function.`
-  )
 }
 
 /** A `<Portal>` brings its own mount function, so an app without one does not bundle it. */

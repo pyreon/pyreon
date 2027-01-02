@@ -8,14 +8,17 @@
  * layer's renderer ("Cannot read properties of null (reading 'useState')").
  *
  * So the server has to transform the framework's own packages, and every
- * library that imports the framework itself, as it does with `@pyreon/*`.
+ * library that is built on the framework (`libraries.ts`).
  */
 import { existsSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { _compatAliasTable, type CompatFramework } from './compat-aliases'
-import { appPackage, isInstalled, type Names, packageDir } from './installed-packages'
-import { bareSpecifierPackage, readPackageJson } from './optional-peers'
+import { appPackages } from './app-packages'
+import { isInstalled } from './installed-packages'
+import { isModule, librariesOn, nameOf } from './libraries'
+import { bareSpecifierPackage } from './optional-peers'
 import { keepOutside, type PrebundlePlugin } from './prebundle-outside'
+import type { FoundPackage } from './project-files'
 
 export interface CompatPackages {
   /** What the server transforms: the framework's packages and the libraries on top of it. */
@@ -26,11 +29,6 @@ export interface CompatPackages {
    */
   commonjs: (conditions: readonly string[]) => string[]
 }
-
-const hasImport = (exports: unknown): boolean =>
-  typeof exports === 'object' &&
-  exports !== null &&
-  Object.entries(exports).some(([key, value]) => key === 'import' || key === 'module' || hasImport(value))
 
 /**
  * The file that `exports` gives for these conditions, by Vite's rule: one that
@@ -89,42 +87,19 @@ function pathsOf(
   })
 }
 
-export function compatPackages(compat: CompatFramework, root: string): CompatPackages {
+export function compatPackages(compat: CompatFramework, root: string, packages: readonly FoundPackage[] = appPackages(root)): CompatPackages {
   const framework = new Set(Object.keys(_compatAliasTable(compat)).map((id) => bareSpecifierPackage(id)!))
-  const libraries = new Set<string>()
-  const commonjs: ((conditions: ReadonlySet<string>) => string[])[] = []
-  const seen = new Set<string>()
-  const visit = (names: Names, from: string, way = ''): void => {
-    for (const name of Object.keys(names ?? {})) {
-      if (framework.has(name) || name.startsWith('@pyreon/')) continue
-      const dir = packageDir(name, from)
-      if (!dir || seen.has(dir)) continue
-      seen.add(dir)
-      const pkg = readPackageJson(join(dir, 'package.json'))
-      const dependencies = pkg?.dependencies as Names
-      // Only a library that names the framework, and what such a library brings along.
-      if (!pkg || !Object.keys({ ...dependencies, ...(pkg.peerDependencies as Names) }).some((n) => framework.has(n))) {
-        continue
-      }
-      libraries.add(name)
-      const esm = pkg.type === 'module' || typeof pkg.module === 'string' || hasImport(pkg.exports)
-      if (!esm && isInstalled(dir)) commonjs.push((conditions) => pathsOf(way + name, dir, pkg, conditions))
-      visit(dependencies, dir, `${way}${name} > `)
-    }
-  }
-  const from = resolve(root)
-  const app = appPackage(from)
-  visit(app?.dependencies as Names, from)
-  visit(app?.devDependencies as Names, from)
+  const libraries = librariesOn((name) => framework.has(name), packages)
+  const commonjs = libraries.filter(({ dir, pkg }) => !isModule(pkg) && isInstalled(dir))
 
   return {
-    noExternal: [...framework, ...libraries],
+    noExternal: [...framework, ...new Set(libraries.map(nameOf))],
     commonjs: (names) => {
       // Vite has one name for the two modes, and adds the last two itself.
       const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
       const conditions = new Set([...names.map((name) => (name === 'development|production' ? mode : name)), 'import', 'default'])
 
-      return commonjs.flatMap((paths) => paths(conditions))
+      return commonjs.flatMap(({ way, dir, pkg }) => pathsOf(way.join(' > '), dir, pkg, conditions))
     },
   }
 }

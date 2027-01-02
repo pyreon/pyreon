@@ -14,6 +14,7 @@
  * the SSR `NODE_ENV` fold.
  */
 
+export { appPackages, installedPyreonPackages } from './app-packages'
 export {
   _compatAliasTable,
   _getCompatTarget,
@@ -23,7 +24,6 @@ export {
 } from './compat-aliases'
 export { _handleSsrRequest, _requestUrlFromTarget } from './dev-ssr'
 export { _isTruthyEnv } from './env'
-export { installedPyreonPackages } from './installed-packages'
 export { loaderCalls } from './island-calls'
 export { _computeLineStarts, _offsetToLineCol } from './line-col'
 export {

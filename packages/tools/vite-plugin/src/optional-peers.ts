@@ -112,15 +112,22 @@ function packageHasExports(file: string, pkgName: string): boolean {
   }
 }
 
-interface PackageJsonShape {
+export interface PackageJsonShape {
   name?: unknown
+  version?: unknown
   type?: unknown
+  main?: unknown
   module?: unknown
   exports?: unknown
   imports?: unknown
   dependencies?: unknown
   devDependencies?: unknown
+  optionalDependencies?: unknown
   peerDependencies?: unknown
+  /** What the tools that build a native addon keep there. */
+  binary?: unknown
+  gypfile?: unknown
+  napi?: unknown
   peerDependenciesMeta?: unknown
 }
 

@@ -153,8 +153,9 @@ describe('the shipped SSR / SSG plugins hand the funnel the right lists (#4892)'
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    // Vite runs the plugin's real `config` + `configResolved` hooks here.
-    const outer = await resolveOuter([plugin, probe], extra)
+    const { appSettingsPlugin } = await import('../app-settings')
+    // Vite runs the real `config` + `configResolved` hooks of the plugins here, which `zero()` puts together.
+    const outer = await resolveOuter([appSettingsPlugin(), plugin, probe], extra)
     // Past the stubbed sub-build there is no server bundle to stage or
     // render, so the post-step may throw; the captured config is what counts.
     await endBuild(plugin as unknown as Parameters<typeof endBuild>[0]).catch(() => {})

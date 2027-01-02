@@ -15,6 +15,7 @@
 //     generates: `renderOgSvgFromLoaded` (route OG images),
 //     `timedRevalidateRoute` (files that export a `revalidate` time), and what
 //     the entry needs of the packages behind zero, which an app need not list
+//   - `appSettings`: what of the app's Vite config counts in a second Vite
 //   - cross-module internals: `ROUTE_MIDDLEWARE_RAN` (request-locals flag),
 //     `pageAddress` (the stored page of an address: its key and its query)
 //   - build/middleware helpers exported for their unit tests: AI manifests,
@@ -30,6 +31,8 @@ export { runWithRequestContext } from '@pyreon/runtime-server'
 export { renderPage } from '@pyreon/server'
 export { _guardedInBuild } from '@pyreon/server/internal'
 export { generateAiPluginManifest, generateOpenApiSpec } from './ai-manifests'
+export type { AppSettings } from './app-settings'
+export { appSettings } from './app-settings'
 export { compareApiRoutePatterns } from './api-route-order'
 export { matchGlob } from './wildcards'
 export { isCompressible } from './compression-filter'

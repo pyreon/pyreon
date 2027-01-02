@@ -6,9 +6,9 @@ import { _PortalIds } from './unique-id'
 
 /**
  * Symbol used as the VNode type for a Portal — runtime-dom mounts the
- * children into `target` instead of the normal parent.
+ * children into `target` instead of the normal parent. Named as `ForSymbol` is.
  */
-export const PortalSymbol: unique symbol = Symbol('pyreon.Portal')
+export const PortalSymbol: unique symbol = Symbol(process.env.NODE_ENV === 'production' ? 'pyreon.Portal' : `pyreon.Portal ${import.meta.url}`)
 
 /** What a Portal can put its content in. */
 type PortalTarget = Element | ShadowRoot

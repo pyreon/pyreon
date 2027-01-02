@@ -86,7 +86,7 @@ A handful of features live on their own focused subpaths (so a client bundle tha
 
 Pyreon's `@pyreon/*` packages MUST resolve to exactly one copy per heap. Multiple instances of the same package (Vite resolver divergence, sub-dep version mismatch, workspace+npm mix) break the framework's contracts silently — `runWithHooks` sets `_current` on instance A, `onMount` reads `_current` from instance B, warning storms ensue. Pyreon ships **two layers** to enforce this:
 
-1. **Bundler prevention (default-on).** `@pyreon/vite-plugin` injects `resolve.dedupe: <all @pyreon/* + transitive>` automatically — walks `node_modules/@pyreon` for the full set (direct AND transitive deps a direct dep pulled in). Zero config; works for every Vite-driven app. Override with `PYREON_DISABLE_DEDUPE=1` only if you have a specific need to allow duplicate resolution (rare).
+1. **Bundler prevention (default-on).** `@pyreon/vite-plugin` injects `resolve.dedupe: <all @pyreon/* + transitive>` automatically — walks `node_modules/@pyreon` for the full set (direct AND transitive deps a direct dep pulled in). Zero config; works for every Vite-driven app. Since 0.64 a server also takes every installed library that is built on Pyreon through Vite, so that Node does not load a second copy for it. Override with `PYREON_DISABLE_DEDUPE=1` only if you have a specific need to allow duplicate resolution (rare).
 2. **Runtime detection (default-on).** Every `@pyreon/*` package with module-level state calls `registerSingleton(...)` at module load. If two distinct module instances of the same package register, the second registration throws an actionable `Error` naming both file paths + three concrete fixes. Demote to a warning with `PYREON_SINGLE_INSTANCE=warn`; disable entirely with `PYREON_SINGLE_INSTANCE=silent` (browser extensions, micro-frontends, nested SSR test harnesses).
 
 One process runs one Pyreon server. A second copy of `@pyreon/runtime-server` does not load on a server, whatever `PYREON_SINGLE_INSTANCE` says, and in production also when both servers are in one file. Start each server in a process of its own, or give them one copy of the package, in the bundle or in `node_modules`. `NODE_ENV=development` and `NODE_ENV=test` allow the module to load again.
@@ -169,6 +169,45 @@ export default {
 `resolveConfig(userConfig?)` merges user config with the defaults above (`mode: 'ssr'`, `base: '/'`, `port: 3000`, `adapter: 'node'`). `ssr.mode` defaults to `'string'` (buffered). Streaming is opt-in: `ssr: { mode: 'stream' }`. ISR routes always render buffered, because the cache stores complete responses.
 
 **Options are validated.** An unknown key (`adaptor`) or a bad value (`mode: 'ssgg'`) fails at startup with one `[Pyreon] Invalid zero() config` error listing every problem, with a did-you-mean suggestion. `zero()` also requires `pyreon()` (the JSX plugin) before it — a missing one is a single clear error rather than a JSX parse error per route.
+
+### Your Vite config on the server
+
+For `ssr`, `isr` and `ssg`, `zero build` runs Vite twice: once for the browser, once for the server. Since 0.64 both runs use everything you write in `vite.config.ts`, as the dev server does: `resolve.alias`, `define`, `css`, `json`, `assetsInclude`, `ssr`, your plugins and the rest. You write each setting once.
+
+A value for one side only goes under `environments`:
+
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+
+export default {
+  plugins: [pyreon(), zero({ mode: 'ssr' })],
+  define: { __VERSION__: JSON.stringify('1.4.0') },
+  environments: {
+    client: { define: { __SIDE__: JSON.stringify('browser') } },
+    ssr: { define: { __SIDE__: JSON.stringify('server') } },
+  },
+}
+```
+
+A `define` for the browser alone, such as `global: 'window'`, belongs under `environments.client` too. An alias counts on both sides. Where the browser needs another file than the server, write a small plugin with `resolveId` and `applyToEnvironment: (environment) => environment.name === 'client'`.
+
+Two settings are often written for the browser only, and the server takes them with care:
+
+- **`define` of the whole `process.env`** (`'process.env': {}`) stays out of a built server, which would lose `PORT` and every other variable of its host. A single name, such as `'process.env.API_URL'`, counts on both sides.
+- **`experimental.renderBuiltUrl`** can answer with code, as in `{ runtime: 'window.toCdn("a.png")' }`. Code that is the same for both sides is for the browser, and the page from the server has Vite's default address there. To give the server another one, look at `ssr` in the second argument.
+
+Two groups of settings stay with the browser and the dev server:
+
+- **`build` and `input`** describe the files of the browser, and do not count under `environments.ssr` either. The server build takes only `assetsInlineLimit`, `assetsDir`, `cssTarget` and `cssMinify` from `build`. With them both sides write the same address for a file, as long as it has Vite's own file name: the server does not know a name from `build.rolldownOptions.output.assetFileNames`. A package that the server should load from `node_modules` belongs in `ssr.external`, not in `build.rolldownOptions.external`.
+- **`server`, `preview` and `optimizeDeps`** are for the dev server and the preview.
+
+Zero decides four things itself, because they depend on the [adapter](#deployment-adapters):
+
+- `ssr.target` follows the adapter.
+- The export conditions of its runtime are added to your `ssr.resolve.conditions`.
+- A bundle for a host without `node_modules` (an edge runtime, Vercel) holds every package, also one that you name in `ssr.external`. The build tells you when that happens.
+- `process.env.NODE_ENV` is `'production'`.
 
 ## Build Output
 
