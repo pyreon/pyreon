@@ -271,7 +271,9 @@ import {
 } from './emit-context'
 import {
   extractTextTypography,
+  kotlinLinkText,
   kotlinTextTypographyArgs,
+  linkText,
   PRESSED_STATE_IDENT,
   styleBoundedAxes,
   styleToNativeModifiers,
@@ -11286,15 +11288,20 @@ function emitKotlinLink(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   const toExpr = emitKotlinExpr(unwrapAccessorArrow(toAttr.value), indent)
   const pad = ' '.repeat(indent + 2)
   const inner = ' '.repeat(indent + 4)
+  const { text, box } = linkText(e, 'kotlin', (cond) => kotlinCondition(cond, (x) => emitKotlinExpr(x, 0)))
   // Transforms first: Compose applies the chain outside-in, so the link's tap target moves (and scales) with what it draws.
-  const rest = emitKotlinLayoutModifier({ ...e, attrs: e.attrs.filter((a) => a.kind !== 'attr' || !TRANSFORM_NAMES.has(a.name)) })
+  const rest = emitKotlinLayoutModifier({ ...box, attrs: box.attrs.filter((a) => a.kind !== 'attr' || !TRANSFORM_NAMES.has(a.name)) })
   const mod = `Modifier${kotlinTransformModifiers(e).join('')}.clickable { navigate() }${rest.slice('Modifier'.length)}`
+  // On the same line as the box, so that a link without a style of its text stays as it is.
+  const around = kotlinLinkText(text)
+  const open = `${pad}${around.map((call) => `${call} { `).join('')}Box(modifier = ${mod})`
+  const close = ' }'.repeat(around.length)
   if (e.children.length === 0) {
-    return `PyreonLink(${toExpr}) { navigate ->\n${pad}Box(modifier = ${mod}) { }\n${' '.repeat(indent)}}`
+    return `PyreonLink(${toExpr}) { navigate ->\n${open} { }${close}\n${' '.repeat(indent)}}`
   }
   const contentLines = e.children.map((c) => inner + emitKotlinChild(c, indent + 4)).join('\n')
 
-  return `PyreonLink(${toExpr}) { navigate ->\n${pad}Box(modifier = ${mod}) {\n${contentLines}\n${pad}}\n${' '.repeat(indent)}}`
+  return `PyreonLink(${toExpr}) { navigate ->\n${open} {\n${contentLines}\n${pad}}${close}\n${' '.repeat(indent)}}`
 }
 
 /**

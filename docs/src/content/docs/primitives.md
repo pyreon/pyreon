@@ -748,6 +748,11 @@ export function Nav() {
   app's native router (`@pyreon/native-router-swift`, iOS 17+).
 - **Android**: `PyreonLink("/about") { navigate -> Box(Modifier.clickable { navigate() }) { … } }`
   from `@pyreon/native-router-kotlin`.
+- **The text in it**: `style={{ color: '#2563eb', fontWeight: 'bold' }}` on the
+  link reaches its text on all three platforms: `color`, `fontSize`,
+  `fontWeight`, `fontStyle` and `letterSpacing`. A `<Text>` in the link with a
+  color or a size of its own keeps it. On iOS and Android a color is `#hex`,
+  `rgb()` or `rgba()`, and the build names what it can't write.
 - **Not on native**: `external` is ignored on iOS and Android, and the compiler
   warns. The link still pushes the URL onto the in-app router. To open a
   website, keep `const linking = useLinking()` (from `@pyreon/hooks`) in the

@@ -657,6 +657,8 @@ extension View {
   public func contentShape<S: Shape>(_ shape: S) -> some View { self }
   public func onSubmit(_ action: @escaping () -> Void) -> some View { self }
   public func font(_ font: Font?) -> some View { self }
+  // On any view since iOS 16, so it may follow .lineLimit(1) of a <Text truncate>.
+  public func fontWeight(_ weight: Font.Weight?) -> some View { self }
   public func opacity(_ opacity: Double) -> some View { self }
   // A <Text truncate> emits .lineLimit(1).truncationMode(.tail). Both are
   // View extensions in real SwiftUI; the stub simply lacked them, which
@@ -708,6 +710,7 @@ extension View {
   // Pure pass-through modifiers (no load-bearing constraint — they carry faithful
   // ARGUMENT types so a wrong-typed arg is still caught, but always return some View).
   public func bold() -> some View { self }
+  public func italic(_ isActive: Bool = true) -> some View { self }
   public func tracking(_ tracking: Double) -> some View { self }
   public func frame(width: Double? = nil, height: Double? = nil) -> some View { self }
   public func frame(

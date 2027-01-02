@@ -142,13 +142,13 @@
       "warnings": 0
     },
     "fixture:15-canonical-link.tsx|swift": {
-      "sha": "6b8a0f5b9dd58438b8b3fa3326fb4222e210cbe00ec92dfa5efe15a0336f764d",
-      "bytes": 214,
+      "sha": "5b6604b5889ff08bc231489adc115d1adb89c28b86d69bfb5f86fb6b8c68a384",
+      "bytes": 398,
       "warnings": 0
     },
     "fixture:15-canonical-link.tsx|kotlin": {
-      "sha": "cb8c3e42b058bb2baed331e15a322f8d74cef831626626d1a18a7f3c6a8af570",
-      "bytes": 419,
+      "sha": "a188bb22f157f148085a8b49cc8b3d3f8fe73f0c997f1765d56dc6584fa9f0fb",
+      "bytes": 743,
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {

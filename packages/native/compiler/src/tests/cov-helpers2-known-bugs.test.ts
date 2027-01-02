@@ -139,16 +139,13 @@ describe('REGRESSION — an unresolvable <Text> typography value must NOT vanish
     expect(r.warnings.join('\n')).toContain(named)
   })
 
-  it('a named COLOUR is reported as unparseable on Swift', () => {
-    const r = transform(textApp(`{ color: 'red' }`), { target: 'swift' })
-    expect(r.code).not.toContain('.foregroundColor(')
+  it.each([
+    ['swift', '.foregroundColor('],
+    ['kotlin', 'color = Color('],
+  ] as const)('a named COLOUR is reported as unparseable on %s', (target, marker) => {
+    const r = transform(textApp(`{ color: 'red' }`), { target })
+    expect(r.code).not.toContain(marker)
     expect(r.warnings.join('\n')).toContain('[color] could not be parsed')
-  })
-
-  it('…and reaches the container diagnostic on Kotlin (where `color` has no Modifier)', () => {
-    const r = transform(textApp(`{ color: 'red' }`), { target: 'kotlin' })
-    expect(r.code).not.toContain('color = Color(')
-    expect(r.warnings.join('\n')).toContain('CSS `color` on a container has no Compose Modifier')
   })
 
   it('the guard is PER TARGET — a value in one table but not the other is still handled', () => {

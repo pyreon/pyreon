@@ -791,12 +791,9 @@ function lowerObject(fields: { name: string; value: ExprIR }[], target: Target):
       case 'color': {
         const raw = lit(field)
         if (raw === undefined) break
-        if (target === 'kotlin') {
-          kotlinColor = true
-          break
-        }
         const c = parseCssColor(String(raw), target)
         if (c === null) unparseable.push(name)
+        else if (target === 'kotlin') kotlinColor = true
         else slots.color = { wrap: (v) => `.foregroundColor(${v})`, value: c }
         break
       }
@@ -1251,4 +1248,126 @@ function emitDynamic(styleValue: ExprIR, target: Target, tag: string, emitCond: 
     )
   }
   return { modifiers, warnings }
+}
+
+// ─── The text in a link ──────────────────────────────────────────────────────
+
+/** What the text in an `<a>` takes from the style of the link. SwiftUI and Compose hand these down too, but not as modifiers of a box. */
+const LINK_TEXT = ['color', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing'] as const
+/** `alpha` is a part of the color that Compose hands down by itself. */
+type LinkTextName = (typeof LINK_TEXT)[number] | 'alpha'
+type JsxElement = Extract<ExprIR, { kind: 'jsx-element' }>
+/** Each value as the target writes it, with its conditions. */
+export type LinkText = Partial<Record<LinkTextName, string>>
+
+/** What stands in a branch that says nothing: the text keeps what it has. */
+const LINK_TEXT_KEPT: Record<Target, Record<LinkTextName, string>> = {
+  swift: { color: 'nil', alpha: 'nil', fontSize: 'nil', fontWeight: 'nil', fontStyle: 'false', letterSpacing: '0' },
+  kotlin: {
+    color: 'LocalContentColor.current', alpha: 'LocalContentAlpha.current', fontSize: 'TextUnit.Unspecified', fontWeight: 'null', fontStyle: 'null',
+    letterSpacing: 'TextUnit.Unspecified',
+  },
+}
+
+/** A value as the target writes it, or `undefined` when it can't. */
+function linkTextValue(name: LinkTextName, value: string | number, target: Target): string | undefined {
+  const isSwift = target === 'swift'
+  if (name === 'color') return parseCssColor(String(value), target) ?? undefined
+  if (name === 'alpha') {
+    const alpha = cssToRgba(String(value))?.[3]
+
+    return alpha === undefined ? undefined : `${alpha}f`
+  }
+  if (name === 'fontWeight') return (isSwift ? SWIFT_WEIGHT : KOTLIN_WEIGHT)[String(value)]
+  if (name === 'fontStyle') {
+    if (value !== 'italic' && value !== 'normal') return undefined
+
+    return isSwift ? String(value === 'italic') : `FontStyle.${value === 'italic' ? 'Italic' : 'Normal'}`
+  }
+  const points = parseDimension(value)
+  if (points === null) return undefined
+  if (!isSwift) return `${points}.sp`
+
+  return name === 'fontSize' ? `.system(size: ${points})` : String(points)
+}
+
+/**
+ * The value of one property, with the conditions of the style and of the property itself. `undefined`: it is not there. `null`: a
+ * part of it can't be written.
+ */
+function foldLinkText(node: ExprIR, name: LinkTextName, target: Target, emitCond: CondEmitter): string | undefined | null {
+  const e = unparen(node)
+  if (e.kind === 'ternary') {
+    const a = foldLinkText(e.then, name, target, emitCond)
+    const b = foldLinkText(e.otherwise, name, target, emitCond)
+    if (a === null || b === null) return null
+    if (a === b) return a
+    const kept = LINK_TEXT_KEPT[target][name]
+
+    return condExpr(target, emitCond(e.cond), a ?? kept, b ?? kept)
+  }
+  if (e.kind === 'object') {
+    const field = e.fields.findLast((f) => f.name === (name === 'alpha' ? 'color' : name))
+
+    return field && foldLinkText(field.value, name, target, emitCond)
+  }
+  if (e.kind !== 'literal' || typeof e.value === 'boolean') return null
+
+  return e.value === null ? undefined : (linkTextValue(name, e.value, target) ?? null)
+}
+
+/** The same style without some of its properties. */
+function withoutNames(node: ExprIR, names: ReadonlySet<string>): ExprIR {
+  const e = unparen(node)
+  if (e.kind === 'ternary') return { ...e, then: withoutNames(e.then, names), otherwise: withoutNames(e.otherwise, names) }
+
+  return e.kind === 'object' ? { ...e, fields: e.fields.filter((f) => !names.has(f.name)) } : e
+}
+
+/**
+ * What the text in a link inherits from its style, and the link without it: `box`. A value that can't be written stays in the
+ * style of the box, and is named there.
+ */
+export function linkText(link: JsxElement, target: Target, emitCond: CondEmitter): { text: LinkText; box: JsxElement } {
+  const text: LinkText = {}
+  const style = link.attrs.find((a) => a.kind === 'attr' && a.name === 'style')
+  if (style?.kind !== 'attr' || !isStyleTree(style.value)) return { text, box: link }
+  const names = new Set<string>()
+  for (const name of LINK_TEXT) {
+    const value = foldLinkText(style.value, name, target, emitCond)
+    if (typeof value !== 'string') continue
+    names.add(name)
+    text[name] = value
+  }
+  const alpha = foldLinkText(style.value, 'alpha', target, emitCond)
+  if (text.color && typeof alpha === 'string') text.alpha = alpha
+  const rest = { ...style, value: withoutNames(style.value, names) }
+
+  return { text, box: { ...link, attrs: link.attrs.map((a) => (a === style ? rest : a)) } }
+}
+
+/** SwiftUI: modifiers of the link. They stand in the environment, so a text in it with its own font or color keeps that. */
+export function swiftLinkText(text: LinkText): string {
+  return [
+    text.color && `.foregroundColor(${text.color})`,
+    text.fontSize && `.font(${text.fontSize})`,
+    text.fontWeight && `.fontWeight(${text.fontWeight})`,
+    text.fontStyle && `.italic(${text.fontStyle})`,
+    text.letterSpacing && `.tracking(${text.letterSpacing})`,
+  ]
+    .filter(Boolean)
+    .join('')
+}
+
+/**
+ * Compose: what goes around the box of the link. A `Text` and an `Icon` without a color of their own draw the color of the content
+ * with the alpha of the content.
+ */
+export function kotlinLinkText(text: LinkText): string[] {
+  const font = (['fontSize', 'fontWeight', 'fontStyle', 'letterSpacing'] as const).flatMap((name) => (text[name] ? [`${name} = ${text[name]}`] : []))
+
+  return [
+    ...(text.color ? [`CompositionLocalProvider(LocalContentColor provides ${text.color}, LocalContentAlpha provides ${text.alpha})`] : []),
+    ...(font.length > 0 ? [`ProvideTextStyle(TextStyle(${font.join(', ')}))`] : []),
+  ]
 }

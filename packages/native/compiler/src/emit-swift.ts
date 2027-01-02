@@ -286,10 +286,12 @@ import {
 } from './emit-context'
 import {
   extractTextTypography,
+  linkText,
   PRESSED_STATE_IDENT,
   styleDrawsSurface,
   styleToNativeModifiers,
   styleUsesPressedState,
+  swiftLinkText,
   swiftTextTypographyModifiers,
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
@@ -12581,7 +12583,8 @@ function emitSwiftLink(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // (a `() -> String` where a String is expected — a compile error).
   const toExpr = emitSwiftExpr(unwrapAccessorArrow(toAttr.value), indent)
   const pad = ' '.repeat(indent + 2)
-  const tail = emitSwiftLayoutModifiers(e)
+  const { text, box } = linkText(e, 'swift', (cond) => swiftCondition(cond, (x) => emitSwiftExpr(x, 0)))
+  const tail = swiftLinkText(text) + emitSwiftLayoutModifiers(box)
   if (e.children.length === 0) {
     return `PyreonLink(${toExpr}) { }${tail}`
   }

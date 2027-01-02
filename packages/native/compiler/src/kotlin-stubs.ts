@@ -511,7 +511,9 @@ val Double.dp: Dp get() = Dp(this.toFloat())
 // TextUnit + .sp — the font-size unit, emitted by Text typography
 // (fontSize = 24.sp). Mirrors androidx.compose.ui.unit.TextUnit.
 @JvmInline
-value class TextUnit(val value: Float)
+value class TextUnit(val value: Float) {
+  companion object { val Unspecified = TextUnit(Float.NaN) }
+}
 val Int.sp: TextUnit get() = TextUnit(this.toFloat())
 val Double.sp: TextUnit get() = TextUnit(this.toFloat())
 
@@ -829,7 +831,14 @@ fun Spacer(modifier: Modifier = Modifier) {}
 // on M2 — that exact stub-masking bug shipped once, caught only by a real
 // gradle assembleDebug of a Heading app.
 // (No backticks in this comment — it lives inside a template literal.)
-class TextStyle
+@Suppress("UNUSED_PARAMETER")
+class TextStyle(fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, fontStyle: FontStyle? = null, letterSpacing: TextUnit = TextUnit.Unspecified)
+// What a link hands down to the text in it.
+@Composable
+@Suppress("UNUSED_PARAMETER")
+fun ProvideTextStyle(value: TextStyle, content: @Composable () -> Unit) { content() }
+val LocalContentColor: ProvidableCompositionLocal<Color> = compositionLocalOf { Color(0) }
+val LocalContentAlpha: ProvidableCompositionLocal<Float> = compositionLocalOf { 1f }
 @Composable
 @Suppress("UNUSED_PARAMETER")
 fun OutlinedButton(onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier, colors: ButtonColorsStub = ButtonColorsStub(), content: @Composable () -> Unit) {}

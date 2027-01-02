@@ -574,6 +574,10 @@ export function conditionalKotlinImports(emitted: string): string {
   if (emitted.includes('FontStyle.')) {
     imports.push('import androidx.compose.ui.text.font.FontStyle')
   }
+  // The font that a <Link style> hands down to the text in it.
+  if (/\bTextStyle\(/.test(emitted)) {
+    imports.push('import androidx.compose.ui.text.TextStyle')
+  }
   if (emitted.includes('TextAlign.')) {
     imports.push('import androidx.compose.ui.text.style.TextAlign')
   }

@@ -571,7 +571,7 @@ A raw inline style — `<Stack style={{ padding: 16, backgroundColor: '#2563eb',
 | `width`, `height` | `.frame(width:/height:)` | `.width(n.dp)` / `.height(n.dp)` |
 | `minWidth`/`maxWidth`/`minHeight`/`maxHeight` | one combined `.frame(minWidth:…, maxHeight:…)` | `.widthIn(min=,max=)` / `.heightIn(…)` |
 | `aspectRatio` (number or `'16 / 9'`) | `.aspectRatio(r, contentMode: .fit)` | `.aspectRatio(rf)` |
-| `color` | `.foregroundColor(Color(…))` | *warns* — set on `<Text>` / `LocalContentColor`, not a Modifier |
+| `color` | `.foregroundColor(Color(…))` | *warns* — set on `<Text>` / `LocalContentColor`, not a Modifier. On a `<Link>` it reaches the text in it |
 
 Colors accept `#hex` / `#rgb` / `#rrggbbaa` / `rgb()` / `rgba()` (alpha carried through); dimensions accept a unitless number or `"Npx"`. The chain order is idiomatic per target (SwiftUI `.padding().background().cornerRadius()`; Compose `.clip().background().padding()` — clip-first so the fill is rounded). The token props (`padding`/`paddingX`/`paddingY`, `background`, `radius`) are the innermost layer on both targets, inside the `style` modifiers, so a token padding sits inside a `style` background on iOS, Android and the web alike.
 
@@ -717,6 +717,7 @@ You build your **own** components on the ui-system styling frontends (`styled` +
 | Dark mode | ✅ | `useColorScheme()` + a dimension flip (composition) |
 | `disabled` / `onPress` | ✅ | needs an interactive base (`Button`/`Press`), not a layout `Stack` |
 | Text typography | ✅ | `fontSize`/`fontWeight`/`color`/`textAlign`/`fontStyle` in a style object on a Text → SwiftUI `.font(.system(size:weight:))`/`.foregroundColor`/`.multilineTextAlignment` modifiers; Compose `Text(fontSize=…, fontWeight=…, …)` constructor args. `<Heading level={1..6}>` still gives the semantic scale |
+| The text in a `<Link>` | ✅ | `color`/`fontSize`/`fontWeight`/`fontStyle`/`letterSpacing` in the `style` of a link reach the text in it, as in an `<a>`; a text with its own keeps its own. SwiftUI: `.foregroundColor`/`.font`/`.fontWeight`/`.italic`/`.tracking` on the link. Compose: `LocalContentColor` and `ProvideTextStyle` around it. Each may follow a signal, also with nothing in one branch: `style={{ fontWeight: isOpen() ? 'bold' : undefined }}` |
 | Layout (`direction`/`gap`/`align`) | ✅ | via the canonical primitive |
 | Responsive (2-bucket) | ✅ | `useSizeClass()` + a dimension flip → compact/regular (mobile vs expanded), re-flows on rotation/split-screen |
 | Responsive breakpoint arrays (`[xs,sm,md,lg]`) | ❌ | full CSS pixel breakpoints have no native map — use the 2-bucket size class above |
