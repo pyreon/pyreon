@@ -1715,12 +1715,21 @@ export function createRouter<TNames extends string = string>(
     return { action: 'continue' }
   }
 
+  /** How many refreshes have started: a `revalidate()`, or the one of a `staleWhileRevalidate` page. */
+  let refreshes = 0
+  /** The last refresh that each loader has answered, and the server (`router`). A failure is no answer. */
+  const answered = new WeakMap<object, number>()
+  /** When two refreshes of a page overlap, the newer answer counts. */
+  const isOlder = (since: number | undefined, who: object = router): boolean => since! < answered.get(who)!
+  const hasAnswered = (since: number | undefined, who: object = router): void => void (since && answered.set(who, since))
+
   function processLoaderResult(
     result: PromiseSettledResult<unknown>,
     record: RouteRecord,
     gen: number,
     to: ResolvedRoute,
   ): GuardOutcome {
+    if (isOlder(to._since, record)) return { action: 'continue' }
     // `redirect()` from a loader: propagate as a router-level redirect so the
     // navigate flow re-runs against the target path BEFORE the matched route's
     // layout / page mounts. Bypasses the user-supplied `_onError` hook — a
@@ -1730,12 +1739,14 @@ export function createRouter<TNames extends string = string>(
     // Nothing is written, and nothing is a failure: `runBlockingLoaders` cancels.
     if (gen !== _navGen) return { action: 'continue' }
     if (result.status === 'fulfilled') {
+      hasAnswered(to._since, record)
       setLoaderData(router, record, to, result.value)
       return { action: 'continue' }
     }
     // `notFound()` from a loader is flow control too: the navigation commits
     // into the not-found state (the fallback chain renders), not an error.
     if (isNotFoundError(result.reason)) {
+      hasAnswered(to._since, record)
       setLoaderData(router, record, to, undefined)
       to._loaderNotFound = true
       return { action: 'continue' }
@@ -2064,12 +2075,14 @@ export function createRouter<TNames extends string = string>(
 
   /** Fire-and-forget background revalidation for stale-while-revalidate routes. */
   function revalidateSwrLoaders(records: RouteRecord[], to: ResolvedRoute, ac: AbortController) {
+    const since = ++refreshes
     for (const r of records) {
       if (!r.loader) continue
       // Bypass cache for revalidation — always fetch fresh
       runLoaderTracked(r, loaderContext(r, to, ac.signal), to)
         .then(({ data, key }) => {
-          if (!ac.signal.aborted) {
+          if (!ac.signal.aborted && !isOlder(since, r)) {
+            hasAnswered(since, r)
             setLoaderData(router, r, to, data)
             // Update cache with fresh data
             loaderCacheSet(key, data)
@@ -2080,7 +2093,7 @@ export function createRouter<TNames extends string = string>(
         })
         .catch((err: unknown) => {
           // Not the page's refresh any more.
-          if (ac.signal.aborted) return
+          if (ac.signal.aborted || isOlder(since, r)) return
           // Background revalidation failed — the stale data remains valid and on
           // screen, so this MUST NOT cancel or redirect the already-settled
           // navigation. But an empty catch is the silent-failure anti-pattern: a
@@ -2140,8 +2153,8 @@ export function createRouter<TNames extends string = string>(
         })
         if (outcome.action !== 'continue') return outcome
       } catch (error) {
-        // Another navigation has started: as for a local loader, nothing more of this load counts.
-        if (gen !== _navGen) return { action: 'cancel' }
+        // Another navigation has started, or a later refresh has the answer: as for a local loader, nothing more of this load counts.
+        if (gen !== _navGen || isOlder(to._since)) return { action: 'cancel' }
         if (!to._failures) throw error
         to._failures.push(error)
       }
@@ -2189,7 +2202,7 @@ export function createRouter<TNames extends string = string>(
    * `false` when a navigation, a reset or `destroy()` took over: then nothing
    * more of it counts.
    */
-  async function loadInPlace(mark: Pick<ResolvedRoute, '_failures' | '_coldStart'>): Promise<boolean> {
+  async function loadInPlace(mark: Pick<ResolvedRoute, '_failures' | '_coldStart' | '_since'>): Promise<boolean> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return false
     // A copy: what the loaders say of it belongs to this load.
     const to: ResolvedRoute = { ...untrack(routeAtPath), ...mark }
@@ -2349,7 +2362,8 @@ export function createRouter<TNames extends string = string>(
       stripBase: (p) => stripBase(p, base),
       shownPath: () => currentPath.peek(),
       pageGone,
-      isCurrent: (g) => g === _navGen,
+      isCurrent: (g, { _since }) => g === _navGen && !isOlder(_since),
+      hasAnswered: ({ _since }) => hasAnswered(_since),
     })
 
   function runAfterHooks(to: ResolvedRoute, from: ResolvedRoute): void {
@@ -3459,7 +3473,7 @@ export function createRouter<TNames extends string = string>(
         }
       }
       const failures: unknown[] = []
-      if ((await loadInPlace({ _failures: failures })) && failures.length > 0) throw failures[0]
+      if ((await loadInPlace({ _failures: failures, _since: ++refreshes })) && failures.length > 0) throw failures[0]
     },
 
     activeTab: () => tabCtl?.active(),
