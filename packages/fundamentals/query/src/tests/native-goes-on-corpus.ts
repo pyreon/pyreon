@@ -47,6 +47,17 @@ export function SignsOut() {
   return <Text>out</Text>
 }
 
+export function SignsOutAndGoesOn() {
+  const auth = useAuth<User>()
+  const save = useMutation({ ...put.mutation(), perUser: false, onSuccess: () => { auth.signOut(); say('last line') }, onSettled: () => { say('options settled') } })
+  const leave = async () => {
+    await save.mutateAsync({})
+    say('went on')
+  }
+  effect(() => { if (presses() > 0) leave() })
+  return <Text>out</Text>
+}
+
 export function Awaited() {
   const told = signal(false)
   const save = useMutation(put.mutation())
@@ -100,7 +111,7 @@ export function Mounted() {
 export type Step = 'press' | 'leave' | 'cover' | 'answer' | 'fail' | 'sign out' | 'clear'
 
 export interface Story {
-  readonly page: 'Save' | 'Shared' | 'SignsOut' | 'Awaited' | 'Handler' | 'HandlerSignsOut' | 'Mounted'
+  readonly page: 'Save' | 'Shared' | 'SignsOut' | 'SignsOutAndGoesOn' | 'Awaited' | 'Handler' | 'HandlerSignsOut' | 'Mounted'
   readonly steps: readonly Step[]
   /** Every line that is said, in order. */
   readonly says: readonly string[]
@@ -122,6 +133,7 @@ export const STORIES: Readonly<Record<string, Story>> = {
   'the user signs out, then the page saves again': { page: 'Save', steps: ['press', 'sign out', 'press', 'answer'], says: [...OPTIONS, ...CALL] },
   'it belongs to no user': { page: 'Shared', steps: ['press', 'leave', 'sign out', 'answer'], says: OPTIONS },
   'its own callback signs the user out': { page: 'SignsOut', steps: ['press', 'answer'], says: ['last line'] },
+  'its own callback signs the user out, and it has `perUser: false`': { page: 'SignsOutAndGoesOn', steps: ['press', 'answer'], says: ['last line', 'options settled', 'went on'] },
   'a handler awaits it': { page: 'Awaited', steps: ['press', 'leave', 'answer'], says: ['saved'] },
   'a handler awaits it, and the user signs out': { page: 'Awaited', steps: ['press', 'leave', 'sign out', 'answer'], says: ['ended'] },
   'the cache is cleared on the page': { page: 'Save', steps: ['press', 'clear', 'answer'], says: [...OPTIONS, ...CALL] },
