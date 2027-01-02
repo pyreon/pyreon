@@ -274,7 +274,6 @@ describe('an answer that may be `null` as a whole', () => {
     list: { type: ['array', 'null'], items: hit },
     text: { type: ['string', 'null'] },
     alias: { $ref: '#/components/schemas/Maybe' },
-    nothing: NULL,
   }
   const operation = (operationId: string, schema: unknown) => ({
     operationId,

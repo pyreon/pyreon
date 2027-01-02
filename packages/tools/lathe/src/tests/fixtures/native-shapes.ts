@@ -59,6 +59,18 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   aMapThatLeadsBack: { schema: ref('Folder'), models: { Folder: object({ name: TEXT, folders: map(ref('Folder')) }) } },
   declaredFieldsAndOthers: { schema: ref('Tagged'), models: { Tagged: { ...object({ id: TEXT }), additionalProperties: true } } },
 
+  aListOfEnums: { schema: ref('Palette'), models: { Palette: object({ colours: list({ type: 'string', enum: ['red', 'blue'] }), sizes: map({ type: 'integer', enum: [1, 2] }) }) } },
+  aListThatMayBeNull: { schema: ref('Basket'), models: { Basket: object({ items: { type: ['array', 'null'], items: TEXT }, prices: { anyOf: [map(NUM), NULL] } }) } },
+  aListOfListsOfObjects: { schema: ref('Board'), models: { Board: object({ rows: list(list(object({ x: INT }))) }) } },
+  aListOfTexts: { schema: list(TEXT) },
+  aListOfTextsAndNulls: { schema: list({ type: ['string', 'null'] }) },
+  aListOfModelsAndNulls: { schema: list({ anyOf: [ref('Chair'), NULL] }), models: { Chair: object({ legs: INT }) } },
+  datesAndIds: { schema: ref('Event'), models: { Event: object({ at: { type: 'string', format: 'date-time' }, id: { type: 'string', format: 'uuid' }, big: { type: 'integer', format: 'int64' }, raw: { type: 'string', format: 'byte' } }) } },
+  aConstant: { schema: ref('Kind'), models: { Kind: object({ tag: { const: 'x' }, sure: { const: true } }) } },
+  namedList: { schema: ref('Shops'), models: { Shops: list(ref('Stall')), Stall: object({ name: TEXT }) } },
+  namedMap: { schema: ref('Stock'), models: { Stock: map(ref('Piece')), Piece: object({ left: INT }) } },
+  mergedModels: { schema: ref('Dog'), models: { Dog: { allOf: [ref('Animal'), object({ breed: TEXT })] }, Animal: object({ name: TEXT }) } },
+
   // Free-form JSON.
   aFreeField: { schema: ref('Box'), models: { Box: object({ id: TEXT, extra: {} }) }, gaps: ['Box.extra'] },
   aFreeObject: { schema: ref('Crate'), models: { Crate: object({ id: TEXT, extra: { type: 'object' } }) }, gaps: ['Crate.extra{}'] },
@@ -70,6 +82,11 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
     schema: ref('House'),
     models: { House: object({ rooms: list(ref('Room')) }), Room: object({ door: ref('Door') }), Door: object({ lock: {} }) },
     gaps: ['Door.lock'],
+  },
+  aModelWithoutFields: {
+    schema: object({ id: TEXT, nothing: ref('Nothing') }),
+    models: { Nothing: { type: 'object', additionalProperties: false } },
+    gaps: ['GET /aModelWithoutFields response.nothing{}'],
   },
   aFreeFieldBehindName: { schema: ref('Bag'), models: { Bag: object({ things: ref('Anything') }), Anything: list({}) }, gaps: ['Bag.things[]'] },
 
@@ -107,6 +124,13 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
     gaps: ['Egg.from', 'Hen.first'],
     built: ['kotlinc'],
   },
+  aModelInItselfIfAny: { schema: ref('Step'), models: { Step: object({ name: TEXT, next: ref('Step') }, ['name']) }, gaps: ['Step.next'], built: ['kotlinc'] },
+  aModelInItselfFarDown: {
+    schema: ref('Page'),
+    models: { Page: object({ text: TEXT, more: object({ next: { anyOf: [ref('Page'), NULL] } }) }) },
+    gaps: ['Page.more.next'],
+    built: ['kotlinc'],
+  },
   aListInItself: { schema: ref('Nest'), models: { Nest: object({ inner: ref('Nested') }), Nested: list(ref('Nested')) }, gaps: ['Nest.inner[]', 'Nested[]'] },
 
   // Nothing but `null`, and an answer that may be `null` as a whole.
@@ -114,10 +138,22 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   anEnumWithNull: { schema: ref('Empty'), models: { Empty: object({ was: { enum: ['gone', null] } }) } },
   aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) }, noComponent: 'its answer may be `null`' },
   aListOrNull: { schema: { type: ['array', 'null'], items: TEXT }, noComponent: 'its answer may be `null`' },
+  alwaysNull: { schema: NULL, gaps: ['GET /alwaysNull response'] },
+  aFreeListOrNull: { schema: { type: ['array', 'null'], items: {} }, gaps: ['GET /aFreeListOrNull response[]'] },
   aResultOrNull: { as: 'result', schema: { anyOf: [ref('Stool'), NULL] }, models: { Stool: object({ row: INT }) } },
 
   // What is sent, and what a stream brings.
   aBody: { as: 'body', schema: ref('Draft'), models: { Draft: object({ title: TEXT, pages: INT }) } },
+  anInlineBody: { as: 'body', schema: object({ title: TEXT, tags: list(TEXT), size: object({ w: INT }) }) },
+  aListAsBody: { as: 'body', schema: list(ref('Letter')), models: { Letter: object({ text: TEXT }) } },
+  aTextAsBody: { as: 'body', schema: TEXT },
+  aMapAsBody: { as: 'body', schema: map(NUM) },
+  aBodyOrNull: { as: 'body', schema: { anyOf: [ref('Wish'), NULL] }, models: { Wish: object({ text: TEXT }) } },
+  aBodyOfTwoModels: { as: 'body', schema: { oneOf: [ref('Card'), ref('Cash')] }, models: { Card: object({ number: TEXT }), Cash: object({ coins: INT }) }, gaps: ['POST /aBodyOfTwoModels body'] },
+  aListAsResult: { as: 'result', schema: list(ref('Coin')), models: { Coin: object({ worth: INT }) } },
+  anInlineEvent: { as: 'event', schema: object({ at: INT, place: object({ x: NUM }) }) },
+  aTextEvent: { as: 'event', schema: TEXT },
+  anEventOrNull: { as: 'event', schema: { anyOf: [ref('Pulse'), NULL] }, models: { Pulse: object({ at: INT }) } },
   aFreeBody: { as: 'body', schema: ref('Note'), models: { Note: object({ title: TEXT, extra: {} }) }, gaps: ['Note.extra'] },
   anEvent: { as: 'event', schema: ref('Tick'), models: { Tick: object({ at: INT }) } },
   aFreeEvent: { as: 'event', schema: ref('Beat'), models: { Beat: object({ at: INT, extra: {} }) }, gaps: ['Beat.extra'] },

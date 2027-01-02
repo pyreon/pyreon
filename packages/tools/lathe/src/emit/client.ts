@@ -738,12 +738,14 @@ export function nativeDataBlocker(op: IrOperation, models: ReadonlyMap<string, I
   if (response === undefined) {
     return "no typed JSON response (no content, or a media type Lathe cannot type) -- a native query decodes into a declared type, so there is nothing to lower it to.";
   }
+  const gap = nativeGaps(op, models)?.reason;
+  if (gap !== undefined) return gap;
   // `swiftc` refuses it too: the query of an `Order | null` holds an `Order??`.
   if (mayBeNull(response, models)) {
     return "its answer may be `null`, and natively `null` is also what stands for an answer that is not there yet -- a data component could not tell the two apart.";
   }
 
-  return nativeGaps(op, models)?.reason;
+  return undefined;
 }
 
 /**
