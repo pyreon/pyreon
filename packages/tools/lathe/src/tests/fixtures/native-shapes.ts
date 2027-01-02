@@ -18,7 +18,8 @@ export interface NativeShape {
   readonly gaps?: readonly string[]
   /**
    * The compilers that build it although it is left out. `kotlinc` alone: an app is written for both. Both: it is
-   * written as one scalar, and a value of the other type in the answer cannot be read.
+   * written as one scalar, and a value of the other type in the answer cannot be read; or the answer may be `null` as
+   * a whole, and there is no component for that either.
    */
   readonly built?: readonly ('swiftc' | 'kotlinc')[]
   /** Its types are fine, and it has no component for this reason. The endpoint is in the file. */
@@ -138,8 +139,8 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   anEnumWithNull: { schema: ref('Empty'), models: { Empty: object({ was: { enum: ['gone', null] } }) } },
   aModelOrNull: { schema: { anyOf: [ref('Seat'), NULL] }, models: { Seat: object({ row: INT }) }, noComponent: 'its answer may be `null`' },
   aListOrNull: { schema: { type: ['array', 'null'], items: TEXT }, noComponent: 'its answer may be `null`' },
-  alwaysNull: { schema: NULL, gaps: ['GET /alwaysNull response'] },
-  aFreeListOrNull: { schema: { type: ['array', 'null'], items: {} }, gaps: ['GET /aFreeListOrNull response[]'] },
+  alwaysNull: { schema: NULL, gaps: ['GET /alwaysNull response'], built: ['swiftc', 'kotlinc'] },
+  aFreeListOrNull: { schema: { type: ['array', 'null'], items: {} }, gaps: ['GET /aFreeListOrNull response[]'], built: ['swiftc', 'kotlinc'] },
   aResultOrNull: { as: 'result', schema: { anyOf: [ref('Stool'), NULL] }, models: { Stool: object({ row: INT }) } },
 
   // What is sent, and what a stream brings.
@@ -149,7 +150,7 @@ export const SHAPES: Readonly<Record<string, NativeShape>> = {
   aTextAsBody: { as: 'body', schema: TEXT },
   aMapAsBody: { as: 'body', schema: map(NUM) },
   aBodyOrNull: { as: 'body', schema: { anyOf: [ref('Wish'), NULL] }, models: { Wish: object({ text: TEXT }) } },
-  aBodyOfTwoModels: { as: 'body', schema: { oneOf: [ref('Card'), ref('Cash')] }, models: { Card: object({ number: TEXT }), Cash: object({ coins: INT }) }, gaps: ['POST /aBodyOfTwoModels body'] },
+  aBodyOfTwoModels: { as: 'body', schema: { oneOf: [ref('Card'), ref('Cash')] }, models: { Card: object({ number: TEXT }), Cash: object({ coins: INT }) }, gaps: ['POST /aBodyOfTwoModels body'], built: ['kotlinc'] },
   aListAsResult: { as: 'result', schema: list(ref('Coin')), models: { Coin: object({ worth: INT }) } },
   anInlineEvent: { as: 'event', schema: object({ at: INT, place: object({ x: NUM }) }) },
   aTextEvent: { as: 'event', schema: TEXT },
