@@ -48,19 +48,17 @@ describe('<Text weight>', () => {
     ['medium', '.medium', 'FontWeight.Medium'],
     ['bold', '.bold', 'FontWeight.Bold'],
   ])('%s lowers on both', (weight, sw, kt) => {
-    expect(emit(`<Text weight="${weight}">x</Text>`, 'swift')).toContain(`weight: ${sw}`)
+    expect(emit(`<Text weight="${weight}">x</Text>`, 'swift')).toContain(`.fontWeight(${sw})`)
     expect(emit(`<Text weight="${weight}">x</Text>`, 'kotlin')).toContain(`fontWeight = ${kt}`)
   })
 
-  it('a weight alone still carries the default size on Swift', () => {
-    // `.font(.system(weight:))` has no such overload — the weight needs a size
-    // to hang on, so a weight-only Text takes the `md` default.
-    expect(emit(`<Text weight="bold">x</Text>`, 'swift')).toContain('size: 16')
+  it('a weight alone names no size on Swift, so the text keeps the one it has', () => {
+    expect(emit(`<Text weight="bold">x</Text>`, 'swift')).not.toContain('.font(')
   })
 
   it('size and weight combine into ONE .font on Swift', () => {
-    // Two `.font` modifiers do not compose in SwiftUI — the later REPLACES the
-    // earlier, so emitting them separately would silently drop one.
+    // Two `.font` modifiers do not compose in SwiftUI: it draws the first, so
+    // emitting them separately would silently drop one.
     const out = emit(`<Text size="lg" weight="bold">x</Text>`, 'swift')
     expect(out).toContain('.font(.system(size: 20, weight: .bold))')
     expect(out.match(/\.font\(/g) ?? []).toHaveLength(1)

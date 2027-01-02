@@ -51,8 +51,8 @@ const ROWS: readonly [name: string, props: Omit<TextProps, 'children'>, said: Sa
 const WORDS = 'iiiiWWWWmmmm'
 /** A font that every Mac has stands in for the one of the app. */
 const BRAND = 'Helvetica'
-/** The sizes that iOS gets for a text without one: the system's font, and a font of the app. */
-const NO_SIZE = { system: 16, app: 17 }
+/** The size that iOS gets for a font of the app without one. The font of the system needs none. */
+const APP_FONT_SIZE = 17
 
 const jsxOf = (props: object): string =>
   `<Text${Object.entries(props)
@@ -99,14 +99,12 @@ const onTheWeb = (props: object): Said => {
 
 const onIOS = (props: object): Said => {
   const line = emitted(jsxOf(props), 'swift').split('\n').find((l) => l.includes(WORDS))!
-  const fonts = line.match(/\.font\(/g) ?? []
-  expect(fonts.length, line).toBeLessThan(2)
-  if (fonts.length === 0) return said(undefined, undefined, undefined, firstColor(line))
+  expect((line.match(/\.font(?:Weight)?\(/g) ?? []).length, line).toBeLessThan(2)
   const family = line.includes(`.custom("${BRAND}", `) ? 'Brand' : undefined
   const size = /\.(?:system\(|custom\("[^"]+", )size: (\d+)/.exec(line)?.[1]
-  expect(size, `${line}: a font of SwiftUI has a size`).toBeDefined()
+  expect(size !== undefined, `${line}: a font of SwiftUI has a size`).toBe(line.includes('.font('))
 
-  return said(Number(size) === (family ? NO_SIZE.app : NO_SIZE.system) ? undefined : size, /weight(?:: |\()\.(\w+)/.exec(line)?.[1] as Said['weight'], family, firstColor(line))
+  return said(family && Number(size) === APP_FONT_SIZE ? undefined : size, /weight(?:: |\()\.(\w+)/i.exec(line)?.[1] as Said['weight'], family, firstColor(line))
 }
 
 const onAndroid = (props: object): Said => {
@@ -151,6 +149,8 @@ describe('the platforms take it', () => {
     <Text size={on() ? 'sm' : 'lg'} style={{ fontWeight: 'bold' }}>b</Text>
     <Text font="Brand" size={on() ? 'sm' : 'lg'} weight={on() ? 'bold' : 'regular'}>c</Text>
     <Text color="danger" style={on() ? { color: '${BLUE}' } : { color: '#00ff00' }}>d</Text>
+    <Text weight={on() ? 'bold' : 'regular'}>e</Text>
+    <Text weight="bold" truncate>f</Text>
   </Stack>`
   const code = (target: 'swift' | 'kotlin'): string => emitted(ALL, target, 'const on = signal(true)')
 
@@ -159,6 +159,7 @@ describe('the platforms take it', () => {
     expect(code('swift')).toContain('Text("b").font(.system(size: (on ? 14 : 20), weight: .bold))')
     expect(code('swift')).toContain(`Text("c").font(.custom("${BRAND}", size: (on ? 14 : 20)).weight((on ? .bold : .regular)))`)
     expect(code('swift')).toMatch(/Text\("d"\)\.foregroundColor\(\(\(on\) \? Color\(\.sRGB, red: 0\.000, green: 0\.000, blue: 1\.000[^?]+: Color\(\.sRGB, red: 0\.000, green: 1\.000, blue: 0\.000[^.]+\.000\)\)\)$/m)
+    expect(code('swift')).toContain('Text("e").fontWeight((on ? .bold : .regular))')
     expect(code('kotlin')).toContain('Text(text = "a", fontSize = 20.sp, fontWeight = (if (on) FontWeight.Bold else FontWeight.Normal))')
   })
   it('Swift', () => expect(validateSwiftWithStubs(code('swift'))).toMatchObject({ ok: true }))
@@ -166,14 +167,18 @@ describe('the platforms take it', () => {
   it('SwiftUI', () => expect(validateSwiftTypecheck(code('swift'))).toMatchObject({ ok: true }))
 
   it.runIf(isSwiftUIAvailable())('SwiftUI draws each row with the font and the color that it names', { timeout: 180_000 }, () => {
-    const names = ROWS.map(([name]) => name)
+    const rows: readonly [name: string, props: object, around: string, as: Said][] = [
+      ...ROWS.map(([name, props, as]) => [name, props, '', as] as const),
+      ['a weight keeps the size around it', { weight: 'bold' }, '.font(.system(size: 20))', { size: 20, weight: 'bold' }],
+      ['a weight of a text that is cut', { weight: 'bold', truncate: true }, '', { weight: 'bold' }],
+    ]
     const program = `import SwiftUI
 @MainActor func drawn<V: View>(_ view: V) -> Data { ImageRenderer(content: view.fixedSize()).cgImage!.dataProvider!.data! as Data }
-${ROWS.map(([, props], i) => `enum Row${i} {\n${emitted(jsxOf(props), 'swift')}\n}`).join('\n')}
+${rows.map(([, props], i) => `enum Row${i} {\n${emitted(jsxOf(props), 'swift')}\n}`).join('\n')}
 @main struct Main {
   @MainActor static func main() {
-    let named: [Data] = [${ROWS.map(([, , s]) => `drawn(Text(verbatim: "${WORDS}")${named(s)})`).join(', ')}]
-    let written: [Data] = [${ROWS.map((_, i) => `drawn(Row${i}.App())`).join(', ')}]
+    let named: [Data] = [${rows.map(([, , , as]) => `drawn(Text(verbatim: "${WORDS}")${named(as)})`).join(', ')}]
+    let written: [Data] = [${rows.map(([, , around], i) => `drawn(Row${i}.App()${around})`).join(', ')}]
     for i in named.indices { print(named[i] == written[i] ? "same" : "different") }
     print(Set(named).count)
   }
@@ -184,9 +189,9 @@ ${ROWS.map(([, props], i) => `enum Row${i} {\n${emitted(jsxOf(props), 'swift')}\
       writeFileSync(join(dir, 'rows.swift'), program)
       execFileSync('swiftc', ['-parse-as-library', '-suppress-warnings', '-target', 'arm64-apple-macosx14.0', '-o', join(dir, 'rows'), join(dir, 'rows.swift')], { stdio: 'pipe' })
       const lines = execFileSync(join(dir, 'rows'), { encoding: 'utf8' }).trim().split('\n')
-      expect(Object.fromEntries(names.map((name, i) => [name, lines[i]]))).toEqual(Object.fromEntries(names.map((name) => [name, 'same'])))
+      expect(Object.fromEntries(rows.map(([name], i) => [name, lines[i]]))).toEqual(Object.fromEntries(rows.map(([name]) => [name, 'same'])))
       // Rows that differ are drawn differently, or the comparison would say nothing.
-      expect(Number(lines.at(-1))).toBe(new Set(ROWS.map(([, , s]) => named(s))).size)
+      expect(Number(lines.at(-1))).toBe(new Set(rows.map(([, , , as]) => named(as))).size)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -195,8 +200,9 @@ ${ROWS.map(([, props], i) => `enum Row${i} {\n${emitted(jsxOf(props), 'swift')}\
 
 /** The font of a row by its name on the Mac, and its color, without the modifiers that the emit writes. */
 function named({ size, weight, family, color }: Said): string {
-  const face = `Font(CTFontCreateWithName("${BRAND}${weight === 'bold' ? '-Bold' : ''}" as CFString, ${size ?? NO_SIZE.app}, nil))`
-  const font = family === undefined ? `.system(size: ${size ?? NO_SIZE.system}, weight: .${weight ?? 'regular'})` : face
+  const face = `Font(CTFontCreateWithName("${BRAND}${weight === 'bold' ? '-Bold' : ''}" as CFString, ${size ?? APP_FONT_SIZE}, nil))`
+  const system = size === undefined ? '.body' : `.system(size: ${size})`
+  const font = family === undefined ? `${system}.weight(.${weight ?? 'regular'})` : face
   const parts = color && [1, 3, 5].map((at) => `${parseInt(color.slice(at, at + 2), 16)} / 255`)
 
   return `${(family ?? size ?? weight) === undefined ? '' : `.font(${font})`}${parts ? `.foregroundColor(Color(red: ${parts[0]}, green: ${parts[1]}, blue: ${parts[2]}))` : ''}`

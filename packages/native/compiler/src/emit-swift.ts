@@ -9060,10 +9060,11 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   const styled = styleAttr === undefined ? undefined : extractTextTypography(styleAttr.value)
   const size = styled?.typo.fontSize ?? sizePt
   const weight = (styleAttr === undefined ? undefined : swiftStyleWeight(styleAttr.value)) ?? weightVal
-  if (typeof font !== 'string' && (size !== undefined || weight !== undefined)) {
-    // `md` is the default size, so a weight-only Text still needs a size to
-    // hang the weight on.
-    result += `.font(.system(size: ${size ?? TEXT_SIZE_PT.md}${weight === undefined ? '' : `, weight: ${weight}`}))`
+  if (typeof font !== 'string' && size !== undefined) {
+    result += `.font(.system(size: ${size}${weight === undefined ? '' : `, weight: ${weight}`}))`
+  } else if (typeof font !== 'string' && weight !== undefined) {
+    // Without a size the text keeps the one it has, as on the web and in Compose.
+    result += `.fontWeight(${weight})`
   }
   if (typeof font === 'string') {
     // Custom font → .font(.custom("<PostScriptName>", size: …)), 17 pt when

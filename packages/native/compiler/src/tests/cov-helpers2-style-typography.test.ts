@@ -41,10 +41,8 @@ describe('font size + weight — the `.font(.system(...))` / Text-arg split', ()
     expect(kt(`<Text style={{ fontSize: 20 }}>x</Text>`)).toContain('fontSize = 20.sp')
   })
 
-  it('weight ALONE gets the default size on Swift: SwiftUI has no system font without one', () => {
-    expect(sw(`<Text style={{ fontWeight: 'bold' }}>x</Text>`)).toContain(
-      '.font(.system(size: 16, weight: .bold))',
-    )
+  it('weight ALONE names no size: the text keeps the one it has', () => {
+    expect(sw(`<Text style={{ fontWeight: 'bold' }}>x</Text>`)).toContain('Text("x").fontWeight(.bold)')
     expect(kt(`<Text style={{ fontWeight: 'bold' }}>x</Text>`)).toContain(
       'fontWeight = FontWeight.Bold',
     )
@@ -66,7 +64,7 @@ describe('font size + weight — the `.font(.system(...))` / Text-arg split', ()
     ['semibold', '.semibold', 'FontWeight.SemiBold'],
     ['bold', '.bold', 'FontWeight.Bold'],
   ])('named weight `%s` maps on both targets', (w, swiftW, ktW) => {
-    expect(sw(`<Text style={{ fontWeight: '${w}' }}>x</Text>`)).toContain(`weight: ${swiftW}`)
+    expect(sw(`<Text style={{ fontWeight: '${w}' }}>x</Text>`)).toContain(`.fontWeight(${swiftW})`)
     expect(kt(`<Text style={{ fontWeight: '${w}' }}>x</Text>`)).toContain(`fontWeight = ${ktW}`)
   })
 
@@ -76,8 +74,15 @@ describe('font size + weight — the `.font(.system(...))` / Text-arg split', ()
     [600, '.semibold', 'FontWeight.SemiBold'],
     [700, '.bold', 'FontWeight.Bold'],
   ])('NUMERIC weight %s maps through the same table (String()-keyed)', (w, swiftW, ktW) => {
-    expect(sw(`<Text style={{ fontWeight: ${w} }}>x</Text>`)).toContain(`weight: ${swiftW}`)
+    expect(sw(`<Text style={{ fontWeight: ${w} }}>x</Text>`)).toContain(`.fontWeight(${swiftW})`)
     expect(kt(`<Text style={{ fontWeight: ${w} }}>x</Text>`)).toContain(`fontWeight = ${ktW}`)
+  })
+
+  it.each([100, 200, 300, 800, 900])('NUMERIC weight %s is in neither table: left out, and NAMED', (w) => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(textLine(`<Text style={{ fontWeight: ${w} }}>x</Text>`, target)).not.toContain('fontWeight')
+      expect(warns(`<Text style={{ fontWeight: ${w} }}>x</Text>`, target)).toContain('[fontWeight]')
+    }
   })
 
   it('a DYNAMIC fontSize is not a literal — it drops with a NAMED warning, not silently', () => {
