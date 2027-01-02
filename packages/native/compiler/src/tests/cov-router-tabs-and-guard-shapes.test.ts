@@ -76,7 +76,7 @@ describe('inline guard shapes', () => {
     }
   })
 
-  it('a pattern the compiler cannot lower in a guard is a compile error about the pattern, not about a captured name', () => {
+  it('a parameter the compiler cannot lower in a guard is a compile error about the parameter, not about a captured name', () => {
     const guard = `(to) => {
       const [first, ...rest] = BLOCKED
       const hit = BLOCKED.some((b = first) => b === to.path)
@@ -85,7 +85,7 @@ describe('inline guard shapes', () => {
     }`
     for (const target of ['swift', 'kotlin'] as const) {
       expect(() => transform(app(`beforeEach: [${guard}]`), { target }), target).toThrow(
-        /part of it has no native lowering\. .*destructuring in a function body is not lowered/,
+        /part of it has no native lowering\. .*a parameter with a default \(`b`\) has no form/,
       )
     }
   })
