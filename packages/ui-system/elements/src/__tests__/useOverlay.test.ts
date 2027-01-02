@@ -1135,14 +1135,14 @@ describe('useOverlay', () => {
       const triggerEl = mockElement({
         top: 100,
         bottom: 130,
-        left: 50,
-        right: 150,
+        left: 90,
+        right: 190,
         width: 100,
         height: 30,
       })
       // Content wider than remaining space on the left side
       const contentEl = mockElement({
-        width: 200,
+        width: 150,
         height: 50,
       })
       o.triggerRef(triggerEl)
@@ -1150,10 +1150,7 @@ describe('useOverlay', () => {
       const cleanup = o.setupListeners()
       window.dispatchEvent(new Event('resize'))
 
-      // leftPos = 50 + 0 = 50, fitsLeft = 50 + 200 <= 200 → false
-      // rightPos = 150 - 0 - 200 = -50, fitsRight = -50 >= 0 → false
-      // Falls back: sel(fitsLeft, leftPos, rightPos) → rightPos = -50
-      // resolvedAlignX = sel(fitsLeft, "left", "right") → "right"
+      // From the left of the trigger it would end at 90 + 150 = 240 of 200; from its right it starts at 190 - 150 = 40.
       expect(o.alignX()).toBe('right')
       cleanup()
     })
@@ -1183,9 +1180,7 @@ describe('useOverlay', () => {
       const cleanup = o.setupListeners()
       window.dispatchEvent(new Event('resize'))
 
-      // bottomPos = 130, fitsBottom = 130 + 100 <= 200 → false
-      // useTop = sel(align === "top", fitsTop, !fitsBottom) = sel(false, _, !false) = true
-      // resolvedAlignY = "top"
+      // Below the trigger it would end at 130 + 100 = 230 of 200; above it starts at 100 - 100 = 0.
       expect(o.alignY()).toBe('top')
       cleanup()
     })
