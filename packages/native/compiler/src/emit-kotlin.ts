@@ -3729,7 +3729,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const cut = cutsAFraction(s, inferType(s.target, _kotlinExprInferCtx))
+      const cut = cutsAFraction(s, inferType(s.target, _kotlinExprInferCtx), inferType(s.value, _kotlinExprInferCtx))
       if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed

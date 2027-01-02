@@ -20,7 +20,7 @@ import {
   writesTo,
   type AnyNode,
 } from './statement-tree'
-import { changeInTurn, nameOfWalked, walkedBy } from './walk-changes'
+import { type Change, changeInTurn, nameOfWalked, walkedBy } from './walk-changes'
 
 export interface StatementPlace extends NamePlace {
   /** The block that holds the statement: a name of it is not free for a variable of a loop. */
@@ -343,6 +343,9 @@ const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
 
 // ---- `for … of` and `for … in` --------------------------------------------------------------------------------------------
 
+/** Where the change is made, for a message. */
+const placeOfChange = ({ by }: Change): string => (by === undefined ? '' : by === '' ? ', in a function that it calls' : `, in \`${by}\``)
+
 /** `for (const { a, b } of xs)`, `for (const [k, v] of m)`, `for (x of xs)`: one name for the item, then what the author wrote. */
 function patternOf(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm | undefined {
   if (loop.await === true) return { stop: '`for await` has no form there. Wait for the whole list first, then walk over it.', at: loop }
@@ -355,7 +358,7 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
   const change = walked && changeInTurn(loop, walked, place)
   // What the body itself does to a list with a plain name is judged with every other write (`value-alias.ts`).
   if (change !== undefined && !(walked!.isPlain && change.by === undefined)) {
-    return { stop: `this \`for…of\` changes \`${nameOfWalked(walked!)}\` while it walks over it${change.by === undefined ? '' : `, in \`${change.by}\``}. The web walks over what is there at each turn, the platforms over what was there at the start. Collect the changes, and make them after the loop.`, at: loop }
+    return { stop: `this \`for…of\` changes \`${nameOfWalked(walked!)}\` while it walks over it${placeOfChange(change)}. The web walks over what is there at each turn, the platforms over what was there at the start. Collect the changes, and make them after the loop.`, at: loop }
   }
   if (isName && left.type === 'VariableDeclaration') return undefined
   const names = namesIn(pattern)
@@ -371,16 +374,10 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
   return { statements: [labelled(of, label)] }
 }
 
-/** `for (const k in record)`: its keys. The emitter stops the build when it is no record (`walksNothing`). */
-function keysOf(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm {
-  const walked = walkedBy(loop)
-  const change = walked && changeInTurn(loop, walked, place)
-  if (change !== undefined) {
-    return { stop: `this \`for…in\` changes entries of \`${nameOfWalked(walked!)}\` while it walks over them${change.by === undefined ? '' : `, in \`${change.by}\``}. Collect the changes, and make them after the loop.`, at: loop }
-  }
-
-  return { statements: [labelled({ ...loop, type: 'ForOfStatement', right: objectCall(loop.right, 'keys', loop.right) }, label)] }
-}
+/** `for (const k in record)`: the keys that are there at the start, on the web too. The emitter stops the build when it is no record (`walksNothing`). */
+const keysOf = (loop: AnyNode, label: string | undefined): StatementForm => ({
+  statements: [labelled({ ...loop, type: 'ForOfStatement', right: objectCall(loop.right, 'keys', loop.right) }, label)],
+})
 
 // ---- functions in a block, and the rest -----------------------------------------------------------------------------------
 
@@ -508,7 +505,7 @@ export function statementForm(written: AnyNode, place: StatementPlace): Statemen
     return count === undefined ? anyFor(loop, label, place) : { statements: [labelled(node(loop, 'CountLoop', { count, body: loop.body }), label)] }
   }
   if (loop.type === 'ForOfStatement') return patternOf(loop, label, place)
-  if (loop.type === 'ForInStatement') return keysOf(loop, label, place)
+  if (loop.type === 'ForInStatement') return keysOf(loop, label)
   if (label !== undefined && !LOOPS.has(loop.type as string)) {
     return { stop: `a label (\`${label}\`) on something other than a loop has no form there. Put the statements into a function, and \`return\` where it says \`break ${label}\`.`, at: written }
   }

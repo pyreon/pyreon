@@ -1,9 +1,11 @@
-// Does a turn of `for…of` or `for…in` change what the loop walks over? The web's walk sees such a change, and the platforms
-// walk over what was there at the start. So the build stops for every change that the web's walk would see: one in the body,
-// and one in a function of the file that the body runs. What the body only keeps for later (`rows.push({ remove })`) is none.
+// Does a turn of `for…of` change what the loop walks over? The web's walk sees such a change, and the platforms walk over
+// what was there at the start. So the build stops for every change that the web's walk would see: one in the body, and one
+// in a function of the file that the body runs. What the body only keeps for later (`rows.push({ remove })`) is none, and
+// neither is what it changes before it leaves the loop (`drop(row); break`).
 
 import type { NamePlace } from './loop-limit'
-import { childrenOf, FUNCTIONS, namesIn, someNode, targetsOf, TYPES, unwrapped, writesTo, type AnyNode } from './statement-tree'
+import { functionsBehind, isStandard, methodOf } from './functions-behind'
+import { childrenOf, FUNCTIONS, namesIn, rootNameOf, someNode, targetsOf, TYPES, unwrapped, writesTo, type AnyNode } from './statement-tree'
 import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
 
 /** A variable, and the fields behind it up to the first index or call: `o` and `['rows']` of `o.rows[0].n`. */
@@ -16,11 +18,10 @@ interface Place {
 
 /** What names the entry of this turn, which has had its turn: a change of it is none for the walk. */
 interface Turn {
-  readonly name: string
-  /** `xs[i] = …` and `delete r[k]` are that entry. */
-  readonly isIndex: boolean
   /** `m.set(k, …)` and `m.delete(k)` are that entry. */
-  readonly isKey: boolean
+  readonly name: string
+  /** `xs[i] = …` is that entry too. */
+  readonly isIndex: boolean
 }
 
 /** The first change that one of `parts` makes. */
@@ -52,15 +53,13 @@ function placeOf(value: AnyNode): Place | undefined {
   return at.type === 'MemberExpression' && !at.computed && behind.isWhole ? { ...behind, fields: [...behind.fields, at.property.name as string] } : { ...behind, isWhole: false }
 }
 
-/** The name that `loop` gives the entry of this turn. `method`: the `keys` or `entries` that it calls. */
-function turnOf(loop: AnyNode, pattern: AnyNode, method: string | undefined): Turn | undefined {
-  const isIn = loop.type === 'ForInStatement'
+/** The name that the loop gives the entry of this turn. `method`: the `keys` or `entries` that it calls. */
+function turnOf(pattern: AnyNode, method: string | undefined): Turn | undefined {
   const isPair = pattern.type === 'ArrayPattern' && method !== 'keys' && method !== 'values'
   // A `Set` is walked in place on Android, where nothing may leave it then.
-  const isKey = pattern.type === 'Identifier' && (isIn || method === 'keys')
-  const first = isPair ? pattern.elements[0] : isKey ? pattern : undefined
+  const first = isPair ? pattern.elements[0] : pattern.type === 'Identifier' && method === 'keys' ? pattern : undefined
 
-  return first?.type === 'Identifier' ? { name: first.name as string, isIndex: isIn || method !== undefined, isKey: !isIn } : undefined
+  return first?.type === 'Identifier' ? { name: first.name as string, isIndex: method !== undefined } : undefined
 }
 
 /** What `loop` walks over itself: `xs` of `xs` and of `xs.entries()`. Any other call gives a list of its own. */
@@ -73,21 +72,11 @@ export function walkedBy(loop: AnyNode): Walked | undefined {
   if (place === undefined || (method !== undefined && place.name.name === 'Object')) return undefined
   const pattern = loop.left.type === 'VariableDeclaration' ? loop.left.declarations[0].id : loop.left
 
-  return { place, isPlain: pattern.type === 'Identifier' && loop.type !== 'ForInStatement' && method === undefined, turn: place.isWhole ? turnOf(loop, pattern, method) : undefined }
+  return { place, isPlain: pattern.type === 'Identifier' && method === undefined, turn: place.isWhole ? turnOf(pattern, method) : undefined }
 }
 
 /** `o.rows`, for a message. */
 export const nameOfWalked = ({ place }: Walked): string => [place.name.name as string, ...place.fields].join('.')
-
-/** The functions in a value: of its method `method`, when it is an object that has one. */
-function functionsIn(value: AnyNode, method: string | undefined): AnyNode[] {
-  const at = unwrapped(value)
-  if (at === null || typeof at !== 'object') return []
-  if (FUNCTIONS.has(at.type as string)) return [at]
-  const named = at.type === 'ObjectExpression' && method !== undefined ? (at.properties as AnyNode[]).find((prop) => !prop.computed && prop.key?.name === method) : undefined
-
-  return named === undefined ? childrenOf(at).flatMap(([, child]) => functionsIn(child, undefined)) : functionsIn(named.value, undefined)
-}
 
 /** `turn`, unless something in `body` writes its name or declares it again. */
 function stillTheTurn(turn: Turn | undefined, body: AnyNode): Turn | undefined {
@@ -101,18 +90,34 @@ function stillTheTurn(turn: Turn | undefined, body: AnyNode): Turn | undefined {
   return isAgain ? undefined : turn
 }
 
-/** `by`: the function of the file that makes it, when the body does not itself. */
+/** What leaves `loop` at its end: no turn comes after what it changes. */
+function partsThatLeave(loop: AnyNode): ReadonlySet<AnyNode> {
+  const out = new Set<AnyNode>()
+  const visit = (at: AnyNode, isInner: boolean): void => {
+    if (FUNCTIONS.has(at.type as string)) return
+    const last = at.type === 'BlockStatement' ? at.body.at(-1) : undefined
+    const leaves = last?.type === 'ReturnStatement' || (last?.type === 'BreakStatement' && !last.label && !isInner)
+    if (at.type === 'ReturnStatement' || (leaves && !someNode(at, (one) => one.type === 'ContinueStatement'))) out.add(at)
+    for (const [, child] of childrenOf(at)) visit(child, isInner || /^(?:For|While|DoWhile|Switch)/.test(at.type as string))
+  }
+  visit(loop.body, false)
+
+  return out
+}
+
+/** `by`: what the body calls for it, when the body does not make it itself. `''`: that has no name. */
 export interface Change {
   readonly by: string | undefined
 }
 
-/** `f` of `f` and `o.f`. */
-const calledName = (called: AnyNode): string | undefined => (called.type === 'Identifier' ? called.name : called.type === 'MemberExpression' && !called.computed ? called.property.name : undefined)
+/** `f` of `f` and `o.f`, `fs` of `fs[0]`. `''`: it has no name. */
+const nameOfCalled = (called: AnyNode): string => methodOf(called) ?? rootNameOf(called) ?? ''
 
 /** The change in a turn of `loop` that the web's walk would see. */
 export function changeInTurn(loop: AnyNode, walked: Walked, place: NamePlace): Change | undefined {
   const { name, fields } = walked.place
   const own = place.declared(name.name as string, name)?.node
+  const leaving = partsThatLeave(loop)
   const isTurn = (turn: Turn | undefined, index: AnyNode): boolean => turn !== undefined && unwrapped(index)?.type === 'Identifier' && unwrapped(index).name === turn.name
   /** Is `at` what the loop walks over, or something around it or in it? */
   const isNear = (at: Place | undefined): at is Place =>
@@ -134,27 +139,11 @@ export function changeInTurn(loop: AnyNode, walked: Walked, place: NamePlace): C
     const method = callee.property.name as string
     const at = placeOf(callee.object)
     if (!(MUTATING_METHODS.has(method) || COLLECTION_METHODS.has(method)) || !isNear(at) || (at.isWhole && at.fields.length < fields.length)) return false
-    if (turn?.isKey !== true || !isTurn(turn, call.arguments[0]) || !COLLECTION_METHODS.has(method)) return true
+    if (!isTurn(turn, call.arguments[0]) || !COLLECTION_METHODS.has(method)) return true
     // An entry that is taken out and put in again stands at the end, and has one more turn.
     if (method === 'delete') isTakenOut = true
 
     return method !== 'delete' && isTakenOut
-  }
-
-  /** The functions of the file that `called` stands for, when it is called or handed on. */
-  const functionsOf = (called: AnyNode, isCalled: boolean, seen: readonly AnyNode[] = []): AnyNode[] => {
-    const at = unwrapped(called)
-    if (FUNCTIONS.has(at?.type as string)) return [at]
-    const from = placeOf(at)
-    const declared = from && place.declared(from.name.name as string, from.name)
-    if (from === undefined || declared === undefined || declared.parameter || declared.node === own || seen.includes(declared.node)) return []
-    if (FUNCTIONS.has(declared.node.type as string)) return [declared.node]
-    const value = declared.node.type === 'VariableDeclarator' ? unwrapped(declared.node.init) : undefined
-    if (value?.type === 'Identifier') return functionsOf(value, isCalled, [...seen, declared.node])
-    // `const total = computed(() => …)` runs its function when it is called. `rows.filter((row) => …)` has run it.
-    if (value?.type === 'CallExpression' && !(isCalled && at.type === 'Identifier')) return []
-
-    return functionsIn(value, from.fields.at(-1))
   }
 
   const seen = new Map<AnyNode, Set<string | undefined>>()
@@ -171,28 +160,39 @@ export function changeInTurn(loop: AnyNode, walked: Walked, place: NamePlace): C
 
     return inFunction(f, parameter?.type === 'Identifier' ? stillTheTurn({ ...turn!, name: parameter.name as string }, f.body) : undefined)
   }
+  /** A function that the turn could be calling: not the one around the loop, where the change is before or after it. */
+  const isChangedInSome = (): boolean =>
+    someNode(place.program, (f) => FUNCTIONS.has(f.type as string) && !(f.start <= loop.start && f.end >= loop.end) && someNode(f.body, (at) => changesHere(at, undefined), (at) => !FUNCTIONS.has(at.type as string)))
   const inCall = (call: AnyNode, turn: Turn | undefined): Change | undefined => {
-    const args = call.arguments as AnyNode[]
+    const args = (call.arguments as AnyNode[]).map(unwrapped)
     const callee = unwrapped(call.callee)
-    if (firstChange(functionsOf(callee, true), (f) => inCalled(f, args, turn)) !== undefined) return { by: calledName(callee) }
-    if (KEEPS.has(calledName(callee) ?? '')) return undefined
+    const method = methodOf(callee)
+    const called = functionsBehind(callee, place)
+    const by = nameOfCalled(callee)
+    if (firstChange(called.functions, (f) => inCalled(f, args, turn)) !== undefined) return { by }
+    if (called.functions.length === 0 && KEEPS.has(method ?? '')) return undefined
+    if (callee.type === 'Identifier' && KEEPS.has(callee.name as string) && place.declared(callee.name as string, callee) === undefined) return undefined
+    if (called.isUnknown && !isStandard(method) && isChangedInSome()) return { by }
 
     return firstChange(args, (arg) => {
-      const given = unwrapped(arg)
       // An arrow in the body knows the names of this turn. A function of the file does not.
-      if (FUNCTIONS.has(given.type as string)) return inFunction(given, stillTheTurn(turn, given))
+      if (FUNCTIONS.has(arg.type as string)) return inFunction(arg, stillTheTurn(turn, arg))
 
-      return firstChange(functionsOf(given, false), (f) => inFunction(f, undefined)) && { by: calledName(given) }
+      return firstChange(functionsBehind(arg, place, own).functions, (f) => inFunction(f, undefined)) && { by: nameOfCalled(arg) }
     })
+  }
+  /** Is `at` itself a change? */
+  const changesHere = (at: AnyNode, turn: Turn | undefined): boolean => {
+    const targets = at.type === 'UnaryExpression' && at.operator === 'delete' ? [unwrapped(at.argument)] : targetsOf(at)
+
+    return targets.some((target) => isWriteSeen(target, turn)) || (at.type === 'CallExpression' && isCallSeen(at, turn))
   }
   const changeIn = (at: AnyNode, turn: Turn | undefined): Change | undefined => {
     // A function is looked at where it is called, or handed to a call.
-    if (FUNCTIONS.has(at.type as string)) return undefined
-    const targets = at.type === 'UnaryExpression' && at.operator === 'delete' ? [unwrapped(at.argument)] : targetsOf(at)
-    if (targets.some((target) => isWriteSeen(target, turn))) return { by: undefined }
-    if (at.type === 'CallExpression' && isCallSeen(at, turn)) return { by: undefined }
+    if (FUNCTIONS.has(at.type as string) || leaving.has(at)) return undefined
+    if (changesHere(at, turn)) return { by: undefined }
 
-    return (at.type === 'CallExpression' ? inCall(at, turn) : undefined) ?? firstChange(childrenOf(at), ([key, child]) => (TYPES.has(key) ? undefined : changeIn(child, turn)))
+    return (/^(?:Call|New)Expression$/.test(at.type as string) ? inCall(at, turn) : undefined) ?? firstChange(childrenOf(at), ([key, child]) => (TYPES.has(key) ? undefined : changeIn(child, turn)))
   }
 
   return changeIn(loop.body, stillTheTurn(walked.turn, loop.body))

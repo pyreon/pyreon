@@ -11,6 +11,7 @@ interface Size { h?: number; d: number }
 interface Tile { w?: number; size: Size }
 interface Place { x: number }
 interface Item { id: number; tag?: string; at: Place }
+interface Mark { at: number | undefined; to?: number | undefined; n: number }
 function halves(sizes: Size[]): number { let sum = 0; for (const { d } of sizes) { sum += d / 2 } return sum }
 `
 
@@ -97,6 +98,13 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   ofAnotherFieldIsWritten: ['const o = { xs: [1, 2], total: 0 }; for (const [i, x] of o.xs.entries()) { o.total += x + i } return String(o.total)', '4'],
   ofListIsReplaced: ['let xs = [1, 2]; let s = 0; for (const [i, x] of xs.entries()) { xs = [5]; s += x + i } return String(s) + xs.join()', '45'],
   ofACopy: ['const xs = [1, 2, 3]; const cut = (): void => { xs.pop() }; let s = 0; for (const [i, x] of [...xs].entries()) { cut(); s += x + i } return String(s) + String(xs.length)', '90'],
+  ofLeavesAfterItChanges: ['const xs = [1, 2, 3]; const cut = (): void => { xs.pop() }; let s = 0; for (const x of xs) { s += x; if (x === 2) { cut(); break } } return String(s) + xs.join()', '31,2'],
+  ofReturnsAfterItChanges: ["const m = new Map<string, number>([['x', 1], ['y', 2]]); const drop = (): void => { m.delete('y') }; const first = (): string => { for (const [k, v] of m) { if (v === 1) { drop(); return k } } return '' }; return first() + String(m.size)", 'x1'],
+  ofOneOfTwoFunctions: ['const xs = [1, 2, 3]; const out: number[] = []; const cut = (): void => { xs.pop() }; const once = (n: number): void => { out.push(n) }; const twice = (n: number): void => { out.push(n * 2) }; const f = xs.length > 1 ? twice : once; for (const [i, x] of xs.entries()) { f(x + i) } cut(); return out.join() + String(xs.length)', '2,6,102'],
+  ofCallsBesideAFunctionThatChanges: ["const xs = [1, 2]; const names = ['a', 'b']; const cut = (): void => { xs.pop() }; let s = ''; for (const [i, x] of xs.entries()) { const upper = names[i].toUpperCase(); s += upper + String(Math.max(x, names.indexOf('b'))) } cut(); return s + String(xs.length)", 'A1B21'],
+  inRecordThatGrows: ["const r: Record<string, number> = { a: 1, b: 2 }; for (const k in r) { r[k + '!'] = 1 } return Object.keys(r).join()", 'a,b,a!,b!'],
+  inRecordThatAFunctionChanges: ["const r: Record<string, number> = { a: 1, b: 2 }; const add = (): void => { r['b'] = 9; r['z'] = 5 }; let s = ''; for (const k in r) { add(); s += k + String(r[k]) } return s", 'a1b9'],
+  inFieldThatIsUndefined: ["const o: Mark = { at: undefined, n: 1 }; let s = ''; for (const key in o) { s += key } return s + Object.keys(o).join()", 'atnat,n'],
   inFieldsThatAreThere: ["const o: Box = { k: 5, label: 'x' }; let s = ''; for (const key in o) { s += key } return s + Object.keys(o).join()", 'klabelk,label'],
   // whole numbers
   divideByAssignment: ['let a = 7; a /= 2; return String(a)', '3.5'],
@@ -185,7 +193,6 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a list that grows while its entries are walked', 'for (const [i] of xs.entries()) { if (i < 3) xs.push(i) }', /changes `xs` while it walks over it/],
     ['a list whose next entry is written while it is walked', 'for (const [i, x] of xs.entries()) { xs[i + 1] = x }', /changes `xs` while it walks over it/],
     ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { if (pair[0] > 1) xs.pop() }', /changes `xs` while it walks over it/],
-    ['a record that grows while for…in walks it', "const r: Record<string, number> = { a: 1 }; for (const k in r) { r[k + '!'] = 1 }", /changes entries of `r`/],
     ['a list that a function makes longer while its entries are walked', 'const grow = (): void => { if (xs.length < 4) xs.push(7) }; for (const [i, x] of xs.entries()) { grow(); xs.at(i + x) }', /changes `xs` while it walks over it, in `grow`/],
     ['a list that a function makes longer', 'const grow = (): void => { if (xs.length < 4) xs.push(7) }; for (const x of xs) { grow(); xs.at(x) }', /changes `xs` while it walks over it, in `grow`/],
     ['a list that a function of a function changes', 'const cut = (): void => { xs.pop() }; const less = (): void => { cut() }; for (const x of xs) { less(); xs.at(x) }', /changes `xs` while it walks over it, in `less`/],
@@ -198,10 +205,20 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a map with a later value that a function writes', "const own = new Map<string, number>([['a', 1], ['b', 2]]); const set = (): void => { own.set('b', 9) }; for (const v of own.values()) { set(); xs.push(v) }", /changes `own` while it walks over it, in `set`/],
     ['a map whose entry is taken out and put in again', "const own = new Map<string, number>([['a', 1]]); for (const k of own.keys()) { own.delete(k); if (own.size < 4) own.set(k, 1) }", /changes `own` while it walks over it/],
     ['a set that a function makes larger', 'const own = new Set([1, 2]); const more = (): void => { if (own.size < 4) own.add(own.size + 1) }; for (const v of own) { more(); xs.push(v) }', /changes `own` while it walks over it, in `more`/],
-    ['a record that a function changes while for…in walks it', "const r: Record<string, number> = { a: 1 }; const add = (): void => { r['z'] = 5 }; for (const k in r) { add(); xs.push(k.length) }", /changes entries of `r` while it walks over them, in `add`/],
+    ['a list that one of two functions changes', 'const cut = (): void => { xs.pop() }; const stay = (): void => {}; const f = xs.length > 1 ? cut : stay; for (const [i] of xs.entries()) { f(); xs.at(i) }', /changes `xs` while it walks over it, in `f`/],
+    ['a list that one of two functions changes, chosen in the call', 'const cut = (): void => { xs.pop() }; const stay = (): void => {}; for (const [i] of xs.entries()) { (i > 0 ? cut : stay)() }', /changes `xs` while it walks over it, in a function that it calls/],
+    ['a map that a function from a list changes', "const own = new Map<string, number>([['a', 1], ['b', 2]]); const drop = (): void => { own.delete('b') }; const fs = [drop]; for (const [k] of own) { fs[0]!(); xs.push(k.length) }", /changes `own` while it walks over it, in `fs`/],
+    ['a list that the functions of a list change', 'const cut = (): void => { xs.pop() }; const fs: (() => void)[] = []; fs.push(cut); for (const [i] of xs.entries()) { fs.forEach((f) => f()); xs.at(i) }', /changes `xs` while it walks over it, in `f`/],
+    ['a set that a function changes, which a name gets later', 'const own = new Set([1, 2]); const drop = (): void => { own.delete(2) }; let f = (): void => {}; f = drop; for (const v of own) { f(); xs.push(v) }', /changes `own` while it walks over it, in `f`/],
+    ['a list that a function changes, which another one makes', 'const make = (): (() => void) => () => { xs.pop() }; for (const [i] of xs.entries()) { make()(); xs.at(i) }', /changes `xs` while it walks over it, in `make`/],
+    ['a list that a function changes, which the file cannot tell', 'const fs: (() => void)[] = []; const same = fs; same.push(() => { xs.pop() }); for (const [i] of xs.entries()) { fs[0]!(); xs.at(i) }', /changes `xs` while it walks over it, in `fs`/],
+    ['a list that a function changes, which goes to one called `set`', 'const cut = (): void => { xs.pop() }; const set = (f: () => void): void => { f() }; for (const [i] of xs.entries()) { set(cut); xs.at(i) }', /changes `xs` while it walks over it, in `cut`/],
+    ['a list that changes before another turn', 'const cut = (): void => { xs.pop() }; for (const x of xs) { if (x > 1) { cut(); if (x > 2) continue; break } }', /changes `xs` while it walks over it, in `cut`/],
     ['the entries of an object with a field that can be absent', 'const o: { a?: number; b?: number } = { a: 1 }; for (const [k, v] of Object.entries(o)) { xs.push(k.length + v) }', /no field that can be absent/],
     ['a whole number in a field that is divided', 'const p = { n: 7 }; p.n /= 2; xs.push(p.n)', /`p\.n \/= …` would cut the fraction off.*`type Double = number`/],
     ['a whole number in a list that is divided', 'const ys = [7, 2]; ys[0]! /= 2; xs.push(ys.length)', /`ys\[…\] \/= …` would cut the fraction off/],
+    ['a whole number in a field that is made smaller by a half', 'const p = { n: 7 }; p.n *= 0.5; xs.push(p.n)', /`p\.n \*= …` would cut the fraction off.*`type Double = number`/],
+    ['a whole number in a field that gets a fraction', 'const p = { n: 7 }; p.n -= xs.length / 2; xs.push(p.n)', /`p\.n -= …` would cut the fraction off/],
     ['a whole number that is divided, and starts at a count', 'let n = xs.length; n /= 2; xs.push(1)', /`n \/= …` would cut the fraction off/],
     ['the entries of something without a known type', "const ys = [{ n: 'a' }]; for (const [i, { n }] of ys.entries()) { xs.push(i + n.length) }", /`ys\.entries\(\)` has to know what `ys` is.*`const ys: Row\[\] = …`/],
     ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`.*`map\.delete\(key\)`/],

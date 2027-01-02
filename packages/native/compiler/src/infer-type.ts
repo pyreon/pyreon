@@ -29,6 +29,7 @@ import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { asAssignment, exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import { canBeAbsent } from './optional-field'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
@@ -3462,9 +3463,6 @@ export function rewriteObjectKeys(expr: ExprIR, ctx: InferenceCtx): ExprIR | nul
 
   return { kind: 'call', callee: { kind: 'member', object: { kind: 'array', elements }, property: 'filter' }, args: [isKey] }
 }
-
-/** `a?: T`, and `a: T | undefined`. */
-const canBeAbsent = (f: { readonly type: TypeIR }): boolean => f.type.kind === 'union' && f.type.branches.some((b) => b.kind === 'undefined')
 
 /**
  * The FIELD list of an object-shaped value: an inline `object` type

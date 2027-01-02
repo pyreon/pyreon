@@ -4730,7 +4730,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const cut = cutsAFraction(s, inferType(s.target, _activeInferCtx))
+      const cut = cutsAFraction(s, inferType(s.target, _activeInferCtx), inferType(s.value, _activeInferCtx))
       if (cut !== undefined) throw thrownIn(s.target, cut)
       const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed

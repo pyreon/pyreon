@@ -127,6 +127,7 @@ import type {
   TargetLanguage,
   ExtModuleItem,
 } from './types'
+import { addedUndefined, canBeAbsent } from './optional-field'
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
@@ -2773,7 +2774,7 @@ function tryStructFromObjectUnion(node: AnyNode, ctx: ParseCtx): StructIR | null
     return nonNull.length === 1 ? nonNull[0]! : t
   }
   const order: string[] = []
-  const seen = new Map<string, { core: TypeIR; count: number; sawOptional: boolean }>()
+  const seen = new Map<string, { core: TypeIR; count: number; sawOptional: boolean; isMissing: boolean }>()
   for (const fields of branches) {
     for (const f of fields) {
       const core = coreOf(f.type)
@@ -2781,7 +2782,7 @@ function tryStructFromObjectUnion(node: AnyNode, ctx: ParseCtx): StructIR | null
       const prior = seen.get(f.name)
       if (prior === undefined) {
         order.push(f.name)
-        seen.set(f.name, { core, count: 1, sawOptional: wasOptional })
+        seen.set(f.name, { core, count: 1, sawOptional: wasOptional, isMissing: canBeAbsent(f) })
       } else {
         if (typeShapeKey(prior.core) !== typeShapeKey(core)) {
           ctx.warnings.push(
@@ -2792,6 +2793,7 @@ function tryStructFromObjectUnion(node: AnyNode, ctx: ParseCtx): StructIR | null
         }
         prior.count += 1
         if (wasOptional) prior.sawOptional = true
+        if (canBeAbsent(f)) prior.isMissing = true
       }
     }
   }
@@ -2807,7 +2809,7 @@ function tryStructFromObjectUnion(node: AnyNode, ctx: ParseCtx): StructIR | null
     const required = info.count === total && !info.sawOptional
     const type: TypeIR = required
       ? info.core
-      : ({ kind: 'union', branches: [info.core, { kind: 'undefined' }] } as TypeIR)
+      : { kind: 'union', branches: [info.core, info.count < total || info.isMissing ? addedUndefined() : { kind: 'undefined' }] }
 
     return { name: fname, type }
   })
@@ -8263,13 +8265,13 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
           // printing it as `null`, as it did when the `?` was dropped here.
           const hasUndefined = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'undefined')
           const hasNull = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'null')
-          const added: TypeIR = hasNull ? { kind: 'undefined', optionalMember: true } : { kind: 'undefined' }
+          const added: TypeIR = hasNull ? { kind: 'undefined', optionalMember: true } : addedUndefined()
           const type: TypeIR =
-            m.optional !== true || hasUndefined
+            m.optional !== true
               ? fieldType
-              : fieldType.kind === 'union'
-                ? { kind: 'union', branches: [...fieldType.branches, added] }
-                : { kind: 'union', branches: [fieldType, added] }
+              : fieldType.kind !== 'union'
+                ? { kind: 'union', branches: [fieldType, added] }
+                : { ...fieldType, branches: hasUndefined ? fieldType.branches.map((b) => (b.kind === 'undefined' ? addedUndefined() : b)) : [...fieldType.branches, added] }
 
           return { name: memberName(m)!, type }
         })

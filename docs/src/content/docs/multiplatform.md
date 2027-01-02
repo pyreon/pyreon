@@ -1720,8 +1720,9 @@ instead. None is left out. What the build does not see is at the end of this par
 - **`for…of`** takes a pattern (`for (const { id } of rows)`) and walks over
   pairs: a `Map`, `list.entries()`, `Object.entries(record)`. **`for…in`** walks
   over the keys of a `Record<string, …>` or of an object of a known type, also one
-  that is written out in the function. A field that is not there is no key, also
-  for `Object.keys`. `Object.values` and `Object.entries` take the same objects.
+  that is written out in the function. Its keys come in the order of the type, and
+  a field with a `?` that has no value is no key, also for `Object.keys`.
+  `Object.values` and `Object.entries` take the same objects.
 - **Assignment**: `=`, `+=` and every other operator (`**=`, `??=`, `||=`,
   `&&=`, the bit operators), also as a value (`while ((x = next()) > 0)`,
   `a = b = 0`) and to a pattern (`[a, b] = [b, a]`). A `let` that starts at a
@@ -1739,13 +1740,13 @@ also used before the loop or in a block around it, an inner function that calls 
 that has a parameter with a default (`(n = 1) =>`) or a `...rest`, an
 object `...rest` in a pattern, a default in a pattern for a field that can be
 `null` (the web keeps the `null`; write `const a = o.a ?? 1`) or for a pattern
-in a pattern, a `for…of` or `for…in` that changes what it walks over, itself or
-in a function of the file that it calls (`list[i] = …` for the entry of this turn
-is fine), `/=` on a whole number in a field or a list, or on a count (declare
-`type Double = number` and give it that type), a `break` inside a `try` in a `case`
-on Android, and `Object.is` with `0` or with two unknown numbers, because a whole
-number has no `-0` natively. A function that nothing on a platform calls only
-gives a warning.
+in a pattern, a `for…of` that changes what it walks over, itself or in a function
+of the file that it calls (`list[i] = …` for the entry of this turn is fine, and so
+is a change before a `break`), `/=` on a whole number in a field or a list, or on a
+count, or `*= 0.5` there (declare `type Double = number` and give it that type), a
+`break` inside a `try` in a `case` on Android, and `Object.is` with `0` or with two
+unknown numbers, because a whole number has no `-0` natively. A function that
+nothing on a platform calls only gives a warning.
 
 What the build does not see: a loop whose list is changed by a function of another
 file, or by one that came in as an argument or a prop. A pattern that takes more
