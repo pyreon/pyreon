@@ -34,6 +34,9 @@ const SHAPES: [string, unknown, unknown[]][] = [
   ['only `null`', { type: 'null' }, [null]],
 ]
 
+// No type to decode into, or an answer that natively looks like none.
+const withoutComponent = ['any value', 'only `null`']
+
 const realFetch = globalThis.fetch
 
 afterEach(() => {
@@ -80,17 +83,17 @@ describe.each(['zod', 'pyreon'] as const)('free-form JSON in a native module, on
     for (const value of values) expect(await shown(GetThingData, { f: value })).toEqual({ f: value })
   })
 
-  it.each(SHAPES.filter(([name]) => name !== 'any value'))('%s, as the whole answer', async (name, schema, values) => {
+  it.each(SHAPES.filter(([name]) => !withoutComponent.includes(name)))('%s, as the whole answer', async (name, schema, values) => {
     const out = emitToDisk(folder(`${name}-whole`), spec(schema), config)
     const { GetThingData } = await out.load<{ GetThingData: DataComponent }>('things.native.tsx')
     for (const value of values) expect(await shown(GetThingData, value)).toEqual(value)
   })
 
-  it('any value, as the whole answer: the endpoint gives it as it is, and there is no component', async () => {
-    const out = emitToDisk(folder('any-whole'), spec({}), config)
+  it.each(SHAPES.filter(([name]) => withoutComponent.includes(name)))('%s, as the whole answer: the endpoint gives it as it is, and there is no component', async (name, schema, values) => {
+    const out = emitToDisk(folder(`${name}-whole`), spec(schema), config)
     const things = await out.load<{ getThing: () => Promise<unknown> }>('things.native.tsx')
     expect(Object.keys(things)).toEqual(['getThing'])
-    for (const value of SHAPES[0]![2]) {
+    for (const value of values) {
       serverAnswers(value)
       expect(await things.getThing()).toEqual(value)
     }
