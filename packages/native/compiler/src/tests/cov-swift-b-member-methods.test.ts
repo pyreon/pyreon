@@ -319,8 +319,7 @@ ${body}
   return (<Stack><Text onPress={go}>x</Text></Stack>)
 }`
 
-  // The receiver is inlined (`[String: Int]()`), so the assertions match on
-  // the METHOD each arm rewrites to, which is what the arm decides.
+  // The component keeps the collection (`@State`), and each arm rewrites the METHOD.
   it('Map: set/get/has/delete/clear each take their own arm', () => {
     const out = transform(
       MAPSRC(`    m.set('a', 1)
@@ -331,7 +330,7 @@ ${body}
       { target: 'swift' },
     ).code
     expect(out).toContain('["a"] = 1')
-    expect(out).toContain('let g = (PyreonMap<String, Int>())["a"]')
+    expect(out).toContain('let g = m["a"]')
     expect(out).toContain('!= nil)')
     expect(out).toContain('.removeValue(forKey: "a")')
     expect(out).toContain('.removeAll()')

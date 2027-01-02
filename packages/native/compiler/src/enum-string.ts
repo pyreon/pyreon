@@ -14,9 +14,9 @@
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
 import { madeIdentifier } from './binding'
-import { inferType, unwrapOptionalType } from './infer-type'
+import { inferType, mayBeNoMember, namedEnum, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
-import type { ExprIR } from './types'
+import type { ExprIR, TypeIR } from './types'
 
 /**
  * The case of the enum `enumName` whose raw value is the String `raw.text` (already emitted), for a String written into an
@@ -85,6 +85,43 @@ export function enumRawValue(emitted: string, optional: boolean): string {
   const receiver = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$`][\w$`-]*)*$/.test(emitted) ? emitted : `(${emitted})`
 
   return `${receiver}${optional ? '?.' : '.'}rawValue`
+}
+
+const SEARCHES = new Set(['includes', 'indexOf', 'lastIndexOf'])
+const TAKES_AN_ELEMENT = new Set([...SEARCHES, 'push', 'unshift', 'fill'])
+
+/** The union whose members the list holds that `callee` is a method of (`modes.push`). */
+function unionOfList({ callee }: Extract<ExprIR, { kind: 'call' }>, ctx: InferenceCtx): { element: TypeIR; name: string } | undefined {
+  if (callee.kind !== 'member' || !TAKES_AN_ELEMENT.has(callee.property)) return undefined
+  const list = unwrapOptionalType(inferType(callee.object, ctx))
+  const name = list.kind === 'array' ? namedEnum(list.element, ctx.enums) : undefined
+
+  return list.kind !== 'array' || name === undefined ? undefined : { element: list.element, name }
+}
+
+/**
+ * The type of `arg` in `modes.includes('a')` or `modes.push(mode)`, where the list holds members of a union: a text that
+ * is given to it becomes the member. `undefined` for every other call.
+ */
+export function elementArgument(e: Extract<ExprIR, { kind: 'call' }>, arg: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  const union = unionOfList(e, ctx)
+  if (union === undefined) return undefined
+
+  return typeIsOptional(inferType(arg, ctx)) ? { kind: 'union', branches: [union.element, { kind: 'null' }] } : union.element
+}
+
+/**
+ * `modes.includes(name())`, where the text may be no member: it is looked for among the texts of the list,
+ * `modes.map((m) => String(m)).includes(name())`. As a member it would be the first one of the union, and be found.
+ */
+export function searchAmongTexts(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
+  if (e.kind !== 'call' || e.callee.kind !== 'member' || !SEARCHES.has(e.callee.property) || e.args[0] === undefined) return undefined
+  const union = unionOfList(e, ctx)
+  if (union === undefined || !mayBeNoMember(e.args[0], union.name, ctx)) return undefined
+  const member = 'pyreonMember'
+  const text: ExprIR = { kind: 'arrow', params: [member], body: asStringExpr(madeIdentifier(member)) }
+
+  return { ...e, callee: { ...e.callee, object: { kind: 'call', callee: { ...e.callee, property: 'map' }, args: [text] } } }
 }
 
 /** `e` as the String TypeScript reads it: `String(e)`, which each target lowers to the raw value of an enum. */

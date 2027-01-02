@@ -224,6 +224,9 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
+  holdsFunction,
+  mayBeNoMember,
+  listOfItsAnnotation,
   annotatedBindingType,
   keepsWrittenOptional,
   localBindingType,
@@ -241,10 +244,12 @@ import {
   enumFromRawValue,
   enumRawValue,
   enumWithStringFallback,
+  elementArgument,
   isSignalRef,
   isStringKeyedIndex,
   knownNonMemberString,
   nonMemberEnumWarning,
+  searchAmongTexts,
   stringMemberOfEnum,
 } from './enum-string'
 import {
@@ -364,10 +369,12 @@ import {
   inPlaceGate,
   isInPlaceReceiver,
   markForEachBodyDiscarded,
+  readsOnlyItsValues,
   receiverRootName,
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
+import { bindTextVariables, isReadLater, keptAsState, reportKeptProblems, startValues } from './kept-values'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
@@ -759,8 +766,11 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+  // `[]` and `[.a, .b]` have their type only in the annotation.
+  const made = d.type?.kind === 'array' ? listOfItsAnnotation(d, _activeInferCtx) : undefined
+  const typed = made !== undefined && (made.elements.length === 0 || namedEnum(made.elementType, _enumTyping) !== undefined) ? `: ${swiftType(d.type!)}` : ''
 
-  return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${typed} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
@@ -870,6 +880,11 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
 
   return swiftEnumRaw(value, emitted) ?? emitted
+}
+
+/** `mode = filter()`: a variable that holds the text of a union of texts takes the text, as `.set()` on such a signal does. */
+function swiftAssigned({ target, op, value }: Extract<StatementIR, { kind: 'assign' }>, emitted: string): string {
+  return op === '=' && target.kind === 'identifier' ? swiftAtStringPosition(inferType(target, _activeInferCtx), value, emitted) : emitted
 }
 
 /**
@@ -1476,7 +1491,7 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, e.args, _exprInferCtx)
-    args = e.args.map((a) => emitSwiftExpr(a, c.indent))
+    args = emitSwiftMemberCallArgs(e, c.indent)
   }
   const lowered = swiftInPlaceForm(c, args)
   if (lowered === undefined) return undefined
@@ -1550,11 +1565,30 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       if (cmp === undefined) return undefined
       const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
 
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+      return { stmt: swiftSort((c.e.callee as { object: ExprIR }).object, cmp, obj, `(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`), value: obj }
     }
     default:
       return undefined
   }
+}
+
+/**
+ * The statement that sorts `list` where it lies (`place` in Swift). Swift ends the app when a list is read while it
+ * changes. The web sorts a copy and writes it back, so that is what a comparator gets that may read the list
+ * (`readsOnlyItsValues`).
+ */
+function swiftSort(list: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }> | undefined, place: string, by: string): string {
+  if (cmp !== undefined && readsOnlyItsValues(cmp)) return `${place}.sort${by}`
+
+  return isOptionalChain(list) ? `if let pyreonSorted = ${place}.sorted${by} { ${place} = pyreonSorted }` : `${place} = ${place}.sorted${by}`
+}
+
+/** Is there a `?.` in `user?.log`? */
+function isOptionalChain(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isOptionalChain(e.inner)
+  if (e.kind === 'index') return isOptionalChain(e.object)
+
+  return e.kind === 'member' && (e.optional === true || isOptionalChain(e.object))
 }
 
 /**
@@ -1692,7 +1726,11 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     }
   }
 
-  return e.args.map((a) => emitSwiftExpr(a, indent))
+  return e.args.map((a) => {
+    const member = elementArgument(e, a, _activeInferCtx)
+
+    return member === undefined ? emitSwiftExpr(a, indent) : emitSwiftAgainst(member, a, indent)
+  })
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -1842,6 +1880,7 @@ export function emitSwift(
   _enumNames = new Set(enums.map((e) => e.name))
   _enumCases = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
   _enumTyping = enumTyping(enums, moduleDecls)
+  bindTextVariables(components, _enumTyping)
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
   _declaredStructs = structs
@@ -2230,7 +2269,8 @@ let _componentSynth: Map<string, SwiftSynthCtx> = new Map()
  * `_n = State(initialValue: start)`. Populated while the declarations are emitted; consumed by the init block.
  */
 let _propSeededSignals: Set<string> = new Set()
-let _propSeedInits: Map<string, string> = new Map()
+/** Start values that the declaration of a state cannot have (kept-values.ts). */
+let _starts = startValues()
 /** Set while emitting a model view/action body — the factory's `self`
  * param name. Distinct from `_activePropsParamName` (which also carries it,
  * for the member-expression rewrite) so the signal-READ rewrite below can
@@ -2478,6 +2518,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  reportKeptProblems(c, 'swift', (message) => _emitWarnings.push(message))
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -2526,9 +2567,9 @@ function emitSwiftComponent(c: ComponentIR): string {
     c.decls
       .filter(
         (d): d is Extract<DeclIR, { kind: 'value' }> =>
-          d.kind === 'value' && !mutatedVars.has(d.name),
+          d.kind === 'value' && d.kept === undefined && !mutatedVars.has(d.name),
       )
-      .map((d) => [d.name, d.expr]),
+      .map((d) => [d.name, listOfItsAnnotation(d, inferCtx) ?? d.expr]),
   )
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
   // param) so the binary case can detect a mixed Int×Double operand pair and
@@ -2610,6 +2651,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     // parens for both. (Naming is a slight misnomer kept for continuity
     // with G1; could rename to `_propertyNames` in a follow-up cleanup.)
     if (d.kind === 'signal' || d.kind === 'computed') _signalNames.add(d.name)
+    if (holdsFunction(d)) _functionNames.add(d.name)
     if (d.kind === 'function') {
       _functionNames.add(d.name)
       if (d.params.length === 0) _zeroArgFnNames.add(d.name)
@@ -2753,7 +2795,9 @@ function emitSwiftComponent(c: ComponentIR): string {
   // (`item.price`) fails `swiftc -typecheck`. Side-effect only — the
   // returned string is discarded; emitSwiftDecl re-resolves to the same
   // (deterministic) synthesized name below.
-  for (const d of c.decls) {
+  // A value that the component keeps is declared as a signal is, with a wrapper of its own (kept-values.ts).
+  const stateDecls = c.decls.map((d) => keptAsState(d, (name) => inferCtx.valueConsts.get(name)))
+  for (const d of stateDecls) {
     if (d.kind === 'signal') swiftType(d.type, synth, d.name)
   }
   // Resolve each debounced binding's seed from the SOURCE signal's own
@@ -2763,11 +2807,14 @@ function emitSwiftComponent(c: ComponentIR): string {
   // valid topological order, so one forward pass with cumulative seeds
   // handles chains (`b = signal(a() * 2); c = signal(b() + 1)`).
   _siblingSignalSeeds = new Map()
+  _starts = startValues()
+  const membersOfView = c.decls.flatMap((d) => (d.kind === 'function' || d.kind === 'computed' ? [d.name] : []))
+  const readsKept: string[] = []
   const propNameSet = new Set(c.props.map((p) => p.name))
   {
     const signalsSoFar = new Set<string>()
     const seedable = new Map<string, ExprIR>()
-    for (const d of c.decls) {
+    for (const d of stateDecls) {
       if (d.kind !== 'signal') continue
       let eff = inlineValueConsts(d.initial)
       const refs = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
@@ -2777,7 +2824,16 @@ function emitSwiftComponent(c: ComponentIR): string {
         const next = substituteSiblingRead(eff, n, seed)
         if (next !== null) eff = next
       }
-      const residual = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
+      const unresolved = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
+      const kept = isLayout ? [] : c.decls.flatMap((o) => (o.kind === 'value' && o.kept !== undefined && !_starts.later.has(o.name) && unresolved.includes(o.name) ? [o] : []))
+      const residual = unresolved.filter((n) => !kept.some((o) => o.name === n))
+      if (d.kept === true && !isLayout && (residual.length > 0 || membersOfView.some((n) => exprReferencesIdent(eff, n)) || isReadLater(d.initial, signalsSoFar))) {
+        _starts.later.set(d.name, '')
+        signalsSoFar.add(d.name)
+        continue
+      }
+      if (kept.length > 0) readsKept.push(d.name, ...kept.map((o) => o.name))
+      for (const o of kept) _starts.reads.set(o.name, o.expr)
       if (residual.length > 0) {
         _emitWarnings.push(
           `signal '${d.name}': its initializer reads sibling signal(s) ` +
@@ -2800,13 +2856,12 @@ function emitSwiftComponent(c: ComponentIR): string {
     }
   }
   // Signals seeded from a prop — after sibling substitution, so `b = signal(a() * 2)` with `a = signal(props.x)` is one.
-  _propSeededSignals = new Set()
-  _propSeedInits = new Map()
+  _propSeededSignals = new Set(readsKept)
   {
     const propNames = c.props.map((p) => p.name)
     if (c.propsParamName !== undefined) propNames.push(c.propsParamName)
-    for (const d of c.decls) {
-      if (d.kind !== 'signal') continue
+    for (const d of stateDecls) {
+      if (d.kind !== 'signal' || _starts.later.has(d.name)) continue
       const eff = _siblingSignalSeeds.get(d.name) ?? inlineValueConsts(d.initial)
       if (!propNames.some((n) => exprReferencesIdent(eff, n))) continue
       if (d.storageKey === undefined) {
@@ -2885,7 +2940,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // needed; a second "does this component use responsive styles?" scanner
   // here would be a parallel implementation free to drift from it.
   const sizeClassSlot = lines.length
-  for (const d of c.decls) {
+  for (const d of stateDecls) {
     // Phase 5b: value consts are body-local `let`s (a stored `let` property
     // can't reference @State at init), emitted just below — skip here.
     if (d.kind === 'value' || pluginDeclFeatures(d)?.lifecycleOnly === true) continue
@@ -2908,7 +2963,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // property) are seeded in a generated init() (`DeclEmitter.swiftInit`). Props are threaded as init params (reproducing
   // SwiftUI's memberwise init) so the component can still take props.
   const seededDecls = swiftInitDecls(c.decls)
-  if ((seededDecls.length > 0 || _propSeedInits.size > 0) && !isLayout) {
+  if ((seededDecls.length > 0 || _starts.inits.size > 0 || _starts.later.size > 0) && !isLayout) {
     const params = c.props
       .map((p) =>
         typeIsOptional(p.type)
@@ -2924,9 +2979,12 @@ function emitSwiftComponent(c: ComponentIR): string {
       for (const line of init.lines(decl, swiftEmitContext(2))) lines.push(`    ${line}`)
     }
     // Inside init the prop names are the init PARAMETERS, so the initial value reads them directly.
-    for (const [name, initial] of _propSeedInits) {
-      lines.push(`    _${swiftIdent(name)} = State(initialValue: ${initial})`)
+    for (const [name, initial] of _starts.inits) {
+      if (_starts.reads.has(name)) lines.push(`    let ${swiftIdent(name)} = ${initial}`)
+      const wrapper = stateDecls.some((d) => d.kind === 'signal' && d.name === name && d.kept === true) ? 'PyreonKept' : 'State'
+      lines.push(`    _${swiftIdent(name)} = ${wrapper}(initialValue: ${_starts.reads.has(name) ? swiftIdent(name) : initial})`)
     }
+    for (const name of _starts.later.keys()) lines.push(`    _${swiftIdent(name)} = PyreonKept()`)
     lines.push(`  }`)
   }
   // Hosts that need component state (<PlotChart dataZoom>) register it while
@@ -2937,9 +2995,11 @@ function emitSwiftComponent(c: ComponentIR): string {
   // ViewBuilder (Swift infers the type; they may read @State properties).
   // Source order preserved so a value const can reference an earlier one.
   for (const d of c.decls) {
-    if (d.kind === 'value') {
+    if (d.kind === 'value' && d.kept === undefined) {
       lines.push(`    ${emitSwiftValueLet(d, 4)}`)
     }
+    const start = 'name' in d && typeof d.name === 'string' ? _starts.later.get(d.name) : undefined
+    if (start !== undefined) lines.push(`    let _ = _${swiftIdent(String((d as { name: string }).name))}.start(${start})`)
   }
   // While emitting a layout's body, its `<RouterView />` emits `content()`.
   _emittingLayoutComponentSwift = isLayout
@@ -3657,7 +3717,8 @@ function emitSwiftDecl(
       // (`signal(start)`, `signal(a * 2)`) types through `valueConsts` /
       // signal types in the component ctx. Object literals fall through to
       // the shared struct-name resolution.
-      const t = inferType(effInitial, _exprInferCtx)
+      const seen = [..._starts.reads].reduce((e, [name, made]) => substituteIdentifier(e, name, { kind: 'paren', inner: made }) ?? e, effInitial)
+      const t = inferType(seen, _exprInferCtx)
       anno =
         t.kind !== 'unknown'
           ? swiftType(t, synth, d.name)
@@ -3679,13 +3740,20 @@ function emitSwiftDecl(
         swiftEmitContext(0),
       )
     }
+    const wrapper = d.kept === true ? '@PyreonKept' : '@State'
+    if (_starts.later.has(d.name)) {
+      if (anno === 'Any' || anno === '[Any]') throw new Error(`[Pyreon] \`${d.name}\` needs its type: \`const ${d.name}: … = …\`. Its first value comes from the component itself, and iOS cannot tell the type from it.`)
+      _starts.later.set(d.name, initial)
+
+      return `${wrapper} private var ${swiftIdent(d.name)}: ${anno}`
+    }
     // Seeded from a prop: declared without an initializer and seeded in the generated init (see _propSeededSignals).
     if (_propSeededSignals.has(d.name) && anno !== 'Any' && anno !== '[Any]') {
-      _propSeedInits.set(d.name, initial)
-      return `@State private var ${swiftIdent(d.name)}: ${anno}`
+      _starts.inits.set(d.name, initial)
+      return `${wrapper} private var ${swiftIdent(d.name)}: ${anno}`
     }
 
-    return `@State private var ${swiftIdent(d.name)}: ${anno} = ${initial}`
+    return `${wrapper} private var ${swiftIdent(d.name)}: ${anno} = ${initial}`
   }
   if (d.kind === 'function') {
     return emitSwiftFunction(d, 'private', inferCtx)
@@ -4721,7 +4789,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? swiftAssigned(s, emitSwiftExpr(s.value, indent))
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -4789,10 +4857,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       ) {
         const obj = emitSwiftExpr(s.expr.callee.object, indent)
         const out = emitSwiftExpr(s.expr, indent)
-        if (out.startsWith(`${obj}.sorted(by: `))
-          return `${obj}.sort(by: ${out.slice(obj.length + '.sorted(by: '.length)}`
+        const copying = `${obj}.sorted`
 
-        return out
+        return out.startsWith(`${copying}(by: `) ? swiftSort(s.expr.callee.object, sortComparator(s.expr), obj, out.slice(copying.length)) : out
       }
 
       return emitSwiftExpr(s.expr, indent)
@@ -5736,7 +5803,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
   refuseNilKindDependentRead(e, (x) => inferType(x, _activeInferCtx))
   // A member of an enum value is a STRING member (`m.length`, `m.toUpperCase()`): TypeScript has no other on a
   // string-literal union. Read on its raw value, typed as the String it is (enum-string.ts).
-  const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
+  const onString = searchAmongTexts(e, _activeInferCtx) ?? stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitSwiftExpr(onString, indent)
   switch (e.kind) {
     case 'literal':
@@ -5950,7 +6017,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // An absent argument prints the web's `undefined` / `null`, not Swift's `nil` / `Optional(…)` (optional-text.ts).
         const parts = e.args.map((a) => {
           const spelling = interpolandAbsentSpelling(a, (x) => inferType(x, _activeInferCtx))
-          const text = emitSwiftExpr(a, indent)
+          // `print` writes the name of a case (`inUse`), and the web its text.
+          const text = swiftAtStringPosition({ kind: 'string' }, a, emitSwiftExpr(a, indent))
           return spelling !== null ? optionalTextCall(text, spelling) : text
         })
 
@@ -7695,7 +7763,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // literal side already became a case above (enum-string.ts).
       if (enumType !== undefined) {
         const isString = (x: ExprIR): boolean =>
-          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _activeInferCtx) && inferType(x, _activeInferCtx).kind === 'string'
+          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _activeInferCtx) && unwrapOptionalType(inferType(x, _activeInferCtx)).kind === 'string'
         if (isString(e.right)) leftStr = swiftEnumRaw(e.left, leftStr) ?? leftStr
         else if (isString(e.left)) rightStr = swiftEnumRaw(e.right, rightStr) ?? rightStr
       }
@@ -7798,10 +7866,15 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // the comparison and return positions take — this is the third and
         // last place a bare literal stands in for a case.
         const enumType = enumTypeOfExpr(e.left)
+        if (enumType !== undefined && mayBeNoMember(e.right, enumType, _activeInferCtx)) {
+          const text = emitSwiftExpr(e.left, indent)
+
+          return `(${swiftEnumRaw(e.left, text) ?? text} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.right, indent))})`
+        }
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent)))})`
+          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAtStringPosition(inferType(e.left, _activeInferCtx), e.right, swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent))))})`
         } finally {
           _activeEnumType = prev
         }
@@ -8025,12 +8098,15 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         (r) => `[${r}]`,
       )
       if (spreadConcat !== null) return spreadConcat
-      const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
+      const elT = _expectedType?.kind === 'array' ? _expectedType.element : e.elementType
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
 
-      return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+      const list = `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
+
+      // `.a` alone names no type: a const's list of members that is written where the const is read.
+      return namedEnum(e.elementType, _enumTyping) === undefined ? list : `${list} as [${swiftType(e.elementType!)}]`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -13862,7 +13938,7 @@ function resetSwiftEmitState(): void {
   _siblingSignalSeeds = new Map()
   _componentSynth = new Map()
   _propSeededSignals = new Set()
-  _propSeedInits = new Map()
+  _starts = startValues()
   _activeMemberReceiver = undefined
   _activePropsParamName = undefined
   _typedClosureLet = false

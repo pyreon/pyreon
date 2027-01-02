@@ -66,8 +66,9 @@ type Write = Site & {
 /**
  * `returned`: the value leaves the body (or closure) it is read in, so no later write of that run can reach it.
  * `onlyLoop`: a `for … of` iteration of the path, which only a write inside that loop's body can disturb.
+ * `at`: the statement of the body it stands in, not one of a closure.
  */
-type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
+type Read = Site & { path: string; returned?: boolean; onlyLoop?: number; at?: StatementIR | undefined }
 
 /** Methods whose result shares nothing with the receiver's elements (a primitive). */
 const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
@@ -89,6 +90,20 @@ export interface OuterRoots {
   readonly freshCollectionCalls?: ReadonlySet<string> | undefined
   /** File `Map` / `Set` bindings the file reads as a value somewhere: a write to one may miss a holder's copy. */
   readonly handedOnCollections?: ReadonlySet<string> | undefined
+  /** Values the component keeps (kept-values.ts): their writes are judged once for the whole component, not here. */
+  readonly kept?: ReadonlySet<string> | undefined
+  /** Gets each write that is not proven to reach the only copy. */
+  readonly onShared?: ((write: SharedWrite) => void) | undefined
+}
+
+/** A write to a local that something else holds too, as far as the check can tell. */
+export interface SharedWrite {
+  readonly root: LetStatement
+  readonly display: string
+  /** Which one, when the write is to a `Map` or a `Set`. */
+  readonly collection: 'Map' | 'Set' | 'Map or Set' | undefined
+  /** The statement of the body that hands the value on, or the name it was taken from. Nothing: it is no new value here. */
+  readonly by: StatementIR | string | undefined
 }
 
 /** The check's verdict on one body: warnings for writes it names, errors for `Map` / `Set` writes it cannot prove. */
@@ -156,11 +171,14 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
   let callbackSeq = 0
   // How many such callbacks the walk is inside: a `return` there hands a value to the call, not out of the body.
   let inCallback = 0
+  /** The statement of `stmts` the walk is in. */
+  let top: StatementIR | undefined
   const loops: number[] = []
   const site = (depth: number): Site => ({ seq, loops: [...loops], depth })
   const walk = (list: readonly StatementIR[], depth: number): void => {
     for (const s of list) {
       seq++
+      if (list === stmts) top = s
       const declared = s.kind === 'let' ? scope.decls.get(s) : undefined
       if (declared !== undefined) {
         declLoops.set(declared, [...loops])
@@ -172,7 +190,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
         s,
         {
           use: (path, closure) =>
-            reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure && inCallback === 0 }),
+            reads.push({ ...site(closure ? depth + 1 : depth), at: top, path, returned: returned && !closure && inCallback === 0 }),
           iterate: (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
           closureBody: (body) => walk(body, depth + 1),
           closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer, isCollection }, writes, store),
@@ -236,6 +254,15 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     return r.depth > dd || w.depth > dd || r.seq < w.seq || r.loops.some((l) => w.loops.includes(l) && !own.includes(l))
   }
 
+  /** Who else holds what `w` changes: the statement that hands it on, or the name it came from. */
+  const otherHolder = (w: Write): StatementIR | string | undefined => {
+    const read = reads.find((r) => before(r, w) && w.containers.some((c) => holds(r.path, c)))
+    if (read !== undefined) return read.at
+    const from = w.containers.filter((c) => !fresh(c)).flatMap((c) => stored.get(c) ?? []).find((v) => v !== UNKNOWN && unwrap(v).kind === 'identifier')
+
+    return from === undefined || from === UNKNOWN ? undefined : display(from)
+  }
+
   const out = new Map<string, string>()
   const errors = new Map<string, string>()
   for (const w of writes) {
@@ -243,6 +270,8 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
       w.root !== undefined &&
       w.containers.every(fresh) &&
       !reads.some((r) => before(r, w) && w.containers.some((c) => holds(r.path, c)))
+    const root = proven || outer.onShared === undefined ? undefined : rootDecl(w.root, scope)
+    if (root !== undefined) outer.onShared?.({ root, display: w.display, collection: w.collection?.kind, by: otherHolder(w) })
     const key = w.root ?? w.display
     // A `Map` / `Set` write: only a PROVEN one makes its local a Swift `var`; any other is a compile error, never a
     // write that builds and changes a copy (#5340).
@@ -323,7 +352,7 @@ function keepCopyingForm(call: ExprIR | undefined): void {
 }
 
 /** Array methods and constructors whose result is a NEW array (its elements are not proven fresh). */
-const FRESH_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'with'])
+export const FRESH_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'with'])
 
 /** `xs.map(f)`, `xs.slice()`, `Array.from(…)`, `str.split(sep)`, `new Array(n).fill(0)`: a new array no one else holds. */
 export function freshArrayCall(e: ExprIR): boolean {
@@ -462,7 +491,7 @@ function freeRooted(e: ExprIR, scope: Scopes): boolean {
  * whole block and the blocks inside it, a loop variable or a closure parameter shadows them (and is not judged), and
  * two `let`s of one name in two blocks are two locals.
  */
-function resolveScopes(stmts: readonly StatementIR[]): Scopes {
+export function resolveScopes(stmts: readonly StatementIR[]): Scopes {
   const ids = new WeakMap<ExprIR, string>()
   const decls = new Map<LetStatement, string>()
   const free = new WeakSet<ExprIR>()
@@ -630,7 +659,7 @@ function recordWrites(
     // value natively too, so its writes are not judged. Every other root the body does not declare (a parameter, a
     // module or component binding) is: the body cannot see who else holds it.
     const root = chainRoot(target)
-    if (root.kind === 'identifier' && scope.free.has(root) && !outer.params.has(root.name) && outer.handles.has(root.name)) return undefined
+    if (root.kind === 'identifier' && scope.free.has(root) && !outer.params.has(root.name) && (outer.handles.has(root.name) || outer.kept?.has(root.name) === true)) return undefined
     // A `Map` / `Set` module binding written itself (`M.set(…)`, not a local holding it) that the file never hands on
     // as a value: the write reaches its only copy.
     const moduleRoot = collection !== undefined && direct === root && root.kind === 'identifier' && scope.free.has(root) && !outer.params.has(root.name) && outer.collections.has(root.name)
@@ -756,6 +785,13 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
 
       return
     }
+    const text = textArguments(node)
+    if (text !== undefined) {
+      // `String(xs)` and `JSON.stringify(xs)` write a text: nothing holds `xs` afterwards.
+      for (const a of text) visit(accessPath(a, ids) === undefined ? a : indexesOf(a), inClosure)
+
+      return
+    }
     const path = accessPath(node, ids)
     if (path !== undefined) {
       use(path, inClosure)
@@ -794,6 +830,16 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     if (s.kind === 'switch') for (const c of s.cases) own.push(c.tests)
   }
   visit(own, false)
+}
+
+/** What a call that only writes a text gets: `JSON.stringify(x)`, `String(x)`, `console.log(x)`. */
+function textArguments(e: ExprIR): readonly ExprIR[] | undefined {
+  if (e.kind === 'json-stringify') return [e.arg]
+  if (e.kind !== 'call') return undefined
+  const callee = unwrap(e.callee)
+  const owner = callee.kind === 'member' ? unwrap(callee.object) : callee
+
+  return owner.kind === 'identifier' && owner.name === (callee.kind === 'member' ? 'console' : 'String') ? e.args : undefined
 }
 
 function indexesOf(e: ExprIR): ExprIR[] {

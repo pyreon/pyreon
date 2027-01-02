@@ -36,6 +36,8 @@ import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, 
 export interface InferenceCtx {
   /** Signal name → declared type. Filled from the component's decls. */
   signals: Map<string, TypeIR>
+  /** The ones of `signals` that are variables holding a function (`holdsFunction`). */
+  held?: ReadonlySet<string>
   /** Computed name → already-inferred return type. */
   computeds: Map<string, TypeIR>
   /**
@@ -175,6 +177,21 @@ export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undef
 }
 
 /**
+ * The list that `decl` starts with, as a literal that says what it holds, where the annotation knows it better: in
+ * `const jobs: Job[] = []` the literal names nothing, in `const modes: Mode[] = ['a', 'b']` its texts are members of the
+ * union, and in `const rows: Row[] = [{ id: 1, next: 'a' }, { id: 2 }]` a row may leave a field out.
+ */
+export function listOfItsAnnotation({ type, expr }: Extract<DeclIR, { kind: 'value' }>, ctx: Pick<InferenceCtx, 'enums' | 'structs'>): Extract<ExprIR, { kind: 'array' }> | undefined {
+  let made = expr
+  while (made.kind === 'paren') made = made.inner
+  if (type?.kind !== 'array' || made.kind !== 'array') return undefined
+  const { element } = type
+  const areRows = element.kind === 'typeRef' && ctx.structs.has(element.name) && made.elements.every((e) => e.kind === 'object')
+
+  return areRows || made.elements.length === 0 || namedEnum(element, ctx.enums) !== undefined ? { ...made, elementType: element } : undefined
+}
+
+/**
  * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
  * shadowed by a local), or a conditional / `??` / parenthesis whose every leaf is one, is already a value of the enum,
  * or is `undefined` / `null` (an optional enum's absent value).
@@ -199,6 +216,13 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
 
   return leaf(init, true)
 }
+
+/**
+ * Is `e` a text that may be no member of the union `enumName`? Beside a member it makes both a text, as TypeScript says:
+ * `row.mode ?? 'none'`, `row.mode ?? name()`, `modes.includes(name())`. (`.none` of a Swift optional is `nil`.)
+ */
+export const mayBeNoMember = (e: ExprIR, enumName: string, ctx: InferenceCtx): boolean =>
+  !spellsEnumCase(e, enumName, ctx) && unwrapOptionalType(inferType(e, ctx)).kind === 'string'
 
 /**
  * A type is SAFE to seed for a file-scope binding only when it names the value
@@ -528,7 +552,7 @@ function componentFnReturns(
  */
 export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): void {
   const local = decls.filter((d) => d.kind === 'function')
-  if (local.length === 0) return
+  if (local.length === 0) return typeValuesAgain(decls, ctx)
   const map = ctx.helperReturns ?? new Map<string, TypeIR>()
   for (const d of local) {
     if (d.kind !== 'function') continue
@@ -537,6 +561,20 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
     if (inferred.kind !== 'unknown') map.set(d.name, inferred)
   }
   ctx.helperReturns = map
+  typeValuesAgain(decls, ctx)
+}
+
+/** `const log = [first(), twice()]`: its type was asked for before that of the function and the computed value was known. */
+function typeValuesAgain(decls: readonly DeclIR[], ctx: InferenceCtx): void {
+  const { locals, objectLocals } = ctx
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
+  for (const d of decls) {
+    if (d.kind !== 'value' || d.type !== undefined || fullyKnown(ctx.valueConsts.get(d.name) ?? { kind: 'unknown' })) continue
+    ctx.valueConsts.set(d.name, ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
+  }
+  ctx.locals = locals
+  ctx.objectLocals = objectLocals
 }
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
@@ -600,6 +638,7 @@ export function buildInferenceCtx(
     // file-scope one, as in JS.
     helperReturns: componentFnReturns(decls, helperReturns),
     functions: functionNames(decls, props, helperReturns),
+    held: new Set(decls.flatMap((d) => (holdsFunction(d) ? [d.name] : []))),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -634,7 +673,10 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      const list = listOfItsAnnotation(d, ctx)
+      // `let user: User | null = { … }` that a function gives a new value: it may be `null` where it is read.
+      const mayBeNull = d.kept === 'reassigned' && d.type !== undefined && typeIsOptional(d.type)
+      ctx.valueConsts.set(d.name, named || list !== undefined || mayBeNull ? annotatedBindingType(d.type!, ctx.enums) : ofLiteral(inferType(d.expr, ctx), literalSource(d.expr, ctx)))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1127,6 +1169,23 @@ export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean
 }
 
 /**
+ * `let stop: (() => void) | undefined` that a function of the component changes (kept-values.ts). It is read by its bare
+ * name, as every variable is, so `stop()` and `stop?.()` are calls of it. For a signal, `f()` is the read.
+ */
+export const holdsFunction = (d: DeclIR): d is Extract<DeclIR, { kind: 'signal' }> => d.kind === 'signal' && d.kept !== undefined && typeIsFunctionOrOptionalFunction(d.type)
+
+/** What a call of such a variable gives. `ask?.()` of one that may be empty may give nothing. */
+function heldCallType({ callee, optional }: Extract<ExprIR, { kind: 'call' }>, ctx: InferenceCtx): TypeIR | undefined {
+  if (callee.kind !== 'identifier' || ctx.held?.has(callee.name) !== true) return undefined
+  const held = ctx.locals.get(callee.name) ?? ctx.signals.get(callee.name) ?? { kind: 'unknown' }
+  const made = unwrapOptionalType(held)
+  if (made.kind !== 'function' || (made.returnType.kind === 'typeRef' && made.returnType.name === 'Promise')) return { kind: 'unknown' }
+  const given = normalizeNumericAlias(made.returnType)
+
+  return optional === true && typeIsOptional(held) && given.kind !== 'unknown' ? { kind: 'union', branches: [given, { kind: 'undefined' }] } : given
+}
+
+/**
  * A property type a literal may OMIT: `undefined`, or a union with an `undefined` branch (`f?: T`, `f: T | undefined`,
  * `f?: T | null`). Not `T | null`: omitting that property is a TypeScript error, so a struct whose omitted property is
  * `T | null` is not the literal's type, and picking it would make the compiler write a `null` the source never did.
@@ -1507,11 +1566,7 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   let x = e
   while (x.kind === 'paren') x = x.inner
   if (x.kind === 'object' || x.kind === 'array') return x
-  if (x.kind === 'identifier') {
-    const own = ctx.locals.get(x.name)
-
-    return ctx.objectLocals.get(x.name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
-  }
+  if (x.kind === 'identifier') return literalOfName(x.name, ctx)
   if (x.kind === 'member') {
     const src = literalSource(x.object, ctx)
     if (src?.kind !== 'object' || (src.spreads?.length ?? 0) > 0) return undefined
@@ -1527,6 +1582,28 @@ function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
   }
 
   return undefined
+}
+
+function literalOfName(name: string, ctx: InferenceCtx): ExprIR | undefined {
+  const own = ctx.locals.get(name) ?? constType(name, ctx)
+
+  return ctx.objectLocals.get(name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
+}
+
+/** The type of a constant of the component or the file, where no other thing has that name. */
+function constType(name: string, ctx: InferenceCtx): TypeIR | undefined {
+  if (ctx.signals.has(name) || ctx.computeds.has(name)) return undefined
+
+  return ctx.valueConsts.get(name) ?? (ctx.props?.has(name) === true ? undefined : ctx.moduleConsts?.get(name))
+}
+
+/** `type` for a name that stands for `literal`: a literal without a type of its own says what its fields are. */
+function ofLiteral(type: TypeIR, literal: ExprIR | undefined): TypeIR {
+  if (type.kind !== 'unknown' || literal?.kind !== 'object') return type
+  const own: TypeIR = { ...type }
+  literalFieldTypes.set(own, literal)
+
+  return own
 }
 
 /** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
@@ -2311,6 +2388,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const ret = ext === undefined ? undefined : pluginMethodReturnType(ext, expr.callee.property)
         if (ret !== undefined) return ret
       }
+      const given = heldCallType(expr, ctx)
+      if (given !== undefined) return given
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
@@ -2809,7 +2888,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // bare `return o` is unaffected — `o`'s own type stays whatever `locals`
       // holds (never the nameless object type).
       if (objLit.kind === 'identifier') {
-        const own = ctx.locals.get(objLit.name)
+        const own = ctx.locals.get(objLit.name) ?? constType(objLit.name, ctx)
         const rec = ctx.objectLocals.get(objLit.name) ?? (own?.kind === 'unknown' ? literalFieldTypes.get(own) : undefined)
         if (rec) {
           const f = rec.fields.find((fld) => fld.name === expr.property)
@@ -3007,8 +3086,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) {
           // `s ?? maybe(1)`: a fallback that may be a nil leaves the result one, with the fallback's nils.
           const nils = nilKindsOf(fallback)
+          const union = namedEnum(unwrapped, ctx.enums)
 
-          return withNils(unwrapped, nils)
+          return withNils(union !== undefined && mayBeNoMember(expr.right, union, ctx) ? { kind: 'string' } : unwrapped, nils)
         }
 
         return fallback
@@ -3160,13 +3240,10 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // array is `[that]`; a heterogeneous / un-inferrable / empty array
       // degrades to `unknown` (safe — the prior behaviour).
       const els = expr.elements
-      // A TYPED-EMPTY array (`[] as T[]`) carries its element type — mirror it so
-      // a computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
-      if (els.length === 0) {
-        return expr.elementType !== undefined
-          ? { kind: 'array', element: expr.elementType }
-          : { kind: 'unknown' }
-      }
+      // `[] as T[]`, and the list of a const with an annotation (`listOfItsAnnotation`), carry their element type: a
+      // computed / reduce-seed over it types `[T]` instead of degrading to `Any`.
+      if (expr.elementType !== undefined) return { kind: 'array', element: expr.elementType }
+      if (els.length === 0) return { kind: 'unknown' }
       let elemType: TypeIR | undefined
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.

@@ -369,6 +369,7 @@ public struct EnvironmentValues {
 }
 
 // ---- State / Binding ----
+public protocol DynamicProperty {}
 @propertyWrapper public struct State<Value> {
   public init(wrappedValue: Value) {}
   // Real SwiftUI's State also has this label; the sync lowering seeds @State in

@@ -90,6 +90,14 @@ export interface ComponentIR {
   decls: DeclIR[]
   /** The expression the component returns. */
   returnExpr: ExprIR
+  /** Values the component keeps (kept-values.ts) that something else of it holds too. */
+  keptProblems?: readonly KeptProblem[] | undefined
+}
+
+/** `stops`: iOS copies the value for the second holder, so the iOS build stops. Android has one value and gives the message. */
+export interface KeptProblem {
+  readonly message: string
+  readonly stops: boolean
 }
 
 export interface PropIR {
@@ -163,7 +171,18 @@ export type DeclIR =
    * state-preservation primitive). `storageKey` is `undefined` for
    * regular signals — emit paths default to the non-storage shape.
    */
-  | { kind: 'signal'; name: string; type: TypeIR; initial: ExprIR; storageKey?: string }
+  | {
+      kind: 'signal'
+      name: string
+      type: TypeIR
+      initial: ExprIR
+      storageKey?: string
+      /**
+       * A plain variable of the component that its functions change (kept-values.ts). `true`: nothing on the screen follows
+       * it. `'shown'`: a field shows it and gives it back, so it is declared as state is.
+       */
+      kept?: true | 'shown'
+    }
   /**
    * Computed value via `computed(() => expr)` or `computed(() => { ... })`.
    * The legacy single-expression form populates `expr`. Multi-statement
@@ -335,6 +354,8 @@ export type DeclIR =
       name: string
       expr: ExprIR
       /** The declaration's annotation, when written — it steers an object/array literal to its named struct. */ type?: TypeIR
+      /** A function of the component changes the value in place, so the component keeps it (kept-values.ts). `reassigned`: a function also gives the name a new value. */
+      kept?: 'changed' | 'reassigned'
     }
 
 /**

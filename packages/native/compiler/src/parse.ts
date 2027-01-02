@@ -10,6 +10,8 @@ import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
+import { bindKeptValues, findKeptNames, heldFunctionWarnings, keptValue, rowValueWarnings, shownInFields, startType } from './kept-values'
+import type { KeptNames } from './kept-values'
 import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
@@ -266,6 +268,8 @@ interface ParseCtx {
   statementBlockDepth?: number
   /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
   blockParams?: ReadonlySet<string> | undefined
+  /** What the component being parsed keeps (kept-values.ts). */
+  keptNames?: KeptNames | undefined
   /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
   referenceHandles?: ReadonlySet<string> | undefined
   /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
@@ -684,6 +688,7 @@ function parsePyreonClassic(
     // component-scoped — reset before each top-level node, and reset the
     // synthetic-name counter so names stay short + deterministic per component.
     ctx.hookFieldAliases.clear()
+    ctx.keptNames = undefined
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
     ctx.staticExprsAt = new Map()
@@ -3385,6 +3390,10 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   }
 
   nameServices(body, ctx)
+  const isGivenAgain = (n: string): boolean => astReassignsIdent(body as AnyNode, n)
+  const keptNames = findKeptNames(body, isGivenAgain)
+  ctx.keptNames = keptNames
+  for (const [second, first] of keptNames.sameAs) ctx.hookFieldAliases.set(second, { object: first, path: [] })
   let bound: number | undefined
   for (const stmt of body) {
     // A name for a part holds wherever it is declared: a function above it reads it too.
@@ -3401,6 +3410,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         } else if (ctx.scopeShadows !== undefined) {
           collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
+        if (keptNames.sameAs.has(declarator.id?.name as string)) continue
         // `const listItems = other` naming a request (an endpoint) is metadata like the endpoint's own declaration: its
         // calls lower through the alias (`requestBindingName`), and it declares nothing natively. Emitted, it named
         // `other`, which no native code declares, so neither target built.
@@ -3443,9 +3453,16 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         if (decl !== null && decl.kind === 'value' && containsRenderTimeTimer(decl.expr)) {
           droppedStmtWarnings.push(renderTimeTimerWarning(name, decl.name))
         }
-        // A plain `let` that a CLOSURE reassigns is component state in everything but name. As a value-const it
-        // emits an immutable `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"),
-        // so it becomes the signal-backed `@State`/`mutableStateOf` it behaves as — reads stay bare identifiers.
+        // `const seen = new Map()` that a function changes in place: the component keeps the value (kept-values.ts).
+        const kept = decl?.kind === 'value' ? keptValue(decl, keptNames, () => reassignedInClosure(decl.name, body)) : undefined
+        if (kept !== undefined) {
+          ctx.staticExprs?.delete(kept.name)
+          decls.push(kept)
+          continue
+        }
+        // A plain `let` that a CLOSURE reassigns is kept by the component too. As a value-const it emits an immutable
+        // `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"), so it is declared as
+        // state is, with reads that stay bare identifiers. Nothing follows it, unless a field shows it and gives it back.
         if (
           decl !== null &&
           decl.kind === 'value' &&
@@ -3456,8 +3473,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           decls.push({
             kind: 'signal',
             name: decl.name,
-            type: inferTypeFromInitial(decl.expr),
+            type: startType(decl, inferTypeFromInitial(decl.expr)),
             initial: decl.expr,
+            kept: shownInFields(body).has(decl.name) ? 'shown' : true,
           })
           continue
         }
@@ -3861,12 +3879,14 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
   recordDeclinedReads(name, ctx)
+  const keptProblems = bindKeptValues(decls, returnExpr)
+  for (const w of [...heldFunctionWarnings(decls, returnExpr, propsParamName), ...rowValueWarnings(body, isGivenAgain)]) ctx.warnings.push(`${ctx.filename ?? 'input.tsx'}: ${w}`)
 
-  return { name, props, propsParamName, decls, returnExpr }
+  return { name, props, propsParamName, decls, returnExpr, ...(keptProblems.length > 0 ? { keptProblems } : {}) }
 }
 
 /**
- * A component-level helper, state or computed that shares its name with a PROP.
+ * A component-level helper, state, computed or kept value that shares its name with a PROP.
  *
  * Legal JavaScript — the prop lives at `props.edge`, the local at `edge` — and silently wrong natively. The component
  * becomes a struct / function whose props and locals share ONE namespace: Swift cannot declare `let edge` beside
@@ -3884,7 +3904,7 @@ function warnLocalShadowsProp(
   const propNames = new Set(props.map((p) => p.name))
   const seen = new Set<string>()
   for (const d of decls) {
-    if (d.kind !== 'function' && d.kind !== 'signal' && d.kind !== 'computed') continue
+    if (d.kind !== 'function' && d.kind !== 'signal' && d.kind !== 'computed' && (d.kind !== 'value' || d.kept === undefined)) continue
     if (!propNames.has(nativeNames(d.name)) || seen.has(d.name)) continue
     seen.add(d.name)
     ctx.warnings.push(
@@ -5284,7 +5304,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
     if (shaped !== undefined) return shaped
   }
   if (init.type !== 'CallExpression') {
-    return withValueDeclType({ kind: 'value', name, expr: parseExpr(init, ctx) }, node, ctx)
+    const annotation = node.id.typeAnnotation?.typeAnnotation as AnyNode | undefined
+    if (annotation === undefined) return { kind: 'value', name, expr: parseExpr(init, ctx) }
+    const type = parseTypeAnnotation(annotation, ctx)
+
+    return { kind: 'value', name, expr: parseInitialOf(type, init, ctx), type }
   }
 
   const writtenCallee = init.callee?.name as string | undefined
@@ -7454,6 +7478,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
         collectionFields: ctx.blockCollectionFields,
         freshCollectionCalls: unshadowed(ctx.freshCollectionFunctions, ctx.blockParams, undefined),
         handedOnCollections: ctx.handedOnCollections,
+        kept: ctx.keptNames?.judged,
       })
     : { warnings: [], errors: [] }
   // A `Map` / `Set` write the check could not prove reaches the only copy stops the compile: on iOS it would change a

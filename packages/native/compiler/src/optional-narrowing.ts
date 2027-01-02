@@ -29,7 +29,7 @@ import { forEachExpr } from './expr-walk'
 import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
-import { cloneIr } from './source-location'
+import { cloneIr, withFactsOf } from './source-location'
 import { forEachNestedStatement } from './statement-lists'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
@@ -495,7 +495,7 @@ export function narrowStmts(stmts: readonly StatementIR[], subject: ExprIR, bind
     }
     const next = narrowStmt(s, ex, subject, binder, inLoop)
     if (next === null) return null
-    out.push(next)
+    out.push(withFactsOf(s, next))
   }
 
   // A signal subject WRITTEN in the branch (`sel.set(…)`) would leave every later read of the binding stale — the web

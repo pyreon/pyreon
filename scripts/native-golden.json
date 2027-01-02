@@ -3242,13 +3242,13 @@
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-05.tsx|swift": {
-      "sha": "7cb00dcff5f7ac43f2c8ec7f10404a22eae34ff9db30d266b673316a6e6ad7f7",
-      "bytes": 3749,
+      "sha": "54506ee3b1f693bb7b40de2eaee23b592f777854626a9fe5996ac11b579babb1",
+      "bytes": 3755,
       "warnings": 1
     },
     "golden-fixture:hooks-fetch-05.tsx|kotlin": {
-      "sha": "f12596bfd5d822172ace4309143a243ebbcffd0c15b2934559d15b11702b3518",
-      "bytes": 4061,
+      "sha": "f3ac9c82b12099c6cc1db74bec07777948c2be5409835b8d7ba0085a7da9d43a",
+      "bytes": 4070,
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|swift": {
@@ -5772,13 +5772,13 @@
       "warnings": 0
     },
     "golden-fixture:sized-map-17.tsx|swift": {
-      "sha": "1196cec44b4ea3b4d60ff0168c10f2b172b9e91d4df947ec0a78d71b1c1c432b",
-      "bytes": 1016,
+      "sha": "12d5d926cfea9d272c0809f3054c2570a79317ff3a02af4c09dc6c115af88c47",
+      "bytes": 1026,
       "warnings": 0
     },
     "golden-fixture:sized-map-17.tsx|kotlin": {
-      "sha": "bc86ac0d5f2a30a185fae6143624fac60eb5ade623ece758f8a18c173c5ad657",
-      "bytes": 1089,
+      "sha": "615a549bf14a67fdabb7bce7f9f539315882a3a0af97212c27b165ee978e3a2f",
+      "bytes": 1099,
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|swift": {
@@ -6442,33 +6442,33 @@
       "warnings": 0
     },
     "golden-fixture:toast-11.tsx|swift": {
-      "sha": "ecff959aa29da95d9be029abea30f7278b5b59fd15b17ed931235aafaf272550",
-      "bytes": 342,
+      "sha": "e8c613a401a0487cabbc2f687b51ca3a2eb31c3b4512746ad16af840d27ad14d",
+      "bytes": 359,
       "warnings": 1
     },
     "golden-fixture:toast-11.tsx|kotlin": {
-      "sha": "51e1413ad1250415a81ec54ec2821fb52daa91ef78680d4ccf1881ef7308cb1c",
-      "bytes": 419,
+      "sha": "97259127ac4706d41388162e18fc0e94ecb450f373fc00ecbbf145962e07ede2",
+      "bytes": 429,
       "warnings": 0
     },
     "golden-fixture:toast-12.tsx|swift": {
-      "sha": "ab32834c901275e91525c7ddb214d92ff79dd37ff8eebf3bf57205a6e4a045c6",
-      "bytes": 334,
+      "sha": "4b7b3f6e741f23b76f73a8909feea9578640ccaadd096dbcf806b80b4eb912b7",
+      "bytes": 352,
       "warnings": 1
     },
     "golden-fixture:toast-12.tsx|kotlin": {
-      "sha": "30a38cc37ae4f8b2e84afe8392ab20a6ecc3339cafd170678c371a8f408fe1f3",
-      "bytes": 421,
+      "sha": "f4252c989a366b3c939473ef64f784a3b39edd44cf4653db2bafdfead4ae2c09",
+      "bytes": 430,
       "warnings": 0
     },
     "golden-fixture:toast-13.tsx|swift": {
-      "sha": "2c08b50d3c59482e623cd42bf718eef7ea4c82335c7c2809c1828e27f265e1fb",
-      "bytes": 339,
+      "sha": "fd74437c8bd1c87bce3b8986097dde01cb4ad3ccef5991a5a57fd3abea007ade",
+      "bytes": 356,
       "warnings": 1
     },
     "golden-fixture:toast-13.tsx|kotlin": {
-      "sha": "26b8af919049c7ede3a0d8992259607bfd05e75511914c61db0c302077d42491",
-      "bytes": 421,
+      "sha": "923fa26f3a6659dbf86a0852a4d58170e59b271deb880b40a3c9a9e95197f761",
+      "bytes": 431,
       "warnings": 0
     },
     "golden-fixture:toast-14.tsx|swift": {

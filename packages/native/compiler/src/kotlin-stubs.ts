@@ -100,6 +100,15 @@ fun <T> mutableStateOf(initial: T): MutableState<T> = MutableState(initial)
 
 fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 
+// com.pyreon.runtime.PyreonKept: a component's variable that nothing on the screen follows (PyreonKept.kt).
+class PyreonKept<T>(var value: T)
+
+operator fun <T> PyreonKept<T>.getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = value
+
+operator fun <T> PyreonKept<T>.setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, newValue: T) {
+  value = newValue
+}
+
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
