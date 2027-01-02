@@ -64,6 +64,8 @@ describe('positioning helpers — browser path (happy-dom)', () => {
       { name: 'starts with the button', alignX: 'left', at: 60, size: 344, start: 16, says: 'left' },
       { name: 'ends with the button', alignX: 'right', at: 213, size: 344, start: 0, says: 'right' },
       { name: 'runs out less on the other side', alignX: 'left', at: 213, size: 344, start: 0, says: 'right' },
+      { name: 'runs out as much on both sides, and wants the left', alignX: 'left', at: 136.5, size: 344, start: 16, says: 'left' },
+      { name: 'runs out as much on both sides, and wants the right', alignX: 'right', at: 136.5, size: 344, start: 0, says: 'right' },
       { name: 'is longer than the window', alignX: 'left', at: 60, size: 400, start: 0, says: 'left' },
     ] as const)('a layer below the button that $name', ({ alignX, at, size, start, says }) => {
       const { pos, resolvedAlignX } = calcDropdownVertical(rect(0, 0, size, 40), rect(100, at, 87, 30), 'bottom', alignX, 0, 0)
