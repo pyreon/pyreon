@@ -18,6 +18,7 @@ export function App() {
   const name = signal<string | null>(null)
   const xs = signal(['a', 'b'])
   const word = signal('')
+  const flag = signal<boolean | null>(null)
   const user = signal<{ name: string } | null>(null)
 
   return (
@@ -89,6 +90,8 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
   ['&& gives the 0 on its left side, as the web does', '<Text>a {n() && <Text>b</Text>}</Text>', ' ? Text(verbatim: "b") : Text(verbatim: "\\(n)"))', '__pyreonRuns.append("b") else __pyreonRuns.append("${n}")'],
   ['?? gives the left side unless it is missing', '<Text>a {name() ?? <Text>none</Text>}</Text>', '\\((name.map { name in Text(verbatim: "\\(name)") } ?? Text(verbatim: "none")))', 'when (val name = name) { null -> __pyreonRuns.append("none") else -> __pyreonRuns.append("${name}") }'],
   ['|| gives the left side unless it is empty', '<Text>a {word() || <Text>none</Text>}</Text>', '\\(!(word).isEmpty ? Text(verbatim: "\\(word)") : Text(verbatim: "none"))', 'if ((word).isNotEmpty()) __pyreonRuns.append("${word}") else __pyreonRuns.append("none")'],
+  ['|| gives no word for true', '<Text>a {n() > 1 || <Text>b</Text>}</Text>', '\\(n > 1 ? Text("") : Text(verbatim: "b"))', 'if (n > 1L) __pyreonRuns.append("") else __pyreonRuns.append("b")'],
+  ['nor does ??', '<Text>a {flag() ?? <Text>b</Text>}</Text>', '\\(flag == nil ? Text(verbatim: "b") : Text(""))', 'if (flag == null) __pyreonRuns.append("b") else __pyreonRuns.append("")'],
   ['what is for the page alone is left out, as on a text of its own', '<Text>a <Text key="k" class="c" id="i" lang="cs" title="t" data-x="1" aria-hidden="true">b</Text></Text>', 'Text(verbatim: "a b")', 'Text(text = "a b")'],
   ['<Show> with a fallback', '<Text>a <Show when={() => on()} fallback={<Text>c</Text>}>b</Show></Text>', '\\(on ? Text(verbatim: "b") : Text(verbatim: "c"))', 'if (on) __pyreonRuns.append("b") else __pyreonRuns.append("c")'],
   [
@@ -106,11 +109,11 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
 ]
 
 const STOPS: readonly [name: string, jsx: string, says: RegExp][] = [
-  ['an image', '<Heading>t<Image src="https://e.com/a.png" alt="a" /></Heading>', /input\.tsx:18:15: .*`<Image>` stands inside a text.*beside the text in an `<Inline>`/],
+  ['an image', '<Heading>t<Image src="https://e.com/a.png" alt="a" /></Heading>', /input\.tsx:19:15: .*`<Image>` stands inside a text.*beside the text in an `<Inline>`/],
   ['an icon in a condition', '<Text>a {on() ? <Icon name="check" /> : null}</Text>', /`<Icon>` stands inside a text/],
   ['a link', '<Text>see <Link to="/x">docs</Link></Text>', /`<Link>` stands inside a text.*does not wrap like a text/],
   ['a component', '<Text>a <Badge /></Text>', /`<Badge>` stands inside a text/],
-  ['a list', '<Text>{xs().map((x) => <Text>{x}</Text>)}</Text>', /input\.tsx:18:12: .*A list of elements.*\.join\(', '\)/],
+  ['a list', '<Text>{xs().map((x) => <Text>{x}</Text>)}</Text>', /input\.tsx:19:12: .*A list of elements.*\.join\(', '\)/],
   ['<For>', '<Text><For each={xs()} by={(x) => x}>{(x) => <Text>{x}</Text>}</For></Text>', /`<For>` stands inside a text.*\.join\(', '\)/],
   ['<b>', '<Text>a <b>c</b></Text>', /`<b>` stands inside a text.*`<Text weight="bold">`/],
   ['a function of <Show>', '<Text>a <Show when={user()}>{(u) => <Text>{u.name}</Text>}</Show></Text>', /a function or an operator gives stands inside a text.*Write it as a choice: `\{user\(\) \? /],

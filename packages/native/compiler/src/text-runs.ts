@@ -91,12 +91,16 @@ function runsOf(written: ExprIR, ctx: TextRunsContext): ChildIR[] {
       return all(e.children)
     case 'ternary':
       return choice(e.cond, runsOf(e.then, ctx), runsOf(e.otherwise, ctx))
-    case 'logical':
+    case 'logical': {
       if (exprContainsJsx(e.left)) break
-      if (e.op === '||') return choice(e.left, [child(e.left)], runsOf(e.right, ctx))
-      if (e.op === '??') return choice({ kind: 'comparison', op: '==', left: grouped(e.left), right: { kind: 'literal', value: null } }, runsOf(e.right, ctx), [child(e.left)])
-      // The web prints the left side of `count() && <Text>…</Text>` when it is 0.
-      return choice(e.left, runsOf(e.right, ctx), isNumber(ctx.typeOf(e.left)) ? [child(e.left)] : [])
+      // The web shows the left side unless it is `true` or `false`, and the 0 of `count() && <Text>…</Text>` too.
+      const kind = normalizeNumericAlias(unwrapOptionalType(ctx.typeOf(e.left))).kind
+      const left = kind === 'boolean' ? [] : [child(e.left)]
+      if (e.op === '||') return choice(e.left, left, runsOf(e.right, ctx))
+      if (e.op === '??') return choice({ kind: 'comparison', op: '==', left: grouped(e.left), right: { kind: 'literal', value: null } }, runsOf(e.right, ctx), left)
+
+      return choice(e.left, runsOf(e.right, ctx), kind === 'number' ? left : [])
+    }
     case 'jsx-element':
       return elementRuns(e, ctx, all, choice)
   }
@@ -127,8 +131,6 @@ function elementRuns(e: ElementIR, ctx: TextRunsContext, all: (children: readonl
   }
   throw refused(e, `\`<${e.tag}>\``, INSTEAD[e.tag] ?? `Put the \`<${e.tag}>\` beside the text in an \`<Inline>\`, or below it in a \`<Stack>\`.`)
 }
-
-const isNumber = (t: TypeIR): boolean => normalizeNumericAlias(unwrapOptionalType(t)).kind === 'number'
 
 const refused = (e: ExprIR, what: string, instead: string): Error =>
   thrownIn(e, new Error(`[Pyreon] ${what} stands inside a text. iOS and Android write a text as one string, which holds words, values and \`<Text>\`. ${instead}`))
