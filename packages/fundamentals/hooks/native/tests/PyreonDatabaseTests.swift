@@ -87,25 +87,28 @@ enum PyreonDatabaseTests {
             let aside = dir.appendingPathComponent("aside")
             let before = FileDatabaseBackend(directory: dir)
             before.insert("notes", PyreonRecord(id: "1"))
-            before.insert("notes", PyreonRecord(id: "2"))
+            before.insert("notes", PyreonRecord(id: "2", fields: ["text": "saved"]))
             try? fm.moveItem(at: file, to: aside)
             try? fm.createDirectory(at: file, withIntermediateDirectories: true)
 
             var reported: [String] = []
             let db = FileDatabaseBackend(directory: dir, onError: { op, _ in reported.append(op) })
             expect(ids(db) == [], "nothing is known")
-            expect(!db.insert("notes", PyreonRecord(id: "2", fields: ["text": "mine"])), "nothing can be saved")
+            expect(!db.insert("notes", PyreonRecord(id: "2", fields: ["text": "default"])), "nothing can be saved")
             expect(!db.insert("notes", PyreonRecord(id: "3")), "nothing can be saved")
             expect(ids(db) == ["2", "3"], "but it can be read")
             expect(Set(reported) == ["load:notes"], "reported, and no write tried: \(reported)")
 
             try? fm.removeItem(at: file)
             try? fm.moveItem(at: aside, to: file)
-            expect(ids(db) == ["1", "2", "3"], "what waited lies on top of the file")
+            expect(ids(db) == ["1", "2", "3"], "what the file does not have is added to it")
+            expect(db.get("notes", id: "2")?.fields["text"] == "saved", "what it has counts")
             expect(db.insert("notes", PyreonRecord(id: "4")), "saved")
             let relaunched = FileDatabaseBackend(directory: dir)
             expect(ids(relaunched) == ["1", "2", "3", "4"], "nothing is lost")
-            expect(relaunched.get("notes", id: "2")?.fields["text"] == "mine", "the newer one wins")
+            expect(relaunched.get("notes", id: "2")?.fields["text"] == "saved", "nobody knew the saved one, so it stays")
+            expect(db.insert("notes", PyreonRecord(id: "2", fields: ["text": "changed"])), "now it is known, and can be replaced")
+            expect(FileDatabaseBackend(directory: dir).get("notes", id: "2")?.fields["text"] == "changed", "it is replaced")
         }
     }
 

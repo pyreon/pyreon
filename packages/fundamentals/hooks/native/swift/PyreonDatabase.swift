@@ -143,10 +143,12 @@ public final class InMemoryDatabaseBackend: PyreonDatabaseBackend {
 /// next write that works saves it too, because it writes the whole collection.
 /// A file that cannot be READ is not written over: it may be locked (the device
 /// was not unlocked since it started) and still hold everything, so it is tried
-/// again at the next call. What is inserted meanwhile waits for it; a `delete`
-/// does not, because nobody knows the record. A corrupt file is an empty
-/// collection, and so is one that the app has deleted. A database that CRASHES
-/// the app when the disk is full is worse than one that says so.
+/// again at the next call. What is inserted meanwhile waits for it, and is dropped
+/// when the file turns out to have a record with that id: nobody knew that one, so
+/// the app did not mean to replace it. A `delete` does not wait, for the same
+/// reason. A corrupt file is an empty collection, and so is one that the app has
+/// deleted. A database that CRASHES the app when the disk is full is worse than one
+/// that says so.
 ///
 /// One per directory: two of them do not see each other's changes, and the last
 /// one to write would drop those of the other. Every backend over the default
@@ -243,7 +245,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
 
     /// Read the collection from the disk unless it is known. Returns false when
     /// there is a file that cannot be read; then only what was inserted since the
-    /// launch is known, and it goes on top of the file once that can be read.
+    /// launch is known. Once the file can be read it counts, and what it does not
+    /// have is added to it.
     private func load(_ collection: String) -> Bool {
         let url = fileURL(collection)
         let isSaved = fileManager.fileExists(atPath: url.path)
@@ -274,8 +277,8 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
                 onError?("load:\(collection)", error)
             }
         }
-        for id in known.order[collection] ?? [] {
-            if records[id] == nil { ids.append(id) }
+        for id in known.order[collection] ?? [] where records[id] == nil {
+            ids.append(id)
             records[id] = known.store[collection]?[id]
         }
         known.order[collection] = ids

@@ -221,24 +221,46 @@ fun testFileBackendDoesNotWriteOverAFileItCannotRead() {
     val dir = tempDbDir("unreadable")
     try {
         val file = File(dir, "notes.json")
-        FileDatabaseBackend(dir).apply { insert("notes", PyreonRecord("1")); insert("notes", PyreonRecord("2")) }
+        FileDatabaseBackend(dir).apply { insert("notes", PyreonRecord("1")); insert("notes", PyreonRecord("2", mapOf("text" to "saved"))) }
         val aside = File(dir, "aside")
         check(file.renameTo(aside) && file.mkdirs()) { "setup: the file cannot be read" }
 
         val reported = mutableListOf<String>()
         val db = FileDatabaseBackend(dir) { op, _ -> reported.add(op) }
         check(db.all("notes").isEmpty()) { "nothing is known" }
-        check(!db.insert("notes", PyreonRecord("2", mapOf("text" to "mine")))) { "nothing can be saved" }
+        check(!db.insert("notes", PyreonRecord("2", mapOf("text" to "default")))) { "nothing can be saved" }
         check(!db.insert("notes", PyreonRecord("3"))) { "nothing can be saved" }
         check(db.all("notes").map { it.id } == listOf("2", "3")) { "but it can be read" }
         check(reported.toSet() == setOf("load:notes")) { "reported, and no write tried: $reported" }
 
         check(file.delete() && aside.renameTo(file)) { "setup: the file can be read" }
-        check(db.all("notes").map { it.id } == listOf("1", "2", "3")) { "what waited lies on top of the file" }
+        check(db.all("notes").map { it.id } == listOf("1", "2", "3")) { "what the file does not have is added to it" }
+        check(db.get("notes", "2")?.fields?.get("text") == "saved") { "what it has counts" }
         check(db.insert("notes", PyreonRecord("4"))) { "saved" }
         val relaunched = FileDatabaseBackend(dir)
         check(relaunched.all("notes").map { it.id } == listOf("1", "2", "3", "4")) { "nothing is lost" }
-        check(relaunched.get("notes", "2")?.fields?.get("text") == "mine") { "the newer one wins" }
+        check(relaunched.get("notes", "2")?.fields?.get("text") == "saved") { "nobody knew the saved one, so it stays" }
+        check(db.insert("notes", PyreonRecord("2", mapOf("text" to "changed")))) { "now it is known, and can be replaced" }
+        check(FileDatabaseBackend(dir).get("notes", "2")?.fields?.get("text") == "changed") { "it is replaced" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testWhatIsSavedIsOnTheDisk() {
+    // Java records each request to put a file on the disk. Android has no such record.
+    val dir = tempDbDir("synced")
+    try {
+        val events = File(dir, "events.jfr").toPath()
+        jdk.jfr.Recording().use {
+            it.enable("jdk.FileForce").withoutThreshold()
+            it.start()
+            check(FileDatabaseBackend(File(dir, "db")).insert("notes", PyreonRecord("1"))) { "saved" }
+            it.stop()
+            it.dump(events)
+        }
+        val synced = jdk.jfr.consumer.RecordingFile.readAllEvents(events).map { File(it.getString("path")).name }
+        check(synced == listOf("notes.json.tmp")) { "before the file gets its name: $synced" }
     } finally {
         dir.deleteRecursively()
     }
@@ -404,6 +426,7 @@ fun main() {
     testFileBackendSaysWhetherAChangeIsSaved()
     testFileBackendKeepsTheFileWhenAWriteFails()
     testFileBackendDoesNotWriteOverAFileItCannotRead()
+    testWhatIsSavedIsOnTheDisk()
     testScreensOfAnAppDoNotDropEachOthersRecords()
     testAFileThatIsGoneIsAnEmptyCollection()
     testAFileThatHasComeBackIsReadAgain()

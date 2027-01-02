@@ -374,6 +374,24 @@ describe('a storage that is blocked', () => {
     expect(saved()).toEqual(['1:one', '2:two', '3:three'])
   })
 
+  it('a saved record that the page could not read counts, not the one inserted meanwhile', () => {
+    otherTabWrites(note('1', 'one'), note('2', 'saved'))
+    storage = 'blocked'
+    const db = useDatabase()
+    expect(db.get(notes, '2')).toBeNull()
+    expect(db.insert(notes, note('2', 'default'))).toBe(false)
+    expect(db.insert(notes, note('3', 'three'))).toBe(false)
+    expect(texts(db.all(notes))).toEqual(['2:default', '3:three'])
+
+    storage = 'works'
+    expect(texts(db.all(notes))).toEqual(['1:one', '2:saved', '3:three'])
+    expect(db.insert(notes, note('4', 'four'))).toBe(true)
+    expect(saved()).toEqual(['1:one', '2:saved', '3:three', '4:four'])
+    // Now it is known, and can be replaced.
+    expect(db.insert(notes, note('2', 'changed'))).toBe(true)
+    expect(saved()).toEqual(['1:one', '2:changed', '3:three', '4:four'])
+  })
+
   it('what another tab saved meanwhile counts once it can be read again', () => {
     const db = useDatabase()
     db.insert(notes, note('1', 'one'))

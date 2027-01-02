@@ -2242,11 +2242,13 @@ function useDatabase(options?: {
 
 - The records are not signals. After a change, read them again into a signal, as in the example.
 - All fields are strings. A value that JSON cannot hold, such as a `BigInt`, makes `insert` throw. On the server the store is empty, and `insert` answers `false`.
-- `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id.
-- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload. On the web a full storage takes a delete, also while a larger record waits for room.
+- `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id. If the storage could not be read when you inserted the record, and it has a record with that id, the saved one counts.
+- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload, unless a later change of the same collection is saved: that removes it too. On the web a full storage takes a delete, also while a larger record waits for room.
 - `all` and `find` give the records in the order in which they were inserted. On the web a record that had to wait for room comes after the others.
 - On iOS and Android each collection is a file in the `PyreonDatabase` folder of the app. If your app deletes the file, the collection is empty.
 - A private window saves the records and deletes them when it is closed. The browser does not say so, and `insert` answers `true` there.
+- A browser may write `localStorage` to the disk a few seconds later. If it crashes before that, a change can be missing after `true`.
+- If two browser tabs change the same collection at the same moment, one can write over the other. Records can be lost that way, also after `true`.
 - Since 0.64 `insert` answers, and `delete` answers `false` for a change that is not saved. Before, `insert` returned nothing.
 - For values that are signals, use [`@pyreon/storage`](/docs/storage).
 - In an app for iOS or Android, `resetScope('user')` does not delete the records, so `perUser` can only be `false` there. Delete them in your own sign-out.

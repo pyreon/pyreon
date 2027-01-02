@@ -54,6 +54,7 @@
 package com.pyreon.runtime
 
 import java.io.File
+import java.io.FileOutputStream
 
 /** A stored record — an id plus string fields. Mirrors the Swift
  * `PyreonRecord`. */
@@ -281,10 +282,12 @@ internal object PyreonRecordJson {
  * return false and [onError] is called; the change stays in memory, and the
  * next write that works saves it too, because it writes the whole collection.
  * A file that cannot be READ is not written over: it may still hold everything,
- * so it is tried again at the next call. What is inserted meanwhile waits for it;
- * a [delete] does not, because nobody knows the record. A corrupt file is an empty
- * collection, and so is one that the app has deleted. A database that CRASHES the
- * app when the disk is full is worse than one that says so.
+ * so it is tried again at the next call. What is inserted meanwhile waits for it,
+ * and is dropped when the file turns out to have a record with that id: nobody knew
+ * that one, so the app did not mean to replace it. A [delete] does not wait, for the
+ * same reason. A corrupt file is an empty collection, and so is one that the app has
+ * deleted. A database that CRASHES the app when the disk is full is worse than one
+ * that says so.
  *
  * One per directory: two of them do not see each other's changes, and the last
  * one to write would drop those of the other. `PyreonDatabase(context)` shares
@@ -342,7 +345,8 @@ public class FileDatabaseBackend private constructor(
 
     /** Read the collection from the disk unless it is known. Returns false when
      * there is a file that cannot be read; then only what was inserted since the
-     * launch is known, and it goes on top of the file once that can be read. */
+     * launch is known. Once the file can be read it counts, and what it does not
+     * have is added to it. */
     private fun load(collection: String): Boolean {
         val file = fileFor(collection)
         val isSaved = file.exists()
@@ -370,7 +374,7 @@ public class FileDatabaseBackend private constructor(
             if (rows == null) onError?.invoke("load:$collection", IllegalStateException("corrupt JSON"))
             rows?.forEach { put(it) }
         }
-        recordsOf(collection).forEach { put(it) }
+        recordsOf(collection).forEach { if (it.id !in records) put(it) }
         known.order[collection] = ids
         known.store[collection] = records
         known.loaded.add(collection)
@@ -393,9 +397,13 @@ public class FileDatabaseBackend private constructor(
             // The app may have deleted it.
             directory.mkdirs()
             // Write-then-rename: what is on the disk stays intact when the write
-            // fails or the app ends in the middle of it. Swift gets this from
-            // `Data.write(options: .atomic)`.
-            tmp.writeText(PyreonRecordJson.encode(recordsOf(collection)))
+            // fails or the app ends in the middle of it. The bytes are on the disk
+            // before the file gets its name, so it is whole also when the phone stops
+            // right after. Swift gets both from `Data.write(options: .atomic)`.
+            FileOutputStream(tmp).use {
+                it.write(PyreonRecordJson.encode(recordsOf(collection)).toByteArray())
+                it.channel.force(true)
+            }
             if (!tmp.renameTo(target)) throw IllegalStateException("rename failed")
             known.saved.add(collection)
             true
