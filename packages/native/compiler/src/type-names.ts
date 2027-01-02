@@ -7,7 +7,8 @@
  * imports and re-exports included:
  *
  *   - the author's name, where native code can have it;
- *   - with `_` for a character that a native name cannot hold (`Book$`), and after a word of the language (`open`);
+ *   - with `_` for a character that a native name cannot hold (`Book$`), after a word of the language (`open`),
+ *     and after the name of a built-in element or of Kotlin's platform (`Text`);
  *   - with the name of its file at the end where another type or a component has that name already (`Props_Card`), or
  *     where a file that uses the type under another name calls something else so: `import { Row } from '@pyreon/coolgrid'`
  *     beside `import type { Row as Entry } from './models'`. Of several types the only exported one keeps its name.
@@ -21,12 +22,14 @@
  * (`source-trace.ts`).
  */
 import { basename, isAbsolute, resolve } from 'node:path'
+import { isBuiltInTag } from './canonical-primitives'
 import { kotlinIdent, localBase, swiftIdent } from './identifier-safety'
 import { rebase } from './inline-hooks'
+import { KOTLIN_RESERVED_NAMES } from './kotlin-reserved-names'
 import { type ModuleIndex, pathKey } from './module-index'
 import { type Declaration, type NameTable, nameTable } from './name-table'
 import { applyEdits } from './source-trace'
-import { type RenamedBindings, Renamer } from './swift-reserved-rename'
+import { isSwiftReservedName, type RenamedBindings, Renamer } from './swift-reserved-rename'
 import { escapeRegExp } from './verbatim-call-warning'
 
 // oxc's ESTree output, read structurally.
@@ -52,6 +55,8 @@ interface FileNames {
   readonly types: ReadonlyMap<string, boolean>
   /** The types that are values as well: an `enum`. */
   readonly enums: ReadonlySet<string>
+  /** The types whose class in Kotlin a call with a block alone could make. */
+  readonly takingBlocks: ReadonlySet<string>
   readonly values: ReadonlyMap<string, DeclaredValue>
   readonly imports: ReadonlyMap<string, PassedOn>
   readonly exports: ReadonlyMap<string, PassedOn>
@@ -65,6 +70,8 @@ export interface TypeNames {
   readonly of: (path: string, name: string) => string | undefined
   /** The name of the value `name` of the file at `path`, where it is another one than the author's. */
   readonly ofValue: (path: string, name: string) => string | undefined
+  /** What the author calls the type or the value that is `native` in the app. */
+  readonly author: (native: string) => string
   /** Text with none of these, and with nothing imported under another name, has its native names already. */
   readonly others: ReadonlySet<string>
   /** Whether a file exports a type by default. */
@@ -168,6 +175,7 @@ function declaredBy(body: readonly Node[]): FileNames {
   const { listed, ...passedOn } = passedOnBy(body)
   const types = new Map<string, boolean>()
   const enums = new Set<string>()
+  const takingBlocks = new Set<string>()
   const values = new Map<string, DeclaredValue>()
   for (const stmt of body) {
     const d = stmt.declaration ?? stmt
@@ -177,6 +185,7 @@ function declaredBy(body: readonly Node[]): FileNames {
       own.push(d.id.name)
       types.set(d.id.name, isExported || types.get(d.id.name) === true)
       if (d.type === 'TSEnumDeclaration') enums.add(d.id.name)
+      if (takesBlock(d)) takingBlocks.add(d.id.name)
     } else {
       for (const { id, init } of d.type === 'VariableDeclaration' ? (d.declarations as Node[]) : [d]) {
         if (id?.type !== 'Identifier') continue
@@ -191,7 +200,7 @@ function declaredBy(body: readonly Node[]): FileNames {
     if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
   }
 
-  return { types, enums, values, ...passedOn }
+  return { types, enums, takingBlocks, values, ...passedOn }
 }
 
 /** One declaration of the app. */
@@ -237,11 +246,36 @@ function declarationOf(path: string, name: string, index: ModuleIndex, seen = ne
   return imported && follow(imported)
 }
 
-/** The name native code would have for a type `name` if the app had no other: no character it cannot hold, and no word of the language. */
-function nativeName(name: string, target: string): string {
-  const base = localBase(name)
+/** The layouts of Compose that a model of an app can share its name with: a call of the one is no call of the other, but for `takesBlock`. */
+const KOTLIN_LAYOUTS: ReadonlySet<string> = new Set(['Box', 'Column', 'Row'])
 
-  return (target === 'swift' ? swiftIdent(base) : kotlinIdent(base)) === base ? base : `${base}_`
+const isKotlinName = (name: string): boolean => KOTLIN_RESERVED_NAMES.has(name) || /^P(?:yreon|YREON_)/.test(name)
+
+/**
+ * The name native code would have for a type `name` if the app had no other: no character it cannot hold, no word of the
+ * language, and in Kotlin no name of the platform and its runtimes. Swift's own names come after (`swift-reserved-rename.ts`).
+ * A type whose call can be one of a layout (`isLayout`) has another name than that.
+ */
+function nativeName(name: string, target: string, isLayout = false): string {
+  const base = localBase(name)
+  const isFree = target === 'swift' ? swiftIdent(base) === base : kotlinIdent(base) === base && (!isKotlinName(base) || (KOTLIN_LAYOUTS.has(base) && !isLayout))
+
+  return isFree ? base : `${base}_`
+}
+
+/** Whether a component, a function or a constant cannot be called `name`: the compiler writes an element of that name, or Kotlin has it. */
+const isReservedValue = (name: string, target: string): boolean => (target === 'kotlin' ? isKotlinName(name) || isBuiltInTag(name) : isBuiltInTag(name) && !isSwiftReservedName(name))
+
+const FUNCTION_TYPES: ReadonlySet<string> = new Set(['TSFunctionType', 'TSMethodSignature'])
+
+/** Whether `Row { … }` can be a call of the class that a type is in Kotlin: its last member is a function, and it has no other that a call must give. */
+function takesBlock(d: Node): boolean {
+  const members = (d.body?.body ?? withoutMarks(d.typeAnnotation)?.members) as Node[] | undefined
+  if (members === undefined || d.type === 'TSEnumDeclaration') return false
+  const last = members.at(-1)
+  if (last === undefined) return (d.extends?.length ?? 0) > 0
+
+  return FUNCTION_TYPES.has((last.typeAnnotation?.typeAnnotation ?? last).type) && members.slice(0, -1).every((member) => member.optional === true)
 }
 
 /** `roots`, and every file of the app that one of them reaches. */
@@ -298,10 +332,12 @@ function namedByFile(shared: string, types: readonly OneType[], taken: ReadonlyS
   return names
 }
 
-/** The app's names in native code, while they are given: each type and constant by `keyOf`. */
+/** The app's names in native code, while they are given: each type and value by `keyOf`. */
 class NamesGiven {
   readonly types = new Map<string, string>()
   readonly values = new Map<string, string>()
+  /** What the author calls whatever has another name in native code, by that name. */
+  readonly authors = new Map<string, string>()
 
   /** `taken`: what a new name cannot be. `others`: the names that native code has another one for. */
   constructor(
@@ -317,18 +353,25 @@ class NamesGiven {
     for (const type of types) {
       const name = byFile.get(type) ?? native
       this.types.set(keyOf(type.path, type.name), name)
-      this.taken.add(name)
-      if (name !== type.name) this.others.add(type.name)
+      this.add(type.name, name)
     }
   }
 
   /** Give the value `name` of the file at `path` its name with `end`, and a number where that one is taken. */
-  addValue(path: string, name: string, end: string): void {
+  addValue(path: string, name: string, end: string): string {
     const wanted = `${localBase(name)}${end}`
     let native = wanted
     for (let number = 2; this.taken.has(native); number++) native = `${wanted}${number}`
-    this.taken.add(native)
     this.values.set(keyOf(path, name), native)
+    this.add(name, native)
+
+    return native
+  }
+
+  private add(name: string, native: string): void {
+    this.taken.add(native)
+    if (native === name) return
+    this.authors.set(native, name)
     this.others.add(name)
   }
 }
@@ -398,10 +441,12 @@ function givingWay(files: readonly AppFile[], target: string, index: ModuleIndex
   return files.flatMap((file) => {
     const program = programOf(file, index)
     if (program === undefined) return []
+    const own = declaredBy(program.body)
     let table: NameTable | undefined
 
-    return typesReadBy(file, declaredBy(program.body), index).filter(({ as, name }) => {
-      const native = nativeName(name, target)
+    return typesReadBy(file, own, index).filter(({ as, path, name }) => {
+      const { takingBlocks } = path === file.path ? own : namesAt(path, index)
+      const native = nativeName(name, target, takingBlocks.has(name))
 
       return as !== native && hasForAnother(native, file.path, (table ??= nameTable(program)), index)
     })
@@ -415,18 +460,22 @@ interface FileText {
 }
 
 /**
- * The files in which a type has a name that comes twice in the app, is no native one or is one of `taken`, parsed. The text
- * answers for almost every app.
+ * The files in which something has a name that comes twice in the app, is no native one or is one of `taken`, parsed. The
+ * text answers for almost every app.
  */
 function filesToName(texts: readonly FileText[], target: string, taken: ReadonlySet<string>, index: ModuleIndex): { readonly path: string; readonly names: FileNames }[] {
   const times = new Map<string, number>()
-  for (const { types } of texts) for (const name of types) times.set(nativeName(name, target), (times.get(nativeName(name, target)) ?? 0) + 1)
+  for (const { types } of texts) {
+    // Whether a type is a layout is only known once its file is parsed, so it counts under both of its names.
+    for (const native of new Set([...types].flatMap((name) => [nativeName(name, target), nativeName(name, target, true)]))) times.set(native, (times.get(native) ?? 0) + 1)
+  }
   const isType = (name: string): boolean => times.has(nativeName(name, target))
   const inValues = new Set(texts.flatMap(({ values }) => [...values].filter(isType).map((name) => nativeName(name, target))))
   const isShared = (native: string): boolean => times.get(native)! > 1 || inValues.has(native) || taken.has(native)
+  const isOther = (type: string): boolean => nativeName(type, target, true) !== type || isShared(nativeName(type, target))
 
   return texts
-    .filter(({ types, values }) => [...types].some((name) => nativeName(name, target) !== name || isShared(nativeName(name, target))) || [...values].some(isType))
+    .filter(({ types, values }) => [...types].some(isOther) || [...values].some((name) => isType(name) || isReservedValue(name, target)))
     .map(({ file }) => ({ path: file.path, names: declaredBy(statementsOf(file, index)) }))
 }
 
@@ -434,29 +483,34 @@ function typeNames(files: readonly AppFile[], target: string, index: ModuleIndex
   const texts = files.map((file) => ({ file, types: new Set(namesIn(file.source, DECLARES_TYPE)), values: new Set(namesIn(file.source, DECLARES_VALUE)) }))
   const hasDefault = texts.some(({ file, types }) => [...file.source.matchAll(DEFAULT_EXPORTS)].some(([, name, listed]) => types.has((name ?? listed)!)))
   const passedOn = files.flatMap(({ source }) => passedOnAs(source))
-  const unlike = new Set([...passedOn, ...texts.flatMap(({ types }) => [...types].filter((name) => nativeName(name, target) !== name))])
+  const unlike = new Set([...passedOn, ...texts.flatMap(({ types }) => [...types].filter((name) => nativeName(name, target, true) !== name))])
   const yielding = givingWay(files.filter(({ source }) => canCallOtherwise(source, hasDefault, unlike)), target, index)
   const without = new Set(yielding.map(({ path, name }) => keyOf(path, name)))
   const parsed = filesToName(texts, target, new Set(yielding.map(({ name }) => nativeName(name, target))), index)
   const byName = new Map<string, OneType[]>()
   for (const { path, names } of parsed) {
     for (const [name, isExported] of names.types) {
-      const native = nativeName(name, target)
+      const native = nativeName(name, target, names.takingBlocks.has(name))
       byName.set(native, [...(byName.get(native) ?? []), { path, name, isExported }])
     }
   }
-  const taken = new Set([...byName.keys(), ...(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))])
+  const taken = new Set(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))
   const given = new NamesGiven(taken, new Set(passedOn))
-  // A constant does not keep a type from its name.
-  const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
-  for (const [native, types] of byName) given.addTypes(native, types, ({ path, name }) => !values.has(native) && !without.has(keyOf(path, name)))
-  for (const { path, names } of parsed) {
-    for (const [name, { isConstant }] of names.values) if (isConstant && byName.has(nativeName(name, target))) given.addValue(path, name, 'Value')
+  const values = parsed.flatMap(({ path, names }) => [...names.values].map(([name, { isConstant }]) => ({ path, name, isConstant })))
+  // Components and functions keep a type from their name. A constant does not.
+  const inFront = new Set(values.flatMap(({ path, name, isConstant }) => (isConstant ? [] : [isReservedValue(name, target) ? given.addValue(path, name, '_') : name])))
+  for (const native of byName.keys()) taken.add(native)
+  for (const [native, types] of byName) given.addTypes(native, types, ({ path, name }) => !inFront.has(native) && !without.has(keyOf(path, name)))
+  for (const { path, name, isConstant } of values) {
+    if (!isConstant) continue
+    if (byName.has(nativeName(name, target)) || byName.has(nativeName(name, target, true))) given.addValue(path, name, 'Value')
+    else if (isReservedValue(name, target)) given.addValue(path, name, '_')
   }
   const inTexts = new Map(texts.map(({ file, types }) => [pathKey(file.path), types]))
 
   return {
     others: given.others,
+    author: (native) => given.authors.get(native) ?? native,
     hasDefault,
     ofValue: (path, name) => given.values.get(keyOf(path, name)),
     of: (path, name) => given.types.get(keyOf(path, name)) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined),
@@ -520,7 +574,7 @@ interface FileTypes extends RenamedBindings {
   readonly spaces: ReadonlyMap<string, Namespace>
   /** The names that a type reads the type of (`typeof Book`): an import of types alone can name a value for that. */
   readonly typeofs: ReadonlySet<string>
-  /** The new names of the types that it declares. */
+  /** The new names of what it declares. */
   readonly declared: readonly string[]
 }
 
@@ -544,7 +598,7 @@ function typesOf({ path, source }: AppFile, body: readonly Node[], names: TypeNa
     if (value !== name) values.set(name, value)
   }
   for (const name of new Set([...own.types.keys(), ...own.values.keys()])) add(name, declaredAs(path, name, own, names))
-  const declared = [...types.values()]
+  const declared = [...new Set([...types.values(), ...values.values()])]
   for (const stmt of body) {
     if (stmt.type !== 'ImportDeclaration') continue
     for (const sp of stmt.specifiers as Node[]) {
@@ -676,6 +730,25 @@ class TypeRenamer extends Renamer {
   }
 }
 
+/** What the app's file at `path` exports as `name`: a type and a value that no name was given for are `undefined`. */
+function exportedFrom(path: string, name: string, names: TypeNames, index: ModuleIndex): Exported | undefined {
+  const found = declarationOf(path, name, index)
+  if (found === undefined || (names.of(found.path, found.name) === undefined && names.ofValue(found.path, found.name) === undefined)) return undefined
+  const own = namesAt(found.path, index)
+  const declared = declaredAs(found.path, found.name, own, names)
+  const type = own.types.get(found.name) === true ? declared.type : undefined
+  const value = own.values.get(found.name)?.isExported === true ? declared.value : undefined
+
+  return type === undefined && value === undefined ? undefined : { ...declared, type, value }
+}
+
+/** What the app's file at `path` exports for the value that the author exports as `name`. */
+export function nativeExport(path: string, name: string, names: TypeNames, index: ModuleIndex): string {
+  const found = names.others.size === 0 ? undefined : exportedFrom(path, name, names, index)
+
+  return found === undefined ? name : found.isEnum ? found.type! : valueName(name, found)
+}
+
 /** A source with the native name of each type, and what the author calls whatever has another one there. */
 export interface TypeRename {
   readonly code: string
@@ -691,18 +764,7 @@ export function withNativeTypeNames(source: string, filename: string | undefined
   const file = fileAt(source, filename)
   const program = programOf(file, index)
   if (program === undefined) return undefined
-  const at: Others['at'] = (path, name) => {
-    const found = declarationOf(path, name, index)
-    if (found === undefined) return undefined
-    if (names.of(found.path, found.name) === undefined && names.ofValue(found.path, found.name) === undefined) return undefined
-    const own = namesAt(found.path, index)
-
-    const declared = declaredAs(found.path, found.name, own, names)
-    const type = own.types.get(found.name) === true ? declared.type : undefined
-    const value = own.values.get(found.name)?.isExported === true ? declared.value : undefined
-
-    return type === undefined && value === undefined ? undefined : { ...declared, type, value }
-  }
+  const at: Others['at'] = (path, name) => exportedFrom(path, name, names, index)
   // A file compiled from memory has none beside it.
   const isOnDisk = index.readModule(file.path) !== undefined
   const others: Others = {
@@ -746,11 +808,14 @@ function mentions(source: string, names: ReadonlySet<string>): boolean {
   return false
 }
 
-/** The comment at the top of the code of a file whose types have other names there, for a caller written by hand. */
-export function typeNamesNote({ authors, declared }: TypeRename): string {
-  if (declared.length === 0) return ''
+/** The comment at the top of `code`, the native one of a file in which something has another name, for a caller written by hand. */
+export function typeNamesNote({ authors, declared }: TypeRename, code: string): string {
+  // A component made by a factory can leave no name in the code.
+  const words = new Set(declared.length === 0 ? [] : code.match(WORDS))
+  const shown = declared.filter((native) => words.has(native))
+  if (shown.length === 0) return ''
 
-  return `// Pyreon: ${declared.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).\n`
+  return `// Pyreon: ${shown.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).\n`
 }
 
 /** `message` with the author's names. */

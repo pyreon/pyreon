@@ -4287,7 +4287,7 @@ Only for apps that also build for iOS or Android, and for tools around the nativ
 **By hand**, run `pyreon-native check` and go through what it lists:
 
 - **A guard of a route** is a plain check that can run on the phone. These are errors: a guard that waits for something, a named `async` function, a returned path, `throw redirect(…)`, and reads of `to.params`, `to.query` and `from`. So is `middleware` on a route or on the router: write a `beforeEnter`.
-- **A component of your own with the name of a built-in element**, such as `Heading`, `Stack`, `Tabs`, `Select` or `Show`, is an error where a screen uses it. For Android the same goes for `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` and `RouterView`. Give the component another name, for example `AppHeading`.
+- **A component of your own with the name of a built-in element**, such as `Heading`, `Stack`, `Tabs`, `Select` or `Show`, is an error where a screen uses it. For Android the same goes for `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` and `RouterView`. Give the component another name, for example `AppHeading`. From 0.64 on it builds under its own name.
 - **`redirect()`, `notFound()` and `throw`** in the body of a component or in a loader are errors: guard the route instead.
 - **`if (!signedIn()) router.replace('/login')`** directly in the body of a component is an error. Move it into `onMount` or `effect`.
 - **`router.beforeEach(…)`** on a router that exists already is an error. Pass the guards when you make the router. Make it in the component that renders it, and write the routes in the call:

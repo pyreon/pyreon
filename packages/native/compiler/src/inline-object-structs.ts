@@ -22,6 +22,7 @@
  * it would silently retype the field as an unrelated user type. The field is
  * left as it was and a warning names the collision, so the author can rename.
  */
+import { KOTLIN_RESERVED_NAMES } from './kotlin-reserved-names'
 import type { StructIR, TypeIR } from './types'
 
 type ObjectType = Extract<TypeIR, { kind: 'object' }>
@@ -30,6 +31,12 @@ function pascal(field: string): string {
   const parts = field.split(/[^A-Za-z0-9]+/).filter(Boolean)
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('')
 }
+
+/**
+ * The name of a type that the compiler makes from what it is part of: `BorderStrokeShape` for the object `stroke` of an
+ * interface `Border`, as Compose has a `BorderStroke`.
+ */
+export const shapeName = (name: string): string => (KOTLIN_RESERVED_NAMES.has(name) ? `${name}Shape` : name)
 
 export interface InlineObjectLiftResult {
   /** The struct with every inline object field rewritten to a named reference. */
@@ -58,16 +65,18 @@ export function liftInlineObjectStructs(
         // An empty object type has nothing to name — leave it to the existing
         // untypeable-field diagnostics rather than declare a field-less struct.
         if (t.fields.length === 0) return t
-        if (declared.has(name) || generated.has(name)) {
+        const native = shapeName(name)
+        if (declared.has(native) || generated.has(native)) {
           warnings.push(
-            `Struct ${struct.name}: the inline object type at \`${where}\` would lift to \`${name}\`, which is already declared — it stays anonymous, which is not Codable on Swift and does not compile on Kotlin. Give the shape its own name (\`type ${name}Shape = { … }\`) and reference it.`,
+            `Struct ${struct.name}: the inline object type at \`${where}\` would lift to \`${native}\`, which is already declared — it stays anonymous, which is not Codable on Swift and does not compile on Kotlin. Give the shape its own name (\`type ${native}Shape = { … }\`) and reference it.`,
           )
           return t
         }
-        generated.add(name)
+        generated.add(native)
         const fields = liftFields(t, name, where)
-        lifted.push({ name, fields })
-        return { kind: 'typeRef', name, args: [] }
+        lifted.push({ name: native, fields })
+
+        return { kind: 'typeRef', name: native, args: [] }
       }
       case 'array':
         return { kind: 'array', element: liftType(t.element, `${name}Item`, `${where}[]`) }

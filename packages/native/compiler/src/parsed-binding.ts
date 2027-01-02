@@ -64,6 +64,9 @@ export function namedTag(node: Node): NamedTag | undefined {
   return tagOf(`${node.object.name}.${node.property.name}`, place && 'names' in place ? place.names.memberBinding(node) : undefined)
 }
 
+/** What the file calls the component `named`, for a message. */
+export const writtenTag = (named: NamedTag): string => named[BOUND]?.written ?? named.tag
+
 /** Give `node`, which a step of the compiler puts in the place of the name `from`, what that one stands for. */
 export function inPlaceOf<T extends object>(node: T, from: object, name: string): T {
   const place = placeOf(from)

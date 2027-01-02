@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { EmitTarget } from '../emit-context'
 import { kotlinIdent, swiftIdent } from '../identifier-safety'
 import { parsePyreon } from '../index'
+import { KOTLIN_RESERVED_NAMES } from '../kotlin-reserved-names'
 import { createModuleIndex } from '../module-index'
 import { parseModule } from '../module-language'
 import { nameTable } from '../name-table'
@@ -643,8 +644,8 @@ const TAKEN_NAMES = (() => {
     ...[...exportRoles.values()].flatMap((roles) => [...roles.keys()]),
     ...[...unlowered.values()].flatMap(({ supported }) => [...(supported ?? [])]),
   ]
-  // A keyword, a member of a SwiftUI view and a type of the Swift runtime have a rule of their own, which a free name does not meet.
-  const isLikeAFreeName = (name: string): boolean => swiftIdent(name) === name && kotlinIdent(name) === name && !SWIFTUI_VIEW_MEMBERS.has(name) && !isSwiftReservedName(name)
+  // A keyword, a member of a SwiftUI view, a type of the Swift runtime and a name of Kotlin's platform have a rule of their own, which a free name does not meet.
+  const isLikeAFreeName = (name: string): boolean => swiftIdent(name) === name && kotlinIdent(name) === name && !SWIFTUI_VIEW_MEMBERS.has(name) && !isSwiftReservedName(name) && !KOTLIN_RESERVED_NAMES.has(name)
   // The output of the probes calls some of the `pyreon…` functions, where a prop of that name stops the build.
   const names = [...new Set([...exports, ...RUNTIME_NAMES])].filter((name) => /^(?!_?pyreon)[a-z_]\w*$/i.test(name) && isLikeAFreeName(name)).sort()
 

@@ -33,6 +33,7 @@ import { scanStateOf, type ImportedBinding } from './module-scan'
 import { FUNCTIONS } from './name-table'
 import { unwrapTypeLayers } from './plugin-ast'
 import { namesBoundBy } from './request-scope'
+import { writtenLocation } from './source-trace'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
 import { parseModule, type SyntaxTree } from './module-language'
 
@@ -81,8 +82,8 @@ export interface SourceView {
   readonly rewrite: (source: string, path: string) => string
   /** What the author calls the top-level declaration that `rewrite` spells `name`. */
   readonly written: (name: string) => string
-  /** What `rewrite` calls the top-level declaration that the author calls `name`. */
-  readonly spelled: (name: string) => string
+  /** What `rewrite` calls the export that the file at `path` has as `name`. */
+  readonly spelled: (name: string, path: string) => string
   /** Whether these are sources of a native runtime, which declare the names that an app steps aside for (`own-names.ts`). */
   readonly isRuntime: boolean
 }
@@ -631,6 +632,8 @@ export interface ImportResolution {
   readonly parse: (source: string, path: string) => ParseResult
   /** Whether an item type's owner declares it visible to other files (`ModuleItemEmitter.shared`). */
   readonly isSharedItem: (item: ExtModuleItem) => boolean
+  /** Whether an item is a component that a plugin reads from its factory (`attrs({ component: Stack })`): native code has no declaration of it. */
+  readonly isFactoryComponent: (item: ExtModuleItem) => boolean
 }
 
 const EMPTY: ImportedDeclarations = Object.freeze({
@@ -686,7 +689,7 @@ export function importedDeclarations(source: string, filename: string | undefine
         continue
       }
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
-      bindImport({ local: sp.local.name as string, exportName, spec, path: mod?.path, alias: !isRelative(spec), members: members.get(sp.local.name) ?? [] }, resolution, out)
+      bindImport({ local: sp.local.name as string, exportName, spec, at: () => writtenLocation(source, sp.start), path: mod?.path, alias: !isRelative(spec), members: members.get(sp.local.name) ?? [] }, resolution, out)
     }
   }
   carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
@@ -816,7 +819,7 @@ function namespaceWarning(local: string, spec: string, used: readonly string[]):
 /** What the member `name` of everything that the module at `path` exports binds. A member is as the author wrote it, and a declaration as `view` spells it. */
 export function resolveMember(index: ModuleIndex, path: string, name: string, view: SourceView): ResolvedExport | UnresolvedExport {
   const found = index.resolveExport(path, name, view)
-  const spelled = view.spelled(name)
+  const spelled = view.spelled(name, path)
 
   return 'reason' in found && found.standsFor === undefined && spelled !== name ? index.resolveExport(path, spelled, view) : found
 }
@@ -887,6 +890,8 @@ interface ImportSite {
   readonly local: string
   readonly exportName: string
   readonly spec: string
+  /** Its line and column in the file that has it. */
+  readonly at: () => string
   readonly path: string | undefined
   /** `spec` is a path alias, not a relative specifier. */
   readonly alias: boolean
@@ -927,7 +932,7 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
   if ('reason' in found) return isReadAsPackage(found, site.members, resolution) ? undefined : unresolved(found.reason)
   const what = declarationIn(found, resolution)
-  if (what === undefined) return undefined
+  if (what === undefined) return factoryComponentWarning(site, found, resolution)
   // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives
   // inlining is named by `inline-hooks.ts` (`remainingImportedHookCalls`), never here.
   if (quiet && !resolution.index.compiles(found.path)) return undefined
@@ -949,6 +954,15 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
   out.names.add(local)
 
   return undefined
+}
+
+/** The warning for a component that another file makes with `attrs`, `styled` or `rocketstyle`: its tag lowers as the element it is made of, in that file alone. */
+function factoryComponentWarning({ local, spec, at }: ImportSite, found: ResolvedExport, resolution: ImportResolution): string | undefined {
+  const program = resolution.index.program(found.path, resolution.view, (source) => resolution.parse(source, found.path))
+  const item = program?.moduleItems.find((one) => one.name === found.name)
+  if (item === undefined || !resolution.isFactoryComponent(item)) return undefined
+
+  return `[${at()}] \`${local}\` is imported from '${spec}', which makes it with ${item.plugin}. Native code has such a component only in that file. Export one from there that renders it, \`export function Wrapped(props: { children?: VNodeChild }) { return <${local}>{props.children}</${local}> }\`, or make \`${local}\` in this file.`
 }
 
 type Declaration = { readonly program: ParseResult } & (

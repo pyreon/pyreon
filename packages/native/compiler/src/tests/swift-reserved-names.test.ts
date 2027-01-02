@@ -188,7 +188,8 @@ export function Board() { return (<Stack><Text>{V.player.src}</Text><Text>{C.spe
     expect(single.code).toContain('struct VideoPlayer_: Codable')
     expect(single.code).toContain('var player: VideoPlayer_')
     expect(single.code).toContain('VideoPlayer_(src: "a")')
-    expect(single.code).toContain('struct ChartSpec_: Codable')
+    // Both runtimes have a `ChartSpec`, so this one has the same other name on both targets (`shapeName`).
+    expect(single.code).toContain('struct ChartSpecShape: Codable')
     // Past the note line, no bare use of the old names is left.
     expect(single.code.split('\n').slice(1).join('\n')).not.toMatch(/(?<![\w.])(?:VideoPlayer|ChartSpec)(?![\w])/)
     // In a multi-file build the new name carries the module suffix, so no two files (nor a user `VideoPlayer`, which
@@ -196,7 +197,9 @@ export function Board() { return (<Stack><Text>{V.player.src}</Text><Text>{C.spe
     const multi = transform(LIFTED, { target: 'swift', filename: 'board.tsx' }).code
     expect(multi).toMatch(/struct VideoPlayer_[a-z0-9]+: Codable/)
     // Kotlin has no such class and keeps the name.
-    expect(transform(LIFTED, { target: 'kotlin' }).code).toContain('data class VideoPlayer(')
+    const kotlin = transform(LIFTED, { target: 'kotlin' }).code
+    expect(kotlin).toContain('data class VideoPlayer(')
+    expect(kotlin).toContain('data class ChartSpecShape(')
   })
 })
 

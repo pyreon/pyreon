@@ -22,8 +22,9 @@ import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
+import { mentions } from './expr-walk'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
+import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, namesBoundIn, type StateDecl } from './module-state'
 import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -1026,6 +1027,12 @@ function swiftModuleAlias(name: string): string {
 
     return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
   }
+  // A `let` of the source can change: its alias reads and writes it each time.
+  if (vh === undefined && _moduleValues.get(name)?.mutable === true) {
+    const type = swiftType(_moduleConstTypes.get(name) ?? { kind: 'unknown' })
+
+    return `private var ${moduleAliasName(name)}: ${type} { get { ${swiftIdent(name)} } set(pyreonValue) { ${swiftIdent(name)} = pyreonValue } }`
+  }
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
@@ -1057,7 +1064,7 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
   const native = nativeNames(ref.name)
   if (
     (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
-    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
+    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleValues.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
     _swiftModuleAliases.add(ref.name)
@@ -1075,6 +1082,8 @@ let _helperReturns: Map<string, TypeIR> = new Map()
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
+/** The file-scope constants and variables by name, those of imported files too; rebuilt per file. */
+let _moduleValues: ReadonlyMap<string, ModuleDeclIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
 let _helperParamTypes: Map<string, TypeIR[]> = new Map()
 /** Object-literal argument node → the struct its parameter names (populated at the call, read by the literal emit). */
@@ -1338,6 +1347,15 @@ function swiftSpreadOverride(source: ExprIR, f: { name: string; value: ExprIR },
   const ft = def?.fields.find((x) => x.name === f.name)?.type
 
   return swiftIntoIntegerField(base.name, f.name, ft, f.value, raw)
+}
+
+/** `{ ...t, done: true }`: a copy of the source with its new values. The copy is `c`, where nothing in the object reads a `c` of the app. */
+function swiftSpreadCopy(source: ExprIR, fields: readonly { name: string; value: ExprIR }[], indent: number): string {
+  const copy = mentions([source, fields], 'c') ? '__pyreonCopy' : 'c'
+  const from = emitSwiftExpr(source, indent)
+  const overrides = fields.map((f) => `${copy}.${swiftIdent(f.name)} = ${swiftSpreadOverride(source, f, indent)}`).join('; ')
+
+  return `{ var ${copy} = ${from}; ${overrides}; return ${copy} }()`
 }
 
 /**
@@ -1914,6 +1932,7 @@ export function emitSwift(
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleValues = new Map([...moduleDecls, ...(crossFile?.moduleDecls ?? [])].map((d) => [d.name, d]))
   _activeInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -2489,7 +2508,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Shape A: pass file-scope helper return types so the computeds pre-inference
   // resolves `computed(() => dbl(21))` to `Int`, not `Any` (assigning after the
   // build would be too late — the computed type is already cached).
-  _moduleStateShadow = shadowingNames(c.decls, c.props)
+  _moduleStateShadow = namesBoundIn(c)
   // Before inference: a binding passed to a service argument takes the argument's type (#5105).
   typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
@@ -2562,7 +2581,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
+  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleValues.keys()]), pluginDeclIsCallable)
   _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
@@ -8141,18 +8160,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // no overrides left.
             return emitSwiftExpr(plan.source, indent)
           } else {
-            const target = emitSwiftExpr(plan.source, indent)
-            const overrides = plan.fields
-              .map((f) => `c.${swiftIdent(f.name)} = ${swiftSpreadOverride(plan.source, f, indent)}`)
-              .join('; ')
-
-            return `{ var c = ${target}; ${overrides}; return c }()`
+            return swiftSpreadCopy(plan.source, plan.fields, indent)
           }
         }
       }
       if (e.spreads && e.spreads.length === 1 && e.spreads[0]!.kind === 'identifier') {
         const spreadSource = e.spreads[0]!
-        const target = emitSwiftExpr(spreadSource, indent)
         // An OPTIONAL source lowers to `var c = o` where `o` is `T?`, so the
         // member assignment and the return type both fail. TypeScript accepts
         // the spread, so without this the first signal is a swiftc gate whose
@@ -8162,11 +8175,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             optionalSpreadWarning((e.spreads[0]! as Extract<ExprIR, { kind: 'identifier' }>).name),
           )
         }
-        const overrides = e.fields
-          .map((f) => `c.${swiftIdent(f.name)} = ${swiftSpreadOverride(spreadSource, f, indent)}`)
-          .join('; ')
 
-        return `{ var c = ${target}; ${overrides}; return c }()`
+        return swiftSpreadCopy(spreadSource, e.fields, indent)
       }
       // Phase 2 follow-up to the struct-emit PR — object literal with
       // no spread + field-name set matching a known struct EXACTLY
@@ -8568,7 +8578,7 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // the `@pyreon/coolgrid` Container/Row/Col). A lowering either RETAGS to a
   // built-in element, or emits through the facade.
   const lowering = findElementLowering(e)
-  if (lowering === undefined) refuseNameOfBuiltIn(e, isComponentNameSwift, 'swift')
+  if (lowering === undefined) refuseNameOfBuiltIn(e)
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
@@ -13566,13 +13576,9 @@ function emitSwiftSignalRead(e: ExprIR): string {
   // unwrapping HERE makes the un-pre-unwrapped callers (Image src) correct too
   // and removes the "caller must remember to unwrap" footgun. Idempotent —
   // unwrapAccessorArrow returns a non-arrow unchanged.
-  const expr = unwrapAccessorArrow(e)
-  // In Pyreon JSX, a bare identifier in a prop position like `when={visible}`
-  // refers to the signal accessor. In Swift, the @State variable is read by
-  // name. So `visible` → `visible`. Keyword-escape via `swiftIdent` —
-  // a user-defined signal named `class` should emit as `` `class` ``.
-  if (expr.kind === 'identifier') return swiftIdent(expr.name)
-  return emitSwiftExpr(expr, 0)
+  // A bare name (`when={visible}`) is read as everywhere else: a signal by its name, shared state through its class, a
+  // module constant beside a prop of its name through the alias.
+  return emitSwiftExpr(unwrapAccessorArrow(e), 0)
 }
 
 /** Extract a static text body if all children are JSXText / single text child. */
@@ -13831,6 +13837,7 @@ function resetSwiftEmitState(): void {
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConstTypes = new Map()
+  _moduleValues = new Map()
   _helperParamTypes = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()

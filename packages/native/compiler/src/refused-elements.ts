@@ -4,7 +4,7 @@
 import { JSX_AUTO_IMPORTS } from '@pyreon/compiler/jsx-auto-imports'
 import { activeRegistries } from './active-registries'
 import { elementBinding } from './binding'
-import { isBuiltInTag, isOfApp, KOTLIN_NAMES, WRITTEN_BY_EMITTER } from './canonical-primitives'
+import { isBuiltInTag } from './canonical-primitives'
 import { packageRoot } from './package-exports'
 import type { JsxElementIR } from './types'
 
@@ -37,34 +37,18 @@ function packageOf(tag: string): string | undefined {
 }
 
 /**
- * Stops the build where the output has the name of another element: at `<Text>` where `Text` is a component of the app, or
- * of a package that no plugin lowers, and the target would show its built-in element; and at `<Label>`, the built-in
- * `Text`, where the output would call the app's own `Text`. `isInFile` says whether a component of the app has the name.
+ * Stops the build at an element of a package that no plugin lowers with the name of a built-in one: the target would show
+ * that one. A component of the app with such a name has another one in native code (`type-names.ts`).
  */
-export function refuseNameOfBuiltIn(e: JsxElementIR, isInFile: (name: string) => boolean, target: 'swift' | 'kotlin'): void {
+export function refuseNameOfBuiltIn(e: JsxElementIR): void {
   const { tag } = e
   const binding = elementBinding(e)
-  if (binding.kind === 'package' && isBuiltInTag(tag) && !isBuiltInFrom(packageRoot(binding.module), tag)) {
-    const from = packageOf(tag)
-    const repair = from === undefined ? 'Put' : `Import \`${tag}\` from ${from} for iOS and Android, or put`
-    throw new Error(
-      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. ${repair} this element in \`<Web>\`.`,
-    )
-  }
-  if (!isInFile(tag)) return
-  if (isOfApp(e)) {
-    if (!WRITTEN_BY_EMITTER[target].has(tag)) return
-    const platform = WRITTEN_BY_EMITTER.swift.has(tag) ? 'a native build for iOS or Android' : 'a native build for Android'
-    throw new Error(
-      `[Pyreon] \`<${tag}>\` is a component of this app with the name of a built-in element, and ${platform} would show the built-in one in its place. Give the component another name, for example \`App${tag}\`.`,
-    )
-  }
-  // The Swift build gives the component of the app another name.
-  if (target === 'kotlin' && KOTLIN_NAMES[tag] === tag) {
-    throw new Error(
-      `[Pyreon] \`<${binding.written}>\` is the built-in \`${tag}\`, and a component of this app is named \`${tag}\` too: a native build for Android would call that one in its place. Give the component another name, for example \`App${tag}\`.`,
-    )
-  }
+  if (binding.kind !== 'package' || !isBuiltInTag(tag) || isBuiltInFrom(packageRoot(binding.module), tag)) return
+  const from = packageOf(tag)
+  const repair = from === undefined ? 'Put' : `Import \`${tag}\` from ${from} for iOS and Android, or put`
+  throw new Error(
+    `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. ${repair} this element in \`<Web>\`.`,
+  )
 }
 
 /** SwiftUI's names for a layout and a control. An app can write them without an import. */

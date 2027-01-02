@@ -1,10 +1,9 @@
 // Generated Kotlin must never share a package with the runtime sources (#4765).
 //
 // Kotlin resolves a bare name to a declaration of the file's OWN package before
-// a default import (`kotlin.*`), so a generated `data class Error` placed in
-// `com.pyreon.runtime` would replace `kotlin.Error` in every runtime file that
-// spells it bare — the class that breaks Swift, where every app file shares one
-// module. On Kotlin the generated code lives in `--kotlin-package`
+// a default import (`kotlin.*`), so a generated declaration in
+// `com.pyreon.runtime` would replace what a runtime file means by that bare
+// name. The generated code lives in `--kotlin-package`
 // (`com.pyreon.generated` in the examples), which no runtime file imports, so
 // the only way in is a `--kotlin-package` naming a runtime package. `build`
 // refuses those; this file keeps the refused list total over the packages the
@@ -58,8 +57,7 @@ describe('generated Kotlin stays out of the runtime packages', () => {
       }
       const ok = build({ source: src, out, target: 'kotlin', kotlinPackage: 'com.pyreon.generated' })
       expect(ok.filesCompiled).toBe(1)
-      // Kotlin keeps the user's name: only Swift renames (its runtime shares the app module).
-      expect(ok.outputs[0]!.code).toContain('data class Error(')
+      expect(ok.outputs[0]!.code).toContain('data class Error_(')
     } finally {
       rmSync(src, { recursive: true, force: true })
       rmSync(out, { recursive: true, force: true })

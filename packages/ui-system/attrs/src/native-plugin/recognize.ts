@@ -12,17 +12,19 @@
 // lowers via the canonical / Element path. Mirrors the styled(Prim) frontend —
 // styled injects a `style`; attrs injects default attrs.
 //
-// SCOPE (v1): a base that is a CANONICAL primitive or `@pyreon/elements` Element;
+// SCOPE (v1): a base that is a CANONICAL primitive, `@pyreon/elements` Element or a component that the file makes itself;
 // LITERAL default-attr values (theme tokens resolve like everywhere else). The
 // callback form `.attrs((props) => ({ … }))` (dynamic, reads props) + `.config`
 // (base swap) / `.statics` / `.compose` are walked-through / dropped — v1.
 // ============================================================================
 
 import {
+  BOUND,
   namedTag,
   isCanonicalPrimitive,
   isStyleBasePrimitive,
   resolveThemeToken,
+  writtenTag,
   type ThemeTable,
   type ExprIR,
 } from '@pyreon/native-compiler/plugin-api'
@@ -130,10 +132,14 @@ export function parseAttrsDefn(
   const component = readComponentField(unwrap((head.arguments as AnyNode[])?.[0]), name, warnings)
   if (!component) return null
   const base = component.tag
-  if (!isCanonicalPrimitive(base) && !isStyleBasePrimitive(base)) {
+  const binding = component[BOUND]
+  // A component that the file made in this way too stands on an element in the end.
+  const isMade = binding?.kind === 'app' && binding.is === 'value' && binding.from === undefined
+  if (!isMade && !isCanonicalPrimitive(base) && !isStyleBasePrimitive(base)) {
+    const written = writtenTag(component)
     warnings.push(
-      `attrs(${base}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
-        `(Stack/Text/Button/…) or @pyreon/elements Element lowers to native — '${base}' has no native ` +
+      `attrs(${written}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
+        `(Stack/Text/Button/…), an @pyreon/elements Element or a component that this file makes lowers to native — '${written}' has no native ` +
         `primitive, so <${name}> was left unresolved.`,
     )
     return null

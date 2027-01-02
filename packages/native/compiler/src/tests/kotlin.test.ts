@@ -114,11 +114,12 @@ describe('Pyreon → Kotlin emit', () => {
 
   it('07 — <Show> conditional', () => {
     expect(emit('07-show.tsx')).toMatchInlineSnapshot(`
-      "// Pyreon TS-compat extensions
+      "// Pyreon: \`Toggle\` → \`Toggle_\`: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).
+      // Pyreon TS-compat extensions
       private val <T> List<T>.length: Long get() = size.toLong()
 
       @Composable
-      fun Toggle() {
+      fun Toggle_() {
         var visible by remember { mutableStateOf(true) }
         if (visible) {
           Text(text = "Visible")

@@ -443,9 +443,6 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a callback tha
     ['a renamed field of a destructured hook', byAccessor("(on() ? 'x' : 'y') + r.name"), /reads `on` from/, { pre: HOOKS, body: 'const { value: on } = useToggle(false)' }],
     ['a nested field of a destructured object', byAccessor('c + r.name'), /reads `c` from/, { body: "const { a, b: { c } } = { a: 'x', b: { c: 'y' } }" }],
     ['an element of a destructured array', byAccessor('first + r.name'), /reads `first` from/, { body: "const [first, second] = ['x', 'y']" }],
-    // The web reads the module's; natively a prop is read by its bare name.
-    ['a module-scope const spelled like a prop', byAccessor('category + r.name'), /reads the module-scope `category`, and the component `T` has a prop of the same name.*Rename one of them/],
-    ['a module-scope const spelled like a prop, in `data`', byData('rows().filter((r) => r.name === category)'), /`data` reads the module-scope `category`, and the component `T` has a prop/],
     ['an object literal in an accessor', byAccessor('lab({ a: props.category })'), /reads `props\.category` from/],
     ['an object literal in a rowId', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => lab({ a: query() }) + String(r.id) }`, /`rowId` reads `query` from/],
     ['an object literal in a filterFn', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => lab({ a: props.category }) === q }`, /`filterFn` reads `props\.category` from/],
@@ -466,7 +463,16 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a callback tha
     ['the parameter of a Map built from pairs', byAccessor(`new Map([r].map((query) => [query.name, 1])).get('a') ?? 0`)],
     ['a nested parameter spelled like a signal', byAccessor(`[r.name].map((query) => query + '!')`)],
     ['a nested local spelled like a signal', byAccessor(`[r.name].map((n) => { const query = n + '!'; return query })`)],
+    ['a module-scope const spelled like a prop', byAccessor('category + r.name')],
+    ['a module-scope const spelled like a prop, in a filterFn', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === category + q }`],
+    ['a module-scope const spelled like a prop, in `data`', byData('rows().filter((r) => r.name === category)')],
   ]
+
+  it('a module-scope const spelled like a prop is the module value, not the prop', () => {
+    const { code } = holding(byAccessor('category + r.name'), target, { body: 'const shown = props.category' })
+    expect(code).toMatch(/\b__pyreonFn_category \+ r\.name/)
+    expect(code).toMatch(target === 'swift' ? /private let __pyreonFn_category = category/ : /private val __pyreonFn_category( = | get\(\) = )category/)
+  })
 
   it.each(own)('one reading %s compiles with no warning', (_label, options) => {
     expect(warningsOf(options, target)).toEqual([])

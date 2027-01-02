@@ -20,7 +20,7 @@ import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, namesBoundIn } from './module-state'
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -221,6 +221,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
+import { shapeName } from './inline-object-structs'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
   enumBranchesAsString,
@@ -1106,6 +1107,8 @@ let _moduleScopes: ComponentScopes | undefined
  * goes on to the top-level function.
  */
 let _activeFunctionProps: ReadonlyMap<string, number> = new Map()
+/** All its props when it reads them as `props.x`: a module function or constant that is read as a value is hidden by any of them. */
+let _activePropNames: ReadonlySet<string> = new Set()
 /** Module callables referenced through their alias in this file: each gets one `private val` at file scope. */
 let _kotlinModuleAliases: Set<string> = new Set()
 
@@ -1132,7 +1135,7 @@ function isCallableLocal(name: string): boolean {
   return typeIsFunctionOrOptionalFunction(_kotlinExprInferCtx.locals.get(name))
 }
 
-/** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
+/** The file-scope alias of a module callable or constant a prop hides (`__pyreonFn_fmt`). */
 const moduleAliasName = (name: string): string => `__pyreonFn_${name}`
 
 /**
@@ -1146,17 +1149,16 @@ function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identif
 }
 
 /**
- * How a reference to a module callable is spelled at `ref`: its own name, or its file-scope alias when a
+ * How a reference to a module callable or constant is spelled at `ref`: its own name, or its file-scope alias when a
  * function-typed prop of the component taking as many arguments has the same name (`props.fmt() + fmt()` would
- * otherwise call the prop twice).
+ * otherwise call the prop twice), or any prop where it is read as a value (`props.unit + unit`).
  */
 function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
-  const propArity = _activeFunctionProps.get(nativeNames(ref.name))
+  const native = nativeNames(ref.name)
   const arity = _componentScopes?.arity(ref)
   if (
-    propArity !== undefined &&
-    (arity === undefined || arity === propArity) &&
-    _scopeModuleFunctions.has(ref.name) &&
+    (arity === undefined ? _activePropNames.has(native) : _activeFunctionProps.get(native) === arity) &&
+    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleValues.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
     _kotlinModuleAliases.add(ref.name)
@@ -1229,9 +1231,12 @@ function kotlinModuleAlias(name: string): string {
 
     return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
   }
-  const target = _moduleClosureNames.has(name) ? kotlinIdent(name) : `::${kotlinIdent(name)}`
+  if (_moduleClosureNames.has(name)) return `private val ${moduleAliasName(name)} = ${kotlinIdent(name)}`
+  // A `let` of the source can change: its alias reads and writes it each time.
+  if (_moduleValues.get(name)?.mutable === true) return `private var ${moduleAliasName(name)}\n  get() = ${kotlinIdent(name)}\n  set(pyreonValue) { ${kotlinIdent(name)} = pyreonValue }`
+  if (!_helperFnNames.has(name)) return `private val ${moduleAliasName(name)} get() = ${kotlinIdent(name)}`
 
-  return `private val ${moduleAliasName(name)} = ${target}`
+  return `private val ${moduleAliasName(name)} = ::${kotlinIdent(name)}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -1242,6 +1247,8 @@ let _helperReturns: Map<string, TypeIR> = new Map()
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
+/** The file-scope constants and variables by name, those of imported files too; rebuilt per file. */
+let _moduleValues: ReadonlyMap<string, ModuleDeclIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
 const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 /**
@@ -1523,6 +1530,7 @@ export function emitKotlin(
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleValues = new Map([...moduleDecls, ...(crossFile?.moduleDecls ?? [])].map((d) => [d.name, d]))
   _kotlinExprInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -2058,14 +2066,16 @@ function emitKotlinComponent(c: ComponentIR): string {
   // enum context.
   _signalEnumTypes = new Map()
   // Module state the component does not shadow reads like a signal (module-state.ts).
-  _signalNames = new Set([..._moduleStateNamesKt].filter((n) => !shadowingNames(c.decls, c.props).has(n)))
+  _moduleStateShadowKt = namesBoundIn(c)
+  _signalNames = new Set([..._moduleStateNamesKt].filter((n) => !_moduleStateShadowKt.has(n)))
   // Seed with file-scope helper names so a `dbl(21)` call in this component
   // resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
+  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleValues.keys()]), pluginDeclIsCallable)
+  _activePropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _activeFunctionProps = new Map(
     c.propsParamName === undefined
       ? []
@@ -2136,7 +2146,6 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Write-site float widening — mirror of the Swift emitter's call; see
   // infer-type.ts:widenFloatSignals. Idempotent (safe if Swift ran first).
   widenFloatSignals(c, _kotlinStructDefs, _moduleConstTypes, _moduleItems)
-  _moduleStateShadowKt = shadowingNames(c.decls, c.props)
   // Before inference: a binding passed to a service argument takes the argument's type (#5105).
   typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
@@ -2373,6 +2382,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
   _componentScopes = undefined
+  _activePropNames = new Set()
   _activeFunctionProps = new Map()
   _serviceBindingsKotlin = new Map()
   _asyncDeclsKotlin = []
@@ -4237,7 +4247,7 @@ function registerKotlinSynthClass(
   ctx: KotlinCtx,
   derivedName: string,
 ): string {
-  let name = derivedName
+  let name = shapeName(derivedName)
   const taken = ctx.synthesizedDataClasses.find((s) => s.name === name)
   if (taken !== undefined) {
     // Same name, same shape: the class this type already is. A DIFFERENT shape under the derived name (two inline
@@ -7145,7 +7155,7 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // Library elements claimed by a registered element lowering — see the Swift
   // dispatcher; the registry and import guard are shared.
   const lowering = findElementLowering(e)
-  if (lowering === undefined) refuseNameOfBuiltIn(e, isComponentNameKotlin, 'kotlin')
+  if (lowering === undefined) refuseNameOfBuiltIn(e)
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
@@ -11998,9 +12008,8 @@ function emitKotlinSignalRead(e: ExprIR): string {
   // `<Image src={() => url()} />`) must READ the value, not emit a Kotlin
   // lambda `{ url }` (→ `model = { url }`, which Coil renders wrong).
   // Idempotent for the callers that already pre-unwrap.
-  const expr = unwrapAccessorArrow(e)
-  if (expr.kind === 'identifier') return kotlinIdent(expr.name)
-  return emitKotlinExpr(expr, 0)
+  // A bare name is read as everywhere else — see emit-swift's emitSwiftSignalRead.
+  return emitKotlinExpr(unwrapAccessorArrow(e), 0)
 }
 
 function extractStaticText(children: ChildIR[]): string | null {
@@ -12265,11 +12274,13 @@ function resetKotlinEmitState(): void {
   _scopeModuleFunctions = new Set()
   _componentScopes = undefined
   _moduleScopes = undefined
+  _activePropNames = new Set()
   _activeFunctionProps = new Map()
   _kotlinModuleAliases = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConstTypes = new Map()
+  _moduleValues = new Map()
   _helperParamTypesKotlin = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()

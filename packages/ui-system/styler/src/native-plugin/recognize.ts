@@ -3,6 +3,7 @@ import {
   isCanonicalPrimitive,
   resolveThemeToken,
   unwrapTypeLayers,
+  writtenTag,
   type ThemeTable,
   type ExprIR,
 } from '@pyreon/native-compiler/plugin-api'
@@ -59,10 +60,11 @@ export function parseStyledDefn(
   if (!component?.tag) return null
   const prim = component.tag
   if (!isCanonicalPrimitive(prim)) {
-    const printedArg = firstArg.type === 'Identifier' ? prim : `'${prim}'`
+    const written = writtenTag(component)
+    const printedArg = firstArg.type === 'Identifier' ? written : `'${written}'`
     ctx.warnings.push(
       `styled(${printedArg}) on '${name}': only styled() wrapping a CANONICAL @pyreon/primitives ` +
-        `component (Stack/Text/Button/Press/Field/…) lowers to native — '${prim}' has no native ` +
+        `component (Stack/Text/Button/Press/Field/…) lowers to native — '${written}' has no native ` +
         `primitive, so <${name}> was left unresolved. Wrap a canonical primitive, or use a Layer-4 adapter.`,
     )
     return null

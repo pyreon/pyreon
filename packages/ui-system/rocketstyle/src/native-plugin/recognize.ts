@@ -37,6 +37,7 @@ import {
   DEFAULT_THEME,
   resolveThemeToken,
   PRESSED_STATE_IDENT,
+  writtenTag,
   type ThemeTable,
   type ExprIR,
 } from '@pyreon/native-compiler/plugin-api'
@@ -149,9 +150,10 @@ export function parseRocketstyleDefn(
   if (component === undefined) return null // not a rocketstyle-over-anything chain
   const prim = component.tag
   if (!isCanonicalPrimitive(prim) && !isStyleBasePrimitive(prim)) {
+    const written = writtenTag(component)
     warnings.push(
-      `rocketstyle(...)({ component: ${prim} }) on '${name}': only a CANONICAL @pyreon/primitives ` +
-        `base (Stack/Text/Button/…) lowers to native — '${prim}' has no native primitive, so <${name}> ` +
+      `rocketstyle(...)({ component: ${written} }) on '${name}': only a CANONICAL @pyreon/primitives ` +
+        `base (Stack/Text/Button/…) lowers to native — '${written}' has no native primitive, so <${name}> ` +
         `was left unresolved. Base your multiplatform component on a canonical primitive.`,
     )
     return null

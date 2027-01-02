@@ -85,7 +85,7 @@ function reachedNames(module: ParseResult, declarations: ReadonlyMap<string, Dec
 
 /** The names `component` declares itself, a declined declaration among them: a read of one is not a read of the file's. */
 function ownNames(component: ComponentIR, module: ParseResult): ReadonlySet<string> {
-  const owners = [...componentScope(component, () => false).owners].filter(([, owner]) => owner !== 'hidden').map(([name]) => name)
+  const owners = componentScope(component, () => false).owners.keys()
 
   return new Set([...owners, ...(module.refusals ?? []).filter((r) => r.component === component.name).flatMap((r) => r.names)])
 }

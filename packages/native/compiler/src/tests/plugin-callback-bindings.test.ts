@@ -270,7 +270,7 @@ describe('callback binding extension contracts', () => {
               kotlin: () => [],
             },
           },
-          calls: { useBox: () => ({ type: 'box', payload: { unit: 'Unit' } }) },
+          calls: { useBox: () => ({ type: 'box', payload: { unit: 'Length' } }) },
           decls: {
             box: {
               ...box,
@@ -295,7 +295,7 @@ describe('callback binding extension contracts', () => {
       return ctx.target === 'swift' ? box.swift(d, ctx) : (box.kotlin(d, ctx) as string)
     }
     const src =
-      `const Unit = defineUnit(); ` + source('<Text>x</Text>')
+      `const Length = defineUnit(); ` + source('<Text>x</Text>')
     for (const target of ['swift', 'kotlin'] as const) c.transform(src, { target })
     expect(seen[0]).toContain('.swiftCheck(label, v)')
     expect(seen[1]).toContain('.kotlinCheck(label, v)')

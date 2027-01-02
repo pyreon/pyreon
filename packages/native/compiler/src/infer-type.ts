@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { bindingOf } from './binding'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -2248,8 +2249,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
-      // post-rewrite in the emit) — the declared prop type.
-      const pr = ctx.props?.get(expr.name)
+      // post-rewrite in the emit) — the declared prop type. `rate` beside `props.rate` is what the file declares.
+      const pr = bindingOf(expr)?.kind === 'app' ? undefined : ctx.props?.get(expr.name)
       if (pr) return pr
       const mc = ctx.moduleConsts?.get(expr.name)
       if (mc) return mc
