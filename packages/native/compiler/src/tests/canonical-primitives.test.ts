@@ -506,7 +506,7 @@ describe('Phase B — <Press> emit (un-styled clickable wrapper)', () => {
 
   it('Kotlin: <Press padding={3}> combines layout modifier with .clickable()', () => {
     const out = tx(`<Press onPress={fn} padding={3}><Text>tap</Text></Press>`, 'kotlin')
-    expect(out).toContain('Modifier.padding(12.dp).clickable(onClick = { fn() })')
+    expect(out).toContain('Modifier.clickable(onClick = { fn() }).padding(12.dp)')
   })
 })
 

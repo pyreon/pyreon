@@ -531,7 +531,9 @@ button, which is tinted text rather than a filled button.
 ### Press
 
 Makes anything tappable, with no button styling of its own. Use it for
-clickable cards and custom controls.
+clickable cards and custom controls. Its whole box takes the tap: the children,
+its padding and background, and the empty space between the children. A margin
+does not.
 
 | Prop | Type |
 | --- | --- |
@@ -565,7 +567,8 @@ export function SwipeCard() {
 - **Web**: `<div role="button" tabindex="0">`. Enter and Space trigger
   `onPress`. A long press fires after holding for 500ms. A swipe is a mostly
   horizontal drag of at least 40px, and a swipe does not also count as a tap.
-- **iOS**: `Button(action:) { … }.buttonStyle(.plain)`, plus a
+- **iOS**: `Button(action:) { … }.buttonStyle(.plain)`, with the padding,
+  background and `style` of the `Press` inside the button, plus a
   `LongPressGesture(minimumDuration: 0.5)` and a high-priority `DragGesture`
   for the swipes (same 40pt rule).
 - **Android**: `Box(Modifier.combinedClickable(onClick, onLongClick))` (or

@@ -41,8 +41,10 @@ public struct PyreonLink<Label: View>: View {
     }
 
     public var body: some View {
+        // The whole label takes the tap, also where it draws nothing (the gap of a `Spacer()` in a row). Several views are in
+        // a row, as SwiftUI lays them out in a button.
         Button(action: { router?.push(to) }) {
-            label()
+            HStack { label() }.contentShape(Rectangle())
         }
     }
 }

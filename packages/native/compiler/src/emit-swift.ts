@@ -10495,7 +10495,14 @@ function emitSwiftLayoutModifiers(
   // generic tail never double-lowers a prop the host already lowered.
   omit: ReadonlySet<string> = EMPTY_OMIT,
 ): string {
-  const parts: string[] = []
+  const { box, around } = swiftLayoutParts(e, omit)
+
+  return `${box}${around}`
+}
+
+/** The modifiers of `e` in two parts: the ones that make its box (padding, fill, corners, `style`), and the ones around that box. */
+function swiftLayoutParts(e: Extract<ExprIR, { kind: 'jsx-element' }>, omit: ReadonlySet<string>): { box: string; around: string } {
+  const box: string[] = []
   // One guard for every styling prop the HOST lowers itself (only
   // `background` is consumed by a host today), rather than a per-prop
   // `omit.has(…)` arm that no host ever reaches.
@@ -10503,23 +10510,23 @@ function emitSwiftLayoutModifiers(
     omit.has(name) ? undefined : swiftStylingValue(e, name, resolve)
   const padding = stylingValue('padding', resolveSpace)
   if (padding !== undefined) {
-    parts.push(`.padding(${padding})`)
+    box.push(`.padding(${padding})`)
   }
   const paddingX = stylingValue('paddingX', resolveSpace)
   if (paddingX !== undefined) {
-    parts.push(`.padding(.horizontal, ${paddingX})`)
+    box.push(`.padding(.horizontal, ${paddingX})`)
   }
   const paddingY = stylingValue('paddingY', resolveSpace)
   if (paddingY !== undefined) {
-    parts.push(`.padding(.vertical, ${paddingY})`)
+    box.push(`.padding(.vertical, ${paddingY})`)
   }
   const background = stylingValue('background', (v) => resolveColor(String(v), 'swift'))
   if (background !== undefined) {
-    parts.push(`.background(${background})`)
+    box.push(`.background(${background})`)
   }
   const radius = stylingValue('radius', (v) => resolveRadius(String(v)))
   if (radius !== undefined) {
-    parts.push(`.cornerRadius(${radius})`)
+    box.push(`.cornerRadius(${radius})`)
   }
   // Inline `style={{ … }}` → SwiftUI modifiers (the CSS-in-JS connector). Read
   // the raw object literal off the attr — `readStaticAttr` only returns
@@ -10536,13 +10543,14 @@ function emitSwiftLayoutModifiers(
       e.tag,
       (cond) => swiftCondition(cond, (x) => emitSwiftExpr(x, 0)),
     )
-    parts.push(...modifiers)
+    box.push(...modifiers)
     for (const w of warnings) _emitWarnings.push(w)
     // A responsive array lowered to a size-class conditional, so the View
     // needs the @Environment(\.horizontalSizeClass) injection — the same
     // one useSizeClass() uses.
     if (needsSizeClass === true) _usesSizeClass = true
   }
+  const around: string[] = []
   // `margin` — the OUTERMOST inset, so it is appended LAST.
   //
   // This function's own docblock has claimed margin was in scope since it was
@@ -10565,20 +10573,20 @@ function emitSwiftLayoutModifiers(
   // are not looking at.
   const margin = stylingValue('margin', resolveSpace)
   if (margin !== undefined) {
-    parts.push(`.padding(${margin})`)
+    around.push(`.padding(${margin})`)
   }
   const marginX = stylingValue('marginX', resolveSpace)
   if (marginX !== undefined) {
-    parts.push(`.padding(.horizontal, ${marginX})`)
+    around.push(`.padding(.horizontal, ${marginX})`)
   }
   const marginY = stylingValue('marginY', resolveSpace)
   if (marginY !== undefined) {
-    parts.push(`.padding(.vertical, ${marginY})`)
+    around.push(`.padding(.vertical, ${marginY})`)
   }
   // Transform props — a RENDER transform of the whole box (background and
   // margin included), so after everything that draws. See
   // swiftTransformModifiers.
-  parts.push(...swiftTransformModifiers(e))
+  around.push(...swiftTransformModifiers(e))
   // E3.1 — `data-testid` becomes SwiftUI's `.accessibilityIdentifier()`
   // so the same string the web e2e selects on (`getByTestId`) is also
   // reachable to XCUITest. Other `data-*` attrs are silently dropped
@@ -10601,16 +10609,16 @@ function emitSwiftLayoutModifiers(
   const testid = readStringAttrExpr(e, 'data-testid', 0)
   if (testid !== undefined) {
     if (SWIFT_CONTAINER_TAGS.has(e.tag)) {
-      parts.push('.accessibilityElement(children: .contain)')
+      around.push('.accessibilityElement(children: .contain)')
     }
-    parts.push(`.accessibilityIdentifier(${testid})`)
+    around.push(`.accessibilityIdentifier(${testid})`)
   }
   // Cross-platform a11y vocabulary (`@pyreon/primitives` AccessibilityProps)
   // → SwiftUI a11y modifiers — the iOS lowering of the same neutral props the
   // web lowers to aria-* (`collectPassthroughAttrs`). `accessibilityLabel`
   // sets the VoiceOver name (icon-only buttons, images); `accessibilityHidden`
   // removes the element + its subtree from the accessibility tree.
-  parts.push(...swiftAccessibilityModifiers(e))
+  around.push(...swiftAccessibilityModifiers(e))
   // `accessibilityRole` → SwiftUI accessibility traits. Constrained to the
   // roles that map 1:1 across targets (button/image/header → web `role`,
   // Android Compose `Role`/`heading()`). `.isHeader` marks a heading for the
@@ -10625,13 +10633,13 @@ function emitSwiftLayoutModifiers(
           ? '.isHeader'
           : null
   if (swiftTrait !== null) {
-    parts.push(`.accessibilityAddTraits(${swiftTrait})`)
+    around.push(`.accessibilityAddTraits(${swiftTrait})`)
   }
   // A modifier a plugin derives from the element's `ref` (`@pyreon/dnd`'s `ref={s.containerRef}`), LAST so it wraps the
   // element's own padding / background — which is what an author writing the SwiftUI by hand would do.
-  parts.push(...lowerPluginRefModifiers(e, 'swift', () => swiftEmitContext(0)))
+  around.push(...lowerPluginRefModifiers(e, 'swift', () => swiftEmitContext(0)))
 
-  return parts.join('')
+  return { box: box.join(''), around: around.join('') }
 }
 
 /**
@@ -12141,11 +12149,13 @@ function emitSwiftPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
       ? `.highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { value in ${guarded.join(' ')} })`
       : ''
 
-  const pad = ' '.repeat(indent + 2)
-  const contentLines = e.children.map((c) => pad + emitSwiftChild(c, indent + 2)).join('\n')
-  const pressedStyle = swiftPressedStyle(e)
-  const modifiers = emitSwiftLayoutModifiers(pressedStyle?.rest ?? e)
-  const buttonStyle = pressedStyle?.buttonStyle ?? '.buttonStyle(.plain)'
+  // The box of the <Press> is part of its label, and all of it takes the tap: SwiftUI gives a button without chrome only
+  // the taps on what its label draws, so behind the button the padding, the fill and the gap of a <Spacer> were dead (#5920).
+  const { box, around } = swiftLayoutParts(e, EMPTY_OMIT)
+  const area = `${box}.contentShape(Rectangle())`
+  const isStyledByPress = e.attrs.some((a) => a.kind === 'attr' && a.name === 'style' && styleUsesPressedState(a.value))
+  const label = `${' '.repeat(indent + 2)}${swiftPressLabel(e.children, indent + 2)}${isStyledByPress ? '' : area}`
+  const buttonStyle = isStyledByPress ? `.buttonStyle(PyreonPressStyle { label, ${PRESSED_STATE_IDENT} in label${area} })` : '.buttonStyle(.plain)'
   // `.buttonStyle(.plain)` strips system chrome; matches the canonical
   // "Press = un-styled clickable wrapper" contract.
   //
@@ -12164,7 +12174,20 @@ function emitSwiftPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   // the `disabled={false}` no-op, and a signal-bound expression.
   const disabledMod = swiftDisabledModifier(e)
 
-  return `Button(action: ${action}) {\n${contentLines}\n${' '.repeat(indent)}}${buttonStyle}${disabledMod}${modifiers}${longGesture}${swipeGesture}`
+  return `Button(action: ${action}) {\n${label}\n${' '.repeat(indent)}}${buttonStyle}${disabledMod}${around}${longGesture}${swipeGesture}`
+}
+
+/** Primitives that are one view in SwiftUI, which a modifier applies to as a whole. */
+const ONE_VIEW: ReadonlySet<string> = new Set(['Stack', 'Inline', 'Layer', 'Text', 'Heading', 'Image', 'Icon'])
+
+/** The children of a `<Press>` as one view: a modifier after a condition or a list does not build, and after several views it applies to each. SwiftUI lays several views of a button out in a row. */
+function swiftPressLabel(children: readonly ChildIR[], indent: number): string {
+  const only = children.length === 1 ? children[0]! : undefined
+  const element = only?.kind === 'expr' ? unparenExpr(only.expr) : undefined
+  if (only?.kind === 'text' || (element?.kind === 'jsx-element' && ONE_VIEW.has(element.tag))) return emitSwiftChild(only!, indent)
+  const pad = ' '.repeat(indent + 2)
+
+  return `HStack {\n${children.map((c) => `${pad}${emitSwiftChild(c, indent + 2)}\n`).join('')}${' '.repeat(indent)}}`
 }
 
 /**
