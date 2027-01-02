@@ -477,7 +477,7 @@ A JS comparator returns any number and only its sign matters; Kotlin `Comparator
 
 ### Declining to lower a shape must be observable.
 
-An unmapped method falls through to a verbatim emit, which can fail on one target and silently mean something else on the other. JS `replace(string, string)` replaces the first match only: it lowers to Kotlin `replaceFirst` and to a Swift IIFE over `replacingOccurrences(of:with:options:range:)` bounded to `range(of:)`, evaluating the receiver once. If no faithful mapping exists, emit a named warning plus a safe fallback (as regex literals do). When a method lowers, also add it to the string return-type table in `infer-type.ts` (`replaceAll` and `repeat` were missing, so wrapping helpers returned Void). Lock: `native/compiler/src/tests/native-string-replace-first.test.ts` (string-shape assertions cover the target that compiles the wrong function).
+An unmapped method falls through to a verbatim emit, which can fail on one target and silently mean something else on the other. JS `replace(string, string)` replaces the first match only: it lowers to Kotlin `replaceFirst` and to Swift's `pyreonReplace` (`PyreonSlice.swift`), evaluating the receiver once. If no faithful mapping exists, emit a named warning plus a safe fallback (as regex literals do). When a method lowers, also add it to the string return-type table in `infer-type.ts` (`replaceAll` and `repeat` were missing, so wrapping helpers returned Void). Lock: `native/compiler/src/tests/native-string-replace-first.test.ts` (string-shape assertions cover the target that compiles the wrong function).
 
 ---
 
