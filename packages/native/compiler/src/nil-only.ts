@@ -6,6 +6,7 @@
 // nil literal, `typeof`) is answered from the static kinds when there is one: an `undefined`-only helper prints
 // "undefined" and is `=== undefined`. When the helper can return both, native has one nil and cannot say which the web
 // held, so such a read is a compile error naming the helper and the read, never a value that differs (#5310).
+import { returnedValues } from './infer-type'
 import type { NilKind } from './nil-kind'
 import { thrownIn } from './source-location'
 import type { ExprIR, TypeIR } from './types'
@@ -300,7 +301,23 @@ export function refuseNilKindDependentRead(e: ExprIR, infer: (x: ExprIR) => Type
   else if (e.kind === 'call') {
     if (e.callee.kind === 'identifier' && e.callee.name === 'Number' && e.args.length === 1) refuseNumberOfNil(e.args[0]!, infer)
     refuseNilSearch(e, infer)
+    refuseNilItem(e, infer)
   }
+}
+
+/**
+ * Throws for `list.flatMap((n) => { if (n === 1) return undefined; return [n] })`. On the web the nil is an item of the
+ * result. Swift would leave it out, and Kotlin does not build it.
+ */
+function refuseNilItem(e: Extract<ExprIR, { kind: 'call' }>, infer: (x: ExprIR) => TypeIR): void {
+  const cb = e.args[0]
+  if (e.callee.kind !== 'member' || e.callee.property !== 'flatMap' || cb?.kind !== 'arrow' || cb.stmts === undefined) return
+  const kind = returnedValues(cb.stmts).map((x) => (x === undefined ? 'undefined' : nilLiteralKind(x))).find((k) => k !== undefined)
+  if (kind === undefined || infer(e.callee.object).kind !== 'array') return
+  throw thrownIn(
+    cb,
+    new Error(`[Pyreon] a callback of \`flatMap\` returns \`${kind}\`. On the web it is an item of the result; iOS and Android take lists only. Return \`[]\` to leave the item out, or \`[${kind}]\` to keep it.`),
+  )
 }
 
 /**

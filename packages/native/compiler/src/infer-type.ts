@@ -23,6 +23,7 @@ import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
+import { provenPresent } from './optional-narrowing'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
@@ -802,7 +803,11 @@ function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
   return []
 }
 
-function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+/** What the `return`s of these statements give, in the order they are written. */
+export const returnedValues = (stmts: readonly StatementIR[]): readonly (ExprIR | undefined)[] =>
+  stmts.flatMap((s) => (s.kind === 'return' ? [s.expr] : childReturnLists(s).flatMap(returnedValues)))
+
+export function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
   // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
   // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
   // `-> P` around a body that builds and returns a `Q`.
@@ -821,7 +826,7 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
  * The ONE type every `return` of a body fits (`unifyTypes`), or `unknown`. A body whose returns are all nil keeps the
  * first nil's type, as the first-return reading did.
  */
-function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): TypeIR {
+function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx, typeOf = evidenceType): TypeIR {
   const types: TypeIR[] = []
   const evidence: [ExprIR | undefined, TypeIR][] = []
   // Object literals no struct names (`return { ok: false }`): the emitters build a returned literal as the function's
@@ -830,7 +835,7 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   let values = 0
   forEachReturn(stmts, ctx, (e) => {
     if (e !== undefined) values++
-    const t: TypeIR = e === undefined ? { kind: 'undefined' } : evidenceType(e, ctx)
+    const t: TypeIR = e === undefined ? { kind: 'undefined' } : typeOf(e, ctx)
     let inner = e
     while (inner?.kind === 'paren') inner = inner.inner
     if (t.kind === 'unknown' && inner?.kind === 'object' && (inner.spreads?.length ?? 0) === 0) literals.push(inner)
@@ -854,6 +859,37 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   if (unified.kind === 'array' && unified.element.kind === 'unknown') return { kind: 'unknown' }
 
   return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
+}
+
+const isEmptyList = (e: ExprIR | undefined): boolean => e?.kind === 'array' && e.elements.length === 0
+
+/**
+ * What the callback of `list.flatMap(f)` gives, where one of its `return`s is `[]`: that one says nothing of the items.
+ * `fits`: its written type, or the one that all of its `return`s fit after their tests (`if (r.k === undefined) return
+ * []; return [r.k]` gives no optional). `first`: that of the first `return` that has one. Undefined for every other
+ * callback.
+ */
+export function listsBesideEmpty(cb: ExprIR | undefined, item: TypeIR, ctx: InferenceCtx): { readonly fits: TypeIR; readonly first: TypeIR } | undefined {
+  if (cb?.kind !== 'arrow' || cb.stmts === undefined || cb.params.length > 1) return undefined
+  const returned = returnedValues(cb.stmts)
+  const written = cb.returnAnnot?.kind === 'unknown' ? undefined : cb.returnAnnot
+  if (returned.length < 2 || !returned.some(isEmptyList)) return undefined
+  // The items of `(n): Mood[] =>` stay texts, so Swift must not hear that type.
+  if (written?.kind === 'array' && namedEnum(written.element, ctx.enums) !== undefined) return { fits: { kind: 'unknown' }, first: { kind: 'unknown' } }
+  const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+  if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], item)
+  const { stmts, locals } = provenPresent(cb.stmts, scratch)
+  for (const [name, type] of locals) scratch.locals.set(name, type)
+  let first: TypeIR = { kind: 'unknown' }
+  const all = unifiedReturnType(stmts, scratch, (e, at) => {
+    const type = evidenceType(e, at)
+    if (first.kind === 'unknown' && !isEmptyList(e)) first = type
+
+    return type
+  })
+
+  // `(n): number[] =>` with a fraction in it gives fractions.
+  return { fits: written === undefined ? all : (unifyTypes([written, all]) ?? written), first }
 }
 
 /** A value's type as evidence for a type: `[]` is an array whose element the other evidence names. */
@@ -2565,6 +2601,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // `.length` / typed use failed). The `cond ? [x] : []` filter-map
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
+              const lists = listsBesideEmpty(cb, objType.element, ctx)
+              const list = lists?.fits.kind === 'unknown' ? lists.first : lists?.fits
+              if (list?.kind === 'array') return list
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
                 const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
                 scratch.locals.set(cb.params[0]!, objType.element)
