@@ -89,5 +89,5 @@ Reconciler functions below live in `packages/core/runtime-dom/src/nodes.ts` unle
 
 - `renderToString(vnode)` + `renderToStream(vnode)` with Suspense streaming
 - Always call `mergeChildrenIntoProps(vnode)` before `runWithHooks`
-- `runWithRequestContext(fn)` isolates context and store per request via ALS. Store isolation is automatic: `@pyreon/store` publishes its registry setter on a `globalThis` seam when loaded on a server, and `runtime-server` wires it at render time. `configureStoreIsolation` is only an override for a custom provider.
+- `runWithRequestContext(fn)` isolates context and store per request via ALS. Store isolation is automatic: `@pyreon/store` publishes its registry setter on a `globalThis` seam when loaded on a server, and `runtime-server` wires it at render time. A custom provider goes to `setStoreRegistryProvider` of `@pyreon/store`.
 - Island architecture: `island(loader, { name, hydrate })` for partial hydration

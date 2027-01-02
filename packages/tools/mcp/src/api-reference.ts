@@ -4087,22 +4087,10 @@ const html = await runWithRequestContext(async () => {
   await preloadRoute(router, path, request)
   return renderToString(<App router={router} />)
 }, { request })`,
-    notes: 'Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request. `options.request` is the incoming `Request` the context serves, for a custom server that renders without `createHandler` / zero: `currentRequest()` (`@pyreon/server`) and `useCookie` inside then read THIS request. Omitted, the context serves the request of the frame it opens in (a `createHandler` / zero request), or none. See also: renderToString, configureStoreIsolation.',
+    notes: 'Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request. `options.request` is the incoming `Request` the context serves, for a custom server that renders without `createHandler` / zero: `currentRequest()` (`@pyreon/server`) and `useCookie` inside then read THIS request. Omitted, the context serves the request of the frame it opens in (a `createHandler` / zero request), or none. See also: renderToString.',
     mistakes: `- Calling \`preloadRoute\` / \`useHead\` before \`renderToString\` WITHOUT wrapping the whole sequence in one \`runWithRequestContext\` — the prefetch lands in a different (or the shared fallback) context than the render, so the render sees no loader data
 - A custom server rendering without \`{ request }\` and expecting \`useCookie\` to read the visitor's cookies — there is no current request, so it renders the default
 - Wrapping a synchronous function — the signature is \`() => Promise<T>\`; return the promise (or make the fn \`async\`) so the ALS scope spans the awaited work`,
-  },
-
-  'runtime-server/configureStoreIsolation': {
-    signature: 'configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void): void',
-    example: `import { configureStoreIsolation } from "@pyreon/runtime-server"
-import { setStoreRegistryProvider } from "@pyreon/store"
-
-// Not needed: isolation is automatic. Existing calls keep working.
-configureStoreIsolation(setStoreRegistryProvider)`,
-    notes: `Kept for code that calls it; you do not need it. \`@pyreon/store\` asks this renderer's per-request registry resolver on every access, so every \`renderToString\` / \`renderToStream\` / \`runWithRequestContext\` call already gets its own store registry, disposed when the request ends (\`@pyreon/storage\` and \`@pyreon/state-tree\` likewise). Calling it installs a provider that returns that same per-request registry, so it changes nothing. To scope stores to a context of your own, call \`setStoreRegistryProvider\` from \`@pyreon/store\` directly: the map your provider returns wins, and \`undefined\` falls back to this renderer's request registry, then the process default. See also: runWithRequestContext, renderToString.`,
-    mistakes: `- Believing you must call it — isolation per request is automatic; existing calls are harmless
-- Calling it to supply your own registry — it installs the renderer's own per-request registry; use \`setStoreRegistryProvider(() => als.getStore())\` from \`@pyreon/store\` for a registry of your own`,
   },
 
   'runtime-server/decodeKeyFromMarker': {

@@ -759,7 +759,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 
 ## @pyreon/runtime-server — SSR Renderer
 
-Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
+Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
 
 ```typescript
 import { renderToString } from "@pyreon/runtime-server"
@@ -784,12 +784,6 @@ const html = await runWithRequestContext(async () => {
   await preloadRoute(router, path, request)
   return renderToString(<App router={router} />)
 }, { request })
-
-import { configureStoreIsolation } from "@pyreon/runtime-server"
-import { setStoreRegistryProvider } from "@pyreon/store"
-
-// Not needed: isolation is automatic. Existing calls keep working.
-configureStoreIsolation(setStoreRegistryProvider)
 
 import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 

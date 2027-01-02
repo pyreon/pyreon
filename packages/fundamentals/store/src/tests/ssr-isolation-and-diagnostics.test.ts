@@ -2,9 +2,9 @@
  * Consumer-shaped coverage for two undertested surfaces:
  *
  *  1. CONCURRENT SSR isolation via an AsyncLocalStorage-backed registry
- *     provider — the exact wiring `configureStoreIsolation` (runtime-server)
- *     installs. Two interleaved async "requests" must get independent store
- *     instances with zero cross-talk.
+ *     provider, as an app installs one with `setStoreRegistryProvider`. Two
+ *     interleaved async "requests" must get independent store instances with
+ *     zero cross-talk.
  *
  *  2. Dev diagnostics added in the excellence pass:
  *     - `patch()` unknown-key warning (was a fully silent no-op),
