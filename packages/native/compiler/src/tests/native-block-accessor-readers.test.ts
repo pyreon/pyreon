@@ -150,7 +150,7 @@ export function App() {
       // Kotlin's arrow emit named all three an unrelated "multi-statement callback … DROPPED" once.
       expect(w.filter((x) => x.includes('multi-statement callback')), target).toEqual([])
     }
-    expect(transform(SRC, { target: 'kotlin' }).code).toContain('render = fun(): String {')
+    expect(transform(SRC, { target: 'kotlin' }).code).toMatch(/render = .*\{\s+val r = n\s+return/)
   })
 })
 
