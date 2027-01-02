@@ -839,9 +839,17 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
     )
     expect(a?.cause).toContain('/dash')
     expect(a?.cause).toContain('HTTP 403')
-    const b = diagnoseError('[Pyreon Router] The server refused the data of "/dash" on revalidate(), and the page could not be reloaded.')
+    const b = diagnoseError('[Pyreon Router] The server refused the data of "/dash" on revalidate(), and the page was not reloaded.')
     expect(b?.cause).toContain('/dash')
     expect(b?.cause).toContain('with a refusal')
+  })
+
+  it('explains a template around a meta.title that has it already', () => {
+    const d = diagnoseError(
+      '[Pyreon] The titleTemplate "%s | Acme" goes around the title of the route "/pricing", and its meta.title "Pricing | Acme" has "| Acme" already. Write only the name of the page in meta.title.',
+    )
+    expect(d?.cause).toContain('The `meta.title` of /pricing is "Pricing | Acme"')
+    expect(d?.fix).toContain('Write only the name of the page')
   })
 
   it('explains a failed Link navigation without onError', () => {

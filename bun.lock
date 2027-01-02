@@ -1500,7 +1500,7 @@
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
-        "@pyreon/router": "workspace:^",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
@@ -1511,7 +1511,7 @@
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
-        "@pyreon/router": "workspace:^",
+        "@pyreon/router": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",

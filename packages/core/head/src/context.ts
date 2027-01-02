@@ -1,4 +1,6 @@
-import { createContext } from '@pyreon/core'
+import type { Context } from '@pyreon/core'
+import { _HeadContext } from '@pyreon/core/internal'
+import { untrack } from '@pyreon/reactivity'
 
 /**
  * The attribute that marks a `<head>` tag as managed by `@pyreon/head`, valued
@@ -24,6 +26,8 @@ export interface HeadTag {
   props?: Record<string, string>
   /** Text content — for <title>, <script>, <style>, <noscript> */
   children?: string
+  /** @internal In development: the path of the route whose `meta.title` it is. */
+  route?: string
 }
 
 // ─── Strict tag types ────────────────────────────────────────────────────────
@@ -272,9 +276,16 @@ export interface HeadEntry {
   titleTemplate?: string | ((title: string) => string) | undefined
   htmlAttrs?: Record<string, string> | undefined
   bodyAttrs?: Record<string, string> | undefined
+  /** @internal The part of the page that says it is hidden (a tab that is not selected): its title does not count. */
+  isOut?: (() => boolean) | undefined
 }
 
+/** @internal The title that counts, and the template for it. */
+type TitleNow = Pick<HeadEntry, 'titleTemplate'> & { title?: HeadTag }
+
 export interface HeadContextValue {
+  /** @internal Writes it to the document. Only there once a component in the browser has called `useHead()`. */
+  sync?: (() => void) | undefined
   /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
   waits?: true | (() => void) | undefined
   /** @internal The title it asked for last, with its `titleTemplate`. */
@@ -289,6 +300,12 @@ export interface HeadContextValue {
   remove(id: symbol, place?: object): void
   /** @internal Every component that said something is gone. */
   empty?(): boolean
+  /** @internal What counts now. An `entry` gets the last place first. */
+  titleNow?(id?: symbol, entry?: HeadEntry): TitleNow
+  /** @internal What calls a `titleTemplate` that is a function again when a signal it has read changes. */
+  follows?: { dispose(): void } | undefined
+  /** @internal Writes the title of a route, and nothing else. There together with `sync`. */
+  retitle?: ((id: symbol, entry: HeadEntry) => void) | undefined
   /** Returns deduplicated tags — last-added entry wins per key */
   resolve(): HeadTag[]
   /** Returns the merged titleTemplate (last-added wins) */
@@ -340,7 +357,6 @@ export function createHeadContext(): HeadContextValue {
   // ── Cached resolve ───────────────────────────────────────────────────────
   let dirty = true
   let cachedTags: HeadTag[] = []
-  let cachedTitleTemplate: (string | ((title: string) => string)) | undefined
   let cachedHtmlAttrs: Record<string, string> = {}
   let cachedBodyAttrs: Record<string, string> = {}
 
@@ -350,24 +366,42 @@ export function createHeadContext(): HeadContextValue {
 
     const keyed = new Map<string, HeadTag>()
     const unkeyed: HeadTag[] = []
-    let titleTemplate: (string | ((title: string) => string)) | undefined
     const htmlAttrs: Record<string, string> = {}
     const bodyAttrs: Record<string, string> = {}
 
     for (const entry of [...places.values()].flatMap((entries) => [...entries.values()])) {
+      const isOut = entry.isOut?.()
       for (const tag of entry.tags) {
+        if (isOut && tag.tag === 'title') continue
         if (tag.key) keyed.set(tag.key, tag)
         else unkeyed.push(tag)
       }
-      if (entry.titleTemplate !== undefined) titleTemplate = entry.titleTemplate
       if (entry.htmlAttrs) assignDocumentAttrs(htmlAttrs, entry.htmlAttrs)
       if (entry.bodyAttrs) assignDocumentAttrs(bodyAttrs, entry.bodyAttrs)
     }
 
     cachedTags = [...keyed.values(), ...unkeyed]
-    cachedTitleTemplate = titleTemplate
     cachedHtmlAttrs = htmlAttrs
     cachedBodyAttrs = bodyAttrs
+  }
+
+  function titleNow(id?: symbol, entry?: HeadEntry): TitleNow {
+    if (id && entry) {
+      places.delete(id)
+      places.set(id, new Map([[id, entry]]))
+      dirty = true
+    }
+    const last: TitleNow = {}
+    for (const entries of places.values()) {
+      for (const { tags, titleTemplate, isOut } of entries.values()) {
+        // Asked where a view renders, which does not render again for the answer.
+        if (isOut && untrack(isOut)) continue
+        for (const tag of tags) if (tag.tag === 'title') last.title = tag
+        if (titleTemplate !== undefined) last.titleTemplate = titleTemplate
+      }
+    }
+
+    return last
   }
 
   return {
@@ -382,14 +416,12 @@ export function createHeadContext(): HeadContextValue {
       dirty = true
     },
     empty: () => !places.size,
+    titleNow,
     resolve() {
       rebuild()
       return cachedTags
     },
-    resolveTitleTemplate() {
-      rebuild()
-      return cachedTitleTemplate
-    },
+    resolveTitleTemplate: () => titleNow().titleTemplate,
     resolveHtmlAttrs() {
       rebuild()
       return cachedHtmlAttrs
@@ -401,4 +433,5 @@ export function createHeadContext(): HeadContextValue {
   }
 }
 
-export const HeadContext = createContext<HeadContextValue | null>(null)
+/** The head around a component. */
+export const HeadContext = _HeadContext as Context<HeadContextValue | null>

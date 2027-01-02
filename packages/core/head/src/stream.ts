@@ -114,7 +114,7 @@ function snapshot(ctx: HeadContextValue, nonce: string): { title: string | undef
   let title: string | undefined
   const tags = new Map<string, StreamTag>()
   for (const tag of ctx.resolve()) {
-    if (tag.tag === 'title') title = applyTitleTemplate(tag.children || '', titleTemplate)
+    if (tag.tag === 'title') title = applyTitleTemplate(tag.children || '', titleTemplate, tag.route)
     else if (typeof tag.key === 'string' && tag.key !== '') tags.set(tag.key, streamTag(tag, tag.key, nonce))
   }
 

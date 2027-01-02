@@ -244,7 +244,13 @@ function AboutPage() {
 }
 ```
 
-The `%s` placeholder is replaced with the page title.
+The `%s` placeholder is replaced with the page title. The `meta.title` of a route is such a title too (since 0.64): `export const meta = { title: 'About' }` gives "About | My App". See [the title of a route](/docs/router#route-metadata).
+
+A page whose title stands alone sets a template of its own:
+
+```tsx
+useHead({ title: 'Welcome to My App', titleTemplate: '%s' })
+```
 
 ### Title Template as a Function
 
@@ -854,7 +860,7 @@ interface HeadProviderProps {
 
 1. **`props.context`** -- explicit context. Use this when you need an isolated registry (iframe / micro-frontend boundary) or when manually wiring a custom SSR pipeline.
 2. **An outer `HeadContext` already in scope** -- inherited transparently. This is what makes a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) compose without manual context plumbing. The framework-level [`@pyreon/zero`](/docs/zero) SSG/SSR pipeline relies on this -- its `createApp` mounts `<HeadProvider>` unconditionally, and the outer ctx that `renderWithHead` pushes is inherited. So is the head that a `useHead()` call above the provider has made.
-3. **A freshly-created context** -- root-level fallback for pure CSR.
+3. **A freshly-created context** -- root-level fallback for pure CSR. Below a router it is the head of the whole app: a `useHead()` outside of the provider finds it too.
 
 ```tsx
 // CSR root — auto-creates a fresh context:

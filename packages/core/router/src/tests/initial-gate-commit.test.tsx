@@ -65,7 +65,7 @@ describe('#5108: a guarded layout never renders before its guard redirect', () =
     return { renders, routes }
   }
 
-  test('SPA cold start: zero replays the URL on screen right after mounting', async () => {
+  test('an app that replaces the URL on screen by itself right after mounting', async () => {
     window.history.replaceState(null, '', '/admin/users')
     const { renders, routes } = guardedApp()
     const router = createRouter({ routes, mode: 'history' })
@@ -82,7 +82,7 @@ describe('#5108: a guarded layout never renders before its guard redirect', () =
     router.destroy()
   })
 
-  test('the initial pipeline alone (no replay): the redirect replaces the guarded URL', async () => {
+  test('the initial pipeline alone: the redirect replaces the guarded URL', async () => {
     window.history.replaceState(null, '', '/admin/users')
     const { renders, routes } = guardedApp()
     const router = createRouter({ routes, mode: 'history' })

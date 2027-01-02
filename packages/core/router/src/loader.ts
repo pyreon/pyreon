@@ -3,7 +3,7 @@ import { createContext, useContext } from '@pyreon/core'
 import { type Computed, computed, isClient } from '@pyreon/reactivity'
 import type { RouteRecord, RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
+import { setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { _lifeOf } from './life'
 import { isNotFoundError } from './not-found'
 
@@ -128,6 +128,7 @@ export async function prefetchChain(
   if (searches !== null) await searches
   if (!alive()) return
   const route = router._resolve(path)
+  route._since = ++router._loads
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active
   // navigation. Previously, hovering a link during a navigation replaced
@@ -175,7 +176,7 @@ export async function prefetchChain(
           if (!alive() || !router._loadersApproved(path)) return
           router._loaderNotFound?.set(route.path)
         }
-        if (alive() && mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
+        if (alive()) setLoaderData(router, r, route, data)
       }),
   )
 }
@@ -517,7 +518,7 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   const route = nf === true && notFound ? router._routeAtPath() : router._resolve(router._currentPath.peek())
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.
-  const shown = { path: route.path, params: route.params, query: router.currentRoute().query }
+  const shown = { path: route.path, params: route.params, query: router.currentRoute().query, search: route.search }
   // JSON has no `undefined`: what returned nothing is named, and put back.
   for (const key of (serialized[LOADER_EMPTY_KEY] as string[] | undefined) ?? []) serialized[key] = undefined
   for (const [record, key] of blobKeys(route.matched)) {

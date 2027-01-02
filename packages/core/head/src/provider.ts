@@ -1,7 +1,8 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { nativeCompat, onMount, provide, useContext } from '@pyreon/core'
 import { _countServerPart, _islandAlone, _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
-import { effect, isClient, onScopeDispose } from '@pyreon/reactivity'
+import { isClient, onScopeDispose } from '@pyreon/reactivity'
+import { headOfApp } from './app-head'
 import type { HeadContextValue } from './context'
 import { createHeadContext, HEAD_ATTR, HeadContext } from './context'
 
@@ -17,11 +18,11 @@ export interface HeadProviderProps extends Props {
 export function provideHead(context?: HeadContextValue): HeadContextValue {
   // `useContext(HeadContext)` returns `null` when no outer provider exists
   // (the context's defaultValue). The `??` chain therefore resolves to:
-  //   explicit context  →  inherited outer ctx  →  fresh ctx
+  //   explicit context  →  inherited outer ctx  →  fresh ctx (below a router the one of the app)
   // and `provide()` re-pushes the same ctx for the subtree (harmless: the
   // descendant `useContext` walk finds it identically via either frame).
   const given = context ?? useContext(HeadContext)
-  const ctx = given ?? createHeadContext()
+  const ctx = given ?? headOfApp()?.ctx ?? createHeadContext()
   ctx.island ??= _islandAlone()
   provide(HeadContext, ctx)
 
@@ -36,10 +37,8 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
     onMount(() => {
       const write = ctx.waits
       ctx.waits = undefined
-      // An effect: a `titleTemplate` may read a signal, and only the write calls it.
       // Without a write nobody called `useHead`, and the tags of the server stay.
-      // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- it writes the head of the page, which only exists in the browser
-      if (typeof write === 'function') effect(write)
+      if (typeof write === 'function') write()
       _countServerPart(-1)
     })
     // A child that throws: then the provider never mounts.
@@ -66,7 +65,8 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
  *    `HeadProvider` (e.g. one zero's `App` renders unconditionally)
  *    inherits it instead of silently shadowing it with a fresh,
  *    write-only registry.
- * 3. A freshly-created `HeadContext` — root-level fallback (pure CSR).
+ * 3. A freshly-created `HeadContext` — root-level fallback (pure CSR). In a layout below a router it is the head of the
+ *    whole app, so what stands outside of the provider finds it too, as on the server.
  *
  * The inheritance step is load-bearing for any consumer wrapping
  * `<HeadProvider>` inside `renderWithHead()` (the documented JSDoc

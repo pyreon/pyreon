@@ -458,6 +458,17 @@ import { ChartThemeProvider } from '@pyreon/charts'
     }),
   },
   {
+    // The same for `globalThis.__PYREON_ROUTER_TITLES__`: createServer says it.
+    pattern: /compiled route titles out/,
+    diagnose: () => ({
+      cause:
+        'A production build of @pyreon/zero leaves out what hands the `meta.title` of a route to the head when no file in src/routes has a title. A route passed to createServer/startClient by hand is not part of that scan, so its title is missing from the HTML of the server and gets no `titleTemplate`.',
+      fix: 'Define the flag yourself in the Vite config — zero never overrides a value you set. Or move the route into src/routes so the scan sees it.',
+      fixCode:
+        "// vite.config.ts\nexport default defineConfig({\n  define: { 'globalThis.__PYREON_ROUTER_TITLES__': 'true' },\n  plugins: [zero()],\n})",
+    }),
+  },
+  {
     // The signal auto-call pass recognised three binding forms as shadows
     // (a plain param, a one-level destructured param, a top-level `const`),
     // so a `catch (error)` / `for (const item of …)` / nested-pattern binding
@@ -1457,6 +1468,17 @@ export async function loader() { return { user: await getUser() } }
 // routes/dashboard/index.tsx — page loader (same /dashboard path)
 export async function loader() { return { stats: await getStats() } }
 // After the upgrade each component's useLoaderData() reads ITS OWN data.`,
+    }),
+  },
+  {
+    // A `serverLoader` on a route record in the browser (`match.ts` in @pyreon/router). Before the next one, which
+    // takes a message with such words in the path.
+    pattern: /The `serverLoader` of "([^"]*)" does not run in the browser/,
+    diagnose: (m) => ({
+      cause: `The route \`${m[1]}\` has a \`serverLoader\` and no \`loader\`. Only a server runs a \`serverLoader\`. After a click the browser loads the data, and there it finds nothing to run.`,
+      fix: 'Write `loader`, which runs on the server for the first page and in the browser for a click; `request` is `undefined` in the browser. With zero, export `serverLoader` from a `.server.ts` file next to the page: a click then asks the server.',
+      fixCode:
+        "// a route record of your own\n{ path: '/orders', component: Orders, loader: ({ signal }) => fetchOrders(signal) }\n\n// zero: src/routes/orders.server.ts\nexport const serverLoader = ({ request }: LoaderContext) => ordersOf(request)",
     }),
   },
   {
@@ -3464,6 +3486,15 @@ export const collections = {
         'A streamed page\'s head could not be serialized: an input to `useHead()` threw while it was turned into markup, usually a `titleTemplate` function. The response did not fail: it went out with the template\'s head only (no page title, meta or `<html>` / `<body>` attributes from `useHead()`), and later head updates for that request were skipped. @pyreon/server also reports it to `onError` with phase `stream`.',
       fix: 'Read the logged error: it names what threw. Make `titleTemplate` (and any value computed for `useHead`) total: handle an empty or missing title instead of throwing.',
       fixCode: "useHead({\n  titleTemplate: (title) => (title ? `${title} | Site` : 'Site'),\n})",
+    }),
+  },
+  {
+    // @pyreon/head `applyTitleTemplate`, for the `meta.title` of a route.
+    pattern: /\[Pyreon\] The titleTemplate "([^"\n]*)" goes around the title of the route "([^"\n]*)", and its meta\.title "([^"\n]*)"/,
+    diagnose: (m) => ({
+      cause: `A \`titleTemplate\` applies to the \`meta.title\` of a route, as to every title. The \`meta.title\` of ${m[2]} is "${m[3]}", which has the text of the template "${m[1]}" in it already, so the title of the page shows it twice.`,
+      fix: 'Write only the name of the page in `meta.title`. A page whose title is to stand alone says `useHead({ titleTemplate: "%s" })` in its component.',
+      fixCode: "export const meta = { title: 'Pricing' } // 'Pricing | Acme' with titleTemplate: '%s | Acme' in the layout",
     }),
   },
   {

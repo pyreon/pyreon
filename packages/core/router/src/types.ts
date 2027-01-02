@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { _TitleHead } from '@pyreon/core/internal'
 import type { AddressCode, DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
@@ -49,7 +50,11 @@ export type ExtractParams<T extends string> = T extends `${string}:${infer Param
  * }
  */
 export interface RouteMeta {
-  /** Sets document.title on navigation */
+  /**
+   * The title of the document while the page shows, since 0.64 also for the first page. With `@pyreon/head` it counts as
+   * if the component of the route said `useHead({ title })` first: a `titleTemplate` applies to it, and a title that the
+   * page says itself counts more.
+   */
   title?: string
   /** Page description (for meta tags) */
   description?: string
@@ -121,11 +126,13 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
+  /** @internal The record whose loader has said `_loaderNotFound`; none when the server has. */
+  _notFoundBy?: RouteRecord | undefined
   /**
-   * @internal Set in a `revalidate()`: what failed. One that fails stops
-   * nothing there, and the page keeps its data.
+   * @internal Set in a `revalidate()`: what failed, and whose loader (no record: the request to the server). One that fails
+   * stops nothing there, and the page keeps its data.
    */
-  _failures?: unknown[] | undefined
+  _failures?: { error: unknown; record?: RouteRecord }[] | undefined
   /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
@@ -142,6 +149,10 @@ export interface ResolvedRoute<
   _guard?: GuardNotFoundState | undefined
   /** @internal What the loaders of a navigation came to, until it commits (`setLoaderData`). */
   _loaded?: Map<RouteRecord, LoaderAnswer> | undefined
+  /** @internal The number of the load that its loaders run in: of two answers for one address the later load counts (`storeAnswer`). */
+  _since?: number | undefined
+  /** @internal The server has been asked in that load. */
+  _isAsked?: boolean | undefined
 }
 
 /** @internal What a loader came to, and the loader key it ran for. */
@@ -149,6 +160,7 @@ export interface LoaderAnswer {
   key: string
   value: unknown
   hasFailed: boolean
+  since: number | undefined
 }
 
 /**
@@ -163,7 +175,8 @@ export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
   | { action: 'cancel'; by?: string | undefined; pos?: number | undefined }
-  | { action: 'redirect'; target: string }
+  /** `record`: whose loader has said so. */
+  | { action: 'redirect'; target: string; record?: RouteRecord | undefined }
   | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
 /**
@@ -466,7 +479,7 @@ export interface LoaderContextBase {
    */
   path: string
   params: Record<string, string>
-  /** Aborted when a newer navigation supersedes this one */
+  /** Aborted when the load is not needed any more: another navigation took over, or the page of a refresh has left. */
   signal: AbortSignal
   /**
    * The incoming HTTP `Request` — populated only when the loader runs on the
@@ -619,6 +632,9 @@ interface RouteFields<TPath extends string> {
    * `hasServerLoader`. On the server it runs exactly like `loader` (full
    * `LoaderContext`, incl. `request` during SSR). A record must not have
    * BOTH — zero's scanner fails the build with the fix spelled out.
+   *
+   * On a record you write yourself, use `loader`: the browser does not run a
+   * `serverLoader`, and says so in development (since 0.64).
    */
   serverLoader?: RouteLoaderFn
   /**
@@ -771,7 +787,7 @@ export interface RouterOptions {
    * createRouter({ routes, beforeEach: [(to) => to.path !== '/admin' || isAdmin()] })
    */
   beforeEach?: NavigationGuard[]
-  /** Hooks run after every committed navigation. Same contract as `router.afterEach(hook)`, which appends. */
+  /** Hooks run after every page that is shown in the browser, since 0.64 after the first one too. Same contract as `router.afterEach(hook)`, which appends. */
   afterEach?: AfterEachHook[]
   /**
    * Where the location lives:
@@ -1019,7 +1035,10 @@ export interface Router<TNames extends string = string> {
   go(delta: number): void
   /** Register a global before-navigation guard. Returns an unregister function. */
   beforeEach(guard: NavigationGuard): () => void
-  /** Register a global after-navigation hook. Returns an unregister function. */
+  /**
+   * Register a hook that runs after every page that is shown in the browser: since 0.64 after the first one too, once,
+   * when it is mounted. `from` has no records then (`from.matched` is empty). Returns an unregister function.
+   */
   afterEach(hook: AfterEachHook): () => void
   /** Current resolved route (reactive signal) */
   readonly currentRoute: () => ResolvedRoute
@@ -1080,9 +1099,13 @@ export interface Router<TNames extends string = string> {
    *   theirs. `onError` hears of each failure once (its `false` cancels
    *   nothing here), then the call REJECTS with the first one: add a
    *   `.catch()` where you do not await it;
-   * - a loader that throws `redirect()` navigates (replace semantics);
-   * - overtaken by a navigation, a sign-out or `destroy()`, it resolves and
-   *   nothing of it is used;
+   * - a loader that throws `redirect()` navigates (replace semantics). This
+   *   call does not wait for that: it ends when the loaders have ended. While
+   *   another navigation runs, the redirect waits for its end, and is followed
+   *   when the page is still there;
+   * - a navigation that is refused does not touch it. When one brings another
+   *   page first, a sign-out or `destroy()`, it resolves and nothing of it is
+   *   used, except the data of a layout that stays;
    * - before the first navigation's guards have passed it runs no `loader`:
    *   `await router.isReady()` first.
    *
@@ -1122,6 +1145,26 @@ export interface Router<TNames extends string = string> {
 
 import type { Computed, Signal } from '@pyreon/reactivity'
 import type { SizedMap } from '@pyreon/sized-map'
+
+/** The view of a route, and the title that it says (`titles.ts`). */
+export interface ViewTitle {
+  /** The head that stands around it. */
+  own: _TitleHead | null
+  /** There is a head: it hears the title now, and from `say` the one of every page that comes. */
+  start(head: _TitleHead): void
+  /** Another page shows. Only there when there is a head. */
+  say?: (route: RouteRecord | null) => void
+}
+
+/** What the views in the page say about its title (`titles.ts`). */
+export interface ViewTitles {
+  /** The inner view last. */
+  views: Set<ViewTitle>
+  /** The head of the document, for the views without one of their own. */
+  head?: _TitleHead | undefined
+  /** Whether a head writes the title of the page now. If not, the router does. */
+  isWritten: () => boolean
+}
 
 export interface RouterInstance extends Router {
   routes: RouteRecord[]
@@ -1182,13 +1225,16 @@ export interface RouterInstance extends Router {
    * screen, so what was loaded for another address never reaches it.
    */
   _loaderDataKeys: Map<RouteRecord, string>
+  /** How many loads have started: navigations, refreshes, prefetches. */
+  _loads: number
+  /** The number of the load that each entry came from. */
+  _loaderDataSince: Map<RouteRecord, number | undefined>
   /**
-   * The exact data identity of `record` for `route`: path + params + the whole
-   * sorted query (not the cache key, which covers only the parameters the
-   * loader read; #5089), and the path when the loader reads it. RouterView shows stored data only while it was loaded
-   * for the route on screen.
+   * What the data of `record` for `route` is known by: its `loaderKey`, or its checked `search`, else path + params + the whole
+   * sorted query (not the cache key, which covers only the parameters the loader read; #5089), and the path when the loader
+   * reads it. RouterView shows stored data only while it is that of the route on screen.
    */
-  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>) => string
+  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string
   /**
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
@@ -1252,18 +1298,31 @@ export interface RouterInstance extends Router {
   /**
    * What is on the screen. `page`: a view has shown a page, or a navigation has committed. A record: a view shows the error of
    * that one, in the place of its page. `drawn`: the page that the server drew, until the views take it over
-   * (`_beforeHydration`). Not set: no page has been shown.
+   * (`_beforeHydration`). Empty, or not set: no page has been shown, by a view that is there, or because there is none.
    */
-  _shows?: 'page' | 'drawn' | RouteRecord | undefined
+  _shows?: 'page' | 'drawn' | '' | RouteRecord | undefined
+  /** `null`: no route has a title. Not set: nobody has asked yet. */
+  _titles?: ViewTitles | null
+  /** The page that a navigation has brought last stands where an error was (`_initialError`). */
+  _isAfterError?: boolean
+  /** The app is not mounted yet (`_beforeHydration`): a page that comes meanwhile is told to `afterEach` when a view shows it. */
+  _isHeld?: boolean
+  /** The page on the screen was stored for another query, and the one of the address is on its way (`_hydrateStored`). */
+  _isStored?: boolean
+  /** A view shows a page, or its error. The first of them in a browser is told to `afterEach`, when no navigation has brought it. */
+  _show(what: 'page' | 'drawn' | RouteRecord): void
+  /** The address has changed in place (`_hydrateStored`): a refresh that runs is for the one of now. */
+  _moved(): void
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**
    * Load the page at the current path in the state of the first load, its error
    * page included: for `resetScope()`, which took it away, for `_enter()`, and
    * when a navigation has ended since with nothing shown.
-   * Never rejects.
+   * Never rejects. `isFirst`: nothing was shown before. `afterEach` runs unless
+   * its hooks have heard of this page before it was taken away.
    */
-  _visit(): Promise<NavigationResult>
+  _visit(isFirst?: boolean): Promise<NavigationResult>
   /**
    * A provider shows the router again after `destroy()`: load its page, unless
    * a navigation has or does. While a reset runs, that waits for its end like

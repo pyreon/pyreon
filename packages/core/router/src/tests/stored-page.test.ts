@@ -2,12 +2,14 @@
  * A page rendered once and answered for many addresses: which query a cache
  * renders it at, and how the browser takes it over at another one.
  */
-import { h } from '@pyreon/core'
+import { h, onMount } from '@pyreon/core'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, defineSearch, lazySearch, type Router, type RouteRecord, type RouteSearch, RouterProvider, RouterView, useLoaderData, useRoute, useSearch } from '../index'
+import { createRouter, defineSearch, lazySearch, type Router, type RouteRecord, type RouterOptions, type RouteSearch, RouterProvider, RouterView, useLoaderData, useRoute, useSearch } from '../index'
 import { _hydrateStored, _otherQuery, _storedQuery } from '../stored-page'
 import { hydrateLoaderData } from '../loader'
+import { notFound } from '../not-found'
+import { redirect } from '../redirect'
 import type { RouterInstance } from '../types'
 
 const Page = () => null
@@ -114,21 +116,29 @@ describe('_storedQuery: the shortest query that means the same', () => {
 describe('_hydrateStored: the browser at another address than the page was rendered for', () => {
   let router: Router | null = null
   let cleanup: (() => void) | null = null
+  let options: Partial<RouterOptions> = {}
 
   afterEach(() => {
     cleanup?.()
     router?.destroy()
     router = null
     cleanup = null
+    options = {}
+    isRefreshing = false
+    loader.mockReset().mockImplementation(rowsOf)
   })
 
-  const loader = vi.fn(({ search }: { search: { page: number } }) => `rows of ${search.page}`)
+  const rowsOf = ({ search }: { search: { page: number } }) => `rows of ${search.page}`
+  const loader = vi.fn(rowsOf)
   const seen: string[] = []
+  let isRefreshing = false
+  let refreshed: Promise<string> | undefined
   function List() {
     const search = useSearch<typeof read>()
     const route = useRoute()
     const rows = useLoaderData<string>()
     seen.push(`${JSON.stringify(route().query)} ${rows()}`)
+    if (isRefreshing) onMount(() => void (refreshed = router!.revalidate().then(() => 'done', (error: Error) => error.message)))
 
     return h('p', null, () => `${search().page} ${route().query.ref ?? '-'} ${rows()}`)
   }
@@ -137,6 +147,7 @@ describe('_hydrateStored: the browser at another address than the page was rende
     { path: '/plain', component: List },
     { path: '/shown', component: List, search: defineSearch(read) },
     { path: '/old', component: List, loader: loader as never },
+    { path: '/kept', component: List, loader: loader as never, loaderKey: () => 'rows' },
     { path: '/reset', component: () => h('p', null, 'reset'), search: defineSearch(strict) },
   ]
 
@@ -149,7 +160,7 @@ describe('_hydrateStored: the browser at another address than the page was rende
     const node = container.querySelector('p')!
     seen.length = 0
     loader.mockClear()
-    router = createRouter({ routes: pages, mode: 'history' })
+    router = createRouter({ ...options, routes: pages, mode: 'history' })
     const app = h(RouterProvider, { router }, h(RouterView, null))
     const other = _otherQuery()
     const hydrate = () => hydrateRoot(container, app)
@@ -178,6 +189,48 @@ describe('_hydrateStored: the browser at another address than the page was rende
     expect(location.search).toBe('?page=3')
   })
 
+  describe('`afterEach` is told of the page once', () => {
+    const heard = (): string[] => {
+      const said: string[] = []
+      options = { afterEach: [(to, from) => void said.push(`${to.path} ${JSON.stringify(to.query)} from ${from.matched.length > 0 ? JSON.stringify(from.query) : 'nowhere'}`)] }
+
+      return said
+    }
+
+    it.each([
+      ['/list?page=3', '/list {"page":"3"} from nowhere'],
+      ['/list?ref=mail', '/list {"ref":"mail"} from nowhere'],
+      ['/shown?page=3', '/shown {"page":"3"} from nowhere'],
+    ])('with the query of the address: %s', async (address, said) => {
+      const all = heard()
+      open(address, '', '1 - rows of 1', data)
+      await settle(10)
+      expect(all).toEqual([said])
+      await router!.push('/plain')
+      expect(all).toHaveLength(2)
+    })
+
+    it('with the query that it was stored at, when that page stays', async () => {
+      const all = heard()
+      const { container } = open('/list?page=3', '', '1 - rows of 1', data)
+      router!.beforeEach((to) => to.query.page !== '3')
+      await settle(10)
+      expect(container.textContent).toBe('1 - rows of 1')
+      expect(all).toEqual(['/list {} from nowhere'])
+    })
+
+    it.each([
+      ['a page that is there at once counts as the first one', '/plain', ['/plain {} from nowhere']],
+      ['a page that loads leaves the stored one', '/old', ['/list {} from nowhere', '/old {} from {}']],
+    ])('when another page is opened meanwhile: %s', async (_, next, said) => {
+      const all = heard()
+      open('/list?page=3', '', '1 - rows of 1', data)
+      await router!.push(next)
+      await settle(10)
+      expect(all).toEqual(said)
+    })
+  })
+
   it.each(['/list?page=3#row', '/list?ref=mail#row', '/plain?ref=mail#row'])('keeps the fragment: %s', async (address) => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     open(address, '', '1 - rows of 1', data)
@@ -204,6 +257,33 @@ describe('_hydrateStored: the browser at another address than the page was rende
 
     expect(loader).not.toHaveBeenCalled()
     expect(container.textContent).toContain('mail rows of 1')
+  })
+
+  it.each([
+    ['new data: the page shows it', () => 'rows of 9', 'mail rows of 9'],
+    ['`redirect()`: the router goes there', () => redirect('/plain?ref=went'), 'went'],
+  ])('a refresh that the page starts while it mounts is for the address: its loader says %s', async (_, answer, text) => {
+    loader.mockImplementation(answer)
+    isRefreshing = true
+    const { container } = open('/old?ref=mail', '', '- - rows of 1', { '/old': 'rows of 1' })
+    await settle(20)
+    expect(container.textContent).toContain(text)
+  })
+
+  it.each([
+    ['where to go', () => redirect('/plain?ref=went'), ['done', '/plain', false, []]],
+    ['that there is nothing', () => notFound(), ['done', '/kept', true, []]],
+    ['a failure', () => Promise.reject(new Error('down')), ['down', '/kept', false, ['down']]],
+  ])('and so is one of data whose key does not hold the query: its loader says %s', async (_, answer, expected) => {
+    loader.mockImplementation((async () => (await settle(5), answer())) as never)
+    isRefreshing = true
+    const onError = vi.fn()
+    options = { onError }
+    const { container } = open('/kept?ref=mail', '', '- - rows of 1', { '/kept': 'rows of 1' })
+    await settle(30)
+    const { path, isNotFound = false } = router!.currentRoute()
+    expect([await refreshed, path, isNotFound, onError.mock.calls.map(([error]) => error.message)]).toEqual(expected)
+    if (expected[0] === 'down') expect(container.textContent).toContain('mail rows of 1')
   })
 
   it('takes the address in place on a page without a loader', async () => {

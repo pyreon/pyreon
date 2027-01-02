@@ -47,7 +47,7 @@ function serializeTag(
   nonce?: string,
 ): string {
   if (tag.tag === 'title') {
-    return `<title>${esc(applyTitleTemplate(tag.children || '', titleTemplate))}</title>`
+    return `<title>${esc(applyTitleTemplate(tag.children || '', titleTemplate, tag.route))}</title>`
   }
   // Direct concat loop over own props — avoids the `Object.entries(props)`
   // pairs-array + per-tag `.map()` closure + intermediate strings-array + join
