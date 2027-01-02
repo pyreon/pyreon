@@ -287,6 +287,7 @@ import {
   extractTextTypography,
   PRESSED_STATE_IDENT,
   styleDrawsSurface,
+  styleSetsColor,
   styleToNativeModifiers,
   styleUsesPressedState,
   swiftStyleWeight,
@@ -9035,10 +9036,7 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // native while the web showed it coloured, with no warning. Reuses Heading's
   // exact call so the two agree on the static token, the two-literal ternary
   // (a state-driven colour), and the named warning for anything else.
-  const textColor = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
-  if (textColor !== undefined) {
-    result += `.foregroundColor(${textColor})`
-  }
+  result += swiftColorProp(e)
   // Read through the styling machinery, not `readStaticAttr`.
   //
   // That reader is static-ONLY, so `size={dense() ? "sm" : "lg"}` — the
@@ -10859,12 +10857,17 @@ function emitSwiftHeading(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   // static-only (readStaticAttr), so a dynamic value SILENTLY dropped the
   // color (same class as Icon color, #2032). swiftStylingValue → static
   // byte-identical, ternary → a native conditional, other dynamic → NAMED warn.
-  const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
-  if (color !== undefined) {
-    result += `.foregroundColor(${color})`
-  }
+  result += swiftColorProp(e)
 
   return result + emitSwiftLayoutModifiers(e)
+}
+
+/** The `color` prop of a text. A `style` wins over it, and SwiftUI draws the first of two `.foregroundColor(…)`. */
+function swiftColorProp(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
+  const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
+  const style = e.attrs.find((a) => a.kind === 'attr' && a.name === 'style')
+
+  return color === undefined || (style?.kind === 'attr' && styleSetsColor(style.value)) ? '' : `.foregroundColor(${color})`
 }
 
 /**

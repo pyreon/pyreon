@@ -333,6 +333,9 @@ function kotlinColorTree(node: ExprIR): string | ConditionalColor | undefined {
   return c === undefined ? undefined : (parseCssColor(c, 'kotlin') ?? undefined)
 }
 
+/** Whether every branch of a style has a colour that native code can write. */
+export const styleSetsColor = (style: ExprIR): boolean => kotlinColorTree(style) !== undefined
+
 /** The same decision tree with `color` removed from every leaf, so the container
  *  path still lowers whatever else each leaf carries. */
 function stripColorFromTernary(node: ExprIR): ExprIR {
