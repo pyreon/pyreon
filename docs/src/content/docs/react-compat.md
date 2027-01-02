@@ -236,7 +236,7 @@ What stands in one of these components still starts new in these cases:
 - The content of an `Element` is a function that is another one with each render.
 - It stands in a row of a `kinetic()` stagger or group.
 
-A function in the JSX is a new one with each render, so its source tells which component it is. Two functions with the same source are one, and what they show keeps its state: `triggerFor('save')` and `triggerFor('open')` as the `trigger` of an `<Overlay>`, for example. Give the `<Overlay>` another `key` to start again.
+An arrow function in the JSX is a new one with each render, so its source tells which component it is. (A `function (props) { … }` there is another component with each render: declare it outside.) Two arrow functions with the same source are one, and what they show keeps its state: `triggerFor('save')` and `triggerFor('open')` as the `trigger` of an `<Overlay>`, for example. Give the `<Overlay>` another `key` to start again.
 
 A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in three cases:
 

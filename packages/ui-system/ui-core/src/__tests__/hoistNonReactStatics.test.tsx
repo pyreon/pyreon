@@ -1,3 +1,5 @@
+import { nativeCompat } from '@pyreon/core'
+import { isNativeCompat } from '@pyreon/core/compat'
 import { describe, expect, it } from 'vitest'
 import hoistNonReactStatics from '../hoistNonReactStatics'
 
@@ -31,6 +33,13 @@ describe('hoistNonReactStatics', () => {
     expect((Target as any).defaultProps).toBeUndefined()
     expect((Target as any).passesClass).toBeUndefined()
     expect((Target as any).customProp).toBe('should copy')
+  })
+
+  it('does not copy the mark of a component that is set up once: the wrapper follows the app', () => {
+    const Target = () => null
+    hoistNonReactStatics(Target, nativeCompat(() => null))
+
+    expect(isNativeCompat(Target)).toBe(false)
   })
 
   it('does not copy known JS statics (name, length, prototype)', () => {

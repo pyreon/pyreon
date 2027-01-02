@@ -744,6 +744,9 @@ function layout(fn: () => void, owner: CompatInstance | null = null): void {
   queues[LAYOUT].push({ when: LAYOUT, owner, fn })
 }
 
+/** The same for what can also come outside of a pass, as a component of ours that shows another element for a signal. */
+const inPlace = (fn: () => void): void => (depth ? layout(fn) : fn())
+
 function detach(s: Slot): void {
   // `w` of a Pyreon component has the ref of the app.
   const e = s.h ? null : (s.w?.ref as CompatEffect | undefined)
@@ -835,7 +838,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
   for (const key in props) {
     const v = raw(props, key)
     if (key === 'ref' && v) {
-      live.ref = holes.ref(s, v)
+      live.ref = holes.ref(s, v, inPlace)
       continue
     }
     Object.defineProperty(live, key, {
@@ -878,7 +881,7 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
-  if (now.ref !== was.ref) layout(() => holes.moveRef(now.ref))
+  if (now.ref !== was.ref) holes.moveRef(s, inPlace)
   for (const key in was) {
     // One that has gone is there without a value, or the component would start again when it comes back.
     if (!(key in now)) now[key] = undefined
