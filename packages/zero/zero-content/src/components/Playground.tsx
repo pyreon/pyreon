@@ -1,5 +1,5 @@
-import { isServer, signal } from '@pyreon/reactivity'
-import { cx, nativeCompat } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { cx, nativeCompat, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 
 // ─── <Playground> — code editor + preview iframe (PR-K audit H2) ──────────
@@ -64,6 +64,9 @@ export const Playground = /* @__PURE__ */ nativeCompat(function Playground(props
   const html = signal(props.html ?? '')
   const css = signal(props.css ?? '')
   const js = signal(props.js ?? '')
+  // The preview comes after mount: from the server, the browser would load its page twice, and run its scripts twice.
+  const isMounted = signal(false)
+  onMount(() => isMounted.set(true))
 
   // Sandboxed iframe — `allow-scripts` lets user code run; absence of
   // `allow-same-origin` is intentional so the iframe can't reach the
@@ -116,8 +119,7 @@ export const Playground = /* @__PURE__ */ nativeCompat(function Playground(props
         class="pyreon-playground__preview"
         title="Preview"
         sandbox="allow-scripts"
-        // Not on the server: the browser would load the page of the preview twice, and run its scripts twice.
-        srcdoc={isServer ? undefined : buildSrcdoc(html(), css(), js())}
+        srcdoc={isMounted() ? buildSrcdoc(html(), css(), js()) : undefined}
         style={`height: ${height}px;`}
       />
     </div>
