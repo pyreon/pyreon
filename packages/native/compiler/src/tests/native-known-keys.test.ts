@@ -30,6 +30,11 @@ export function c_a_test_that_leaves(): string { const f = (r: R): string => { i
 export function c_a_test_with_a_branch(): string { const f = (r: R): string => { if (r[NAME] !== '' && r['nick'] !== undefined) { return r['nick'] + '!' } return r['name'] }; return f(make(1)) + f({ name: 'n', age: 1, nick: 'y' }) }
 export function c_a_test_in_a_value(): string { const f = (r: R): number => r['nick'] !== undefined && r['nick'].length > 1 ? r['nick'].length : 0; return String(f(make(1))) + String(f({ name: 'n', age: 1, nick: 'yes' })) }
 export function c_the_same_name_inside(): string { const r = make(1); const ms: Record<string, number>[] = [{ name: 4 }]; return r['name'] + ms.map((r) => String(r['name'] ?? 0)).join() }
+export function c_the_same_name_in_a_loop(): string { const r = make(1); const ms: Record<string, number>[] = [{ name: 4 }, { age: 5 }]; if (r['nick'] !== undefined) return 'nick'; let out = r['name']; for (const r of ms) out += String(r['name'] ?? 0); return out + r['name'] }
+export function c_the_same_name_in_a_block(): string { const r = make(1); const ms: Record<string, number>[] = [{ name: 4 }]; if (r['nick'] !== undefined) return 'nick'; let out = r['name']; if (r['age'] > 0) { const r: Record<string, number> = ms[0]!; out += String(r['name'] ?? 0) + String(r['nick'] ?? 9) } return out + r['name'] }
+export function c_a_variable_of_a_block(): string { const rs = [make(3), make(1)]; let out = ''; for (let i = 0; i < rs.length; i++) { const row = rs[i]!; out += row['name']; if (row[AGE] > 1) { const other = make(2); out += other['name'] + String(other[AGE] + row[AGE]) } } return out }
+export function c_a_variable_of_a_try(): string { try { const row = make(6); const more = [row].map((one) => one['name'] + row['name']); return more.join() + String(row[AGE]) } catch (e) { return 'no' } }
+export function c_a_parameter_with_the_name(): string { const f = (r: R): string => { let out = ''; if (r['age'] > 0) { const r: Record<string, number> = { name: 7 }; const key = ['name', 'no'][0]!; out = String(r['name'] ?? 0) + String(r[key] ?? 0) } return out + r['name'] }; return f(make(1)) }
 export function c_a_write(): string { const r: R = { name: 'n', age: 8 }; r['age'] = 2; r[AGE] += 3; r['age']++; r[NAME] = 'x'; r['nick'] = 'y'; return r.name + String(r.age) + (r.nick ?? 'none') }
 export function c_a_row(): string { const rs = [make(3), make(1), make(2)]; return rs.map((r) => r['name']).join() + rs[0]!['name'] + String(rs.filter((r) => r[AGE] > 1).length) }
 export function c_a_sort(): string { const rs = [make(3), make(1), make(2)]; return [...rs].sort((a, b) => a['age'] - b[AGE]).map((r) => r.name).join() }
@@ -48,6 +53,8 @@ const SAME = FIXED
 const CHECKED = { min: 4, max: 6 } satisfies Record<string, number>
 type Status = 'open' | 'done'
 const LABELS: Record<Status, string> = { open: 'Open', done: 'Done' }
+type Job = { status: Status }
+const ALL: Status[] = ['open', 'done']
 function label(status: Status): string { return LABELS[status] ?? '' }
 export function c_a_literal(): string { return String(LIMITS['max'] - LIMITS['min']) + String(LIMITS[MAX]) }
 export function c_a_literal_in_a_literal(): string { return LIMITS['inner']['unit'] + LIMITS.inner['x-y'] + LIMITS['inner'].unit }
@@ -56,6 +63,7 @@ export function c_a_literal_of_the_function(): string { const own = { min: 5, ma
 export function c_a_literal_that_changes(): string { let own = { min: 5, max: 6 }; own = { min: 1, max: 2 }; own['min'] = 7; return String(own['min']) + String(own['max']) }
 export function c_a_closure(): string { const own = { step: 2 }; return [1, 2].map((n) => String(n * own['step'] + LIMITS['min'])).join() }
 export function c_the_table_of_the_message(): string { return label('open') + label('done') + (LABELS['open'] ?? '') }
+export function c_the_table_by_a_field(): string { const jobs: Job[] = [{ status: 'done' }, { status: 'open' }]; return jobs.map((job) => LABELS[job.status] ?? '').join() + ALL.map((one) => LABELS[one] ?? '').join() }
 export function c_a_record(): string { const all: Record<string, number> = { min: 1 }; const key = ['min', 'no'][0]!; return String(all[key] ?? 0) + String(all['no'] ?? 9) }
 `
 
@@ -69,14 +77,36 @@ export function c_a_second_value(): string { let o: O = { a: 1 }; o = {}; return
 export function c_an_argument(): string { return String(first({})) + given() + given({ b: 'x' }) }
 export function c_a_result(): string { return String(first(nothing())) }
 export function c_a_default(): string { const none: O | undefined = [1].length > 3 ? { a: 1 } : undefined; return String(first(none ?? {})) }
-export function c_an_element(): string { const os: O[] = [{}, { a: 1 }]; os.push({}); return String(os.length) + String(os.map(first).join()) }
+export function c_an_element(): string { const os: O[] = [{}, { a: 1 }]; os.push({}); const rs: Record<string, number>[] = []; rs.push({}); rs.push({}); rs[1]!['a'] = 3; const ts: Record<string, number>[] = [{}, { a: 4 }]; ts.push({}); return String(os.length) + String(os.map(first).join()) + rs.concat(ts).map((r) => String(r['a'] ?? 0)).join() }
+export function c_a_choice(): string { const n = [1, 2].length; const o: O = n > 1 ? {} : { a: 1 }; const r: Record<string, number> = n > 1 ? { b: n } : {}; const no: Record<string, number> = n > 2 ? { b: 1 } : {}; return String(first(o)) + String(r['b'] ?? 0) + String(no['b'] ?? 0) }
 export function c_a_record(): string { let r: Record<string, number> = { a: 1 }; r = {}; r['b'] = 2; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
 export function c_a_record_with_entries(): string { let r: Record<string, number> = {}; r = { a: 1, b: 2 }; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
 function orEmpty(q?: Record<string, number>): number { const r = q ?? {}; return r['a'] ?? 7 }
 export function c_a_default_record(): string { const q: Record<string, number> = { a: 1 }; return String(orEmpty()) + String(orEmpty(q)) }
 `
 
-const CORPORA = { KEYS, LITERALS, EMPTY }
+// One name for a value with fields and for a `Record` inside. `count` in Swift and `size` in Kotlin are members of a record too.
+const NAMES = `
+type Tally = { count: number; size: number; keys: string }
+type Counts = Record<string, number>
+const TOP: Tally = { count: 7, size: 8, keys: 'top' }
+const tally = (n: number): Tally => ({ count: n, size: n * 2, keys: 'k' + String(n) })
+const counts = (n: number): Counts => ({ count: n, x: 1, y: 2 })
+export function c_a_function_of_mine(): string { const r = tally(7); const run = (f: (r: Counts) => string): string => f(counts(3)); return run((r) => String(r['count'] ?? 0) + String(r['size'] ?? 5)) + String(r['count']) + r['keys'] }
+export function c_a_name_from_the_top(): string { const one: Counts = { x: 1 }; const run = (f: (r: Counts) => string): string => f(one); return run((TOP) => String(TOP['count'] ?? 0) + String(TOP['size'] ?? 5)) + String(TOP['count']) }
+export function c_a_key_of_the_app(): string { const r = tally(7); const k = ['x', 'no'][0]!; const run = (f: (r: Counts) => string): string => f(counts(3)); const all = (f: (r: number[]) => string): string => f([4, 5]); return run((r) => String(r[k] ?? 0)) + all((r) => String(r[1])) + r['keys'] }
+export function c_a_block(): string { const r = tally(7); let out = ''; if (r['size'] > 0) { const r = counts(3); out += String(r['count'] ?? 0) + String(r['size'] ?? 5) } for (const TOP of [counts(4)]) out += String(TOP['count'] ?? 0) + String(TOP['size'] ?? 5); return out + String(r['size']) + String(TOP['size']) }
+export function c_a_written_type(): string { const r = tally(7); const show = (r: Counts): string => String(r['count'] ?? 9); return show(counts(4)) + r['keys'] }
+export function c_a_sort(): string { const a = tally(7); const all: Counts[] = [counts(5), { count: 2 }]; return [...all].sort((a, b) => (a['count'] ?? 0) - (b['count'] ?? 0) + (a['size'] ?? 0)).map((b) => String(b['count'] ?? 0) + String(b['size'] ?? 5)).join() + a['keys'] }
+export function c_a_sort_with_types(): string { const a = tally(7); return [counts(5), counts(2)].sort((a: Counts, b: Counts) => (a['count'] ?? 0) - (b['count'] ?? 0)).map((a) => String(a['count'] ?? 0)).join() + a['keys'] }
+export function c_a_sum(): string { const r = tally(7); const n = tally(1); return String([counts(1), counts(2)].reduce((n, r) => n + (r['count'] ?? 0), 0)) + r['keys'] + n['keys'] }
+export function c_a_map_from_a_list(): string { const r = tally(7); const all = new Map(['a', 'b'].map((r) => [r, r.length])); const more = new Map([counts(4)].map((r) => ['n' + String(r['count'] ?? 0), r['x'] ?? 0])); return String(all.get('b') ?? 0) + String(more.get('n4') ?? 0) + r['keys'] }
+export function c_a_row_and_its_list(): string { const all = [tally(1), tally(2)]; const r = all[0]!; const run = (f: (r: Counts) => string): string => f(counts(3)); return all.map((r) => r['keys'] + run((r) => String(r['count'] ?? 0))).join() + String(r['count']) }
+export function c_rows_of_rows(): string { const r = counts(8); return [[tally(1)], [tally(2), tally(3)]].map((r) => r.map((r) => r['keys'] + String(r['count'])).join('+')).join() + String(r['count'] ?? 0) }
+export function c_a_variable_of_the_callback(): string { const r = tally(7); return [counts(3)].map((one) => { const r = one; return String(r['count'] ?? 0) + String(one['x'] ?? 0) }).join() + r['keys'] }
+`
+
+const CORPORA = { KEYS, NAMES, LITERALS, EMPTY }
 const swift = canRunSwift()
 const kotlin = canRunKotlinLite()
 
@@ -123,6 +153,18 @@ export function App(props: { rows: Row[]; row: Row }) {
     expect(code).not.toContain('["')
   })
 
+  it('a row with the name of a value outside, that is one of the rows', () => {
+    const { code, warnings } = emit(`import { For, Stack, Text } from '@pyreon/primitives'
+type Row = { id: string; nick: string }
+export function App(props: { rows: Row[] }) {
+  const all = props.rows
+  const row = all[0]!
+  return <Stack><Text>{row['nick']}</Text><For each={all} by={(row) => row['id']}>{(row) => <Text>{row['nick']}</Text>}</For></Stack>
+}`)
+    expect(warnings).toEqual([])
+    expect(code).not.toContain('["')
+  })
+
   // The code of `r['name']` is the code of `r.name`, also where the compiler reads more than the value.
   it.each([
     ['a field that the user edits', "<TextField value={r()['name']} onChangeText={(v) => r.set({ ...r(), ['name']: v })} />"],
@@ -144,7 +186,7 @@ export function App(props: { rows: Row[]; row: Row }) {
   ])('a literal that is read with a key of the app is reported once: %s', (_what, labels) => {
     const { warnings } = emit(`type K = 'open' | 'done'\n${labels}\nexport function f(k: K, other: K): string { return LABELS[k] + LABELS[other] }`)
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain('with a key that is not known when this file is compiled (`r[key]`)')
+    expect(warnings[0]).toContain('`LABELS[key]` reads or writes a value with fixed fields with a key that is not known when this file is compiled')
     expect(warnings[0]).toContain('`Record<string, T>` and read it with a fallback')
   })
 
@@ -159,7 +201,7 @@ export function App(props: { rows: Row[]; row: Row }) {
     const { code, warnings } = emit(`${literal}\nexport function f(): number { return L['a'] ?? 0 }`)
     expect(code).toContain('"a"')
     expect(code).not.toMatch(/\bL\.a\b/)
-    expect(warnings.join('\n')).not.toContain('A value with fixed fields')
+    expect(warnings.join('\n')).not.toContain('a value with fixed fields')
   })
 
   it.each([
@@ -168,13 +210,20 @@ export function App(props: { rows: Row[]; row: Row }) {
   ])('%s as the key is reported once', (_name, key) => {
     const { warnings } = emit(`type R = { name: string; age: number }\nexport function f(r: R, ${key}): string { return String(r[k]) + String(r[k]) }`)
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain("with a key that is not known when this file is compiled (`r[key]`)")
+    expect(warnings[0]).toContain('with a key that is not known when this file is compiled')
     expect(warnings[0]).toContain('Name the field')
+  })
+
+  it('a key of the app on a variable of a block is reported, and a `Record` of the same name as a parameter is not', () => {
+    const block = (type: string, value: string) => emit(`type R = { name: string; age: number }\nexport function f(r: R, all: R[], k: 'name' | 'age'): string { let out = r.name; for (const one of all) { const ${type} = ${value}; out += String(r[k]) } return out }`)
+    expect(block('r', 'one').warnings).toHaveLength(1)
+    expect(block('r', 'one').warnings[0]).toContain('is not known when this file is compiled')
+    expect(block('r: Record<string, number>', '{ name: one.age }').warnings).toEqual([])
   })
 
   it('a key of a comparator that is only known when the app runs is reported', () => {
     const { warnings } = emit("type R = { name: string; age: number }\nexport function f(rs: R[], by: 'age'): string { return [...rs].sort((a, b) => a[by] - b[by]).map((r) => r.name).join() }")
-    expect(warnings).toHaveLength(1)
+    expect(warnings).toHaveLength(2)
   })
 
   it('a key that is written again is not known', () => {
@@ -191,7 +240,7 @@ export function App(props: { rows: Row[]; row: Row }) {
     ["const F: { a: 'name' | 'nick' } = { a: 'name' } as const", 'F'],
   ])('a field of an object that can be written is not a known key: %s', (object, name) => {
     const { code, warnings } = emit(`type R = { name: string; nick: string }\n${object}\nexport function f(r: R): string { ${name}.a = 'nick'; return r[${name}.a] }`)
-    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled (`r[key]`)')
+    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled')
     expect(code).not.toContain('r.name')
   })
 
@@ -202,7 +251,7 @@ const b: string = a
 const F = { k: G.k } as const
 const G = { k: F.k } as const
 export function f(r: R): string { return String((r as any)[a]) + String((r as any)[F.k]) }`)
-    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled (`r[key]`)')
+    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled')
   })
 
   it.each([
@@ -221,5 +270,10 @@ export function f(r: R): string { return String((r as any)[a]) + String((r as an
   it('`{}` with nothing that says what it is keeps its message, once', () => {
     const { warnings } = emit('export function f(): number { const a = {}; const b = {}; return a === b ? 1 : 0 }')
     expect(warnings.filter((w) => w.includes('EMPTY object literal'))).toHaveLength(1)
+  })
+
+  it('each value that is read with a key of the app is named', () => {
+    const { warnings } = emit("type R = { name: string; age: number }\nexport function f(r: R, all: { one: R }, k: 'name' | 'age'): string { return String(r[k]) + String(all.one[k]) }")
+    expect(warnings.map((w) => w.slice(0, w.indexOf(' ')))).toEqual(['`r[key]`', '`all.one[key]`'])
   })
 })

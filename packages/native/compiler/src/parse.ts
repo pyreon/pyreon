@@ -9154,7 +9154,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         const read: ExprIR =
           key !== undefined && fields?.has(key) === true
             ? { kind: 'member', object, property: key }
-            : { kind: 'index', object, index: parseExpr(node.property, ctx), ...(key === undefined ? {} : { key }), ...(fields === undefined ? {} : { ofLiteral: true }) }
+            : { kind: 'index', object, index: parseExpr(node.property, ctx), ...(key === undefined ? {} : { key }), ...(fields === undefined ? {} : { hasFields: true }) }
 
         return node.optional === true ? { ...read, optional: true } : read
       }

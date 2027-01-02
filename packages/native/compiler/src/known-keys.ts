@@ -7,7 +7,7 @@ import { forEachExpr } from './expr-walk'
 import { type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
 import { placeOf } from './parsed-binding'
 import { staticPropKey, unwrapTypeLayers } from './plugin-ast'
-import type { ExprIR, TypeIR } from './types'
+import type { ExprIR, JsxElementIR, TypeIR } from './types'
 import { chainRoot } from './write-sites'
 
 // oxc's ESTree output, read structurally.
@@ -15,6 +15,7 @@ import { chainRoot } from './write-sites'
 type Node = any
 type IndexRead = Extract<ExprIR, { kind: 'index' }>
 type FieldRead = Extract<ExprIR, { kind: 'member' }>
+type ArrowIR = Extract<ExprIR, { kind: 'arrow' }>
 
 interface Variable {
   readonly declarator: Node
@@ -137,7 +138,8 @@ function literalOf(written: Node, program: Node, followed: Followed): Node | und
 
 /** `r[KEY]` as the read of a field and the type of it, when `r` has a field of that name. */
 export function keyedField(e: IndexRead, ctx: InferenceCtx): { read: FieldRead; type: TypeIR } | undefined {
-  if (e.key === undefined || !(hasFields(e.object, ctx) || (e.key === 'length' && hasLength(e.object, ctx)))) return undefined
+  if (e.key === undefined || e.hasFields === false || isUntyped(e, ctx)) return undefined
+  if (!hasFields(e.object, ctx) && !(e.key === 'length' && hasLength(e.object, ctx))) return undefined
   const read: FieldRead = { kind: 'member', object: e.object, property: e.key, ...(e.optional === true ? { optional: true } : {}) }
   const type = inferType(read, ctx)
 
@@ -152,7 +154,7 @@ function hasLength(object: ExprIR, ctx: InferenceCtx): boolean {
 
 /** Whether the type of `object` has fixed fields, or it is the props of a component. */
 function hasFields(object: ExprIR, ctx: InferenceCtx): boolean {
-  if (object.kind === 'identifier' && object.name === ctx.propsParamName) return true
+  if (object.kind === 'identifier' && object.name === ctx.propsParamName && !ctx.locals.has(object.name)) return true
   const type = unwrapOptionalType(inferType(object, ctx))
   if (type.kind === 'unknown') return object.kind === 'identifier' && ctx.objectLocals.has(object.name)
 
@@ -163,49 +165,180 @@ function isFieldsType(type: TypeIR, ctx: InferenceCtx): boolean {
   return type.kind === 'object' || (type.kind === 'typeRef' && ctx.structs.has(type.name))
 }
 
-/** Whether something in a node is read by a known key. Asked once for each node: few files have such a read. */
+/** Whether something in a node is read by a key or an index. Asked once for each node. */
 const holding = new WeakMap<object, boolean>()
 
-function holdsKey(node: object): boolean {
+function holdsRead(node: object): boolean {
   const known = holding.get(node)
   if (known !== undefined) return known
   holding.set(node, false)
-  let holds = isKeyed(node)
-  for (const part of Object.values(node)) if (part !== null && typeof part === 'object') holds = holdsKey(part as object) || holds
+  let holds = isIndexRead(node)
+  for (const part of Object.values(node)) if (part !== null && typeof part === 'object') holds = holdsRead(part as object) || holds
   holding.set(node, holds)
 
   return holds
 }
 
-const isKeyed = (node: object): node is IndexRead => (node as Partial<IndexRead>).kind === 'index' && (node as IndexRead).key !== undefined
+const isIndexRead = (node: object): node is IndexRead => (node as Partial<IndexRead>).kind === 'index'
 
-/** The names that a node declares for what is inside it. */
-function declaredBy(node: object): readonly string[] {
-  const { kind, params, item, stmt } = node as { kind?: unknown; params?: readonly (string | { name?: string })[]; item?: string; stmt?: { name?: string } }
-  if ((kind === 'arrow' || kind === 'function') && Array.isArray(params)) return params.map((param) => (typeof param === 'string' ? param : (param.name ?? '')))
-  if (kind === 'for-of' || kind === 'for-range') return [item ?? '']
-
-  return kind === 'let' && stmt?.name !== undefined ? [stmt.name] : []
+/** What the blocks and callbacks around a read declare. */
+interface Declared {
+  /** Names that have no type yet. The parameter of a callback has the type that an outer value of its name has in `ctx`. */
+  readonly waiting: ReadonlyMap<string, TypeIR | 'none' | undefined>
+  /** The names that `ctx` has the type of here alone: the emitter does not know them, or has an outer one of the name. */
+  readonly typed: readonly string[]
 }
+
+/** Where a read stands: the types of the names there, and who declares them. */
+interface Place {
+  readonly ctx: InferenceCtx
+  readonly around: Declared
+}
+
+const NOTHING: Declared = { waiting: new Map(), typed: [] }
 
 /**
  * Makes each `r[KEY]` in `node` the read of the field, where `r` has a field of that name. In place, before anything asks
- * what the code reads or tests: `if (r['nick'] === undefined) return` narrows as `r.nick` does. A name that `node` itself
- * declares has no type yet, so its reads wait until the emitter comes to them.
+ * what the code reads or tests: `if (r['nick'] === undefined) return` narrows as `r.nick` does.
+ *
+ * The emitter knows the variables of a function, and not the ones of a block inside it, so the types of those are found
+ * here, and the ones of the rows that a list gives to a callback. What is read from another parameter waits until the
+ * emitter comes to the callback.
  */
-export function nameFields(node: object, ctx: InferenceCtx, outer: readonly string[] = []): void {
-  if (!holdsKey(node)) return
-  const names = [...outer, ...declaredBy(node)]
-  for (const part of Object.values(node) as unknown[]) {
+export function nameFields(node: object, ctx: InferenceCtx): void {
+  // The statements of a function, whose variables `ctx` has.
+  if (Array.isArray(node)) for (const part of node as readonly object[]) nameIn(part, { ctx, around: NOTHING })
+  else if (isArrow(node)) nameInCallback(node, { ctx, around: NOTHING }, false)
+  else nameIn(node, { ctx, around: NOTHING })
+}
+
+const isArrow = (node: object): node is ArrowIR => (node as Partial<ArrowIR>).kind === 'arrow'
+
+function nameIn(node: object, place: Place): void {
+  if (!holdsRead(node)) return
+  if (Array.isArray(node)) return nameInOrder(node as readonly unknown[], place)
+  if (isArrow(node)) return nameInCallback(node, place, true)
+  const { kind, item, iterable, body, pairsFrom, params, stmt } = node as NamingNode
+  if (kind === 'for-of' && iterable !== undefined) return nameInEach(iterable, item ?? '', [body], place)
+  if (pairsFrom !== undefined) return nameInEach(pairsFrom.source, pairsFrom.param, [pairsFrom.key, pairsFrom.value], place)
+  if (place.around.waiting.size === 0) noteRows(node, place.ctx)
+  let inside = place
+  if (kind === 'function') for (const { name, type } of params ?? []) inside = declare(name ?? '', type, inside)
+  // The rest of a view block. The emitter finds the type when it comes to it.
+  if (kind === 'let' && stmt?.name !== undefined) inside = wait(stmt.name, inside)
+  for (const part of Object.values(node) as unknown[]) if (part !== null && typeof part === 'object') nameIn(part, inside)
+  if (isIndexRead(node)) nameRead(node, inside)
+}
+
+/** What the nodes that declare a name have, each its own part of it. */
+interface NamingNode {
+  readonly kind?: unknown
+  readonly item?: string
+  readonly iterable?: ExprIR
+  readonly body?: object
+  readonly pairsFrom?: { readonly source: ExprIR; readonly param: string; readonly key: ExprIR; readonly value: ExprIR }
+  readonly params?: readonly { readonly name?: string; readonly type: TypeIR }[]
+  readonly stmt?: { readonly name?: string }
+}
+
+/** The parts that are there for each row of a list, which has a name in them. */
+function nameInEach(rows: ExprIR, name: string, parts: readonly (object | undefined)[], place: Place): void {
+  nameIn(rows, place)
+  const list = inferType(rows, place.ctx)
+  const inside = declare(name, list.kind === 'array' || list.kind === 'set' ? list.element : UNKNOWN, place)
+  for (const part of parts) if (part !== undefined) nameIn(part, inside)
+}
+
+/** The parts of a list. In a block a variable is there for the statements after it. */
+function nameInOrder(parts: readonly unknown[], place: Place): void {
+  let here = place
+  for (const part of parts) {
     if (part === null || typeof part !== 'object') continue
-    nameFields(part, ctx, names)
-    const { kind, name } = part as { kind?: unknown; name?: unknown }
-    if (Array.isArray(node) && (kind === 'let' || kind === 'declare') && typeof name === 'string') names.push(name)
+    nameIn(part, here)
+    const s = part as { kind?: unknown; name?: unknown; expr?: ExprIR; declaredType?: TypeIR }
+    if ((s.kind !== 'let' && s.kind !== 'declare') || typeof s.name !== 'string') continue
+    here = declare(s.name, s.declaredType ?? (s.expr === undefined ? UNKNOWN : inferType(s.expr, here.ctx)), here)
   }
-  if (!isKeyed(node)) return
-  const root = chainRoot(node.object)
-  const field = root.kind === 'identifier' && names.includes(root.name) ? undefined : keyedField(node, ctx)
-  if (field !== undefined) turnInto(node, field.read)
+}
+
+const UNKNOWN: TypeIR = { kind: 'unknown' }
+
+/** The list methods by what they give to their callback. */
+const ROW_FIRST: ReadonlySet<string> = new Set(['map', 'filter', 'forEach', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'flatMap'])
+const TWO_ROWS: ReadonlySet<string> = new Set(['sort', 'toSorted'])
+const ROW_SECOND: ReadonlySet<string> = new Set(['reduce', 'reduceRight'])
+
+/** The types of the parameters of a callback that gets the rows of a list. */
+const rowTypes = new WeakMap<ArrowIR, readonly TypeIR[]>()
+
+/** Notes what the callback of a list method gets, and the one of a `<For>`. */
+function noteRows(node: object, ctx: InferenceCtx): void {
+  const { kind, callee, args, tag, attrs, children } = node as Partial<Extract<ExprIR, { kind: 'call' }>> & Partial<Omit<JsxElementIR, 'kind'>>
+  if (kind === 'call' && callee?.kind === 'member') return noteRow(callee.object, args?.[0], callee.property, args?.[1], ctx)
+  if (tag !== 'For') return
+  const each = attrs?.find((attr) => attr.kind === 'attr' && attr.name === 'each')
+  const row = children?.find((child) => child.kind === 'expr' && child.expr.kind === 'arrow')
+  if (each?.kind === 'attr' && row?.kind === 'expr') noteRow(each.value.kind === 'arrow' ? each.value.body : each.value, row.expr, 'map', undefined, ctx)
+}
+
+function noteRow(rows: ExprIR, callback: ExprIR | undefined, method: string, start: ExprIR | undefined, ctx: InferenceCtx): void {
+  if (callback?.kind !== 'arrow' || !(ROW_FIRST.has(method) || TWO_ROWS.has(method) || ROW_SECOND.has(method)) || !holdsRead(callback)) return
+  const list = unwrapOptionalType(inferType(rows, ctx))
+  if (list.kind !== 'array') return
+  const row = list.element
+  const index: TypeIR = { kind: 'number' }
+  const reduced = (): TypeIR[] => [start === undefined ? row : inferType(start, ctx), row, index]
+  rowTypes.set(callback, ROW_SECOND.has(method) ? reduced() : [row, TWO_ROWS.has(method) ? row : index])
+}
+
+/** `outside`: `ctx` has the types around the callback. Else the emitter is at the callback and can have set the ones of its parameters. */
+function nameInCallback(callback: ArrowIR, place: Place, outside: boolean): void {
+  if (!holdsRead(callback)) return
+  const rows = rowTypes.get(callback)
+  let inside = place
+  callback.params.forEach((name, i) => {
+    const type = [callback.paramTypes?.[i], rows?.[i]].find((one) => one !== undefined && one.kind !== 'unknown')
+    inside = type !== undefined && inside.around.waiting.size === 0 ? declare(name, type, inside) : wait(name, inside, outside ? (place.ctx.locals.get(name) ?? 'none') : undefined)
+  })
+  nameIn(callback.body, inside)
+  if (callback.stmts !== undefined) nameInOrder(callback.stmts, inside)
+}
+
+const wait = (name: string, { ctx, around }: Place, outer?: TypeIR | 'none'): Place => ({ ctx, around: { ...around, waiting: new Map([...around.waiting, [name, outer]]) } })
+
+/** `name` for what is inside its block. In a callback it waits with the parameters, which its value can come from. */
+function declare(name: string, type: TypeIR, place: Place): Place {
+  const { ctx, around } = place
+  if (around.waiting.size > 0) return wait(name, place)
+
+  return { ctx: { ...ctx, locals: new Map([...ctx.locals, [name, type]]) }, around: { ...around, typed: [...around.typed, name] } }
+}
+
+function nameRead(read: IndexRead, { ctx, around }: Place): void {
+  const root = chainRoot(read.object)
+  const name = root.kind === 'identifier' ? root.name : ''
+  if (around.waiting.has(name)) {
+    const outer = around.waiting.get(name)
+    if (outer !== undefined) outerTypes.set(root, outer)
+
+    return
+  }
+  const typed = around.typed.includes(name)
+  if (typed) outerTypes.delete(root)
+  const field = keyedField(read, ctx)
+  if (field !== undefined) turnInto(read, field.read)
+  else if (typed) read.hasFields ??= hasFields(read.object, ctx)
+}
+
+/** For the parameter of a callback, where it is read by a key: the type that an outer value of its name has around the callback. */
+const outerTypes = new WeakMap<ExprIR, TypeIR | 'none'>()
+
+/** Whether `r` is the parameter of a callback that nobody knows the type of: `ctx` still has the one of the outer value. */
+function isUntyped(read: IndexRead, ctx: InferenceCtx): boolean {
+  const root = chainRoot(read.object)
+  const outer = outerTypes.get(root)
+
+  return outer !== undefined && root.kind === 'identifier' && (ctx.locals.get(root.name) ?? 'none') === outer
 }
 
 /** `node` becomes `next` and stays the same object: what the parser noted about it still holds. */
@@ -214,23 +347,30 @@ function turnInto(node: IndexRead, next: FieldRead): void {
   Object.assign(node, next)
 }
 
+/** `r` or `props.row` as the source names it. */
+function shownName(object: ExprIR): string {
+  if (object.kind === 'paren') return shownName(object.inner)
+  if (object.kind === 'member') return `${shownName(object.object)}.${object.property}`
+
+  return object.kind === 'identifier' ? object.name : object.kind === 'call' ? `${shownName(object.callee)}()` : 'r'
+}
+
 /** Reports a read or a write of `r[key]` that is no field: the key is not known here (a constant of another file is not), or no field has that name. */
 export function reportUnknownKey(e: IndexRead, ctx: InferenceCtx, warnings: string[]): void {
-  if (e.ofLiteral !== true && !hasFields(e.object, ctx)) return
+  if (!(e.hasFields ?? (!isUntyped(e, ctx) && hasFields(e.object, ctx)))) return
   const key = e.key === undefined ? 'with a key that is not known when this file is compiled' : `with '${e.key}', a key its type does not have`
-  const message = `A value with fixed fields is read ${key} (\`r[key]\`). A type of Swift or Kotlin has no form of that, so it does not build. Name the field (\`key === 'name' ? r.name : r.label\`), or give the value the type \`Record<string, T>\` and read it with a fallback (\`r[key] ?? other\`).`
+  const message = `\`${shownName(e.object)}[key]\` reads or writes a value with fixed fields ${key}. A type of Swift or Kotlin has no form of that, so it does not build. Name the field (\`key === 'name' ? r.name : r.label\`), or give the value the type \`Record<string, T>\` and read it with a fallback (\`r[key] ?? other\`).`
   if (!warnings.includes(message)) warnings.push(message)
 }
 
-/** `nameFields` for a function that gets rows of a list and is read apart from it: `by={(row) => row['id']}`, a comparator. */
-export function nameRowFields(rows: ExprIR, callback: Extract<ExprIR, { kind: 'arrow' }>, ctx: InferenceCtx, warnings: string[]): void {
-  const reads: IndexRead[] = []
+/** `nameFields` for a function that gets rows of a list and is read apart from it: `by={(row) => row['id']}`. */
+export function nameRowFields(rows: ExprIR, callback: ArrowIR, ctx: InferenceCtx, warnings: string[]): void {
+  if (!holdsRead(callback)) return
+  const list = unwrapOptionalType(inferType(rows, ctx))
+  if (list.kind !== 'array') return
+  rowTypes.set(callback, [list.element])
+  nameInCallback(callback, { ctx, around: NOTHING }, true)
   forEachExpr(callback.body, (part) => {
-    if (part.kind === 'index' && part.object.kind === 'identifier' && callback.params.includes(part.object.name)) reads.push(part)
+    if (part.kind === 'index') reportUnknownKey(part, ctx, warnings)
   })
-  const type = reads.length === 0 ? undefined : unwrapOptionalType(inferType(rows, ctx))
-  if (type?.kind !== 'array') return
-  const inside: InferenceCtx = { ...ctx, locals: new Map([...ctx.locals, ...callback.params.map((name) => [name, type.element] as const)]) }
-  nameFields(callback.body, inside)
-  for (const read of reads) if (read.kind === 'index') reportUnknownKey(read, inside, warnings)
 }

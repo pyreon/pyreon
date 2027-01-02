@@ -43,7 +43,7 @@ import { ElementNames } from './written-names'
 import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
-import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
+import { choiceTypeAt, EMPTY_OBJECT_LITERAL_WARNING, literalTypeAt, noteAddedEmpties } from './record-literal'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
@@ -907,7 +907,7 @@ function expectedStructFor(fields: readonly { name: string }[]): string | null {
 
 /** `value` where a place of type `place` takes it: a literal is written as the record that the place is. */
 function emitSwiftInto(place: TypeIR, value: ExprIR, indent: number): string {
-  const record = recordTypeAt(place, value)
+  const record = literalTypeAt(place, value)
 
   return record === undefined ? emitSwiftExpr(value, indent) : withExpectedType(record, () => emitSwiftExpr(value, indent))
 }
@@ -4722,7 +4722,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           ? s.declaredType.kind === 'array' && namedEnum(s.declaredType.element, _enumTyping) !== undefined
             ? { kind: 'array' as const, element: annotatedBindingType(s.declaredType.element, _enumTyping) }
             : s.declaredType
-          : undefined
+          : s.declaredType && choiceTypeAt(s.declaredType, s.expr)
       try {
         const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
         return `${kw} ${swiftIdent(s.name)}${ann} = ${swiftAtStringPosition(s.declaredType, s.expr, value)}`
@@ -5864,6 +5864,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         }
       }
       if (e.callee.kind === 'identifier' && (e.callee.name === ERROR_MESSAGE_FN || e.callee.name === ERROR_STRING_FN)) _needsSwiftThrown = true
+      noteAddedEmpties(e, _activeInferCtx, _argExpectedTypes)
       // `handle.dispatch(…)` and any other call on a binding a plugin's declaration created.
       const pluginLowered = lowerPluginMemberCall(e, 'swift', _pluginScope, () =>
         swiftEmitContext(indent),
@@ -7289,7 +7290,6 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 break
               }
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              nameRowFields(e.callee.object, cmp!, _activeInferCtx, _emitWarnings)
               return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
             }
             // Every OTHER shape — `sort()` with no comparator above all —

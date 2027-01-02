@@ -44,7 +44,7 @@ import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes
 import type { GestureEventName } from './gesture-events'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
-import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
+import { choiceTypeAt, EMPTY_OBJECT_LITERAL_WARNING, literalTypeAt, noteAddedEmpties } from './record-literal'
 import {
   lowerWebViewBackNavigation,
   lowerWebViewDomStorage,
@@ -1010,7 +1010,7 @@ function withEnumReturnCtxKotlin<T>(fn: () => T): T {
 
 /** Mirror of emit-swift's `emitSwiftInto`. */
 function emitKotlinInto(place: TypeIR, value: ExprIR, indent: number): string {
-  const record = recordTypeAt(place, value)
+  const record = literalTypeAt(place, value)
 
   return record === undefined ? emitKotlinExpr(value, indent) : withExpectedTypeKotlin(record, () => emitKotlinExpr(value, indent))
 }
@@ -3638,7 +3638,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const kw = kotlinListKeyword(s)
         // A spread is not an element: the list it builds, made mutable.
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
-        const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
+        const row = s.declaredType?.kind === 'array' ? s.declaredType.element : undefined
+        const els = s.expr.elements
+          .map((el2) => (el2.kind === 'object' && row !== undefined ? withExpectedTypeKotlin(row, () => emitKotlinExpr(el2, indent)) : emitKotlinExpr(el2, indent)))
+          .join(', ')
 
         return `${kw} ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
@@ -3675,7 +3678,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const steer =
         s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
           ? s.declaredType
-          : undefined
+          : s.declaredType && choiceTypeAt(s.declaredType, s.expr)
       try {
         const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${kotlinAtStringPosition(s.declaredType, s.expr, value)}`
@@ -4759,6 +4762,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           _pushKotlinEmitWarning(uncaughtThrowWarning(`The call to \`${e.callee.name}()\`, which can throw,`))
         if (e.callee.name === ERROR_MESSAGE_FN || e.callee.name === ERROR_STRING_FN) _needsKotlinThrown = true
       }
+      noteAddedEmpties(e, _kotlinExprInferCtx, _argExpectedTypesKotlin)
       // `handle.dispatch(…)` and any other call on a binding a plugin's declaration created.
       const pluginLowered = lowerPluginMemberCall(e, 'kotlin', _pluginScope, () =>
         kotlinEmitContext(indent),
@@ -12368,7 +12372,6 @@ function isStructFieldOfLocal(e: ExprIR): boolean {
  */
 function kotlinSortComparator(receiver: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   const ps = cmp.params.map((p) => kotlinIdent(p)).join(', ')
-  nameRowFields(receiver, cmp, _kotlinExprInferCtx, _emitWarnings)
   const body = emitKotlinExpr(cmp.body, indent)
   // A JS comparator returns any NUMBER — only its sign matters.
   // Kotlin's `Comparator.compare` must return Int, so the natural
