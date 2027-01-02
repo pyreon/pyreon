@@ -205,7 +205,8 @@ ${selection}
     try {
       execFileSync(
         'swiftc',
-        ['-o', join(dir, 'run'), join(TABLE, 'swift/PyreonTableState.swift'), join(RUNTIME_SWIFT, 'PyreonNumber.swift'), join(dir, 'main.swift')],
+        // `PyreonJSON.swift` holds `@PyreonNullable`, which a field that may be `null` carries.
+        ['-o', join(dir, 'run'), join(TABLE, 'swift/PyreonTableState.swift'), ...['PyreonNumber.swift', 'PyreonJSON.swift'].map((f) => join(RUNTIME_SWIFT, f)), join(dir, 'main.swift')],
         { stdio: 'pipe' },
       )
     } catch (e) {

@@ -122,13 +122,13 @@ describe('a default for what is never absent, in functions', () => {
   const runtime = (path: string, files: string[]): string[] => files.map((f) => join(__dirname, '../../../', path, f))
 
   it.runIf(isSwiftcAvailable() && process.platform === 'darwin')('swiftc (macOS SDK) has no warning', () => {
-    const files = runtime('runtime-swift/Sources/PyreonRuntime', ['PyreonNumber.swift', 'PyreonSlice.swift', 'PyreonCollections.swift'])
+    const files = runtime('runtime-swift/Sources/PyreonRuntime', ['PyreonNumber.swift', 'PyreonSlice.swift', 'PyreonCollections.swift', 'PyreonJSON.swift'])
     expect(warningsOf('swiftc', (dir, file) => ['-typecheck', '-module-cache-path', join(dir, 'mc'), ...files, file], 'Emit.swift', `import Foundation\n${swift}`)).toEqual([])
   }, 180_000)
 
   it.runIf(isKotlincAvailable())('kotlinc has no warning about an elvis', () => {
     const files = runtime('runtime-kotlin/src/main/kotlin/com/pyreon/runtime', ['PyreonNumber.kt', 'PyreonSlice.kt'])
-    const code = `package com.pyreon.runtime\n${kotlin.replace(/^@Serializable\n/gm, '')}`
+    const code = `package com.pyreon.runtime\n${kotlin.replace(/^@Serializable\n|@EncodeDefault /gm, '')}`
     expect(warningsOf('kotlinc', (dir, file) => ['-d', join(dir, 'out'), ...files, file], 'Emit.kt', code).filter((l) => /elvis/i.test(l))).toEqual([])
   }, 300_000)
 })

@@ -208,7 +208,9 @@ export function swiftAnswers(apps: readonly AnswerCase[]): Answers[] {
     const shipped = ['PyreonRouter.swift', 'PyreonDeepLink.swift'].map((name) =>
       file(name, readFileSync(join(ROUTERS, 'router-swift/Sources/PyreonRouter', name), 'utf8').replace(/^import SwiftUI$/m, 'import Foundation\nimport Observation')),
     )
-    const files = [...shipped, file('Views.swift', SWIFT_VIEWS), file('Cases.swift', `import Foundation\nimport Observation\n${spaces.join('\n\n')}`), file('main.swift', asks.join('\n'))]
+    // `@PyreonNullable`, on a field of an app's type that may be `null`.
+    const json = join(ROUTERS, 'runtime-swift/Sources/PyreonRuntime/PyreonJSON.swift')
+    const files = [...shipped, json, file('Views.swift', SWIFT_VIEWS), file('Cases.swift', `import Foundation\nimport Observation\n${spaces.join('\n\n')}`), file('main.swift', asks.join('\n'))]
     const host = process.platform === 'darwin' ? ['-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.0`] : []
     run('swiftc', [...host, '-swift-version', '5', '-Onone', '-suppress-warnings', '-o', join(dir, 'run'), ...files])
 
@@ -239,6 +241,7 @@ import androidx.compose.runtime.Composable
 import com.pyreon.router.PyreonRouter
 annotation class Serializable
 annotation class SerialName(val value: String)
+annotation class EncodeDefault
 val shown = StringBuilder()
 lateinit var router: PyreonRouter
 lateinit var screen: @Composable () -> Unit
