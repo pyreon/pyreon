@@ -1642,6 +1642,8 @@ fun <T> pyreonAt(xs: List<T>, i: Double): T? = null
 fun pyreonSubstring(s: String, start: Long, end: Long? = null): String = s
 fun pyreonSplit(s: String, separator: String, limit: Long? = null): List<String> = listOf(s)
 fun pyreonCodePoints(s: String): List<String> = listOf(s)
+fun String.pyreonReplace(search: String, replacement: String): String = this
+fun String.pyreonReplaceAll(search: String, replacement: String): String = this
 
 // kotlinx.coroutines surface the emitted fetch harness drives —
 // withContext(Dispatchers.IO) { ... } around the blocking URL read.

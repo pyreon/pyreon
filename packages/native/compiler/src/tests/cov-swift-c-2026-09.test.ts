@@ -658,11 +658,10 @@ export function App() {
     expect(line('a6')).not.toContain('xs.contains(1)')
     expect(line('a6')).toContain('__pyRecv[__pyFrom...].contains(1)')
     expect(line('a11')).toContain('pyreonEndsWith(s, "a", 2)')
+    expect(line('a8')).toContain('pyreonLastIndexOf(s, "a", 1)')
   })
 
   it('an uncovered shape stays verbatim and is NAMED', () => {
-    expect(line('a8')).toContain('s.lastIndexOf("a", 1)')
-    expect(named('`.lastIndexOf(…)` on a string with 2 arguments has no Swift lowering')).toBe(true)
     expect(line('a16')).toContain('s.charCodeAt()')
     expect(named('`.charCodeAt(…)` on a string with 0 arguments has no Swift lowering')).toBe(true)
     expect(named('`.some(…)` on an array with 0 arguments has no Swift lowering')).toBe(true)

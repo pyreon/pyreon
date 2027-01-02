@@ -2792,8 +2792,8 @@
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "c39f3b203113ee5e9552febebba1d167aa9fa158e6757128522ca0e4d409eb24",
-      "bytes": 162661,
+      "sha": "8e00de400612c64afe30efa598ed6071c2e33a3ce65eaef249d188ed46a428bb",
+      "bytes": 162668,
       "warnings": 3
     },
     "golden-fixture:flow-46.tsx|kotlin": {
@@ -7682,8 +7682,8 @@
       "warnings": 0
     },
     "example:native-tasks/CrashScreen.tsx|swift": {
-      "sha": "bc614953ba1eebd5c3949ba0ec5edfd1dfd7c610c38a7b04e2ba854a674de9fb",
-      "bytes": 988,
+      "sha": "a55a4b1f281e0172b56a654bcec392629fedeb15e0f73d35b860b98bb48804af",
+      "bytes": 994,
       "warnings": 0
     },
     "example:native-tasks/CrashScreen.tsx|kotlin": {
@@ -7702,8 +7702,8 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "d18009147c6ec25764cd999022a68a9f16558c4f658531ed9e503dbead02c619",
-      "bytes": 193217,
+      "sha": "3a011cdc3e5a547b2d20b5766251f0fac5f8b6edbd16c804cdbb38bcbb438bb1",
+      "bytes": 193252,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
@@ -8062,8 +8062,8 @@
       "warnings": 0
     },
     "registry:@pyreon/code|swift": {
-      "sha": "5472a752fbe1f264832f4e45bf04bf5e9596167abbacd4d7a0603110df76a044",
-      "bytes": 661,
+      "sha": "d0220b8533162b2603778ff9d97722f3ca4cbfdd7046e3d60434cb8dddaca16a",
+      "bytes": 675,
       "warnings": 0
     },
     "registry:@pyreon/code|kotlin": {
@@ -8092,8 +8092,8 @@
       "warnings": 0
     },
     "registry:@pyreon/rich-text|swift": {
-      "sha": "d3a6f8c8b48ea7b7b9fcfc864e3dc7351926be170e6274454edde5fe59e0fbec",
-      "bytes": 635,
+      "sha": "a02c8c2a4951a027251fa19c7f71c87e3d3875c62d38efcda6faedb0dcc58d82",
+      "bytes": 649,
       "warnings": 0
     },
     "registry:@pyreon/rich-text|kotlin": {

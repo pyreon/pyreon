@@ -96,12 +96,12 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(out).toContain('append(contentsOf: [2, 3])')
   })
 
-  it('lastIndexOf: array → lastIndex(of:) ?? -1; a STRING receiver warns NAMED', () => {
+  it('lastIndexOf: array → lastIndex(of:) ?? -1; a STRING receiver → the UTF-16 runtime offset, no warning', () => {
     const arr = sw(`  const a = computed(() => nums().lastIndexOf(2))`)
     expect(arr).toContain('(nums.lastIndex(of: 2) ?? -1)')
 
-    const w = warnings(`  const a = computed(() => s().lastIndexOf('l'))`)
-    expect(w.some((x) => x.includes('.lastIndexOf on a non-array receiver'))).toBe(true)
+    expect(sw(`  const a = computed(() => s().lastIndexOf('l'))`)).toContain('pyreonLastIndexOf(s, "l")')
+    expect(warnings(`  const a = computed(() => s().lastIndexOf('l'))`)).toEqual([])
   })
 
   it('indexOf: string receiver → the UTF-16 runtime offset; array → firstIndex(of:) ?? -1', () => {
@@ -124,15 +124,16 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(bare).not.toContain('pyreonCharAt')
   })
 
-  it('startsWith / endsWith → hasPrefix / hasSuffix; 2-arg lowers a positioned search', () => {
+  it('startsWith / endsWith → the code-unit runtime tests; 2-arg lowers a positioned search', () => {
     const out = sw(`  const a = computed(() => s().startsWith('he'))
   const b = computed(() => s().endsWith('lo'))`)
-    expect(out).toContain('s.hasPrefix("he")')
-    expect(out).toContain('s.hasSuffix("lo")')
+    // `hasPrefix` / `hasSuffix` compare visible characters, the web compares code units.
+    expect(out).toContain('s.pyreonStartsWith("he")')
+    expect(out).toContain('s.pyreonEndsWith("lo")')
 
-    // The 1-arg `hasPrefix` spelling would silently drop the position.
+    // The 1-arg spelling would silently drop the position.
     const two = sw(`  const a = computed(() => s().startsWith('he', 1))`)
-    expect(two).not.toContain('s.hasPrefix("he")')
+    expect(two).not.toContain('s.pyreonStartsWith("he")')
     expect(two).toContain('pyreonStartsWith(s, "he", 1)')
   })
 
@@ -250,10 +251,10 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
 
   it('replaceAll: the 2-arg arm; other arities fall through', () => {
     expect(sw(`  const a = computed(() => s().replaceAll('a', 'b'))`)).toContain(
-      's.replacingOccurrences(of: "a", with: "b")',
+      's.pyreonReplaceAll("a", "b")',
     )
     const one = sw(`  const a = computed(() => s().replaceAll('a'))`)
-    expect(one).not.toContain('replacingOccurrences')
+    expect(one).not.toContain('pyreonReplaceAll')
     expect(one).toContain('s.replaceAll("a")')
   })
 

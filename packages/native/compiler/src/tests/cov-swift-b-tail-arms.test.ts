@@ -329,10 +329,10 @@ ${decl}
   it('a 2-arg replaceAll maps; a 3rd argument (JS never reads it) is dropped, not re-emitted', () => {
     const s = `  const s2 = signal<string>('x')\n`
     expect(m(`${s}  const a = computed(() => s2().replaceAll('a', 'b'))`)).toContain(
-      'replacingOccurrences(of: "a", with: "b")',
+      's2.pyreonReplaceAll("a", "b")',
     )
     const three = m(`${s}  const a = computed(() => s2().replaceAll('a', 'b', 'c'))`)
-    expect(three).toContain('replacingOccurrences(of: "a", with: "b")')
+    expect(three).toContain('s2.pyreonReplaceAll("a", "b")')
     expect(three).not.toContain('s2.replaceAll(')
   })
 

@@ -38,8 +38,8 @@ describe('<CodeWebView> lowers to a hosted <WebView>', () => {
     expect(r.warnings).toEqual([])
     expect(r.code).toContain('PyreonWebView(src: "pyreon-code-host.html"')
     expect(r.code).toContain('"{\\"value\\":\\(PyreonJSON.encode(text)),\\"language\\":\\"typescript\\",\\"readOnly\\":false}"')
-    expect(r.code).toContain('hasPrefix("v:")')
-    expect(r.code).toContain('hasPrefix("e:")')
+    expect(r.code).toContain('pyreonStartsWith("v:")')
+    expect(r.code).toContain('pyreonStartsWith("e:")')
     // The symbol that does not exist must not survive.
     expect(r.code).not.toMatch(/\bCodeWebView\(/)
   })
@@ -62,7 +62,7 @@ describe('<CodeWebView> lowers to a hosted <WebView>', () => {
   it('an edit handler alone installs the message handler; none installs nothing', () => {
     const edit = transform(app(`<CodeWebView state={() => ({ value: text() })} onChange={(v) => text.set(v)} />`), { target: 'swift' })
     expect(edit.code).toContain('onMessage:')
-    expect(edit.code).not.toContain('hasPrefix("e:")')
+    expect(edit.code).not.toContain('pyreonStartsWith("e:")')
     const none = transform(app(`<CodeWebView state={() => ({ value: text() })} />`), { target: 'swift' })
     expect(none.code).not.toContain('onMessage')
   })

@@ -18,12 +18,10 @@
 //
 // There IS a faithful mapping on both:
 //   Kotlin  `replaceFirst(old, new)` — the literal, first-only twin.
-//   Swift   no stdlib one-liner, so an IIFE over
-//           `replacingOccurrences(of:with:options:range:)` bounded to the
-//           first match. A non-nil range replaces INSIDE it (once); a nil
-//           range means the needle is absent, where replace-all is also a
-//           no-op. Operands are bound as parameters so the receiver is
-//           evaluated exactly once despite appearing twice in the body.
+//   Swift   the runtime's `pyreonReplace(old, new)`, which compares code units
+//           as the web does (`replacingOccurrences` compares visible
+//           characters). One call, so each operand is evaluated once.
+// The answers themselves are compared in native-text-search-executes.test.ts.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -56,28 +54,25 @@ describe('str.replace lowers to a FIRST-only replace', () => {
     expect(line).not.toMatch(/\braw\.replace\(/)
   })
 
-  it('Swift: a first-match-bounded replacingOccurrences, not a bare .replace', () => {
+  it('Swift: the runtime\'s first-match replace, not a bare .replace', () => {
     const line = emit('swift', FIRST, 'func out')
-    expect(line).toContain('range: s.range(of: f)')
+    expect(line).toContain('raw.pyreonReplace("-", "+")')
     // The bug shape — a Swift method with no such signature.
     expect(line).not.toMatch(/raw\.replace\(/)
   })
 
-  // Each operand appears once in the ARGUMENT list, so a receiver with side
-  // effects is not evaluated twice even though the body references it twice.
-  it('Swift: binds operands as parameters (single evaluation)', () => {
+  // Each operand is written once, so a receiver with side effects is not
+  // evaluated twice.
+  it('Swift: writes each operand once (single evaluation)', () => {
     const line = emit('swift', FIRST, 'func out')
-    expect(line).toContain('(s: String, f: String, r: String) -> String in')
-    expect(line).toContain('}(raw, "-", "+")')
+    expect(line.split('raw').length).toBe(2)
   })
 
   // replaceAll must keep its replace-ALL mapping — the two are different
   // functions and the point of this change is that they stop being confused.
   it('replaceAll still maps to replace-ALL on both targets', () => {
     expect(emit('kotlin', ALL, 'fun out')).toContain('raw.replace("-", "+")')
-    expect(emit('swift', ALL, 'func out')).toContain(
-      'raw.replacingOccurrences(of: "-", with: "+")',
-    )
+    expect(emit('swift', ALL, 'func out')).toContain('raw.pyreonReplaceAll("-", "+")')
   })
 
   // Sibling gap found while fixing the above: `replaceAll` and `repeat` both

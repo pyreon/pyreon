@@ -33,8 +33,8 @@ describe('<RichTextWebView> lowers to a hosted <WebView>', () => {
     expect(r.warnings).toEqual([])
     expect(r.code).toContain('PyreonWebView(src: "pyreon-richtext-host.html"')
     expect(r.code).toContain('"{\\"content\\":\\(PyreonJSON.encode(text)),\\"editable\\":true}"')
-    expect(r.code).toContain('hasPrefix("c:")')
-    expect(r.code).toContain('hasPrefix("e:")')
+    expect(r.code).toContain('pyreonStartsWith("c:")')
+    expect(r.code).toContain('pyreonStartsWith("e:")')
     // The symbol that does not exist must not survive.
     expect(r.code).not.toMatch(/\bRichTextWebView\(/)
   })
@@ -57,7 +57,7 @@ describe('<RichTextWebView> lowers to a hosted <WebView>', () => {
   it('an edit handler alone installs the message handler; none installs nothing', () => {
     const edit = transform(app(`<RichTextWebView state={() => ({ content: text() })} onChange={(v) => text.set(v)} />`), { target: 'swift' })
     expect(edit.code).toContain('onMessage:')
-    expect(edit.code).not.toContain('hasPrefix("e:")')
+    expect(edit.code).not.toContain('pyreonStartsWith("e:")')
     const none = transform(app(`<RichTextWebView state={() => ({ content: text() })} />`), { target: 'swift' })
     expect(none.code).not.toContain('onMessage')
   })

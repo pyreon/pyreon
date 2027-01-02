@@ -43,7 +43,7 @@ describe('string / array methods at their edges', () => {
   it('Kotlin', () => {
     const { code, warnings } = transform(SRC, { target: 'kotlin' })
     expect(warnings).toEqual([LOCALE])
-    expect(code).toContain('out = pyreonOptionalText(s?.let { java.text.Collator.getInstance().compare(it, t).toLong() }, "undefined")')
+    expect(code).toContain('out = pyreonOptionalText(s?.let { __pyreonText -> java.text.Collator.getInstance().compare(__pyreonText, t).toLong() }, "undefined")')
     expect(code).toContain('s?.getOrNull((f).toInt())?.toString() ?: ""')
     expect(code).toContain('(pyreonNumIncludes(xs, 2L, 1L)).toString()')
     expect(code).toContain('__pyRecv.drop(maxOf(0, (f).toInt())).startsWith("w") }).toString()')

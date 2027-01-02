@@ -57,6 +57,45 @@ public fun pyreonSplit(s: String, separator: String, limit: Long? = null): List<
     return parts.take(minOf(limit, Int.MAX_VALUE.toLong()).toInt())
 }
 
+/**
+ * JavaScript's `str.replace(search, replacement)` with a text to search for: the first match only. Kotlin's own
+ * `replaceFirst` writes the replacement as it stands, where the web reads four marks in it: `$$` is a `$`, `$&` the
+ * match, `` $` `` the text before it and `$'` the text after it.
+ */
+public fun String.pyreonReplace(search: String, replacement: String): String = pyreonReplaceText(this, search, replacement, false)
+
+/** JavaScript's `str.replaceAll(search, replacement)` with a text to search for. An empty one matches before every unit and at the end. */
+public fun String.pyreonReplaceAll(search: String, replacement: String): String = pyreonReplaceText(this, search, replacement, true)
+
+private fun pyreonReplaceText(text: String, search: String, replacement: String, isEvery: Boolean): String {
+    val out = StringBuilder()
+    var from = 0
+    var at = text.indexOf(search)
+    while (at >= 0) {
+        out.append(text, from, at)
+        from = at + search.length
+        var i = 0
+        while (i < replacement.length) {
+            val mark = if (replacement[i] == '$') replacement.getOrNull(i + 1) else null
+            i += 2
+            when (mark) {
+                '$' -> out.append('$')
+                '&' -> out.append(search)
+                '`' -> out.append(text, 0, at)
+                '\'' -> out.append(text, from, text.length)
+                else -> {
+                    i -= 1
+                    out.append(replacement[i - 1])
+                }
+            }
+        }
+        // An empty search that has matched at the end has no further match.
+        if (!isEvery || at == text.length) break
+        at = text.indexOf(search, maxOf(from, at + 1))
+    }
+    return out.append(text, from, text.length).toString()
+}
+
 /** `[...str]` / `Array.from(str)`: the string's CODE POINTS, as the web's string iterator yields them. */
 public fun pyreonCodePoints(s: String): List<String> {
     val out = ArrayList<String>(s.length)

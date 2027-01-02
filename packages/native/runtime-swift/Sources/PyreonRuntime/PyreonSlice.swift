@@ -85,32 +85,156 @@ public func pyreonCharAt(_ s: String, _ i: Int) -> String {
     return i >= 0 && i < units.count ? String(decoding: [units[i]], as: UTF16.self) : ""
 }
 
-/// JavaScript's `str.indexOf(search, from?)`: the UTF-16 offset of the first exact (code-unit) match at or after
-/// `from` (clamped into `0...length`), or -1. An empty search matches at `from`. Foundation's `range(of:)` is not a
-/// substitute: it compares canonically-equivalent text as equal and reports a `String.Index`, not an offset.
+/**
+ * The first match of `search` in `text` at or after `from`, unit by unit: the one search behind every text method here.
+ *
+ * JavaScript compares code units. Swift's `==`, `hasPrefix`, `contains`, `range(of:)` and everything built on them
+ * compare whole visible characters, so for `"e\u{301}"` (an `e` and a combining accent) `hasPrefix("e")` is `false`
+ * where the web answers `true`, and a text finds the same letter spelled in another way, which the web does not.
+ *
+ * For whole strings UTF-8 and UTF-16 units give the same answer, so a method that reports no position compares UTF-8,
+ * which a Swift `String` holds already. One that does counts in UTF-16, as `.length` and `slice` do.
+ */
+private func pyreonFindUnits<U: Equatable>(_ text: UnsafeBufferPointer<U>, _ search: UnsafeBufferPointer<U>, _ from: Int) -> Int? {
+    let last = text.count - search.count
+    guard from <= last else { return nil }
+    guard let first = search.first else { return from }
+    for i in from...last where text[i] == first {
+        var k = 1
+        while k < search.count, text[i + k] == search[k] { k += 1 }
+        if k == search.count { return i }
+    }
+    return nil
+}
+
+private func pyreonFindUnits<U: Equatable>(_ text: [U], _ search: [U], _ from: Int) -> Int? {
+    text.withUnsafeBufferPointer { t in search.withUnsafeBufferPointer { pyreonFindUnits(t, $0, from) } }
+}
+
+/// Is `search` in the part of `text` that `part` picks out of its UTF-8 units?
+private func pyreonHolds(
+    _ text: String, _ search: String, _ part: (UnsafeBufferPointer<UInt8>, Int) -> Swift.Slice<UnsafeBufferPointer<UInt8>>
+) -> Bool {
+    var text = text, search = search
+    return text.withUTF8 { t in
+        search.withUTF8 { pyreonFindUnits(UnsafeBufferPointer(rebasing: part(t, $0.count)), $0, 0) != nil }
+    }
+}
+
+/// JavaScript's `str.indexOf(search, from?)`: the UTF-16 offset of the first match at or after `from` (clamped into
+/// `0...length`), or -1. An empty search matches at `from`.
 public func pyreonIndexOf(_ s: String, _ search: String, _ from: Int = 0) -> Int {
-    let h = Array(s.utf16), n = Array(search.utf16)
-    var i = max(0, min(from, h.count))
-    if n.isEmpty { return i }
-    while i + n.count <= h.count {
-        if h[i..<(i + n.count)].elementsEqual(n) { return i }
-        i += 1
+    let units = Array(s.utf16)
+    return pyreonFindUnits(units, Array(search.utf16), max(0, min(from, units.count))) ?? -1
+}
+
+/// JavaScript's `str.lastIndexOf(search, from?)`: the UTF-16 offset of the last match that starts at or before `from`
+/// (clamped into `0...length`, the end without one), or -1.
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Int = Int.max) -> Int {
+    let units = Array(s.utf16), n = Array(search.utf16)
+    var i = min(max(0, from), units.count - n.count)
+    while i >= 0 {
+        if units[i..<(i + n.count)].elementsEqual(n) { return i }
+        i -= 1
     }
     return -1
 }
 
+/// The same with a fractional position. `NaN` searches from the end, as on the web.
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Double) -> Int {
+    pyreonLastIndexOf(s, search, from.isNaN ? Int.max : pyreonSliceIndex(from))
+}
+
 /// JavaScript's `str.startsWith(search, position)`: a code-unit prefix test from `position` (clamped).
 public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> Bool {
-    let h = Array(s.utf16), n = Array(search.utf16)
-    let start = max(0, min(position, h.count))
-    return start + n.count <= h.count && h[start..<(start + n.count)].elementsEqual(n)
+    let units = Array(s.utf16)
+    return units[max(0, min(position, units.count))...].starts(with: search.utf16)
 }
 
 /// JavaScript's `str.endsWith(search, endPosition)`: a code-unit suffix test of the first `endPosition` units.
 public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) -> Bool {
-    let h = Array(s.utf16), n = Array(search.utf16)
-    let end = max(0, min(endPosition, h.count))
-    return end - n.count >= 0 && h[(end - n.count)..<end].elementsEqual(n)
+    let units = Array(s.utf16), n = Array(search.utf16)
+    return units.prefix(max(0, endPosition)).suffix(n.count).elementsEqual(n)
+}
+
+extension StringProtocol {
+    /// JavaScript's `str.startsWith(search)`.
+    public func pyreonStartsWith(_ search: String) -> Bool {
+        pyreonHolds(String(self), search) { text, count in text.prefix(count) }
+    }
+
+    /// JavaScript's `str.endsWith(search)`.
+    public func pyreonEndsWith(_ search: String) -> Bool {
+        pyreonHolds(String(self), search) { text, count in text.suffix(count) }
+    }
+
+    /// JavaScript's `str.includes(search)`.
+    public func pyreonIncludes(_ search: String) -> Bool {
+        pyreonHolds(String(self), search) { text, _ in text[...] }
+    }
+
+    /// JavaScript's `str.replace(search, replacement)` with a text to search for: the first match only.
+    public func pyreonReplace(_ search: String, _ replacement: String) -> String {
+        pyreonReplaceText(String(self), search, replacement, isEvery: false)
+    }
+
+    /// JavaScript's `str.replaceAll(search, replacement)` with a text to search for.
+    public func pyreonReplaceAll(_ search: String, _ replacement: String) -> String {
+        pyreonReplaceText(String(self), search, replacement, isEvery: true)
+    }
+
+    /// JavaScript's `str.split(separator)`, for a receiver whose type the compiler does not know.
+    public func pyreonSplit(_ separator: String) -> [String] {
+        pyreonPieces(String(self), separator)
+    }
+}
+
+extension Sequence where Element: Equatable {
+    /// JavaScript's `xs.includes(x)`, for a receiver whose type the compiler does not know: the element of a list, or
+    /// the text in a text (above).
+    public func pyreonIncludes(_ element: Element) -> Bool {
+        contains(element)
+    }
+}
+
+/**
+ * The text with its first match, or every match, replaced.
+ *
+ * An empty `search` matches before every UTF-16 unit and at the end. A Swift `String` cannot hold half of a surrogate
+ * pair, so a character that the web cuts in two comes back as two U+FFFD, as from `pyreonSplit`.
+ */
+private func pyreonReplaceText(_ s: String, _ search: String, _ replacement: String, isEvery: Bool) -> String {
+    if search.isEmpty, isEvery {
+        return String(decoding: pyreonReplaceUnits(Array(s.utf16), [], Array(replacement.utf16), isEvery: true), as: UTF16.self)
+    }
+    return String(decoding: pyreonReplaceUnits(Array(s.utf8), Array(search.utf8), Array(replacement.utf8), isEvery: isEvery), as: UTF8.self)
+}
+
+/// The web reads four marks in the replacement: `$$` is a `$`, `$&` the match, `` $` `` the text before it and `$'` the
+/// text after it.
+private func pyreonReplaceUnits<U: FixedWidthInteger>(_ text: [U], _ search: [U], _ replacement: [U], isEvery: Bool) -> [U] {
+    var out: [U] = [], from = 0, next = 0
+    while let at = pyreonFindUnits(text, search, next) {
+        out += text[from..<at]
+        from = at + search.count
+        next = max(from, at + 1)
+        var i = 0
+        while i < replacement.count {
+            let mark = replacement[i] == 0x24 && i + 1 < replacement.count ? replacement[i + 1] : 0
+            i += 2
+            switch mark {
+            case 0x24: out.append(0x24)
+            case 0x26: out += search
+            case 0x60: out += text[..<at]
+            case 0x27: out += text[from...]
+            default:
+                i -= 1
+                out.append(replacement[i - 1])
+            }
+        }
+        if !isEvery { break }
+    }
+    return out + text[from...]
 }
 
 /**
@@ -123,14 +247,20 @@ public func pyreonEndsWith(_ s: String, _ search: String, _ endPosition: Int) ->
  * lost). An empty receiver split by `""` is `[]`; by anything else it is `[""]`. A negative limit means no limit.
  */
 public func pyreonSplit(_ s: String, _ separator: String, _ limit: Int? = nil) -> [String] {
-    let parts: [String]
-    if separator.isEmpty {
-        parts = s.utf16.map { String(decoding: [$0], as: UTF16.self) }
-    } else {
-        parts = s.components(separatedBy: separator)
-    }
+    let parts = pyreonPieces(s, separator)
     guard let limit, limit >= 0 else { return parts }
     return Array(parts.prefix(limit))
+}
+
+private func pyreonPieces(_ s: String, _ separator: String) -> [String] {
+    if separator.isEmpty { return s.utf16.map { String(decoding: [$0], as: UTF16.self) } }
+    let text = Array(s.utf8), search = Array(separator.utf8)
+    var pieces: [String] = [], from = 0
+    while let at = pyreonFindUnits(text, search, from) {
+        pieces.append(String(decoding: text[from..<at], as: UTF8.self))
+        from = at + search.count
+    }
+    return pieces + [String(decoding: text[from...], as: UTF8.self)]
 }
 
 /**

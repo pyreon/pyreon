@@ -11973,7 +11973,7 @@ fun otherKindWord(kind: String, m: ChartMessages): String {
     return kind
   }
 
-fun fillMessage(template: String, key: String, value: String): String = template.replaceFirst("{${key}}", value)
+fun fillMessage(template: String, key: String, value: String): String = template.pyreonReplace("{${key}}", value)
 
 fun describeGauge(title: String, value: String, max: String, messages: ChartMessages?): String {
     val g1 = fillMessage((messages?.gauge ?: "{title}: {value} of {max}."), "title", title)

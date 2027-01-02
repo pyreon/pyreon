@@ -2678,6 +2678,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'endsWith':
               return { kind: 'boolean' }
             case 'indexOf':
+            case 'lastIndexOf':
             case 'localeCompare': // -1 / 0 / 1 on both targets
               return { kind: 'number' }
             case 'charCodeAt':

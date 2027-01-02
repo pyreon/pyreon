@@ -445,6 +445,10 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonIndexOf', file: 'PyreonSlice.swift' },
   { name: 'pyreonStartsWith', file: 'PyreonSlice.swift' },
   { name: 'pyreonEndsWith', file: 'PyreonSlice.swift' },
+  { name: 'pyreonLastIndexOf', file: 'PyreonSlice.swift' },
+  { name: 'pyreonIncludes', file: 'PyreonSlice.swift' },
+  { name: 'pyreonReplace', file: 'PyreonSlice.swift' },
+  { name: 'pyreonReplaceAll', file: 'PyreonSlice.swift' },
   { name: 'pyreonSplit', file: 'PyreonSlice.swift' },
   { name: 'pyreonCodePoints', file: 'PyreonSlice.swift' },
   // `Intl.NumberFormat` / `Intl.DateTimeFormat` / `toLocale*String` construct these (intl-plugin.ts).

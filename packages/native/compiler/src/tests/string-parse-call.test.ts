@@ -1,7 +1,8 @@
 // String predicate methods + numeric parse globals.
 //
-// startsWith/endsWith: valid Kotlin String methods, but Swift uses
-// hasPrefix/hasSuffix — the verbatim JS names were invalid Swift.
+// startsWith/endsWith: valid Kotlin String methods, but not Swift ones, and
+// Swift's own hasPrefix/hasSuffix compare visible characters where the web
+// compares code units — so Swift calls the runtime's helpers.
 // parseInt/parseFloat: global functions with no native equivalent on
 // either target → Swift `Int(s) ?? 0` / `Double(s) ?? 0`, Kotlin
 // `(s).toIntOrNull() ?: 0` / `(s).toDoubleOrNull() ?: 0.0` (the `?? 0`
@@ -17,14 +18,14 @@ const SRC = (expr: string) =>
 export function C() { const s = signal('Hello'); const out = computed(() => ${expr}); return out }`
 
 describe('startsWith / endsWith (Swift mapping)', () => {
-  it('Swift: startsWith → hasPrefix', () => {
+  it('Swift: startsWith → pyreonStartsWith', () => {
     const out = transform(SRC("s().startsWith('He')"), { target: 'swift' }).code
-    expect(out).toContain('.hasPrefix("He")')
+    expect(out).toContain('.pyreonStartsWith("He")')
     expect(out).not.toContain('.startsWith(')
   })
-  it('Swift: endsWith → hasSuffix', () => {
+  it('Swift: endsWith → pyreonEndsWith', () => {
     const out = transform(SRC("s().endsWith('lo')"), { target: 'swift' }).code
-    expect(out).toContain('.hasSuffix("lo")')
+    expect(out).toContain('.pyreonEndsWith("lo")')
     expect(out).not.toContain('.endsWith(')
   })
   it('Kotlin: startsWith / endsWith stay verbatim (valid Kotlin)', () => {
