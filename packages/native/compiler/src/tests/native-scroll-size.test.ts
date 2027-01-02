@@ -88,3 +88,43 @@ describe('the size of a <Scroll> on Android is the one of its window', () => {
     }
   })
 })
+
+describe('a <Scroll> in another one of its direction, without a size, is as long as its content on Android', () => {
+  const emit = (view: string, extra = '') => {
+    const { code, warnings } = transform(`${HEADER}import type { VNodeChild } from '@pyreon/core'\n${extra}\nexport function S(props: { rows: string[]; wide: boolean }) { return ${view} }`, { target: 'kotlin', filename: 'S.tsx' })
+    const result = validateKotlin(code)
+    expect(result.ok, result.error).toBe(true)
+
+    return { lines: code.split('\n').map((line) => line.trim()), scrolls: code.match(/(?:vertical|horizontal)Scroll\(/g), warnings }
+  }
+  const TEXT = '<Text>a</Text>'
+
+  it.each([
+    ['in a <Scroll>', `<Scroll><Text>top</Text><Scroll>${TEXT}</Scroll></Scroll>`, 'Column {', ['verticalScroll(']],
+    ['two deep', `<Scroll><Scroll><Stack><Scroll padding={4}>${TEXT}</Scroll></Stack></Scroll></Scroll>`, 'Column(modifier = Modifier.padding(16.dp)) {', ['verticalScroll(']],
+    ['with its own look', `<Scroll><Scroll background="surface" padding={4} style={{ width: 200 }}>${TEXT}</Scroll></Scroll>`, 'Column(modifier = Modifier.width(200.dp).background(Color(0xFFFFFFFF)).padding(16.dp)) {', ['verticalScroll(']],
+    ['in a row of a list', `<For each={props.rows} by={(r) => r}>{(r) => <Scroll><Text>{r}</Text></Scroll>}</For>`, 'Column {', null],
+    ['beside a list', `<Scroll><Scroll>${TEXT}</Scroll><For each={props.rows} by={(r) => r}>{(r) => <Text>{r}</Text>}</For></Scroll>`, 'item(key = 1) {', null],
+    ['across the screen', `<Scroll axis="horizontal"><Scroll axis="horizontal" padding={4}>${TEXT}</Scroll></Scroll>`, 'Row(modifier = Modifier.padding(16.dp)) {', ['horizontalScroll(']],
+    ['the other direction scrolls by itself', `<Scroll><Scroll axis="horizontal">${TEXT}</Scroll></Scroll>`, `Row(modifier = Modifier${H}) {`, ['verticalScroll(', 'horizontalScroll(']],
+    ['an empty one', `<Scroll>${TEXT}<Scroll></Scroll></Scroll>`, 'Column {}', ['verticalScroll(']],
+  ])('%s', (_where, view, line, scrolling) => {
+    const { lines, scrolls: found, warnings } = emit(view)
+    expect(lines).toContain(line)
+    expect(found === null ? null : [...found]).toEqual(scrolling)
+    expect(warnings).toEqual([])
+  })
+
+  it('given to a component that puts it into a <Scroll> or a <Stack>: a warning says what to write, and a height is that', () => {
+    const PAGE = 'function Page(props: { wide: boolean; children?: VNodeChild }) { return props.wide ? <Scroll>{props.children}</Scroll> : <Stack>{props.children}</Stack> }'
+    const page = (attrs: string) => emit(`<Page wide={props.wide}><Scroll${attrs}>${TEXT}</Scroll></Page>`, PAGE)
+    expect(page('').warnings).toEqual([
+      expect.stringMatching(/^A vertical <Scroll> inside another one does not scroll by itself on Android: .* the one <Page> puts around its children\. .* give this <Scroll> a height \(style=\{\{ height: 240 \}\}\), and it scrolls in both\.$/),
+    ])
+    expect(page('').scrolls).toHaveLength(1)
+    expect(page(' style={{ height: 240 }}').warnings).toEqual([])
+    expect(page(' style={{ height: 240 }}').scrolls).toHaveLength(2)
+    const across = emit(`<Strip><Scroll axis="horizontal">${TEXT}</Scroll></Strip>`, 'function Strip(props: { children?: VNodeChild }) { return <Scroll axis="horizontal">{props.children}</Scroll> }')
+    expect(across.warnings).toEqual([expect.stringMatching(/^A horizontal <Scroll> inside another one .* give this <Scroll> a width \(style=\{\{ width: 240 \}\}\)/)])
+  })
+})

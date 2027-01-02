@@ -112,8 +112,9 @@ const HELPER_IN_ROW = /^REFUSED: rowsView\(…\), a view helper that renders a <
 const IN_PLACE = /^A <For> that is not directly in its <Scroll> builds all its rows at once on Android\./
 /** A `<For>` in a `<For>` row: its rows are laid out in the row, which is no news. */
 const IN_ROW = 'in the row'
-const SCROLL_IN_SCROLL = /^A vertical <Scroll> is rendered inside a <Scroll> that keeps its Column/
-const HSCROLL_IN_HSCROLL = /^A horizontal <Scroll> is rendered inside a horizontal <Scroll>/
+/** A component that renders a `<Scroll>` does not know what is around it, so it still has its scroll modifier there. */
+const INNER_IN_SCROLL = /^<Inner>, a component that renders a vertical <Scroll>, is rendered inside a <Scroll> that keeps its Column/
+const INNER_IN_HSCROLL = /^<Inner>, a component that renders a horizontal <Scroll>, is rendered inside a horizontal <Scroll>/
 
 // [layout, source, the warning or refusal it must get — or null: Compose lays it out, so nothing]
 const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
@@ -128,14 +129,15 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['a <For> under a <Stack> with a height PROP (not a native size)', inScroll(`<Stack height={120}>${FOR}</Stack>`), IN_PLACE],
   ['a <For> under a <Stack> bounded in only one style branch', inScroll(`<Stack style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Stack>`), IN_PLACE],
   ['a <For> in a <For> row (the form fixture)', inRow(FOR), IN_ROW],
-  ['a vertical <Scroll> in a kept <Scroll>', inScroll(`<Stack>${INNER_SCROLL}</Stack>`), SCROLL_IN_SCROLL],
-  ['a <Scroll> sized across its axis in a kept <Scroll>', inScroll(`<Scroll style={{ width: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), SCROLL_IN_SCROLL],
-  ['a vertical <Scroll> in a <For> row', inRow(INNER_SCROLL), /^A vertical <Scroll> is rendered inside a <For> row/],
-  ['a horizontal <Scroll> in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`), HSCROLL_IN_HSCROLL],
+  ['a component rendering a <Scroll> sized across its axis, in <Scroll>', inScroll('<Inner />', comp('Inner', `<Scroll style={{ width: 200 }}><Text>x</Text></Scroll>`)), INNER_IN_SCROLL],
+  ['a component rendering a <Scroll>, in a <For> row', inRow('<Inner />', comp('Inner', INNER_SCROLL)), /^<Inner>, a component that renders a vertical <Scroll>, is rendered inside a <For> row/],
+  ['a component rendering a horizontal <Scroll>, in a horizontal <Scroll>', screen('<Scroll axis="horizontal"><Text>a</Text><Inner /></Scroll>', comp('Inner', CAROUSEL)), INNER_IN_HSCROLL],
+  ['a <For> in a <Scroll> without a height in a <Scroll>', inScroll(`<Scroll>${FOR}</Scroll>`), IN_PLACE],
+  ['a <For> in a <Scroll> in a <For> row', inRow(`<Scroll>${FOR}</Scroll>`), IN_ROW],
   ['a same-file component rendering a <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', FOR)), /^REFUSED: <Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps/],
   ['a component rendering a component rendering a <For>, in <Scroll>', inScroll('<Panel />', `${comp('Rows', FOR)}\n${comp('Panel', '<Stack><Text>p</Text><Rows /></Stack>')}`), /^REFUSED: <Panel>, a component that renders a <For>,/],
   ['a component rendering a <For>, in a <For> row', inRow('<Rows />', comp('Rows', FOR)), /^REFUSED: <Rows>, a component that renders a <For>, is rendered inside a <For> row/],
-  ['a component rendering a vertical <Scroll>, in <Scroll>', inScroll('<Inner />', comp('Inner', INNER_SCROLL)), /^<Inner>, a component that renders a vertical <Scroll>,/],
+  ['a component rendering a vertical <Scroll>, in <Scroll>', inScroll('<Inner />', comp('Inner', INNER_SCROLL)), INNER_IN_SCROLL],
   ['a component rendering a carousel, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Carousel /></Scroll>`, comp('Carousel', CAROUSEL)), /^<Carousel>, a component that renders a horizontal <Scroll>, is rendered inside a horizontal <Scroll>/],
   ['a module view helper rendering a <For>, in <Scroll>', inScroll('{rowsView(rows)}', RV), HELPER_IN_SCROLL],
   // A view-helper call is checked wherever it is EMITTED, not only as a direct child (#4985 review).
@@ -159,6 +161,12 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['  a lone-<For> <Scroll> sized by its own style (its wrapper is a plain Column) in <Scroll>', inScroll(`<Scroll style={{ height: 200 }}>${FOR}</Scroll>`), null],
   // `Column(Modifier.height(300.dp).verticalScroll(…))`: the size stands before the scroll node. It bounds the <Scroll>,
   // wherever that stands, and its content is as high as it is.
+  // Without a size along its axis it is as long as its content there, on every target: a plain Column or Row.
+  ['a vertical <Scroll> in a kept <Scroll>', inScroll(`<Stack>${INNER_SCROLL}</Stack>`), null],
+  ['  sized across its axis', inScroll(`<Scroll style={{ width: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), null],
+  ['  in a <For> row', inRow(INNER_SCROLL), null],
+  ['  a horizontal one in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`), null],
+  ['  passed into a wrapper that caps only its HEIGHT, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Clamp>${CAROUSEL}</Clamp></Scroll>`, CLAMP), null],
   ['a <Scroll> sized by its own style in a kept <Scroll>', inScroll(`<Scroll style={{ height: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), null],
   ['  sized by maxHeight, in a <For> row', inRow(`<Scroll style={{ maxHeight: 200 }}><Text>x</Text></Scroll>`), null],
   ['  a horizontal one sized by width, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Scroll axis="horizontal" style={{ width: 200 }}><Text>x</Text></Scroll></Scroll>`), null],
@@ -183,7 +191,6 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['a <For> passed into a wrapper that caps its children (maxHeight), in a <For> row', inRow(`<Clamp>${FOR}</Clamp>`, CLAMP), null],
   ['a <For> passed into a wrapper sized height: 200, in a kept <Scroll>', inScroll(`<Box>${FOR}</Box>`, BOX), null],
   ['a <For> passed into a wrapper that caps only its WIDTH, in a <For> row', inRow(`<Narrow>${FOR}</Narrow>`, NARROW), IN_ROW],
-  ['a carousel passed into a wrapper that caps only its HEIGHT, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Clamp>${CAROUSEL}</Clamp></Scroll>`, CLAMP), HSCROLL_IN_HSCROLL],
   ['a <For> passed into a wrapper that scrolls its children, at the root', screen(`<Stack><Page>${FOR}</Page></Stack>`, PAGE), IN_PLACE],
   ['  the same wrapper given plain content', screen('<Stack><Page><Text>a</Text></Page></Stack>', PAGE), null],
   ['a <For> through a wrapper that forwards its children into the capping wrapper, in a <For> row', inRow(`<Outer>${FOR}</Outer>`, `${CLAMP}\nfunction Outer(props: { children?: VNodeChild }) { return <Stack><Clamp>{props.children}</Clamp></Stack> }`), null],
@@ -230,18 +237,19 @@ describe('#4970: a scroller nested in an unbounded scroller of its axis is named
     expect(item).not.toContain('into that component')
     const [place] = kotlinCrashes(inScroll(`{show() && ${FOR}}`))
     expect(place).toContain('Written directly in the <Scroll>, beside its other children, it builds only the visible ones. A condition around it goes into the list (each={show() ? rows() : []}).')
-    const [h] = kotlinCrashes(screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`))
+    const [h] = kotlinCrashes(screen('<Scroll axis="horizontal"><Text>a</Text><Inner /></Scroll>', comp('Inner', CAROUSEL)))
     expect(h).toContain('measured with an infinity maximum width')
     expect(h).toContain('style={{ width: 240 }} or maxWidth')
   })
 
   it('names each outer scroller once, however many scrollers it holds', () => {
-    expect(kotlinCrashes(inScroll(`${INNER_SCROLL}{show() && ${INNER_SCROLL}}<Inner />`, comp('Inner', INNER_SCROLL)))).toHaveLength(1)
+    expect(kotlinCrashes(inScroll(`<Inner /><Scroll><Inner /></Scroll>`, comp('Inner', INNER_SCROLL)))).toHaveLength(1)
+    expect(kotlinCrashes(inScroll(`<Inner />{show() && <Inner />}`, comp('Inner', INNER_SCROLL)))).toHaveLength(1)
   })
 
   it('a scroller that only warns does not keep a list after it from stopping the build, nor a list the warning', () => {
-    expect(kotlinCrashes(inScroll(`${INNER_SCROLL}{show() && <Rows />}`, comp('Rows', FOR)))[0]).toMatch(/^REFUSED: <Rows>/)
-    expect(kotlinCrashes(inScroll(`{show() && ${FOR}}${INNER_SCROLL}`))).toEqual([expect.stringMatching(IN_PLACE), expect.stringMatching(SCROLL_IN_SCROLL)])
+    expect(kotlinCrashes(inScroll(`<Inner />{show() && <Rows />}`, `${comp('Inner', INNER_SCROLL)}\n${comp('Rows', FOR)}`))[0]).toMatch(/^REFUSED: <Rows>/)
+    expect(kotlinCrashes(inScroll(`{show() && ${FOR}}<Inner />`, comp('Inner', INNER_SCROLL)))).toEqual([expect.stringMatching(IN_PLACE), expect.stringMatching(INNER_IN_SCROLL)])
   })
 })
 

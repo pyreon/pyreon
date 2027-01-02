@@ -106,7 +106,7 @@ const CROSS_FILE: readonly (readonly [screen: string, body: string, before: numb
   ['TextOverlayFor', `<Scroll><Text>h</Text><Overlay>${FOR}</Overlay></Scroll>`, 1, 'error'],
   ['TextOverlayStackFor', `<Scroll><Text>h</Text><Overlay><Stack>${FOR}</Stack></Overlay></Scroll>`, 1, 'error'],
   ['OverlayTextFor', `<Scroll><Overlay><Text>c</Text>${FOR}</Overlay></Scroll>`, 1, 'error'],
-  ['CardUnwrappedScroll', `<Scroll><Text>h</Text><Card><Scroll>${FOR}</Scroll></Card></Scroll>`, 1, 'crash'],
+  ['CardUnwrappedScroll', `<Scroll><Text>h</Text><Card><Scroll>${FOR}</Scroll></Card></Scroll>`, 1, 'rows'],
   // `Clamp` caps its children at maxHeight 200: the LazyColumn gets a finite maximum, so that warning was a false
   // positive. Silent now, as the same-file `Clamp` already was.
   ['ClampInScroll', `<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`, 1, ''],
@@ -114,9 +114,10 @@ const CROSS_FILE: readonly (readonly [screen: string, body: string, before: numb
   // `Card` adds no bound, so the list sits in the kept <Scroll>'s unbounded Column: missed before because the walk did
   // not enter a conditional.
   ['CardInConditional', `<Scroll><Text>h</Text>{rows.length > 0 && <Card>${FOR}</Card>}</Scroll>`, 0, 'rows'],
-  // A horizontal <Scroll> kept inside a horizontal <Scroll> through `Card` (no bound): infinite maximum WIDTH, the
-  // same crash on the other axis, which was never checked.
-  ['CardInHorizontal', '<Scroll axis="horizontal"><Text>h</Text><Card><Scroll axis="horizontal"><Text>i</Text></Scroll></Card></Scroll>', 0, 'crash'],
+  // A horizontal <Scroll> inside a horizontal <Scroll> through `Card` (no bound) is a plain Row, as long as its content.
+  ['CardInHorizontal', '<Scroll axis="horizontal"><Text>h</Text><Card><Scroll axis="horizontal"><Text>i</Text></Scroll></Card></Scroll>', 0, ''],
+  // `Log` renders a <Scroll> and does not know what is around it: an infinite maximum height.
+  ['LogInScroll', '<Scroll><Text>h</Text><Log /></Scroll>', 0, 'crash'],
   // The issue's own screen (#4970) with `RowsData` imported: it renders its render prop in a plain <Stack>, so the
   // <For> the callback returns is inside the kept <Scroll>. Missed before (render-prop callback).
   [
@@ -138,6 +139,7 @@ import { Scroll, Stack, Text } from '@pyreon/primitives'
     join(src, 'Lib.tsx'),
     `${head}export function Card(props: { children?: VNodeChild }) { return <Stack>{props.children}</Stack> }
 export function Clamp(props: { children?: VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> }
+export function Log() { return <Scroll><Text>log</Text></Scroll> }
 export function RowsData(props: { children: (list: { id: string }[] | undefined) => VNodeChild }) { return <Stack>{props.children([{ id: 'a' }])}</Stack> }
 `,
   )
@@ -145,7 +147,7 @@ export function RowsData(props: { children: (list: { id: string }[] | undefined)
     const overlay = body.includes('<Overlay') ? "import { Overlay } from '@pyreon/elements'\n" : ''
     writeFileSync(
       join(src, `${screen}.tsx`),
-      `${head}${overlay}import { Card, Clamp, RowsData } from './Lib'
+      `${head}${overlay}import { Card, Clamp, Log, RowsData } from './Lib'
 const rows = [{ id: 'a' }]
 export function ${screen}() { return ${body} }
 `,

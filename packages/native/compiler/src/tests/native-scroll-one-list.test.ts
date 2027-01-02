@@ -264,9 +264,9 @@ describe('#5919: a list that a component renders stops the build where nothing l
     kotlin(view, extra)
   })
 
-  it('a <Scroll> beside the list is a warning, as in a <For> row', () => {
-    const { warnings } = transform(source(`<Scroll><Scroll><Text>a</Text></Scroll>${FOR}</Scroll>`), { target: 'kotlin', filename: 'S.tsx' })
+  it('a component with a <Scroll> beside the list is a warning, as in a <For> row', () => {
+    const { warnings } = transform(source(`<Scroll><Notes />${FOR}</Scroll>`, 'function Notes() { return <Scroll><Text>a</Text></Scroll> }'), { target: 'kotlin', filename: 'S.tsx' })
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain(`A vertical <Scroll> ${ITEM}`)
+    expect(warnings[0]).toContain(`<Notes>, a component that renders a vertical <Scroll>, ${ITEM}`)
   })
 })

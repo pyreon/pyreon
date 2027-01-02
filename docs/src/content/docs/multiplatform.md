@@ -460,8 +460,8 @@ scrollable to be measured with a bounded maximum along its own axis; otherwise
 it throws an `IllegalStateException` at measure time ("measured with an
 infinity maximum height"). Two things leave that maximum unbounded: the content
 of a `<Scroll>`, along its axis, and each row of a `<For>` (a `LazyColumn` item),
-vertically. So a vertical `<Scroll>` crashes inside either, as a lazy list does,
-and so does a horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+vertically. A vertical scroller inside either would crash, and so would a horizontal
+one inside a horizontal `<Scroll>`. A scroller of the OTHER axis is
 fine: a horizontal carousel inside a list row or a vertical page is the
 ordinary layout, and is not named.
 
@@ -503,7 +503,12 @@ the other. A `<For>` among them is laid out for both, so in the `<Stack>` its ro
 scroll by themselves on Android. Put a `<Scroll>` around the children there too. The
 compiler's warning says so.
 
-A `<Scroll>` inside an unbounded scroller is a warning.
+Since 0.64 a `<Scroll>` in such a place, without a size of its own along its axis, is a
+plain `Column` or `Row` on Android. It is as long as its content and the outer one scrolls
+it, as on the web and iOS. Give it a height (a horizontal one a width) and it is a window
+that scrolls by itself. A component or a view helper that renders a `<Scroll>` without a
+size does not know what is around it, so there it is still a warning, and that screen ends
+the app: give the `<Scroll>` in it a size, or drop it.
 
 `check` names the shape wherever the inner scroller sits: a nested element, a
 render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
