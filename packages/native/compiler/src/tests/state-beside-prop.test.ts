@@ -181,6 +181,15 @@ describe('its name in native code', () => {
     expect(validateSwiftWithStubs(swift.code).error ?? '').toBe('')
     expect(validateKotlin(kotlin.code).error ?? '').toBe('')
   }, 180_000)
+  it('is its own for a collection too, which a component can keep and change', () => {
+    const source = `${IMPORTS}
+export function A(props: { seen: string[] }) {
+  const seen = new Set<string>(props.seen)
+  return <Text>{seen.has('a') ? 'seen' : 'new'}</Text>
+}`
+    const { code } = transform(source, { target: 'swift', filename: 'App.tsx' })
+    expect(code).toMatch(/\bseen_\.contains\("a"\)/)
+  })
   it('takes one more `_` where the component has that name too', () => {
     const source = `${IMPORTS}
 export function A(props: { value: string; value_: string }) {
