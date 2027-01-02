@@ -731,6 +731,7 @@ extension View {
   // host, per the device-found SwiftUI identity rule); its closure is async, so
   // an emit that forgets \`await\` inside it fails here rather than on-device.
   public func foregroundColor(_ color: Color?) -> some View { self }
+  public func foregroundStyle<S: ShapeStyle>(_ style: S) -> some View { self }
   public func task(priority: TaskPriority = .userInitiated, _ action: @escaping () async -> Void) -> some View { self }
   // The id-keyed overload — SwiftUI cancels and RESTARTS the task when the
   // id changes, which is what useDebouncedValue's lowering rides on. Without
@@ -2158,6 +2159,11 @@ public struct Color: View {
   public static let primary = Color(red: 0, green: 0, blue: 0)
   public static let secondary = Color(red: 0.5, green: 0.5, blue: 0.5)
 }
+// A link whose style has a color in one branch only keeps the one from around it in the other.
+public protocol ShapeStyle {}
+extension Color: ShapeStyle {}
+public struct HierarchicalShapeStyle: ShapeStyle { public static let primary = HierarchicalShapeStyle() }
+public struct AnyShapeStyle: ShapeStyle { public init<S: ShapeStyle>(_ style: S) {} }
 // TaskPriority — only the cases \`.task(priority:)\` call sites can name.
 public struct TaskPriority {
   public static let userInitiated = TaskPriority(), high = TaskPriority()

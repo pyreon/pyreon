@@ -1257,10 +1257,13 @@ const LINK_TEXT = ['color', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacin
 /** `alpha` is a part of the color that Compose hands down by itself. */
 type LinkTextName = (typeof LINK_TEXT)[number] | 'alpha'
 type JsxElement = Extract<ExprIR, { kind: 'jsx-element' }>
-/** Each value as the target writes it, with its conditions. */
-export type LinkText = Partial<Record<LinkTextName, string>>
+/** Each value as the target writes it, with its conditions. `isColorOpen`: a branch of them has no color. */
+export type LinkText = Partial<Record<LinkTextName, string>> & { isColorOpen?: boolean }
 
-/** What stands in a branch that says nothing: the text keeps what it has. */
+/**
+ * What stands in a branch that says nothing: the text keeps what it has. For the font of SwiftUI that is the one of the system, which
+ * is the same as long as nothing around a link hands a font down. `swiftLinkText` does more for the color.
+ */
 const LINK_TEXT_KEPT: Record<Target, Record<LinkTextName, string>> = {
   swift: { color: 'nil', alpha: 'nil', fontSize: 'nil', fontWeight: 'nil', fontStyle: 'false', letterSpacing: '0' },
   kotlin: {
@@ -1291,20 +1294,27 @@ function linkTextValue(name: LinkTextName, value: string | number, target: Targe
   return name === 'fontSize' ? `.system(size: ${points})` : String(points)
 }
 
+/** The value of one property with its conditions. `isOpen`: a branch of them says nothing. */
+interface LinkTextValue {
+  readonly code: string
+  readonly isOpen: boolean
+}
+
 /**
  * The value of one property, with the conditions of the style and of the property itself. `undefined`: it is not there. `null`: a
  * part of it can't be written.
  */
-function foldLinkText(node: ExprIR, name: LinkTextName, target: Target, emitCond: CondEmitter): string | undefined | null {
+function foldLinkText(node: ExprIR, name: LinkTextName, target: Target, emitCond: CondEmitter): LinkTextValue | undefined | null {
   const e = unparen(node)
   if (e.kind === 'ternary') {
     const a = foldLinkText(e.then, name, target, emitCond)
     const b = foldLinkText(e.otherwise, name, target, emitCond)
     if (a === null || b === null) return null
-    if (a === b) return a
-    const kept = LINK_TEXT_KEPT[target][name]
+    if (a?.code === b?.code) return a
+    const kept: LinkTextValue = { code: LINK_TEXT_KEPT[target][name], isOpen: true }
+    const [then, otherwise] = [a ?? kept, b ?? kept]
 
-    return condExpr(target, emitCond(e.cond), a ?? kept, b ?? kept)
+    return { code: condExpr(target, emitCond(e.cond), then.code, otherwise.code), isOpen: then.isOpen || otherwise.isOpen }
   }
   if (e.kind === 'object') {
     const field = e.fields.findLast((f) => f.name === (name === 'alpha' ? 'color' : name))
@@ -1313,7 +1323,10 @@ function foldLinkText(node: ExprIR, name: LinkTextName, target: Target, emitCond
   }
   if (e.kind !== 'literal' || typeof e.value === 'boolean') return null
 
-  return e.value === null ? undefined : (linkTextValue(name, e.value, target) ?? null)
+  if (e.value === null) return undefined
+  const code = linkTextValue(name, e.value, target)
+
+  return code === undefined ? null : { code, isOpen: false }
 }
 
 /** The same style without some of its properties. */
@@ -1335,12 +1348,13 @@ export function linkText(link: JsxElement, target: Target, emitCond: CondEmitter
   const names = new Set<string>()
   for (const name of LINK_TEXT) {
     const value = foldLinkText(style.value, name, target, emitCond)
-    if (typeof value !== 'string') continue
+    if (!value) continue
     names.add(name)
-    text[name] = value
+    text[name] = value.code
+    if (name === 'color' && value.isOpen) text.isColorOpen = true
   }
   const alpha = foldLinkText(style.value, 'alpha', target, emitCond)
-  if (text.color && typeof alpha === 'string') text.alpha = alpha
+  if (text.color && alpha) text.alpha = alpha.code
   const rest = { ...style, value: withoutNames(style.value, names) }
 
   return { text, box: { ...link, attrs: link.attrs.map((a) => (a === style ? rest : a)) } }
@@ -1348,8 +1362,13 @@ export function linkText(link: JsxElement, target: Target, emitCond: CondEmitter
 
 /** SwiftUI: modifiers of the link. They stand in the environment, so a text in it with its own font or color keeps that. */
 export function swiftLinkText(text: LinkText): string {
+  // `.foregroundColor(nil)` is the color of the system. The first level of the style from around the link is the one that it stands in.
+  const color = text.isColorOpen
+    ? `.foregroundStyle(${text.color}.map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))`
+    : text.color && `.foregroundColor(${text.color})`
+
   return [
-    text.color && `.foregroundColor(${text.color})`,
+    color,
     text.fontSize && `.font(${text.fontSize})`,
     text.fontWeight && `.fontWeight(${text.fontWeight})`,
     text.fontStyle && `.italic(${text.fontStyle})`,
@@ -1368,6 +1387,7 @@ export function kotlinLinkText(text: LinkText): string[] {
 
   return [
     ...(text.color ? [`CompositionLocalProvider(LocalContentColor provides ${text.color}, LocalContentAlpha provides ${text.alpha})`] : []),
-    ...(font.length > 0 ? [`ProvideTextStyle(TextStyle(${font.join(', ')}))`] : []),
+    // The full name: an app may have a `TextStyle` of its own.
+    ...(font.length > 0 ? [`ProvideTextStyle(androidx.compose.ui.text.TextStyle(${font.join(', ')}))`] : []),
   ]
 }

@@ -42,29 +42,29 @@ const ROWS: readonly [name: string, style: string, swift: string, kotlin: readon
     `.foregroundColor(${GREEN.replace('1.000', '0.500')})`,
     [`${LOCAL}Color(0x8000AA00), LocalContentAlpha provides 0.5f)`],
   ],
-  ['a size', '{ fontSize: 20 }', '.font(.system(size: 20))', ['ProvideTextStyle(TextStyle(fontSize = 20.sp))']],
-  ['a size with a unit', `{ fontSize: '20px' }`, '.font(.system(size: 20))', ['ProvideTextStyle(TextStyle(fontSize = 20.sp))']],
-  ['a weight', `{ fontWeight: 'bold' }`, '.fontWeight(.bold)', ['ProvideTextStyle(TextStyle(fontWeight = FontWeight.Bold))']],
-  ['a weight as a number, in parentheses', '({ fontWeight: 600 })', '.fontWeight(.semibold)', ['ProvideTextStyle(TextStyle(fontWeight = FontWeight.SemiBold))']],
+  ['a size', '{ fontSize: 20 }', '.font(.system(size: 20))', ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = 20.sp))']],
+  ['a size with a unit', `{ fontSize: '20px' }`, '.font(.system(size: 20))', ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = 20.sp))']],
+  ['a weight', `{ fontWeight: 'bold' }`, '.fontWeight(.bold)', ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.Bold))']],
+  ['a weight as a number, in parentheses', '({ fontWeight: 600 })', '.fontWeight(.semibold)', ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.SemiBold))']],
   [
     'italic and spaced letters',
     `{ fontStyle: 'italic', letterSpacing: 2 }`,
     '.italic(true).tracking(2)',
-    ['ProvideTextStyle(TextStyle(fontStyle = FontStyle.Italic, letterSpacing = 2.sp))'],
+    ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontStyle = FontStyle.Italic, letterSpacing = 2.sp))'],
   ],
   [
     'a color and a font',
     `{ fontWeight: 'bold', color: '#00aa00', fontSize: 20 }`,
     `.foregroundColor(${GREEN}).font(.system(size: 20)).fontWeight(.bold)`,
-    [`${LOCAL}Color(0xFF00AA00), LocalContentAlpha provides 1f)`, 'ProvideTextStyle(TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))'],
+    [`${LOCAL}Color(0xFF00AA00), LocalContentAlpha provides 1f)`, 'ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))'],
   ],
   [
     'a style that follows a signal, as the link to the page that is open has',
     `on() ? { fontWeight: 'bold', color: '#00aa00' } : { fontWeight: 'normal' }`,
-    `.foregroundColor(((on) ? ${GREEN} : nil)).fontWeight(((on) ? .bold : .regular))`,
+    `.foregroundStyle(((on) ? ${GREEN} : nil).map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary)).fontWeight(((on) ? .bold : .regular))`,
     [
       `${LOCAL}(if (on) Color(0xFF00AA00) else LocalContentColor.current), LocalContentAlpha provides (if (on) 1f else LocalContentAlpha.current))`,
-      'ProvideTextStyle(TextStyle(fontWeight = (if (on) FontWeight.Bold else FontWeight.Normal)))',
+      'ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = (if (on) FontWeight.Bold else FontWeight.Normal)))',
     ],
   ],
   [
@@ -72,14 +72,20 @@ const ROWS: readonly [name: string, style: string, swift: string, kotlin: readon
     `{ fontWeight: on() ? 'bold' : undefined, fontSize: on() ? 20 : 14, fontStyle: on() ? 'italic' : 'normal', letterSpacing: on() ? 2 : undefined }`,
     '.font(((on) ? .system(size: 20) : .system(size: 14))).fontWeight(((on) ? .bold : nil)).italic(((on) ? true : false)).tracking(((on) ? 2 : 0))',
     [
-      'ProvideTextStyle(TextStyle(fontSize = (if (on) 20.sp else 14.sp), fontWeight = (if (on) FontWeight.Bold else null), fontStyle = (if (on) FontStyle.Italic else FontStyle.Normal), letterSpacing = (if (on) 2.sp else TextUnit.Unspecified)))',
+      'ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = (if (on) 20.sp else 14.sp), fontWeight = (if (on) FontWeight.Bold else null), fontStyle = (if (on) FontStyle.Italic else FontStyle.Normal), letterSpacing = (if (on) 2.sp else TextUnit.Unspecified)))',
     ],
+  ],
+  [
+    'a color in each branch',
+    `{ color: on() ? '#00aa00' : '#000000' }`,
+    `.foregroundColor(((on) ? ${GREEN} : Color(.sRGB, red: 0.000, green: 0.000, blue: 0.000, opacity: 1.000)))`,
+    [`${LOCAL}(if (on) Color(0xFF00AA00) else Color(0xFF000000)), LocalContentAlpha provides 1f)`],
   ],
   [
     'a condition in a condition, and the same in both branches',
     `on() ? (shade() === '#000000' ? { fontSize: 20 } : { fontSize: 14 }) : { fontSize: 14 }`,
     '.font(((on) ? ((shade == "#000000") ? .system(size: 20) : .system(size: 14)) : .system(size: 14)))',
-    ['ProvideTextStyle(TextStyle(fontSize = (if (on) (if (shade == "#000000") 20.sp else 14.sp) else 14.sp)))'],
+    ['ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = (if (on) (if (shade == "#000000") 20.sp else 14.sp) else 14.sp)))'],
   ],
 ]
 
@@ -129,6 +135,13 @@ describe('the platforms take it', () => {
 
   it('Swift', () => expect(validateSwiftWithStubs(emitted(ALL, 'swift'))).toMatchObject({ ok: true }))
   it('Kotlin', () => expect(validateKotlin(emitted(ALL, 'kotlin'))).toMatchObject({ ok: true }))
+  it('Kotlin, in an app with a `TextStyle` of its own', () => {
+    const own = `interface TextStyle { size: number }
+export function Title(props: { look: TextStyle }) { return <Link to="/a" style={{ fontSize: 20 }}>{props.look.size}</Link> }`
+    const { code } = transform(`${app('<Title look={{ size: 2 }} />')}\n${own}`, { target: 'kotlin' })
+    expect(code).toContain('data class TextStyle(')
+    expect(validateKotlin(code)).toMatchObject({ ok: true })
+  })
 
   const routerSource = readFileSync(join(__dirname, '../../../router-swift/Sources/PyreonRouter/Link.swift'), 'utf8')
   /** The link of the router, with as much of a router as it asks for. */
@@ -140,8 +153,9 @@ ${routerSource.replaceAll(/^import .*$/gm, '')}`
 
   it.runIf(isSwiftUIAvailable())('SwiftUI draws the text in the color and the font', { timeout: 180_000 }, () => {
     const WORDS = 'iiiiWWWWmmmm'
-    /** What stands in the link, its style, and the same drawn as a text of SwiftUI. */
-    const drawn: readonly [name: string, content: string, style: string, as: string][] = [
+    const RED = '.foregroundColor(Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1))'
+    /** What stands in the link, its style, the same drawn as a text of SwiftUI, and the color of the `<Stack>` around the link. */
+    const drawn: readonly [name: string, content: string, style: string, as: string, around?: string][] = [
       ['plain', WORDS, '{ padding: 0 }', ''],
       ['a color', WORDS, `{ color: '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0.667, blue: 0, opacity: 1))'],
       ['a size', WORDS, '{ fontSize: 30 }', '.font(.system(size: 30))'],
@@ -151,15 +165,22 @@ ${routerSource.replaceAll(/^import .*$/gm, '')}`
       ['spaced letters', WORDS, '{ letterSpacing: 4 }', '.tracking(4)'],
       ['the branch that is on', WORDS, `on() ? { fontWeight: 'bold' } : { fontSize: 30 }`, '.fontWeight(.bold)'],
       ['the branch that is off', WORDS, `on() ? { padding: 0 } : { padding: 0, fontSize: 30, fontWeight: 'bold', color: '#00aa00' }`, ''],
+      ['no color in the branch that is on', WORDS, `{ color: on() ? undefined : '#00aa00' }`, ''],
+      ['no color in the branch that is on, in a red stack', WORDS, `{ color: on() ? undefined : '#00aa00' }`, RED, '#ff0000'],
+      ['no color in two branches, in a red stack', WORDS, `on() ? (shade() === '#111111' ? { padding: 0, color: '#00aa00' } : { padding: 0 }) : { padding: 0 }`, RED, '#ff0000'],
+      ['a color in the branch that is on, in a red stack', WORDS, `{ color: on() ? '#00aa00' : undefined }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0.667, blue: 0, opacity: 1))', '#ff0000'],
+      ['no style, in a red stack', WORDS, '{ padding: 0 }', RED, '#ff0000'],
+      ['a text with its own color, no color in the branch that is on', `<Text style={{ color: '#0000ff' }}>${WORDS}</Text>`, `{ color: on() ? undefined : '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0, blue: 1, opacity: 1))', '#ff0000'],
       ['a text with its own color', `<Text style={{ color: '#0000ff' }}>${WORDS}</Text>`, `{ color: '#00aa00' }`, '.foregroundColor(Color(.sRGB, red: 0, green: 0, blue: 1, opacity: 1))'],
       ['a text with its own slant', `<Text style={{ fontStyle: 'italic' }}>${WORDS}</Text>`, `{ fontStyle: 'normal' }`, '.italic()'],
       ['a text with its own size', `<Text size="lg">${WORDS}</Text>`, '{ fontSize: 30 }', '.font(.system(size: 20))'],
       ['a text with a size in a bold link', `<Text size="lg">${WORDS}</Text>`, `{ fontWeight: 'bold' }`, '.font(.system(size: 20, weight: .bold))'],
     ]
+    const inStack = (jsx: string, color?: string): string => (color ? `<Stack style={{ color: '${color}' }}>${jsx}</Stack>` : jsx)
     // A Mac draws a frame around a button, iOS does not: `.plain` leaves it out.
     const program = `${LINK}
 @MainActor func drawn<V: View>(_ view: V) -> Data { ImageRenderer(content: view.buttonStyle(.plain).fixedSize()).cgImage!.dataProvider!.data! as Data }
-${drawn.map(([, content, style], i) => `enum Row${i} {\n${emitted(`<Link to="/a" style={${style}}>${content}</Link>`, 'swift')}\n}`).join('\n')}
+${drawn.map(([, content, style, , around], i) => `enum Row${i} {\n${emitted(inStack(`<Link to="/a" style={${style}}>${content}</Link>`, around), 'swift')}\n}`).join('\n')}
 @main struct Main {
   @MainActor static func main() {
     let named: [Data] = [${drawn.map(([, , , as]) => `drawn(Button(action: {}) { Text(verbatim: "${WORDS}")${as} })`).join(', ')}]

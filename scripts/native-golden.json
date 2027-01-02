@@ -147,8 +147,8 @@
       "warnings": 0
     },
     "fixture:15-canonical-link.tsx|kotlin": {
-      "sha": "a188bb22f157f148085a8b49cc8b3d3f8fe73f0c997f1765d56dc6584fa9f0fb",
-      "bytes": 743,
+      "sha": "107e24e2b7d3d642923c903c126d6ec73eca455460640714e6e07b1c90884f58",
+      "bytes": 768,
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {

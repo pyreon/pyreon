@@ -59,7 +59,6 @@ const REGISTRY: Record<string, string[]> = {
   'androidx.compose.ui': ['Modifier', 'Alignment'],
   'androidx.compose.ui.unit': ['Dp', 'TextUnit', 'IntOffset', 'DpOffset'],
   'androidx.compose.ui.text.input': ['ImeAction', 'KeyboardType', 'PasswordVisualTransformation', 'VisualTransformation'],
-  'androidx.compose.ui.text': ['TextStyle'],
   'androidx.compose.ui.text.font': ['FontWeight', 'FontStyle'],
   'androidx.compose.ui.text.style': ['TextAlign', 'TextOverflow'],
   'androidx.compose.ui.graphics': ['Color'],
