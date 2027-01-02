@@ -5581,7 +5581,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             // Android), its Int result widened to the Long a TS number is.
             if (e.args.length === 1) {
               if (objDot === '?.') {
-                return `${obj}?.let { java.text.Collator.getInstance().compare(it, ${argExprs[0]!}).toLong() }`
+                // Named, because the argument is the app's own code and may hold an `it` of the app.
+                return `${obj}?.let { __pyreonText -> java.text.Collator.getInstance().compare(__pyreonText, ${argExprs[0]!}).toLong() }`
               }
 
               return kotlinLongOf(`java.text.Collator.getInstance().compare(${obj}, ${argExprs[0]!})`)
@@ -5633,7 +5634,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               (e.args.length === 1 || e.args.length === 2) &&
               inferType(e.args[0]!, _kotlinExprInferCtx).kind === 'string'
             ) {
-              return objDot === '.' ? `pyreonSplit(${obj}, ${argExprs.join(', ')})` : `${obj}?.let { pyreonSplit(it, ${argExprs.join(', ')}) }`
+              // Named, because the separator is the app's own code and may hold an `it` of the app.
+              if (objDot === '?.') return `${obj}?.let { __pyreonText -> pyreonSplit(__pyreonText, ${argExprs.join(', ')}) }`
+              return `pyreonSplit(${obj}, ${argExprs.join(', ')})`
             }
             if (e.args.length === 2) {
               const lowered = kotlinPositionedSearch(

@@ -122,7 +122,7 @@ function App() {
   return (<Stack><Text>{c()}</Text></Stack>)
 }`
     expect(emit(src, 'swift').code).toContain('(t?.title.localizedCompare("m").rawValue ?? 0)')
-    expect(emit(src, 'kotlin').code).toContain('?.let { java.text.Collator.getInstance().compare(it, "m").toLong() }')
+    expect(emit(src, 'kotlin').code).toContain('?.let { __pyreonText -> java.text.Collator.getInstance().compare(__pyreonText, "m").toLong() }')
   })
 })
 
