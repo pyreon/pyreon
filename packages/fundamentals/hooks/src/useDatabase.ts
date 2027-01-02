@@ -33,7 +33,7 @@
 //   - No indexes: `find` is a linear scan, as it is natively.
 
 import { getCurrentScope, isServer } from '@pyreon/reactivity'
-import { _claimUserData, _forUser, _held, _localStorage, _removeUserKey, _userStamp } from '@pyreon/reactivity/internal'
+import { _claimUserData, _forUser, _held, _localStorage, _removeUserKey } from '@pyreon/reactivity/internal'
 
 /** One stored document. Mirrors the native `PyreonRecord` exactly. */
 export interface PyreonRecord {
