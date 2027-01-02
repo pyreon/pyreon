@@ -474,7 +474,7 @@ shout('hi') // 'HI!'
 
 `compose` runs from right to left: the last function first.
 
-`hoistNonReactStatics(target, source)` copies the extra properties of one component to another. Use it when you wrap a component and want to keep its own properties.
+`hoistNonReactStatics(target, source)` copies the extra properties of one component to another. Use it when you wrap a component and want to keep its own properties. It leaves out `displayName` and `defaultProps`, and since 0.64 also the mark of `nativeCompat`.
 
 ### Stable Values
 

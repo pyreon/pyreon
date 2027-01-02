@@ -321,6 +321,41 @@ describe.each(layers)('in a %s app', (_, load) => {
     }
   })
 
+  const makers: [string, (component: unknown) => { attrs: (read: (p: Props) => Props) => unknown; compose: (hocs: Props) => unknown }][] = [
+    ['attrs', (component) => attrs({ name: 'Mine', component: component as never }) as never],
+    ['rocketstyle', (component) => rocketstyle()({ name: 'Mine', component: component as never }) as never],
+  ]
+  const titles = async (type: unknown): Promise<string[]> => {
+    const again = await show((n) => jsx(type, { label: `l${n}`, children: panel() }))
+    const field = query(document.body, 'input')
+    const seen = [query(document.body, 'main [title]').title]
+    for (let i = 0; i < 2; i++) {
+      await again()
+      seen.push(query(document.body, 'main [title]').title)
+    }
+    expect(query(document.body, 'input')).toBe(field)
+    stops.splice(0).forEach((stop) => stop())
+    document.body.innerHTML = ''
+
+    return seen
+  }
+
+  it.each(makers)('%s() around one of ours asks the app with each render, and the content stays', async (_name, make) => {
+    for (const type of [Element, Text, List]) {
+      const Mine = make(type).attrs((p) => ({ title: `${p.label as string}`, rootElement: true }))
+      expect(await titles(Mine)).toEqual(['l0', 'l1', 'l2'])
+    }
+  })
+
+  it.each(makers)('a wrapper of the app in `compose` of %s() has its hooks', async (_name, make) => {
+    const withState = (Inner: unknown) => (p: Props) => {
+      const [own] = layer.useState(() => 'own')
+
+      return jsx(Inner, { ...p, title: `${own} ${p.label as string}` })
+    }
+    expect(await titles(make(Element).compose({ withState }))).toEqual(['own l0', 'own l1', 'own l2'])
+  })
+
   // Another element is another place, as in React. And a prop that was never there makes the component start again.
   it.each<[string, (n: number) => Props, string[]]>([
     ['tag', (n) => ({ tag: ['div', 'section', 'main'][n], title: 't' }), ['DIV t', 'SECTION t', 'MAIN t']],
