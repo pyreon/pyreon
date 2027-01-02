@@ -355,27 +355,35 @@ Annotate the return type when the body reads `prev.value`: TypeScript cannot inf
 
 Rules:
 
-- The source is compared with `Object.is`. A recomputation that yields the same source value keeps a local override. A source that builds a new array or object each time never yields the same one, so `.set()` has no effect. Put such a source in a `computed()`, which keeps its array until something it reads changes:
+- A write stays until a signal that the source reads, directly or through a `computed()`, changes. It does not run the source again, so a source that builds a new array or object each time works too:
 
   ```ts
-  import { computed, linked, signal } from '@pyreon/reactivity'
+  import { linked, signal } from '@pyreon/reactivity'
 
   const items = signal([1, 2, 3, 4])
-
-  // Not linked(() => items().filter(…), …): the new array would drop every override.
-  const large = computed(() => items().filter((n) => n > 1))
-  const picked = linked(large, (list) => list[0])
+  const picked = linked(
+    () => items().filter((n) => n > 1),
+    (list) => list[0],
+  )
 
   picked.set(4)
   picked() // 4
+  items.set([5, 6])
+  picked() // 5
   ```
 
+  Since 0.64. In 0.63 `.set()` has no effect with such a source: put it in a `computed()` and link to that.
+
+  Such a source also builds a new object when a `computed()` that it reads runs again and gives the same value as before, and then the write is gone. To keep it, use the computed itself as the source (`linked(active, …)`), or make the computed with `{ equals: Object.is }`.
+
+- The source is compared with `Object.is`. A recomputation that yields the same source value keeps a local override.
 - A write made after a pending source change (in the same `batch`) wins: `set` settles the source first.
 - It is lazy like `computed`: nothing is computed until something reads it.
-- `options.equals` gates downstream notifications, as in `computed`.
+- When `compute` throws, a write counts until the source changes again.
+- `options.equals` gates downstream notifications, as in `computed`. It is not asked about `undefined`.
 - `dispose()` stops it following the source. A `linked` created in a component or effect scope is disposed with it.
 - The methods are shared and use `this`, as with `signal`: call `size.set(v)`, do not destructure `set`.
-- Compared with the hand-written `signal` + `watch(source, …)` pattern, it is one lazy node with no separate reset effect, and it retains slightly less heap (about 970–1010 B against about 1040 B per instance in Node).
+- Compared with the hand-written `signal` + `watch(source, …)` pattern, it is lazy and has no separate reset effect. With a signal or a `computed` as the source it takes less memory than with a function, which gets a `computed` of its own.
 - It has no native (PMTC) lowering yet; the native compiler warns on the call.
 
 ## Effects

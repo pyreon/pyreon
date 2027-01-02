@@ -1,4 +1,5 @@
 import { type Computed, computed, type StatefulFn } from './computed'
+import { _resetState, type WithUsers } from './reset-registry'
 import { type Signal, signal } from './signal'
 import { runUntracked } from './tracking'
 
@@ -28,31 +29,44 @@ export interface LinkedPrevious<S, T> {
 export interface LinkedOptions<T> {
   /**
    * Gate for downstream notifications, as in `computed`. Defaults to
-   * `Object.is`. The SOURCE is always compared with `Object.is`.
+   * `Object.is`. Not asked about `undefined`, which equals no other value.
+   * The SOURCE is always compared with `Object.is`.
    */
   equals?: (prev: T, next: T) => boolean
 }
 
+/** How often the scope has started again. A value counts in its own run only. */
+const runOfScope = (): number | undefined =>
+  (globalThis as WithUsers).__PYREON_USERS__ === false ? undefined : _resetState().starts
+
 interface LinkedFn<T> extends LinkedSignal<T> {
   _c: Computed<T>
   _m: Signal<{ v: T } | undefined>
+  /** The computed that runs the source, when the source is a plain function. */
+  _f: Computed<unknown> | undefined
 }
 
 // Shared methods (assigned, not per-instance closures), like `signal`.
 function peek<T>(this: LinkedFn<T>): T {
   return runUntracked(this._c)
 }
+
 function set<T>(this: LinkedFn<T>, value: T): void {
   // Settle the source first: a pending source change must not later discard
   // this write, which is the newer of the two.
   runUntracked(this._c)
   this._m.set({ v: value })
+  // At once, so that the write belongs to this source and to this run of the scope.
+  runUntracked(this._c)
 }
+
 function update<T>(this: LinkedFn<T>, fn: (current: T) => T): void {
   this.set(fn(runUntracked(this._c)))
 }
+
 function dispose<T>(this: LinkedFn<T>): void {
   this._c.dispose()
+  this._f?.dispose()
 }
 
 /**
@@ -69,8 +83,9 @@ function dispose<T>(this: LinkedFn<T>): void {
  *
  * The source is compared with `Object.is`: a recomputation that yields the
  * same source value keeps a local override. A write is the newest value until
- * the source changes again. A source that builds a new array or object each time
- * drops every write: put it in a `computed()` and link to that.
+ * the source changes again, and it does not run the source: with one that builds
+ * a new array or object each time a write stays until a signal that it reads,
+ * directly or through a `computed`, changes.
  *
  * @example
  * const options = signal(['a', 'b'])
@@ -97,26 +112,43 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
-  let state: { source: S; value: T; consumed: { v: T } | undefined } | undefined
+  // A plain function runs in a computed of its own, so that a write does not run
+  // it again: a new array each time would look like a changed source. A signal
+  // or a computed keeps its value by itself. The box tells a source that is
+  // `undefined` from one that has no value.
+  const boxed = (): { v: S } => ({ v: source() })
+  const own = 'direct' in source ? undefined : computed(boxed)
+  const from: () => { v: S } | undefined = own ?? boxed
+  // What the last evaluation saw, and `last`: the last value with the source it
+  // belongs to. They differ after a `compute` that threw. `run` is that of `last`.
+  let state:
+    | { source: S; written: { v: T } | undefined; last: LinkedPrevious<S, T> | undefined; run: number | undefined }
+    | undefined
 
   const evaluate: StatefulFn<T> = () => {
-    const s = source()
-    const m = manual()
-    if (state === undefined || !Object.is(s, state.source)) {
-      // An override written since the last evaluation is the previous value:
-      // `set` settles the source before writing, so it belongs to the previous
-      // source.
-      if (state !== undefined && m !== state.consumed) state.value = m!.v
-      const prev = state && { source: state.source, value: state.value }
+    const now = from()
+    const written = manual()
+    // The source threw, and that is reported already. It starts from nothing when it has a value.
+    if (now === undefined) return (state = undefined) as T
+    const s = now.v
+    const run = runOfScope()
+    if (state === undefined) state = { source: s, written, last: undefined, run }
+    // `set` evaluates before and after it writes, so a new write belongs to the
+    // source of the last evaluation, and to this run.
+    else if (written !== state.written) state.last = { source: state.source, value: written!.v }
+    else if (state.run !== run) state.last = undefined
+    state.source = s
+    state.written = written
+    state.run = run
+    if (state.last === undefined || !Object.is(s, state.last.source)) {
+      const prev = state.last
+      // When this throws, `last` stays as it is: the next evaluation runs it
+      // again, unless a write came since.
       const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
-      // `consumed`: the override already applied or superseded by a source change.
-      state = { source: s, value, consumed: m }
-    } else if (m !== state.consumed) {
-      state.value = m!.v
-      state.consumed = m
+      state.last = { source: s, value }
     }
 
-    return state.value
+    return state.last.value
   }
   evaluate._swap = (next) => {
     const held = state
@@ -125,17 +157,20 @@ export function linked<S, T>(
     return held
   }
 
+  const equals = options?.equals
   const c = computed<T>(
     evaluate,
-    options?.equals ? { equals: options.equals } : undefined,
+    equals && { equals: (a, b) => (a === undefined || b === undefined ? a === b : equals(a, b)) },
   )
 
   const read = (() => c()) as LinkedFn<T>
   read._c = c
   read._m = manual
+  read._f = own
   read.peek = peek
   read.set = set
   read.update = update
   read.dispose = dispose
+
   return read
 }

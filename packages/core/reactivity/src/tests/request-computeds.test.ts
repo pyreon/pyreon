@@ -198,6 +198,20 @@ describe('linked()', () => {
     expect(runIn(anna, choice)).toBe('anna2 after anna1')
     expect(runIn(visit('ben'), choice)).toBe('ben2')
   })
+
+  test('each request has its own value', () => {
+    const name = linked(() => {
+      const who = visitor()
+      if (who === 'nobody') throw new Error(who)
+
+      return who
+    })
+    const anna = visit('anna')
+    expect(runIn(anna, name)).toBe('anna')
+    runIn(anna, () => name.set('written'))
+    expect([runIn(anna, name), runIn(visit('ben'), name), name(), runIn(visit('nobody'), name)]).toEqual(['written', 'ben', undefined, undefined])
+    expect(errors).toEqual([new Error('nobody'), new Error('nobody')])
+  })
 })
 
 describe('an evaluation that throws', () => {

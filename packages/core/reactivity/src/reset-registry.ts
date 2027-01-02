@@ -57,6 +57,8 @@ export interface ResetState extends Array<Holder> {
   stale?: boolean | undefined
   /** How many users this page has cleared. Not counted on a server. */
   users?: number | undefined
+  /** How often this page has started again, counted just before the resets run: what they write belongs to the new start (./linked). Not counted on a server. */
+  starts?: number | undefined
   /** Development: says that something of a user who left was written to. */
   warnLate?: (() => void) | undefined
 }
