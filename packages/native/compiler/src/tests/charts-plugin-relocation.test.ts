@@ -99,6 +99,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'updateWarning',
       'updatedValue',
       'writtenNil',
+      'writtenTag',
     ])
     expect(pluginApi.NATIVE_COMPILER_PLUGIN_API_V2).toBe(chartsPlugin.apiVersion)
   })
