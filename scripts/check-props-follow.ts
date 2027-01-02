@@ -65,6 +65,7 @@ export const READ_ONCE: Readonly<Record<string, string>> = {
 export const NOT_SWEPT: Readonly<Record<string, string>> = {
   'packages/fundamentals/calendar#Handles': 'a part of the views, which are swept; it takes two functions, not values',
   'packages/fundamentals/command#Virtual': 'the rows of a long <CommandList>, whose test turns it on with virtualizeAfter',
+  'packages/zero/zero-content#Present': 'a part of <Details> and of the blog, which are swept',
   'packages/zero/zero-content#Search': 'its props are settings that are read when it mounts, and two texts that it asks for after a search',
 }
 
