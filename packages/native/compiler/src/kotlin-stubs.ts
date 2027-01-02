@@ -460,6 +460,11 @@ annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>
 @Retention(AnnotationRetention.BINARY)
 annotation class SerialName(val value: String)
 
+// A property that is written also while it holds its default: a field that may be \`null\` (null-json.ts).
+@Target(AnnotationTarget.PROPERTY)
+@Retention(AnnotationRetention.BINARY)
+annotation class EncodeDefault
+
 // kotlinx's opt-in marker for its experimental API, which \`@JsonNames\` is.
 @RequiresOptIn(level = RequiresOptIn.Level.WARNING)
 @Retention(AnnotationRetention.BINARY)

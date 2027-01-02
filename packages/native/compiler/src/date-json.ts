@@ -6,7 +6,8 @@
  * `Date` as `toISOString()` (`null` when invalid). A struct field typed `Date` — the type annotation keeps the mark
  * (`{ kind: 'number', float: true, date: true }`, parse.ts) — is therefore declared with the runtimes' ISO-string
  * codec: a Swift property wrapper (`PyreonISODate`, `PyreonOptionalISODate`, `PyreonISODates`, in `PyreonDate.swift`)
- * or a kotlinx serializer (`PyreonDateSerializer`, `PyreonDateListSerializer`, in `PyreonDateJson.kt`). The property
+ * or a kotlinx serializer (`PyreonDateSerializer`, `PyreonDateListSerializer`, in `PyreonDateJson.kt`). A date that may be
+ * `null` is written as `null` (null-json.ts; `PyreonNullableISODate`). The property
  * itself stays a `Double`, so reading, writing and constructing the struct are unchanged.
  *
  * Covered positions: `at: Date`, an optional `at?: Date` / `at: Date | null`, and `ats: Date[]`. A date deeper inside a
@@ -14,6 +15,7 @@
  * crosses JSON as a number, which no ISO string decodes into.
  */
 import { typeIsOptional, unwrapOptionalType } from './infer-type'
+import { writesNull } from './null-json'
 import type { TypeIR } from './types'
 
 const isDate = (t: TypeIR): boolean => t.kind === 'number' && t.date === true
@@ -42,7 +44,7 @@ export function swiftDateWrapper(t: TypeIR): string {
     case 'one':
       return '@PyreonISODate '
     case 'optional':
-      return '@PyreonOptionalISODate '
+      return writesNull(t) ? '@PyreonNullableISODate ' : '@PyreonOptionalISODate '
     case 'list':
       return '@PyreonISODates '
     default:

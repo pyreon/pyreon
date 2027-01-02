@@ -37,6 +37,7 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
     ['encodeToString extension', 'Json.encodeToString(payload)', 'kotlinx.serialization.encodeToString'],
     ['@JsonNames on an enum entry (0.55 legacy name)', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.json.JsonNames'],
     ['its opt-in marker', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.ExperimentalSerializationApi'],
+    ['@EncodeDefault on a field that is written as null', '@Serializable data class Note(@EncodeDefault var due: String? = null)', 'kotlinx.serialization.EncodeDefault'],
     ['border modifier', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.border'],
     ['BorderStroke', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.BorderStroke'],
     ['semantics role', 'Modifier.semantics { role = Role.Button }', 'androidx.compose.ui.semantics.Role'],

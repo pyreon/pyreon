@@ -35,7 +35,8 @@ object PyreonJson {
      * kotlinx configured for `stringify`: NaN / Infinity are written as tokens
      * (then read back as `null`, which is what JS writes) instead of throwing.
      * Defaults stay un-encoded, so an optional left at its `null` default is
-     * OMITTED — the same as Swift's synthesized `encodeIfPresent`.
+     * OMITTED — the same as Swift's synthesized `encodeIfPresent`. A field typed
+     * `T | null` carries `@EncodeDefault`, and its `null` is written.
      */
     @PublishedApi
     internal val stringifyJson: Json = Json { allowSpecialFloatingPointValues = true }

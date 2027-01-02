@@ -19,6 +19,7 @@ import { swiftCoalesceOperand } from './coalesce-operand'
 import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
+import { eitherNilWarning, swiftNullWrapper } from './null-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
@@ -2334,7 +2335,7 @@ function emitSwiftStruct(s: StructIR): string {
     // A `Date` field reads and writes the web's ISO string (date-json.ts); its value is still the `Double`.
     const dateWarning = codable === '' ? undefined : dateFieldWarning(s.name, f.name, f.type)
     if (dateWarning !== undefined && !_emitWarnings.includes(dateWarning)) _emitWarnings.push(dateWarning)
-    const wrapper = codable === '' ? '' : swiftDateWrapper(f.type)
+    const wrapper = codable === '' ? '' : swiftDateWrapper(f.type) || swiftNullWrapper(f.type)
     lines.push(`  ${wrapper}var ${swiftIdent(f.name)}: ${swiftType(f.type)}${suffix}`)
   }
   // A field whose JS name is not a Swift identifier (`'my-key'`) was renamed
@@ -9303,8 +9304,11 @@ function emitSwiftCallbackArg(handler: ExprIR, indent: number, isRead: boolean):
 
 /** A value written as JSON by the runtime. A type that holds a function cannot be, and is named (function-in-json.ts). */
 function swiftJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, indent: number): string {
-  const warning = functionInJsonWarning(use, inferType(value, _exprInferCtx), _declaredStructs)
-  if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+  const type = inferType(value, _exprInferCtx)
+  const eitherNil = eitherNilWarning(use, type, (name) => _declaredStructs.find((s) => s.name === name)?.fields)
+  for (const warning of [functionInJsonWarning(use, type, _declaredStructs), eitherNil]) {
+    if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+  }
 
   return `PyreonJSON.${fn}(${emitSwiftExpr(value, indent)})`
 }

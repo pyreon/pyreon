@@ -213,7 +213,7 @@ export function runKotlin(src: string): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-'))
   try {
     // Each result on its own line, escaped, so a newline inside a result cannot shift the others.
-    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\nimport kotlinx.serialization.SerialName\nimport kotlinx.serialization.ExperimentalSerializationApi\nimport kotlinx.serialization.json.JsonNames\n${code}\nfun main() {\n${names
+    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\nimport kotlinx.serialization.SerialName\nimport kotlinx.serialization.EncodeDefault\nimport kotlinx.serialization.ExperimentalSerializationApi\nimport kotlinx.serialization.json.JsonNames\n${code}\nfun main() {\n${names
       .map(
         (n) =>
           `  try { println(${n}().toString().replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n")) } catch (e: Throwable) { println("<THROW " + e.javaClass.simpleName + ">") }`,
@@ -255,7 +255,7 @@ export function runKotlinLite(src: string): string[] {
   const names = caseNames(src)
   const code = emitCorpus(src, 'kotlin')
     .code.replace(/^@Serializable\n/gm, '')
-    .replace(/@(?:SerialName|JsonNames)\("(?:[^"\\]|\\.)*"\) /g, '')
+    .replace(/@(?:SerialName|JsonNames)\("(?:[^"\\]|\\.)*"\) |@EncodeDefault /g, '')
     .replace(/^@OptIn\(ExperimentalSerializationApi::class\)\n/gm, '')
     .replace(/^import kotlinx\..*$/gm, '')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-lite-'))

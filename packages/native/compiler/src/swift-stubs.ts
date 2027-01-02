@@ -1994,10 +1994,22 @@ public func pyreonDateMake(_ utc: Bool, _ parts: Double...) -> Double { 0 }
   public var wrappedValue: Double?
   public init(wrappedValue: Double?) { self.wrappedValue = wrappedValue }
 }
+@propertyWrapper public struct PyreonNullableISODate: Codable, Hashable, Sendable {
+  public var wrappedValue: Double?
+  public init(wrappedValue: Double?) { self.wrappedValue = wrappedValue }
+}
 @propertyWrapper public struct PyreonISODates: Codable, Hashable, Sendable {
   public var wrappedValue: [Double]
   public init(wrappedValue: [Double]) { self.wrappedValue = wrappedValue }
 }
+// A struct field that is written as \`null\` (PyreonJSON.swift, null-json.ts).
+@propertyWrapper public struct PyreonNullable<Value: Codable>: Codable {
+  public var wrappedValue: Value?
+  public init(wrappedValue: Value?) { self.wrappedValue = wrappedValue }
+}
+extension PyreonNullable: Equatable where Value: Equatable {}
+extension PyreonNullable: Hashable where Value: Hashable {}
+extension PyreonNullable: Sendable where Value: Sendable {}
 // PyreonTimers — JS setTimeout / setInterval / clear* (PyreonTimers.swift). Mirrors the real surface.
 public enum PyreonTimers {
   @discardableResult public static func setTimeout(_ ms: Double, _ fn: @escaping () -> Void) -> Int { 0 }

@@ -436,6 +436,9 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'PyreonISODate', file: 'PyreonDate.swift' },
   { name: 'PyreonOptionalISODate', file: 'PyreonDate.swift' },
   { name: 'PyreonISODates', file: 'PyreonDate.swift' },
+  { name: 'PyreonNullableISODate', file: 'PyreonDate.swift' },
+  // A struct field that is written as `null` (null-json.ts).
+  { name: 'PyreonNullable', file: 'PyreonJSON.swift' },
   { name: 'pyreonSlice', file: 'PyreonSlice.swift' },
   { name: 'pyreonSliceIndex', file: 'PyreonSlice.swift' },
   { name: 'pyreonSubstring', file: 'PyreonSlice.swift' },
