@@ -3,7 +3,7 @@ import { _countServerPart, NATIVE_MARK } from '@pyreon/core/internal'
 import { clearContent, isPortalStart } from './portal-targets'
 import { _markServerText, rangeText, reportTextWrite } from './hydration-debug'
 import { tplAdoptVerify, type TplHoles } from './hydration-plan'
-import { _hydration, type Bind, type SlotHydrator } from './hydration-seam'
+import { _hydration, _setAdoption, type Bind, type SlotHydrator } from './hydration-seam'
 import { _adoptParkedText, _beginParkBatch, _endParkBatch, _park, _takeParked } from './parked-text'
 import { _hideRegions, _settleRegions } from './regions'
 import { _takeParkedRange, hasParkedRange, isMidSlotText, peekParkedRange } from './slot-brands'
@@ -13,7 +13,8 @@ import type { CachedTemplate } from './template-cache'
 /**
  * Compiled templates that take over the markup of a server: the half of
  * `template.ts` that only hydration needs. `hydrate.ts` imports it, and it
- * reaches the code that mounts through the one object in `hydration-seam.ts`.
+ * reaches the code that mounts through `hydration-seam.ts`. It must not read
+ * `_adoption` there: see that variable.
  */
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -51,7 +52,7 @@ export function _setTplAdoptVerifier(verify: typeof _verify): void {
 // instead of the first `_tpl` in an h()-argument evaluation window consuming
 // the one-shot arm meant for the component root.
 //
-// Deliberately NOT derived from `_hydration.slot !== null`: that stays set
+// Deliberately NOT derived from `_adoption !== null`: that stays set
 // after hydration completes, and keying deferral on it would defer every
 // post-hydration client render too.
 //
@@ -127,6 +128,9 @@ let _tplHoleHydrator: TplHoleHydrator
 /** What the server sent in a hole and none of its components claimed, from `cursor` on, is nobody's. */
 let _tplHoleCloser: (el: Element, cursor: ChildNode | null) => void
 
+let _slotHydrator: SlotHydrator
+const adoptText = (text: Text, child: () => VNodeChild): (() => void) | null => _adoptParkedText(text, child, _slotHydrator)
+
 function adoptHole(child: VNodeChild | VNodeChild[], el: Element): (() => void) | null {
   const holes = _tplHoleCursors
   if (holes === null || !holes.has(el)) return null
@@ -179,6 +183,9 @@ function buildTpl(tpl: CachedTemplate, html: string, bind: Bind, isDecorated: bo
   const target = _tplAdoptTarget
   if (target !== null) {
     _tplAdoptTarget = null // one-shot, cleared on ANY outcome
+    // Only a build that adopts parks something: from here on the shared code asks.
+    _hydration.text = adoptText
+    _hydration.hide = _hideRegions
     // What this verify and this bind park (#4385, #4599), settled after it.
     const prevPark = _beginParkBatch()
     const prevHoles = _tplHoleCursors
@@ -421,11 +428,6 @@ function serverSlot(placeholder: Node, sole: boolean | 0 | 1 | null | undefined)
 export function _installAdoption(hole: TplHoleHydrator, close: typeof _tplHoleCloser, slot: SlotHydrator): void {
   _tplHoleHydrator = hole
   _tplHoleCloser = close
-  _hydration.tpl = adoptTpl
-  _hydration.hole = adoptHole
-  _hydration.slot = slot
-  _hydration.open = serverSlot
-  _hydration.sent = serverText
-  _hydration.text = _adoptParkedText
-  _hydration.hide = _hideRegions
+  _slotHydrator = slot
+  _setAdoption({ tpl: adoptTpl, hole: adoptHole, slot, open: serverSlot, sent: serverText })
 }

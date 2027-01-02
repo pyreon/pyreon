@@ -4,8 +4,8 @@ import { _batch, PARKED, type Parked, _takeParked } from './parked-text'
 
 /**
  * The hydration side of parked server content (`parked-text.ts`): what user
- * code must not see, and what a build leaves unclaimed. Registered by
- * `hydrateRoot`, so a client-only bundle carries none of it.
+ * code must not see, and what a build leaves unclaimed. The first template that
+ * adopts registers it, so a bundle without one carries none of it.
  *
  * #4599 `_setChild` REGIONS. An element the template leaves EMPTY and
  * `_setChild` fills holds the server's rendering of the value, marker-less. The

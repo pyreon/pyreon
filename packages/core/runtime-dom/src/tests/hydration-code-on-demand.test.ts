@@ -13,6 +13,7 @@ import { constants, runInThisContext } from 'node:vm'
 import { transformJSX_JS } from '@pyreon/compiler'
 import { renderToString } from '@pyreon/runtime-server'
 import { build, type BuildOptions, type Plugin } from 'esbuild'
+import { rolldown } from 'rolldown'
 import { evalApp } from './_compiled-app'
 
 /** Text, an event, a list, a condition, a component as a child and a value that is an element. */
@@ -69,12 +70,35 @@ const DRAWING = `
   mount(<Edge d="M0 0h8" />, document.querySelector('svg'))
 `
 
+/** Hydrates as `island.tsx` does, and the compiler makes no template of it. */
+const BY_HAND = `
+  import { For, h } from '@pyreon/core'
+  import { signal } from '@pyreon/reactivity'
+  import { hydrateRoot } from '@pyreon/runtime-dom'
+  const rows = signal(['a', 'b'])
+  const App = () => h('section', null,
+    h('button', { onClick: () => rows.set([...rows(), 'c']) }, () => rows().length, ' rows'),
+    h('ul', null, h(For, { each: rows, by: (name) => name }, (name) => h('li', null, name))),
+  )
+  hydrateRoot(document.body, h(App, null))
+`
+
+/** Written by hand too, and a part of it that has templates comes later, in a file of its own. */
+const LATE = `
+  import { h, lazy, Suspense } from '@pyreon/core'
+  import { hydrateRoot } from '@pyreon/runtime-dom'
+  const Part = lazy(() => import('./app.tsx').then(({ App }) => ({ default: App })))
+  hydrateRoot(document.body, h(Suspense, { fallback: null }, h(Part, null)))
+`
+
 const source: Record<string, string> = {
   'app.tsx': COUNTER,
+  'by-hand.tsx': BY_HAND,
   'drawing.tsx': DRAWING,
   'entry.tsx': ENTRY,
   'icon.tsx': ICON,
   'island.tsx': ISLAND,
+  'late.tsx': LATE,
   'mounted.tsx': MOUNTED,
 }
 
@@ -84,7 +108,7 @@ let dir: string
 const compiled: Plugin = {
   name: 'compiled',
   setup(b) {
-    b.onResolve({ filter: /^(\.\/)?(app|drawing|entry|icon|island|mounted)\.tsx$/ }, ({ path }) => ({ path: path.replace('./', ''), namespace: 'app' }))
+    b.onResolve({ filter: /^(\.\/)?(app|by-hand|drawing|entry|icon|island|mounted)\.tsx$/ }, ({ path }) => ({ path: path.replace('./', ''), namespace: 'app' }))
     b.onResolve({ filter: /^@pyreon\// }, ({ path }) => {
       const [, name, sub = 'index'] = path.split('/') as [string, string, string?]
 
@@ -165,6 +189,55 @@ it('an app that only mounts does not carry it', async () => {
   }
   expect(await carried('island.tsx')).toEqual([...files, ...names])
   expect(await carried('mounted.tsx')).toEqual([])
+})
+
+/**
+ * The code of a page as Rolldown builds it, all its files together, with the
+ * names of its functions. It is the bundler that is asked because only a
+ * minifier that drops a write to a variable nothing reads can leave this code
+ * out. esbuild and Bun keep it.
+ */
+const rolled = async (entry: string): Promise<string> => {
+  const pages = ['app.tsx', 'by-hand.tsx', 'island.tsx', 'late.tsx']
+  const bundle = await rolldown({
+    input: entry,
+    transform: { define: options.define, jsx: { runtime: 'automatic', importSource: '@pyreon/core' } },
+    plugins: [
+      {
+        name: 'compiled',
+        resolveId: (id) => {
+          const page = pages.find((file) => id === file || id === `./${file}`)
+          if (page !== undefined) return `\0${page}`
+          if (!id.startsWith('@pyreon/')) return null
+          const [, name, sub = 'index'] = id.split('/') as [string, string, string?]
+
+          return `${packages}/${name}/src/${sub}.ts`
+        },
+        load: (id) =>
+          id.startsWith('\0') && pages.includes(id.slice(1))
+            ? { code: transformJSX_JS(source[id.slice(1)] as string, id.slice(1), { templatizeComponentChildren: true }).code, moduleType: 'tsx' }
+            : null,
+      },
+    ],
+  })
+  const { output } = await bundle.generate({ format: 'es', minify: { compress: true, mangle: false, codegen: { removeWhitespace: false } } })
+  await bundle.close()
+
+  return output.map((file) => (file.type === 'chunk' ? file.code : '')).join('\n')
+}
+
+it('an app that hydrates and has no compiled template does not carry what only a template asks for', async () => {
+  const names = ['adoptTpl', 'tplAdoptVerify', 'templateSignature', 'matchDomAgainstTemplate']
+  const carried = async (entry: string): Promise<string[]> => {
+    const code = await rolled(entry)
+    expect(code).toContain('hydrateRoot')
+
+    return names.filter((name) => code.includes(name))
+  }
+  expect(await carried('island.tsx')).toEqual(names)
+  expect(await carried('by-hand.tsx')).toEqual([])
+  // Without them the page would be right and its elements new, and nothing would say so.
+  expect(await carried('late.tsx')).toEqual(names)
 })
 
 it('only an app with a template that needs its namespace carries the code for one', async () => {
