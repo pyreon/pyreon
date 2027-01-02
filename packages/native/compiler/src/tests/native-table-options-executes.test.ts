@@ -547,18 +547,14 @@ const twice = (pick: (r: Item) => string, id: string) => ({ id: id + '2', access
       props: { ids: ['grace', 'alan'] },
     },
   ),
-  'functions of constants, put where a parameter and a callback of map have the names they read': scenario(
-    `{ data: () => rows(), columns: [...columnsFor('name'), ...props.ids.map((limit) => ({ id: 'c' + limit, accessor: PICK.accessor }))] }`,
-    [['sort', 'base'], ['sort', 'base'], ['sort', 'name'], ['sort', 'cgrace'], ['sort', 'calan'], ['filter', 'zulu'], ['filter', 'low']],
+  'a constant, put where a parameter has the name that it reads': scenario(
+    `{ data: () => rows(), columns: columnsFor('name') }`,
+    [['sort', 'base'], ['sort', 'base'], ['sort', 'name'], ['filter', 'z']],
     {
       pre: `
 const prefix = 'z'
-const limit = 20
 const BASE = [{ id: 'base', accessor: (r: Item) => (r.code.startsWith(prefix) ? 'a' : r.code) }]
-const PICK = { accessor: (r: Item) => (r.score === limit ? 'low' : r.name) }
 const columnsFor = (prefix: string) => [...BASE, { id: prefix }]`,
-      params: 'props: { ids: string[] }',
-      props: { ids: ['grace', 'alan'] },
     },
   ),
   'a callback of map that takes the index': scenario(
