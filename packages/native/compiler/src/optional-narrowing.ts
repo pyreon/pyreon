@@ -26,11 +26,11 @@
 import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { forEachExpr } from './expr-walk'
-import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { bindReturnWalkLocal, inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
-import { forEachNestedStatement } from './statement-lists'
+import { forEachNestedStatement, mapNestedStatementLists } from './statement-lists'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
@@ -699,6 +699,45 @@ export function planGuard(
   const rewritten = narrowStmts(rest, n.subject, binder)
 
   return rewritten === null ? null : { narrowing: n, binder, exitBody: s.then, rest: rewritten, isRead: readsName(rewritten, binder) }
+}
+
+/**
+ * The statements as they read where their own tests prove a value present, and the types of the names they get for it:
+ * `if (r.k === undefined) return []; return [r.k]` gives `[k]`, where `k` is no optional. For a question about the
+ * types only: the emitters plan each test themselves.
+ */
+export function provenPresent(stmts: readonly StatementIR[], ctx: InferenceCtx): { readonly stmts: readonly StatementIR[]; readonly locals: ReadonlyMap<string, TypeIR> } {
+  const locals = new Map<string, TypeIR>()
+
+  return { stmts: presentIn(stmts, ctx, locals), locals }
+}
+
+/** One list of `provenPresent`, and the lists in its statements (an `if`, a loop, a `switch`, a `try`). `locals` gets the names. */
+function presentIn(stmts: readonly StatementIR[], outer: InferenceCtx, locals: Map<string, TypeIR>): readonly StatementIR[] {
+  const inner: InferenceCtx = { ...outer, locals: new Map(outer.locals), objectLocals: new Map(outer.objectLocals) }
+  let left = stmts
+  const out: StatementIR[] = []
+  while (left.length > 0) {
+    const s = left[0]!
+    left = left.slice(1)
+    if (s.kind === 'let') bindReturnWalkLocal(s, inner)
+    const within = (part: readonly StatementIR[]): StatementIR[] => [...presentIn(part, inner, locals)]
+    if (s.kind !== 'if') {
+      out.push(mapNestedStatementLists(s, within))
+      continue
+    }
+    const test = narrowingFor(s.cond, inner, inner.propsParamName)
+    // No name of the author has a space.
+    const name = `present ${locals.size}`
+    if (test !== null) for (const known of [locals, inner.locals]) known.set(name, test.unwrapped)
+    const reads = (part: readonly StatementIR[]): readonly StatementIR[] => (test === null ? part : (narrowStmts(part, test.subject, name) ?? part))
+    const then = test?.presentWhenTrue === true ? reads(s.then) : s.then
+    const other = test?.presentWhenTrue === false && s.elseBody !== undefined ? reads(s.elseBody) : s.elseBody
+    out.push({ ...s, then: within(then), ...(other === undefined ? {} : { elseBody: within(other) }) })
+    if (test?.presentWhenTrue === false && exits(s.then)) left = reads(left)
+  }
+
+  return out
 }
 
 /** Every expression a statement list contains, shallowly enough for "does it read X". */

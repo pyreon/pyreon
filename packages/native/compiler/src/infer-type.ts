@@ -29,6 +29,7 @@ import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
+import { provenPresent } from './optional-narrowing'
 import { thrownIn } from './source-location'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
@@ -829,7 +830,7 @@ function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
   return []
 }
 
-function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+export function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
   // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
   // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
   // `-> P` around a body that builds and returns a `Q`.
@@ -1126,7 +1127,10 @@ export function inferReturnType(
   // An un-annotated `let u = undefined` the body returns takes its type from its writes first (#5077), as the emit
   // will: before, `return u` typed as the bare nil and the helper was dropped.
   typeNilLocals(body, scratch)
-  const result = unifiedReturnType(body, scratch, true)
+  // After the body's own tests: `if (r.size === undefined) return 0; return r.size` gives no `undefined`.
+  const { stmts, locals } = provenPresent(body, scratch)
+  for (const [name, type] of locals) scratch.locals.set(name, type)
+  const result = unifiedReturnType(stmts, scratch, true)
 
   // Every `return` gives nothing: the function has no result, whatever stands behind `return`.
   return result.kind === 'undefined' && pathsOf(params, body, ctx).nothing.size > 0 ? NO_RESULT : result

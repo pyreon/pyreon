@@ -23,6 +23,9 @@ let rounds = 0
 type Mode = 'grid' | 'list'
 const MODES: Mode[] = ['grid', 'list']
 type Row = { id: number; name: string }
+type Note = { id: number; size?: number; text?: string; by: string | null }
+const NOTES: Note[] = [{ id: 1, by: null }, { id: 2, size: 5, text: 'x', by: 'n' }]
+function sizeOrZero(n: Note) { if (n.size === undefined) return 0; return n.size }
 function nullOrText(n: number) { if (n > 0) return null; return 'text' }
 function undefinedOrText(n: number) { if (n > 0) return undefined; return 'text' }
 function nothingOrText(n: number) { if (n > 0) return; return 'text' }
@@ -167,6 +170,23 @@ const RUN = [
     say(placed.map((x) => x ?? 'none').join(','))
     const made = rows.map((r): Row | undefined => { if (r.id > 2) return { id: r.id, name: 'made' } })
     say(made.map((x) => (x ? x.name : 'none')).join(','))
+    say('end')
+  }`,
+  ),
+  component(
+    'FunctionsThatTestFirst',
+    `const textOrNone = (n: Note) => { if (n.text === undefined) return 'none'; return n.text }
+  const go = () => {
+    say(NOTES.map((n) => { if (n.text === undefined) { return null } else { return n.text } }).map((t) => (t === null ? '-' : t)).join(','))
+    say(NOTES.map((n) => { if (n.text === undefined) return null; return n.text }).map((t) => (t === null ? '-' : t)).join(','))
+    say(NOTES.map((n) => { if (n.by === null) return undefined; return n.by }).map((t) => (t === undefined ? '-' : t)).join(','))
+    say(NOTES.map((n) => { if (n.size === undefined) return 0; return n.size }).map((k) => k + 1).join(','))
+    say(NOTES.map((n) => { if (n.size !== undefined) return n.size; return 0 }).map((k) => k + 1).join(','))
+    say(NOTES.map((n) => { const size = n.size; if (size === undefined) return 0; return size + 2 }).map((k) => k + 1).join(','))
+    const sizeOf = (n: Note) => { if (n.size === undefined) return 0; return n.size }
+    for (const n of NOTES) say(String(sizeOf(n) + 1))
+    for (const n of NOTES) say(String(sizeOrZero(n) + 1))
+    for (const n of NOTES) say(String(textOrNone(n).length))
     say('end')
   }`,
   ),
