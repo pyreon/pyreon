@@ -7,17 +7,11 @@
  *   3. Maven Central, then Google's mirror of it. Only with `PYREON_REQUIRE_NATIVE_VALIDATE=1` (CI): a local test run
  *      never downloads anything by itself.
  */
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 interface Jar {
   group: string
@@ -69,8 +63,8 @@ const MIRRORS = [
   'https://maven-central.storage-download.googleapis.com/maven2',
 ]
 
-const matches = (bytes: Uint8Array, jar: Jar): boolean =>
-  createHash('sha256').update(bytes).digest('hex') === jar.sha256
+const matches = (path: string, sha256: string): boolean =>
+  createHash('sha256').update(readFileSync(path)).digest('hex') === sha256
 
 function inGradleCache(jar: Jar): string | undefined {
   const dir = join(
@@ -83,34 +77,35 @@ function inGradleCache(jar: Jar): string | undefined {
   if (!existsSync(dir)) return undefined
   return readdirSync(dir)
     .map((hash) => join(dir, hash, `${jar.artifact}-${jar.version}.jar`))
-    .find((path) => existsSync(path) && matches(readFileSync(path), jar))
+    .find((path) => existsSync(path) && matches(path, jar.sha256))
+}
+
+/**
+ * One try to get `target` from `url`. `curl` writes a file with a name of its own, and only one with the pinned sum gets
+ * the name `target`: nobody reads half a file or a wrong one. Every other file is deleted.
+ */
+export function fetchPinned(url: string, sha256: string, target: string): boolean {
+  const part = `${target}.${process.pid}`
+  mkdirSync(dirname(target), { recursive: true })
+  try {
+    execFileSync('curl', ['-fsSL', '--max-time', '60', '-o', part, url], { stdio: 'pipe' })
+    if (matches(part, sha256)) {
+      renameSync(part, target)
+      return true
+    }
+    console.warn(`[okhttp-jars] wrong sha256: ${url}`)
+  } catch (error) {
+    console.warn(`[okhttp-jars] ${String(error)}`)
+  } finally {
+    rmSync(part, { force: true })
+  }
+  return false
 }
 
 async function download(jar: Jar, target: string): Promise<string | undefined> {
   const path = `${jar.group.replaceAll('.', '/')}/${jar.artifact}/${jar.version}/${jar.artifact}-${jar.version}.jar`
   for (let round = 0; round < 3; round++) {
-    for (const mirror of MIRRORS) {
-      try {
-        const response = await fetch(`${mirror}/${path}`, { signal: AbortSignal.timeout(60_000) })
-        if (!response.ok) {
-          console.warn(`[okhttp-jars] ${mirror}: HTTP ${response.status} for ${path}`)
-          continue
-        }
-        const bytes = new Uint8Array(await response.arrayBuffer())
-        if (!matches(bytes, jar)) {
-          console.warn(`[okhttp-jars] ${mirror}: wrong sha256 for ${path}`)
-          continue
-        }
-        mkdirSync(join(target, '..'), { recursive: true })
-        // A name of its own first: a second run beside this one never reads half a file.
-        const part = `${target}.${process.pid}`
-        writeFileSync(part, bytes)
-        renameSync(part, target)
-        return target
-      } catch (error) {
-        console.warn(`[okhttp-jars] ${mirror}: ${String(error)}`)
-      }
-    }
+    if (MIRRORS.some((mirror) => fetchPinned(`${mirror}/${path}`, jar.sha256, target))) return target
     await new Promise((resolve) => setTimeout(resolve, 5_000 * (round + 1)))
   }
   return undefined
@@ -128,7 +123,7 @@ export async function resolveJars(
     const kept = join(homedir(), '.cache/pyreon-dl', `okhttp-${jars[0]?.version}`, name)
     const found =
       inGradleCache(jar) ??
-      (existsSync(kept) && matches(readFileSync(kept), jar) ? kept : undefined) ??
+      (existsSync(kept) && matches(kept, jar.sha256) ? kept : undefined) ??
       (mayDownload ? await download(jar, kept) : undefined)
     if (found === undefined) missing.push(name)
     else paths.push(found)
