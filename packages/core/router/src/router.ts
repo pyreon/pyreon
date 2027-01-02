@@ -139,6 +139,9 @@ interface Walk {
   nth: number
 }
 
+/** What no steps come to. */
+const GO_ON: GuardStepOutcome = { action: 'continue' }
+
 /** A field that holds a function, a list of them, or none. A copy: an entry may leave the list while it runs. */
 const listOf = <T>(field: T | T[] | undefined): T[] => (Array.isArray(field) ? [...field] : field ? [field] : [])
 
@@ -1632,6 +1635,13 @@ export function createRouter<TNames extends string = string>(
     )
 
   /**
+   * Whether `leftBy` has to be worked out for `beforeLeave`: a record of the page at the path has one. Most pages have none.
+   * Also for a `loaderKey` of `to`, which `leftBy` calls: that is code of the app, and when it throws, the navigation ends here.
+   */
+  const asksRecords = (to: ResolvedRoute): boolean =>
+    untrack(routeAtPath).matched.some((record) => record.beforeLeave) || to.matched.some((record) => record.loaderKey)
+
+  /**
    * THE order of a navigation, on every path: a `push`, Back, the first page, the server's render and its data endpoint
    * (#5372). `beforeLeave` of each record being left, the global guards, then each matched record, parent first: its
    * `middleware`, then its `beforeEnter`. So nothing of a record runs until everything outside it has approved.
@@ -1644,7 +1654,7 @@ export function createRouter<TNames extends string = string>(
    * seen.
    */
   function* stepsOf(to: ResolvedRoute, walk: Walk, hasLoaded?: boolean): Generator<Step, void> {
-    for (const record of leftBy(to, walk)) {
+    for (const record of asksRecords(to) ? leftBy(to, walk) : []) {
       if (walk.asked.has(record)) continue
       walk.asked.add(record)
       for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, walk.from) }
@@ -1713,6 +1723,18 @@ export function createRouter<TNames extends string = string>(
     }
 
     return { action: 'continue' }
+  }
+
+  /**
+   * Runs `stepsOf`, when it can have a step. For most pages it has none, and the walk would only work out who leaves. Looked
+   * up anew before each walk and in one go with it: a part of the page can open meanwhile, with an `onBeforeRouteLeave`.
+   * To wait for it takes one turn of the queue either way, so whoever comes in between comes at the same time.
+   */
+  function askSteps(to: ResolvedRoute, walk: Walk, hasLoaded?: boolean): Promise<GuardOutcome> | GuardOutcome {
+    // `hasLoaded`: see `stepsOf`.
+    const isAsked = hasLoaded ? guards.some((fn) => fn._isLeft) : guards.length > 0 || to.matched.some((record) => record.middleware || record.beforeEnter)
+
+    return isAsked || asksRecords(to) ? runSteps(stepsOf(to, walk, hasLoaded), to, walk) : GO_ON
   }
 
   function processLoaderResult(
@@ -2892,7 +2914,7 @@ export function createRouter<TNames extends string = string>(
 
         return outcome.action === 'redirect' ? applyRedirect(outcome.target, replace, redirectDepth + 1, coldStart) : 'cancelled'
       }
-      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, walk), to, walk)
+      let gate: ResolvedRoute | GuardOutcome = await askSteps(to, walk)
       // On the server a middleware's throw rejects the navigation.
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
@@ -2916,7 +2938,7 @@ export function createRouter<TNames extends string = string>(
       if (end) return end
       // Now it is known which page shows, and who goes for it.
       const page = pageOf(target, target._loaderNotFound)
-      end = ended(await runSteps(stepsOf(page, walk, true), page, walk))
+      end = ended(await askSteps(page, walk, true))
       if (end) return end
 
       return await commitNavigation(alive, path, replace, target, from, fromBrowser, tabPlan, call.options)
