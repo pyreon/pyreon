@@ -5,7 +5,7 @@ import { isRefusedName, safeDomValue } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
-import { componentOf, elementProps, type Given, type LiveChildren, ownChild, refOf, servedBy, takeRefs, WHOLE, wholeProps } from './element'
+import { componentOf, elementProps, type Given, type LiveChildren, ownChild, refOf, servedBy, takeRefs, takesWhole, WHOLE } from './element'
 import { derived, runAtEnd, withoutScope } from './owner'
 import { createRenderEffect } from './primitives'
 import { mayHaveOthers, merge, mergeProps, propsIn } from './props'
@@ -48,12 +48,12 @@ function spreadComponent(type: ComponentFn, named: Props, isPlacer: boolean): VN
   const liveOf = (name: string): unknown => (name === 'children' && isPlacer ? _child : _rp)(() => all[name] as VNodeChild)
   const names = NAMES.get(type)
   if (!names && mayHaveOthers(all)) {
-    if (!isNativeCompat(type)) return componentOf(type, { [WHOLE]: all })
+    // One from `lazy()` gives them on as they are: what it has loaded takes them, see there.
+    if (!isNativeCompat(type) || ('isOfLayer' in type && '__load' in type)) return componentOf(type, { [WHOLE]: all })
     const isInSpread = isPlacer && 'children' in all && !isReady('children')
     const props = isInSpread ? mergeProps(all, { children: liveOf('children') }) : all
-    const made = Object.assign((given: Props): VNodeChild => type(wholeProps(given)), type)
 
-    return h(Object.defineProperty(made, 'name', { value: type.name }), { [WHOLE]: props })
+    return h(takesWhole(type), { [WHOLE]: props })
   }
   const props: Props = {}
   for (const name of names ?? Object.keys(all)) {

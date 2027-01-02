@@ -144,7 +144,7 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 
 **`onMount`** runs a function that it gets back when the component goes. Solid ignores it.
 
-**Some content stays** that Solid makes anew: the `fallback` of `<For>` and `<Index>` when an empty list comes in the place of another empty one, and the children in a spread such as `<div {...mergeProps({ title: title() }, props)}>` when `title()` changes.
+**Some content stays** that Solid makes anew: the `fallback` of `<For>` and `<Index>` when an empty list comes in the place of another empty one, the content of a `<Match>` whose `when` comes in a spread and has another value, and the children in a spread such as `<div {...mergeProps({ title: title() }, props)}>` when `title()` changes.
 
 ## Pyreon's own hooks in a component
 
