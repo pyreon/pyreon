@@ -39,7 +39,9 @@ async function twoPages(watch: (report: () => void) => void, write: () => void) 
   return seen
 }
 
-for (const [name, run] of Object.entries({ createComputed, createMemo, createRenderEffect })) {
+const runsOnce: Record<string, (fn: () => void) => unknown> = { createComputed, createMemo, createRenderEffect }
+
+for (const [name, run] of Object.entries(runsOnce)) {
   test(`${name} runs once on a server, in its own page`, async () => {
     const [count, setCount] = createSignal(0)
     const seen = await twoPages(

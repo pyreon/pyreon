@@ -1,6 +1,7 @@
 import { h } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { effect, signal } from '@pyreon/reactivity'
 import { _tpl, mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -71,6 +72,33 @@ describe('mountReactive honours in-place mutation', () => {
       host.querySelector('span'),
       'the same NativeItem must not be torn down and re-inserted',
     ).toBe(first)
+  })
+
+  // The binding was a text first, so another part of the renderer holds the place (`createPolyTextCore`).
+  it('leaves a re-emitted NativeItem in place that came after a text, with its bindings', () => {
+    const name = signal('Ann')
+    const native = _tpl('<input>', (el) => {
+      const run = effect(() => {
+        ;(el as HTMLInputElement).title = name()
+      })
+
+      return () => run.dispose()
+    })
+    const count = signal(0)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    mount((() => h('div', null, (() => (count() > 0 ? native : 'none')) as never)) as never, host)
+    expect(host.textContent).toBe('none')
+    count.set(1)
+    const input = query<HTMLInputElement>(host, 'input')
+    input.focus()
+    count.set(2)
+    name.set('Bob')
+    expect(document.activeElement).toBe(input)
+    expect(input.title).toBe('Bob')
+    count.set(0)
+    expect(host.textContent).toBe('none')
+    expect(host.querySelector('input')).toBeNull()
   })
 
   it('control: a NEW array reference still updates', () => {

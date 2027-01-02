@@ -14,7 +14,7 @@ export default function Demo(props: { title: string; apis: string; code: string;
           </button>
         </div>
       </div>
-      <Show when={showCode}>
+      <Show when={showCode()}>
         <pre class="code-preview">
           <code>{props.code}</code>
         </pre>

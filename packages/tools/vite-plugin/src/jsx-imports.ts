@@ -2,16 +2,9 @@
  * The imports of the canonical primitives (`<Stack>`, `<For>`) that a module
  * uses without importing them.
  */
-import {
-  type BindingPattern,
-  type BindingRestElement,
-  type FormalParameterRest,
-  type ImportDeclaration,
-  type ParamPattern,
-  type Program,
-  Visitor,
-} from 'oxc-parser'
+import { type ImportDeclaration, type Program, Visitor } from 'oxc-parser'
 import type { ModuleSyntax } from './module-syntax'
+import { declarationOf, type Scope, trackScopes } from './scopes'
 import type { TextEdit } from './source-map-chain'
 
 /**
@@ -85,127 +78,18 @@ function namedImportOf(program: Program, source: string): ImportDeclaration | un
   )
 }
 
-interface Scope {
-  readonly names: Set<string>
-  readonly parent: Scope | undefined
-  /** `var` lands in the nearest one of these. */
-  readonly holdsVar: boolean
-}
-
 /** The JSX tags out of `wanted` that no scope around them declares. */
 function undeclaredTags(program: Program, wanted: ReadonlyMap<string, string>): Set<string> {
-  const module: Scope = { names: new Set(), parent: undefined, holdsVar: true }
-  let scope = module
-  const open = (holdsVar: boolean): void => {
-    scope = { names: new Set(), parent: scope, holdsVar }
-  }
-  const close = (): void => {
-    scope = scope.parent ?? module
-  }
-  const openBlock = (): void => open(false)
-  const openFunction = (params: readonly ParamPattern[]): void => {
-    open(true)
-    for (const p of params) declare(p.type === 'TSParameterProperty' ? p.parameter : p, scope)
-  }
-  // A declaration counts in all of its scope, also above its own line, so the
-  // tags are looked up when every scope is complete.
+  const scopes = trackScopes()
   const tags: { name: string; scope: Scope }[] = []
-
   new Visitor({
-    ImportDeclaration(node) {
-      if (node.importKind === 'type') return
-      for (const sp of node.specifiers) {
-        if (sp.type !== 'ImportSpecifier' || sp.importKind !== 'type') {
-          scope.names.add(sp.local.name)
-        }
-      }
-    },
-    TSImportEqualsDeclaration(node) {
-      if (node.importKind !== 'type') declare(node.id, scope)
-    },
-    VariableDeclaration(node) {
-      let target = scope
-      while (node.kind === 'var' && !target.holdsVar && target.parent) target = target.parent
-      for (const { id } of node.declarations) declare(id, target)
-    },
-    FunctionDeclaration(node) {
-      declare(node.id, scope)
-      openFunction(node.params)
-    },
-    'FunctionDeclaration:exit': close,
-    FunctionExpression(node) {
-      openFunction(node.params)
-      declare(node.id, scope)
-    },
-    'FunctionExpression:exit': close,
-    ArrowFunctionExpression: (node) => openFunction(node.params),
-    'ArrowFunctionExpression:exit': close,
-    ClassDeclaration(node) {
-      declare(node.id, scope)
-    },
-    ClassExpression(node) {
-      openBlock()
-      declare(node.id, scope)
-    },
-    'ClassExpression:exit': close,
-    TSEnumDeclaration(node) {
-      declare(node.id, scope)
-    },
-    BlockStatement: openBlock,
-    'BlockStatement:exit': close,
-    StaticBlock: () => open(true),
-    'StaticBlock:exit': close,
-    ForStatement: openBlock,
-    'ForStatement:exit': close,
-    ForInStatement: openBlock,
-    'ForInStatement:exit': close,
-    ForOfStatement: openBlock,
-    'ForOfStatement:exit': close,
-    SwitchStatement: openBlock,
-    'SwitchStatement:exit': close,
-    CatchClause(node) {
-      openBlock()
-      declare(node.param, scope)
-    },
-    'CatchClause:exit': close,
-    TSModuleBlock: () => open(true),
-    'TSModuleBlock:exit': close,
+    ...scopes.visitor,
     JSXOpeningElement({ name }) {
       if (name.type === 'JSXIdentifier' && wanted.has(name.name)) {
-        tags.push({ name: name.name, scope })
+        tags.push({ name: name.name, scope: scopes.current() })
       }
     },
   }).visit(program)
 
-  return new Set(tags.filter((t) => !isDeclared(t.name, t.scope)).map((t) => t.name))
-}
-
-function isDeclared(name: string, from: Scope): boolean {
-  for (let s: Scope | undefined = from; s; s = s.parent) if (s.names.has(name)) return true
-
-  return false
-}
-
-/** Add every name a pattern binds to `scope`. */
-function declare(
-  pattern: BindingPattern | BindingRestElement | FormalParameterRest | null,
-  scope: Scope,
-): void {
-  if (!pattern) return
-  switch (pattern.type) {
-    case 'Identifier':
-      scope.names.add(pattern.name)
-      return
-    case 'ObjectPattern':
-      for (const p of pattern.properties) declare(p.type === 'Property' ? p.value : p, scope)
-      return
-    case 'ArrayPattern':
-      for (const e of pattern.elements) declare(e, scope)
-      return
-    case 'AssignmentPattern':
-      declare(pattern.left, scope)
-      return
-    case 'RestElement':
-      declare(pattern.argument, scope)
-  }
+  return new Set(tags.filter((t) => !declarationOf(t.name, t.scope)).map((t) => t.name))
 }

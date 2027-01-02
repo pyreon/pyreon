@@ -69,6 +69,6 @@ it('a component shows what a function child reads, also when it changes', async 
   expect([html(), renders]).toEqual(['<ul><li><b>one</b></li><li>ann</li></ul>', 1])
   setName('bob')
   await new Promise((resolve) => setTimeout(resolve, 2))
-  expect([html(), renders]).toEqual(['<ul><li><b>one</b></li><li>bob</li></ul>', 2])
+  expect([html(), renders]).toEqual(['<ul><li><b>one</b></li><li>bob</li></ul>', 1])
   remove()
 })

@@ -148,13 +148,13 @@ export const checked = {
         "`createContext`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `memo`, `forwardRef`, `cloneElement`, `Children`, `createRef`, `isValidElement`, `cache`, `Activity`, `StrictMode` and `Profiler` (the last two only render their children).",
         "Class components with their whole lifecycle, `contextType`, refs to the instance and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
         "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+        "Since 0.64, state inside `Element` and `Text` of `@pyreon/elements` stays when the parent renders again.",
         "`createRoot`, `hydrateRoot`, `createPortal` and `flushSync` from `react-dom` and `react-dom/client`.",
         "Pyreon's own components work inside a compat app: the router, query, form, toast, head and UI providers ship marked with `nativeCompat()`."
       ],
       "doesNotCover": [
         "Concurrent rendering: nothing is deferred. `startTransition` runs its function at once, `useDeferredValue` returns the value, and `useTransition` is pending while an async function runs.",
         "`react-dom/server` is not provided. `findDOMNode`, `useFormStatus` and `requestFormReset` throw an error that names the replacement.",
-        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries with a renderer of their own, or that read React's internal fields. Select and other lists of `react-aria` open empty.",
         "`version` reports `19.0.0-pyreon`, so code that checks for an exact React version will not match.",
         "`<ViewTransition>` renders its children without an animation, and effects keep running in a hidden `<Activity>`."
@@ -359,14 +359,15 @@ export const checked = {
         "`createResource` with `loading`, `error`, `latest` and Solid's five `state` values.",
         "Stores: `createStore`, `reconcile`, `unwrap`, `produce`; `createSelector`.",
         "Control flow: `<For>`, `<Index>`, `<Show>`, `<Switch>`, `<Match>`, `<Dynamic>`, `<Portal>`, `<ErrorBoundary>`, `<Suspense>`; `mapArray`, `indexArray`.",
-        "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`."
+        "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`.",
+        "Since 0.64, a component runs once, and each place on the page follows the signals it reads: the elements around it, the focus and the typed text stay."
       ],
       "doesNotCover": [
-        "Fine-grained updates inside compat components: a setter re-runs the whole component body (output and lifecycle stay correct). Child components keep their state, but their elements are made again. Converted Pyreon components get per-node updates back.",
+        "JSX as an element: `const box = <div />` is a description here, and the element is made where you show it. Take the element from a `ref`.",
         "Mutable stores (`createMutable`, `modifyMutable`), `onError` and `isServer`: not exported, so an import fails loudly.",
         "Solid's SSR entry points (`renderToString`, `renderToStream`, `HydrationScript`, `NoHydration`, `Assets`): use Pyreon's own SSR.",
-        "`dom-expressions` helpers (`template`, `insert`, `spread`, `classList`, `delegateEvents`): Pyreon's compiler replaces Solid's Babel plugin.",
-        "Transitions: `startTransition` runs its function at once and `isPending` is always `false`. A resource that asks again inside one keeps its content on the page, as in Solid."
+        "Component libraries that Solid's compiler has compiled: their code calls `template`, `insert` or `spread`, which are not here. The JSX of your app needs no change.",
+        "`class:name` and `style:name` on an element: write `classList` and `style`."
       ],
       "install": "npm install @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
       "config": [
@@ -449,11 +450,11 @@ export const checked = {
         "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
         "`/signals`: `signal`, `computed`, `effect`, `batch`, `untracked`, `useSignal`, `useComputed`, `useSignalEffect`, with the `.value` getter and setter. A signal in JSX shows its value and changes only that text.",
         "Class components with their whole lifecycle, `contextType` and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
-        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again."
+        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+        "Since 0.64, state inside `Element` and `Text` of `@pyreon/elements` stays when the parent renders again."
       ],
       "doesNotCover": [
         "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
-        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
         "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
         "`version` reports `10.0.0-pyreon`."

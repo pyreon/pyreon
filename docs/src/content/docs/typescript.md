@@ -352,7 +352,8 @@ The other layers need the same file with their own imports:
 | Vue | `vue`, `@vue/reactivity`, `@vue/runtime-core`, `@vue/runtime-dom` | `@pyreon/vue-compat` |
 | | `vue/jsx-runtime`, `vue/jsx-dev-runtime` | `@pyreon/vue-compat/jsx-runtime` |
 | Solid | `solid-js`, `solid-js/web`, `solid-js/store` | `@pyreon/solid-compat` |
-| | `solid-js/jsx-runtime`, `solid-js/jsx-dev-runtime` | `@pyreon/solid-compat/jsx-runtime` |
+| | `solid-js/jsx-runtime` | `@pyreon/solid-compat/jsx-runtime` |
+| | `solid-js/jsx-dev-runtime` | `@pyreon/solid-compat/jsx-dev-runtime` |
 | Svelte | `svelte`, `svelte/internal` | `@pyreon/svelte-compat` |
 | | `svelte/store` | `@pyreon/svelte-compat/store` |
 | | `svelte/jsx-runtime`, `svelte/jsx-dev-runtime` | `@pyreon/svelte-compat/jsx-runtime` |

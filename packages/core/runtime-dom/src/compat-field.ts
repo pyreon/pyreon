@@ -49,3 +49,9 @@ export function writeProp(el: Element, key: string, value: unknown): (() => void
 
   return null
 }
+
+/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
+export function keepDefault(field: Field, value: unknown): void {
+  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
+  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
+}

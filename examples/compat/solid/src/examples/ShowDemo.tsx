@@ -11,7 +11,7 @@ export default function ShowDemo() {
       code={`const [visible, setVisible] = createSignal(true);
 
 <Show
-  when={visible}
+  when={visible()}
   fallback={<p>Nothing to see here</p>}
 >
   <p>Hello, I'm visible!</p>
@@ -20,7 +20,7 @@ export default function ShowDemo() {
       <button type="button" onClick={() => setVisible((v) => !v)}>
         Toggle ({visible() ? 'visible' : 'hidden'})
       </button>
-      <Show when={visible} fallback={<p class="muted">Nothing to see here</p>}>
+      <Show when={visible()} fallback={<p class="muted">Nothing to see here</p>}>
         <p>Hello, I'm visible!</p>
       </Show>
     </Demo>

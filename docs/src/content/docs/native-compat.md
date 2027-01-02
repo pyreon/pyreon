@@ -30,8 +30,8 @@ export const Likes = nativeCompat((props: { label: string }) => (
 
 Three things are different from a component in a normal Pyreon app:
 
-1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle. In React and Preact mode it starts over when a prop has another value and the component read it only once, while it was set up. Read it in a function to keep its state: `{() => props.label}`, `{() => props.children}`. A new inline handler and an object with equal content are no other value. An inline function that the component calls while it is set up, or one in an object, is. In Vue, Solid and Svelte mode it still starts over when a component of that framework around it renders again, so keep state that has to last outside of it, like `likes` here.
-2. **Each read in the JSX is a function**, `{() => likes()}`. In a normal app the Pyreon compiler adds the function for you. In a compat app the layer handles the JSX, and a plain `{likes()}` is read only once.
+1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle. In React and Preact mode it starts over when a prop has another value and the component read it only once, while it was set up. Read it in a function to keep its state: `{() => props.label}`, `{() => props.children}`. A new inline handler and an object with equal content are no other value. An inline function that the component calls while it is set up, or one in an object, is. In Vue and Svelte mode it still starts over when a component of that framework around it renders again, so keep state that has to last outside of it, like `likes` here. In Solid mode it runs once, and its props are live.
+2. **Each read in the JSX is a function**, `{() => likes()}`. In a normal app the Pyreon compiler adds the function for you. In a compat app the layer handles the JSX, and a plain `{likes()}` is read only once. In Solid mode it is followed too, because the plugin compiles the JSX by Solid's rule.
 3. **The first line** tells TypeScript that the JSX in this file is Pyreon's.
 
 When the last component of the other framework is gone, remove `compat` from the Vite config. `nativeCompat`, the functions and the first line can go too.
@@ -58,6 +58,8 @@ export const useTheme = () => useContext(ThemeContext)
 
 ## Without `nativeCompat`
 
+In Solid mode a component runs once without it too, and everything of Pyreon works in its body. Read `props.children` in the JSX there, as in Solid: with `h('p', null, props.children)` the page keeps the first value of `{count()}`, because a component without the mark gets a live prop. One with the mark, and each component that you import from a `@pyreon/` package, gets a function that it can place. The rest of this section is about the other layers.
+
 The layer treats the component as one of the other framework. Its body runs again when the component around it renders again, and in React and Preact mode also when a signal changes that the body reads:
 
 | In the component | What happens |
@@ -83,9 +85,9 @@ These are marked in the packages:
 | --- | --- |
 | `@pyreon/a11y` | `RouteAnnouncer` |
 | `@pyreon/charts` | `ChartThemeProvider` |
-| `@pyreon/coolgrid` | `Container`, `Row` |
+| `@pyreon/coolgrid` | `Col`, `Container`, `Row` |
 | `@pyreon/core` | `ColorModeProvider`, `ErrorBoundary`, `Match`, `Show`, `Suspense`, `Switch` |
-| `@pyreon/elements` | `Overlay`, `OverlayProvider` |
+| `@pyreon/elements` | `Element`, `Overlay`, `OverlayProvider`, `Portal`, `Text` |
 | `@pyreon/form` | `Form`, `FormProvider`, `Submit` |
 | `@pyreon/head` | `HeadProvider` |
 | `@pyreon/i18n` | `I18nProvider` |
@@ -99,7 +101,7 @@ These are marked in the packages:
 
 ## How it works
 
-`nativeCompat(Component)` sets a mark on the function and returns the same function. The JSX runtime of each layer looks for the mark. A component with it is rendered directly; every other component gets a wrapper that runs its body again when its state changes.
+`nativeCompat(Component)` sets a mark on the function and returns the same function. The JSX runtime of each layer looks for the mark. A component with it is rendered directly; every other component gets a wrapper. It runs the body again when the state changes, and in Solid mode it runs the body once, as a component of Solid.
 
 The mark is a property under `Symbol.for('pyreon:native-compat')`, so it also works when two copies of `@pyreon/core` are loaded.
 

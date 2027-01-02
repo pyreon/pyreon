@@ -2,8 +2,9 @@ import { _rp, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
+import { toCompatComponent } from '../element'
 import { createEffect, createMemo } from '../index'
-import { jsx, toCompatComponent } from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
 
 // A Pyreon-native parent passes a signal-driven prop as `_rp(() => s())`, which
 // the mount pipeline turns into a property GETTER. The compat wrapper must hand

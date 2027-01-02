@@ -105,7 +105,7 @@ describe('<For>', () => {
     expect(placesOf(before)).toEqual([1, 0])
   })
 
-  it('over a store makes only the row of a changed item again, also after `reconcile`', () => {
+  it('over a store keeps the row of a changed item, also after `reconcile`', () => {
     const [state, setState] = createStore({
       items: [
         { id: 1, name: 'ann' },
@@ -123,11 +123,11 @@ describe('<For>', () => {
       return [texts().join(' '), places]
     }
 
-    expect(step(() => setState('items', 1, 'name', 'BOB'))).toEqual(['ann BOB cid', [0, -1, 2]])
+    expect(step(() => setState('items', 1, 'name', 'BOB'))).toEqual(['ann BOB cid', [0, 1, 2]])
     expect(step(() => setState('items', [...state.items, { id: 4, name: 'dan' }]))).toEqual(['ann BOB cid dan', [0, 1, 2, -1]])
     expect(step(() => setState('items', (items: { id: number }[]) => items.filter(({ id }) => id !== 1)))).toEqual(['BOB cid dan', [1, 2, 3]])
     const answer = [{ id: 4, name: 'dan' }, { id: 2, name: 'bea' }, { id: 3, name: 'cid' }]
-    expect(step(() => setState('items', reconcile(answer)))).toEqual(['dan bea cid', [2, -1, 1]])
+    expect(step(() => setState('items', reconcile(answer)))).toEqual(['dan bea cid', [2, 0, 1]])
   })
 
   it('over a store with `by` keeps every row, and its item has the values of now', () => {
@@ -160,7 +160,7 @@ describe('<For>', () => {
     expect([texts('p'), texts()]).toEqual([['nothing'], []])
   })
 
-  it('takes what a component reads in its body, and any child as a row', async () => {
+  it('takes any child as a row, and makes it once', () => {
     let set!: (list: string[]) => void
     const App = () => {
       const [list, setList] = createSignal(['a', 'b'])
@@ -171,9 +171,9 @@ describe('<For>', () => {
     show(() => <App />)
     expect(page.textContent).toBe('ab')
     set(['b', 'a', 'c'])
-    await later()
     expect(page.textContent).toBe('bac')
-    expect(texts('b')).toEqual(['b'])
+    // `a` was the first one when its row was made.
+    expect(texts('b')).toEqual(['a'])
   })
 
   it('ends what a row started when its item leaves', () => {
@@ -191,7 +191,7 @@ describe('<For>', () => {
 })
 
 describe('<Index>', () => {
-  it('a place keeps its row, and only a row whose item changed is rendered again', () => {
+  it('a place keeps its row, and shows the item that is there', () => {
     const list = signal(['a', 'b'])
     const log: string[] = []
     const Row = (props: Named) => {
@@ -204,8 +204,8 @@ describe('<Index>', () => {
     const before = all('li')
     list.set(['a', 'c', 'd'])
     expect(texts()).toEqual(['0a', '1c', '2d'])
-    expect(all('li')[0]).toBe(before[0])
-    expect(log.sort()).toEqual(['end 1b', 'make 0a', 'make 1b', 'make 1c', 'make 2d'])
+    expect(placesOf(before)).toEqual([0, 1, -1])
+    expect(log).toEqual(['make 0a', 'make 1b', 'make 2d'])
     log.length = 0
     list.set(['a'])
     expect(texts()).toEqual(['0a'])
@@ -226,7 +226,7 @@ describe('<Index>', () => {
     expect([texts('p'), texts()]).toEqual([['nothing'], []])
   })
 
-  it('takes what a component reads in its body, and any child as a row', async () => {
+  it('takes any child as a row, and makes it once', () => {
     let set!: (list: string[]) => void
     const App = () => {
       const [list, setList] = createSignal(['a', 'b'])
@@ -237,8 +237,8 @@ describe('<Index>', () => {
     show(() => <App />)
     expect(page.textContent).toBe('ab')
     set(['b', 'a', 'c'])
-    await later()
-    expect(page.textContent).toBe('bac')
+    // Only what is in JSX follows the item.
+    expect(page.textContent).toBe('bbc')
     expect(texts('b')).toEqual(['b'])
   })
 })

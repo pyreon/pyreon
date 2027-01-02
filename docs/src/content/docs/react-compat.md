@@ -227,7 +227,16 @@ As in React, a component keeps its state, its effects and its DOM nodes as long 
 - `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
 - In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
 - State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
-- **`Element` and `Text`** of `@pyreon/elements` are the exception: what stands inside them starts new when the component that shows them renders again. The same goes for a component that you built on one of the two with `styled()`, `attrs()` or `rocketstyle()`. A text field in there loses the focus with every key when that component keeps the text in its state. Put content with state or text fields into a plain element or a `styled('div')` instead.
+- What stands in a component of `@pyreon/elements` or `@pyreon/coolgrid` is kept, also in one that you built on them with `styled()`, `attrs()` or `rocketstyle()`. Since 0.64.
+
+What stands in one of these components still starts new in these cases:
+
+- The `tag` of an `Element` changes, or its `beforeContent` or `afterContent` comes or goes: the content stands in other elements then.
+- The component gets a prop it did not have before. One that was `undefined` counts as one it had, apart from a `ref`.
+- The content of an `Element` is a function that is another one with each render.
+- It stands in a row of a `kinetic()` stagger or group.
+
+An arrow function in the JSX is a new one with each render, so its source tells which component it is. (A `function (props) { … }` there is another component with each render: declare it outside.) Two arrow functions with the same source are one, and what they show keeps its state: `triggerFor('save')` and `triggerFor('open')` as the `trigger` of an `<Overlay>`, for example. Give the `<Overlay>` another `key` to start again.
 
 A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in three cases:
 

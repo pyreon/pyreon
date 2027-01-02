@@ -74,6 +74,9 @@ function later(run: () => void): void {
   else run()
 }
 
+/** The list of the open operation. What is in it runs when the tree is inserted, and is dropped when the mount throws. */
+export const openOperation = (): (() => void)[] | undefined => waiting
+
 /** For React and Preact mode: `fn` as if no operation was open. The hooks it starts run at once, with the effects of the layer. */
 export function atOnce(fn: () => void): void {
   const outer = waiting

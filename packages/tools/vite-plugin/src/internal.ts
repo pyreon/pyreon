@@ -10,8 +10,9 @@
  * sibling Pyreon packages) exercise directly: the compat alias tables and
  * resolution checks, the truthy-env parser, the dev-server SSR request
  * handler, and the line/column mapping. It also holds the un-prefixed test
- * seams: the LPIH auto-bridge helpers and the `@pyreon/*`-file check behind
- * the SSR `NODE_ENV` fold.
+ * seams: the LPIH auto-bridge helpers, the `@pyreon/*`-file check behind
+ * the SSR `NODE_ENV` fold, and the build step of a Solid app for the tests of
+ * `@pyreon/solid-compat`.
  */
 
 export {
@@ -34,6 +35,7 @@ export {
 } from './lpih-bridge'
 export { dependencyMatches, noteDoubts, treeMatches } from './project-files'
 export { isPyreonPackageFile } from './pyreon-package-file'
+export { compileSolid } from './solid-reads'
 export { ModuleSyntax } from './module-syntax'
 export { isTestRunner } from './server-condition'
 export { type KnownUsers, USERS_FLAG } from './users-flag'

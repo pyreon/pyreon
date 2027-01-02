@@ -1,6 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
-import { isCompiledByPyreon } from '../../utils/compiled-by-pyreon'
+import { keepsPropsLive } from '../../utils/compiled-by-pyreon'
 
 function isComponentTag(name: string): boolean {
   return name.length > 0 && name[0] === name[0]?.toUpperCase() && name[0] !== name[0]?.toLowerCase()
@@ -10,7 +10,8 @@ function isComponentTag(name: string): boolean {
  * Warn when a known signal/computed is called in a component prop position in
  * a file the Pyreon compiler does NOT lower (a test file under vitest's JSX
  * transform, a compat project, a foreign `@jsxImportSource`). There the prop is
- * evaluated once at mount, so `<Comp x={sig()} />` passes a snapshot.
+ * evaluated once at mount, so `<Comp x={sig()} />` passes a snapshot. A Solid
+ * project is no such case: its build step makes a getter of the prop.
  *
  * In a compiled file the premise is false: the compiler emits `x={_rpd(sig)}`,
  * a reactive prop, and `x={sig()}` is the taught form
@@ -71,7 +72,7 @@ export const noSignalInProps: Rule = {
       },
       'Program:exit'() {
         if (candidates.length === 0) return
-        if (isCompiledByPyreon(context.getFilePath(), context.getSourceText())) return
+        if (keepsPropsLive(context.getFilePath(), context.getSourceText())) return
         for (const c of candidates) {
           if (!signalBindings.has(c.name)) continue // not a signal — the compiler's job / a pure call
           context.report({

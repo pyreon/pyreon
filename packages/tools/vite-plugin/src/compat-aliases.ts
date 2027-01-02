@@ -51,7 +51,7 @@ export const COMPAT_ALIASES: Record<CompatFramework, Record<string, string>> = {
     'solid-js/web': '@pyreon/solid-compat',
     'solid-js/store': '@pyreon/solid-compat',
     'solid-js/jsx-runtime': '@pyreon/solid-compat/jsx-runtime',
-    'solid-js/jsx-dev-runtime': '@pyreon/solid-compat/jsx-runtime',
+    'solid-js/jsx-dev-runtime': '@pyreon/solid-compat/jsx-dev-runtime',
   },
   svelte: {
     svelte: '@pyreon/svelte-compat',
@@ -221,7 +221,8 @@ export function _getCompatTarget(
     if (compat === 'react') return '@pyreon/react-compat/jsx-runtime'
     if (compat === 'preact') return '@pyreon/preact-compat/jsx-runtime'
     if (compat === 'vue') return '@pyreon/vue-compat/jsx-runtime'
-    if (compat === 'solid') return '@pyreon/solid-compat/jsx-runtime'
+    // Its `jsxDEV` is only in the entry for development: it knows the file, for the warning about JSX that nobody compiled.
+    if (compat === 'solid') return id.replace('core', 'solid-compat')
     if (compat === 'svelte') return '@pyreon/svelte-compat/jsx-runtime'
   }
 

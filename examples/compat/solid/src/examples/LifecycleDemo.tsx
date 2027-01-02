@@ -42,7 +42,7 @@ export default function LifecycleDemo() {
       <button type="button" onClick={() => setShow((v) => !v)}>
         {show() ? 'Unmount' : 'Mount'}
       </button>
-      <Show when={show}>
+      <Show when={show()}>
         <Inner onEvent={addEvent} />
       </Show>
       <p class="muted">Events: {events().join(' → ')}</p>

@@ -76,13 +76,23 @@ describe('every compat mode redirects the CORE jsx-runtime', () => {
   for (const compat of FRAMEWORKS) {
     for (const id of ['@pyreon/core/jsx-runtime', '@pyreon/core/jsx-dev-runtime']) {
       it(`${compat}: ${id.split('/').pop()}`, () => {
-        expect(_getCompatTarget(compat as never, id)).toBe(`@pyreon/${compat}-compat/jsx-runtime`)
+        // The layer for Solid has a dev runtime of its own: it names the file of JSX that the plugin did not compile.
+        const runtime = compat === 'solid' ? id.replace('@pyreon/core/', '') : 'jsx-runtime'
+        expect(_getCompatTarget(compat as never, id)).toBe(`@pyreon/${compat}-compat/${runtime}`)
       })
     }
   }
 
+  // A file with `@jsxImportSource solid-js` imports `jsxDEV` in development, and only one entry of the layer has it.
+  it.each(['react', 'preact', 'vue', 'solid', 'svelte'] as const)('%s: a file that names the framework gets the same runtimes', (compat) => {
+    const own = compat === 'solid' ? 'solid-js' : compat
+    for (const runtime of ['jsx-runtime', 'jsx-dev-runtime']) {
+      expect(_getCompatTarget(compat, `${own}/${runtime}`)).toBe(_getCompatTarget(compat, `@pyreon/core/${runtime}`))
+    }
+  })
+
   it('maps the DEV runtime onto the production one, deliberately', () => {
-    // The shims ship one runtime. Pointing dev at a `jsx-dev-runtime`
+    // The other layers behave the same in both. An alias to a runtime
     // that does not exist would fail only in development, which is the
     // one build every developer runs.
     expect(_getCompatTarget('react' as never, '@pyreon/core/jsx-dev-runtime')).toBe(

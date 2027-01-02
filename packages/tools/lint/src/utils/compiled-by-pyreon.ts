@@ -18,3 +18,10 @@ export function isCompiledByPyreon(filePath: string, source: string): boolean {
 
   return !TEST_FILE.test(file) && jsxSource === '@pyreon/core' && projectLayers(file).length === 0
 }
+
+/** Whether `<Comp x={count()} />` stays live. In a Solid project the build step of the layer makes it so. */
+export function keepsPropsLive(filePath: string, source: string): boolean {
+  const file = filePath.replace(/\\/g, '/')
+
+  return isCompiledByPyreon(file, source) || (!TEST_FILE.test(file) && projectLayers(file).includes('solid'))
+}

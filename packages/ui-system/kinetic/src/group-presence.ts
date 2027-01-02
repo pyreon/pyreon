@@ -28,8 +28,8 @@ const keyedChildren = (children: unknown, warnState: { warned: boolean }): Keyed
   for (let i = 0; i < list.length; i++) {
     const element = list[i] as VNode
     // A VNode and a compiled keyed element (`_tpl` item) both carry `key`;
-    // server raw HTML has none.
-    const own = (element as { key?: string | number | null }).key ?? null
+    // server raw HTML has none. In a Solid app `key` is a prop like any other.
+    const own = element.key ?? (element.props as { key?: string | number } | undefined)?.key ?? null
     const key = own ?? indexKey(i)
     if (seen.has(key)) {
       if (process.env.NODE_ENV !== 'production') {

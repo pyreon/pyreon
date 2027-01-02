@@ -29,10 +29,10 @@ export default function ErrorDemo() {
           <p class="error-msg">Caught: {(err as Error).message}</p>
         )}
       >
-        <Show when={explode}>
+        <Show when={explode()}>
           <Bomb />
         </Show>
-        <Show when={() => !explode()}>
+        <Show when={!explode()}>
           <p class="muted">No errors yet — click to trigger</p>
         </Show>
       </ErrorBoundary>

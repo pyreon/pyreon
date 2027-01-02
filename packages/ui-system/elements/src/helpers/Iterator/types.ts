@@ -88,7 +88,7 @@ export type ChildrenProps = {
   by?: never
   wrapComponent?: ElementType
   /**
-   * Only for a child that is a component, not made yet: `{[Row, Row]}`. A child that is written out, such as
+   * Only for a child that is a component, not made yet: `{Row}` or `{[Row, Row]}`. A child that is written out, such as
    * `<li>…</li>`, is made before the list sees it and gets none of them. Pass the items as `data` with a `component`,
    * or write the props on the child.
    */

@@ -1,6 +1,7 @@
 import { h, type NativeItem, nativeCompat, onMount, Portal as CorePortal, type VNodeChild } from '@pyreon/core'
 import { NATIVE_MARK } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
+import { childrenOf, ofLayer } from './owner'
 
 type Host<Shadow, Svg> = (Svg extends true ? SVGGElement : HTMLDivElement) &
   (Shadow extends true ? { readonly shadowRoot: ShadowRoot } : object)
@@ -44,7 +45,7 @@ const PortalHost = /* @__PURE__ */ nativeCompat(function PortalHost({ of }: { of
     host as unknown as VNodeChild,
     CorePortal({
       target: of.useShadow && !of.isSVG ? el.attachShadow({ mode: 'open' }) : el,
-      children: of.children ?? null,
+      children: childrenOf(of),
     }),
   ]
 })
@@ -54,7 +55,7 @@ const PortalHost = /* @__PURE__ */ nativeCompat(function PortalHost({ of }: { of
  * of its own: a `<div>`, or a `<g>` with `isSVG`. The host goes with the
  * portal. In `<head>` there is no host. A server renders nothing for it.
  */
-export const Portal = /* @__PURE__ */ nativeCompat(function Portal<Shadow extends boolean = false, Svg extends boolean = false>(
+export const Portal = /* @__PURE__ */ ofLayer(function Portal<Shadow extends boolean = false, Svg extends boolean = false>(
   props: PortalProps<Shadow, Svg>,
 ): VNodeChild {
   if (_requestOwner()) return null
@@ -63,6 +64,6 @@ export const Portal = /* @__PURE__ */ nativeCompat(function Portal<Shadow extend
 
   return CorePortal({
     target: mount,
-    children: mount instanceof HTMLHeadElement ? (props.children ?? null) : h(PortalHost, { of: props }),
+    children: mount instanceof HTMLHeadElement ? childrenOf(props) : h(PortalHost, { of: props }),
   })
 })

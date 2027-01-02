@@ -52,6 +52,7 @@ export {
 } from './compat-instance'
 export { rootKids } from './compat-kind'
 export { showValue } from './compat-field'
+export type { LiveFragment } from './live-fragment'
 export type {
   AriaOf,
   AttributesOf,

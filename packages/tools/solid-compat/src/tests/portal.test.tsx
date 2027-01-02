@@ -39,6 +39,18 @@ const kinds: [string, PortalProps<boolean, boolean>, string][] = [
 ]
 
 describe('<Portal>', () => {
+  it.each(kinds)('follows one expression in %s', async (_name, props, host) => {
+    const [open, setOpen] = createSignal(true)
+    end = render(() => <Portal mount={target} {...props}>{open() && <b>open</b>}</Portal>, page)
+    const shown = [hosts()]
+    for (const next of [false, true]) {
+      setOpen(next)
+      await later()
+      shown.push(hosts())
+    }
+    expect(shown).toEqual([[`${host} <b>open</b>`], [`${host} `], [`${host} <b>open</b>`]])
+  })
+
   it.each(kinds)('has one host, %s, however often its component renders', async (_name, props, host) => {
     let set!: (text: string) => void
     const Page = () => {
