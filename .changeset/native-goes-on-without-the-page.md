@@ -16,4 +16,4 @@ On iOS and Android, what a page has started goes on when the page leaves, as on 
 - A mutation in flight ends when its user signs out, as on the web.
 - `client.clear()` also ends the mutations of pages that are no longer there.
 
-**Upgrade, iOS and Android:** a callback of the `useMutation` options that should only run while its page is there, a `router.back()` for example, belongs into the call: `save.mutate(values, { onSuccess: () => router.back() })`. In an `async` handler, what follows the `await` runs too.
+**Upgrade, iOS and Android:** a callback of the `useMutation` options that should only run while its page is there, a `router.back()` for example, belongs into the call: `save.mutate(values, { onSuccess: () => router.back() })`. In an `async` handler, what follows the `await` runs too. A mutation that signs the user out itself ends too, and an awaited `mutateAsync` throws: give it `perUser: false` when something has to run after it.
