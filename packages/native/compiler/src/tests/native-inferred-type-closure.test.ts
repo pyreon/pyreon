@@ -135,14 +135,12 @@ describe('an inferred type fits all of its evidence, or the build names it', () 
   it('warns about exactly the cells whose evidence does not fit one type', () => {
     for (const target of ['swift', 'kotlin'] as const) {
       // Mixed value types have no native type, a copy taken before a write reads a stale struct on iOS, a fraction
-      // written into the integer property a literal built is named, and so is a bare `null` field. A helper whose
-      // final return is `null` is still read as a component (and its dropped `if` named). The cells that fit (same
-      // type, an int with a double, a value with a nil local) are lowered, never warned away.
+      // written into the integer property a literal built is named, and so is a bare `null` field. The cells that fit
+      // (same type, an int with a double, a value with a nil local or a `null`) are lowered, never warned away.
       expect(corpus(target).warned.sort(), target).toEqual(
         [
           'c_returns_sn',
           'c_returns_bs',
-          'c_returns_vn',
           'c_literals_sn',
           'c_literals_bs',
           'c_literals_vn',

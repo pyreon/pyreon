@@ -1107,7 +1107,6 @@ does not work natively:
   set it in `onMount`;
 - `!`, `!!` and `Boolean(…)` on a string union with an empty member
   (`'' | 'admin'`): compare it, as in `role() !== null && role() !== ''`;
-- a `switch` case that runs on into the next: end it with `break` or `return`;
 - a read of `to.params`, `to.query` or `from`: a native guard receives the
   target path, so read `to.path`;
 - `middleware` on a route or on the router, and a function as `redirect`: write
@@ -1711,7 +1710,9 @@ every warning; treat any warning as "this construct is outside v1."
 **Statements (function/computed bodies)**: `const`/`let` (incl.
 **multi-declarator** `const a = 1, b = 2` → split into one decl each),
 `return`, `if`/`else`, **`for…of` / `while` / `switch`** (→ native `for in` /
-`while` / `switch`·`when`), and **reassignment** — `t = t + x`, `+= -= *= /=
+`while` / `switch`·`when`; since 0.64 a case without a `break` runs on into the
+next one, `default` may stand anywhere, and a `break` inside an `if` of a case
+leaves the `switch` on Android too), and **reassignment** — `t = t + x`, `+= -= *= /=
 %=` (a reassigned local is emitted `var`, not `let`/`val`, automatically), so
 an imperative loop body can accumulate. The C-style COUNT loop
 (`for (let i = 0; i < n; i++)`, descending, `<=`/`>=`, a positive literal step,

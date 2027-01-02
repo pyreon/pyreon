@@ -12,6 +12,7 @@ import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
+import { givesAbsent, NO_CASE_MATCHES } from './function-results'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -233,6 +234,12 @@ import {
   bindsCallable,
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
+  bodyOfFunction,
+  helperResults,
+  settledArrow,
+  settleListCallback,
+  settlePropCallback,
+  unsureEnd,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping, InferenceCtx } from './infer-type'
@@ -1810,7 +1817,7 @@ export function emitSwift(
   _helperFnNames = new Set(typedHelpers.map((h) => h.name))
   // Helper name → return type, so a computed over a helper call
   // (`computed(() => dbl(21))`) infers `Int` instead of `Any`.
-  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperReturns = helperResults(typedHelpers)
   _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypes = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _exprInferCtx.helperReturns = _helperReturns
@@ -4534,7 +4541,10 @@ function emitSwiftFunctionIn(
     // like a struct-level computed, can't reference the body-local `let`s the
     // value-consts emit as (`if step < steps.count` where `const steps = […]`
     // → "cannot find 'steps' in scope"). Same inline the computed path uses.
-    const inlinedBody = inlineValueConstsInStmts(d.body)
+    const statements = inlineValueConstsInStmts(d.body)
+    const inlinedBody = isAsync ? statements : bodyOfFunction(d.params, statements, returnType, inferCtx ?? _activeInferCtx)
+    const unsure = isAsync ? undefined : unsureEnd(d.name, statements, returnType, inferCtx ?? _activeInferCtx)
+    if (unsure !== undefined) _pushSwiftEmitWarning(unsure)
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
@@ -4940,14 +4950,16 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
               ? `${from}...${to}`
               : `${from}..<${to}`
 
-      return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
+
+      return `${rangeLabel}for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = swiftCondition(s.cond, (x) => emitSwiftExpr(x, indent))
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
 
-      return `repeat {\n${lines}\n${pad}} while ${cond}`
+      return `${s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''}repeat {\n${lines}\n${pad}} while ${cond}`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
@@ -4984,7 +4996,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Swift `switch` must be EXHAUSTIVE — a String/Int discriminant needs
       // a `default`. Append one (no-op) when the source omitted it.
       const hasDefault = s.cases.some((c) => c.tests.length === 0)
-      const defaultClause = hasDefault ? '' : `\n${pad}  default:\n${pad}    break`
+      const defaultClause = hasDefault ? '' : `\n${pad}  default:\n${pad}    ${s.isComplete === true ? `fatalError("${NO_CASE_MATCHES}")` : 'break'}`
 
       return `switch ${disc} {\n${caseLines}${defaultClause}\n${pad}}`
     }
@@ -5480,6 +5492,9 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
   return 'Any'
 }
 
+/** The result in the head of a closure that may give nothing: `return nil` beside `return "a"` does not say the type of either. */
+const absentResult = (type: TypeIR | undefined): string => (type !== undefined && givesAbsent(type) ? ` -> ${swiftType(type)}` : '')
+
 /**
  * Emit an index-callback closure `{ (idx, el) in <body> }` for the enumerated()
  * array methods (map / forEach / filter / contains / allSatisfy / first-where).
@@ -5507,6 +5522,7 @@ function emitSwiftIndexedClosure(
   // nested closures each see their own bindings.
   const elJs = cb.params[0]
   const idxJs = cb.params[1]
+  const result = absentResult(cb.returnAnnot)
   const recvT = receiver !== undefined ? inferType(receiver, _activeInferCtx) : undefined
   const bind: Array<[string, boolean, TypeIR | undefined]> = []
   const setLocal = (name: string | undefined, t: TypeIR) => {
@@ -5525,10 +5541,10 @@ function emitSwiftIndexedClosure(
       _exprInferCtx.locals = savedLocals
       _activeInferCtx.locals = savedLocalsAct5
 
-      return `{ (${idx}, ${el}) in\n${lines}\n${' '.repeat(indent)}}`
+      return `{ (${idx}, ${el})${result} in\n${lines}\n${' '.repeat(indent)}}`
     }
 
-    return `{ (${idx}, ${el}) in ${emitSwiftExpr(cb.body, indent)} }`
+    return `{ (${idx}, ${el})${result} in ${emitSwiftExpr(cb.body, indent)} }`
   } finally {
     for (const [name, had, prev] of bind.reverse()) {
       if (had) _exprInferCtx.locals.set(name, prev!)
@@ -5738,6 +5754,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
   // string-literal union. Read on its raw value, typed as the String it is (enum-string.ts).
   const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitSwiftExpr(onString, indent)
+  settleListCallback(e, _activeInferCtx)
   switch (e.kind) {
     case 'literal':
       if (typeof e.value === 'string') {
@@ -13160,6 +13177,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // An enum-typed prop takes its case, an object literal for a record prop is the map (`<Badge mode="on" />` → `mode: .on`), as every other typed position does.
       // A String into an enum prop is looked up by its raw value (`swiftIntoEnum`).
       if (isUserComponent) refuseNilIntoUntyped(a.value, inferType(a.value, _activeInferCtx), expected, `the prop \`${a.name}\` of \`${e.tag}\``)
+      settlePropCallback(a.value, expected, _activeInferCtx)
       const raw = swiftAtStringPosition(
         expected,
         a.value,
@@ -13177,6 +13195,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // Recover the camelCase prop name by re-adding the `on` prefix +
       // upper-casing the first letter.
       const { name: propName, type } = callbackProp(a.name, _componentPropsMap.get(e.tag) ?? [])
+      settlePropCallback(a.handler, type, _activeInferCtx)
       argEntries.push({
         name: propName,
         part: `${swiftArgLabel(propName)}: ${emitSwiftCallbackArg(calledCallback(a.handler, type, swiftHandlerScope()), indent, readsResult(type))}`,
@@ -13708,6 +13727,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
       // `let f = { r in … }` cannot infer its param types at all.
       const standaloneClosure = _typedClosureLet
       _typedClosureLet = false
+      const settled = settledArrow(e, _activeInferCtx)
       const swiftClosureParams = (): string => {
         const types = e.paramTypes
         if (
@@ -13719,18 +13739,21 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
         ) {
           return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
+        const returns = returnClause()
 
-        return e.params.map(swiftIdent).join(', ')
+        return returns === '' ? e.params.map(swiftIdent).join(', ') : `(${e.params.map(swiftIdent).join(', ')})${returns}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.
       function returnClause(): string {
         const r = e.returnAnnot
-        return standaloneClosure && r !== undefined && r.kind !== 'unknown' ? ` -> ${swiftType(r)}` : ''
+        if (standaloneClosure && r !== undefined && r.kind !== 'unknown') return ` -> ${swiftType(r)}`
+
+        return absentResult(r ?? settled?.result)
       }
-      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
+      const typedNoParams = (): string | undefined => (e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
       if (e.stmts !== undefined && e.stmts.length > 0) {
-        const inlined = inlineValueConstsInStmts(e.stmts)
+        const inlined = inlineValueConstsInStmts(settled?.body ?? e.stmts)
         // Bind ANNOTATED closure params into both ctxs — the body's
         // type-gated lowerings otherwise see them as unknown (`pts.count`
         // in the charts reveal closure could not coerce against a Double).

@@ -5837,9 +5837,9 @@
       "warnings": 13
     },
     "golden-fixture:store-module-declines.tsx|kotlin": {
-      "sha": "7e794df1d90343338fbf4914bcec6db9f335e0c46f9453d60a0f238fdd1aa642",
-      "bytes": 1025,
-      "warnings": 18
+      "sha": "a1b8704fc23c952730fdce92f14c60dff7f807e8e436f4300aaadcf59517f299",
+      "bytes": 1462,
+      "warnings": 13
     },
     "golden-fixture:store-module-members.tsx|swift": {
       "sha": "61cd60707e18b3246190ac45afd3a2886ef66a93a6d25da7e460b9c67e2094eb",
