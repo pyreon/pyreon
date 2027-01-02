@@ -8,6 +8,8 @@ import { standardSchema } from '@pyreon/http/schema'
 import { useQuery } from '@pyreon/query'
 import { s } from '@pyreon/validate'
 
+type Int = number
+
 /**
  * Bookshelf — `authors`, for iOS and Android.
  *
@@ -37,8 +39,14 @@ export type Author = {
  */
 export const listAuthors = api.endpoint('GET /authors', { response: s.array(Author) })
 
-/** Fetches `GET /authors` and renders it through `children`. */
-export function ListAuthorsData(props: { children: (data: Author[] | undefined) => VNodeChild }): VNodeChild {
-  const __q = useQuery<Author[]>(() => listAuthors.query())
-  return (() => props.children(__q.data())) as VNodeChild
+/**
+ * Fetches `GET /authors` and renders it through `children`.
+ *
+ * `children` receives the data, the error when there is no data because the request failed, and `refetch` to ask again. While it loads, both are `undefined`.
+ *
+ * Takes `limit` as a prop and re-fetches when it changes. `limit` is optional, and left out of the request while `undefined`.
+ */
+export function ListAuthorsData(props: { limit?: Int | undefined; children: (data: Author[] | undefined, error: Error | undefined, refetch: () => void) => VNodeChild }): VNodeChild {
+  const __q = useQuery<Author[]>(() => listAuthors.query({ query: { limit: props.limit } }))
+  return (() => props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())) as VNodeChild
 }
