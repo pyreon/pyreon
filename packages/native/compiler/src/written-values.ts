@@ -6,7 +6,7 @@
 // out of the file when nothing else reads it.
 
 import { type Binding, bindingOf, madeIdentifier } from './binding'
-import { substituteIdentifier } from './expr-utils'
+import { nextFreeName, substituteIdentifier } from './expr-utils'
 import { hiddenName, isSame, namedIn } from './named-callbacks'
 import { authorsNames } from './own-names'
 import { walkScoped } from './scope-resolve'
@@ -148,8 +148,7 @@ function apart({ params, body }: Callable, taken: ReadonlySet<string>): Callable
   const renamed = new Map<string, string>()
   for (const { name } of params) {
     if (!taken.has(name)) continue
-    let own = name
-    for (let n = 2; used.has(own) || isReadUnder(body, name, new Set([own])); n++) own = `${name}${n}`
+    const own = nextFreeName(name, (free) => used.has(free) || isReadUnder(body, name, new Set([free])))
     used.add(own)
     renamed.set(name, own)
   }

@@ -196,7 +196,8 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
     const name = item === undefined ? '_' : ctx.ident(item)
     if (index === undefined) return swift ? `for ${name} in ${list} { ${inner} }` : `for (${item === undefined ? '__pyItem' : name} in ${list}) { ${inner} }`
 
-    return swift ? `for (${ctx.ident(index)}, ${name}) in ${list}.enumerated() { ${inner} }` : `for ((${ctx.ident(index)}, ${name}) in ${list}.withIndex()) { ${inner} }`
+    // An index of Kotlin is an `Int`, and a number of the app a `Long`.
+    return swift ? `for (${ctx.ident(index)}, ${name}) in ${list}.enumerated() { ${inner} }` : `for ((__pyIndex, ${name}) in ${list}.withIndex()) { val ${ctx.ident(index)} = __pyIndex.toLong(); ${inner} }`
   }
 
   return parts.map(one).join('; ')

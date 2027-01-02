@@ -186,7 +186,8 @@ function pieces(code: string, component: RegExp, local: (line: string) => string
   const follow = ['let _ = t.follow(', 't.setData {'].map((start) => code.indexOf(start)).find((i) => i !== -1)
 
   return {
-    head: lines.slice(0, at).filter((l) => !l.startsWith('import ')).join('\n'),
+    // A constant of the file that a name hides in the component has an alias, which stands at the end of the file.
+    head: [...lines.slice(0, at).filter((l) => !l.startsWith('import ')), ...lines.slice(at).filter((l) => l.startsWith('private let '))].join('\n'),
     rows: decl('rows'),
     table: decl('t'),
     follow: follow === undefined ? '' : whole(code.slice(follow)),
@@ -293,6 +294,7 @@ println("\${t.rowId(first, 0)}|\${t.selectedIds().joinToString(",")}|\${t.isSele
     const main = `import com.pyreon.runtime.pyreonAdd
 import com.pyreon.runtime.pyreonDateFrom
 import com.pyreon.runtime.pyreonDateText
+import com.pyreon.runtime.pyreonMul
 import com.pyreon.runtime.pyreonNumberString
 import com.pyreon.runtime.pyreonOptionalText
 ${KOTLIN_COMPOSE_STUBS}
@@ -545,8 +547,13 @@ const twice = (pick: (r: Item) => string, id: string) => ({ id: id + '2', access
       props: { ids: ['grace', 'alan'] },
     },
   ),
+  'a callback of map that takes the index': scenario(
+    `{ data: () => rows(), columns: props.ids.map((id, i) => ({ id: 'c' + id, accessor: (r) => (i === 0 ? r.code : i * 10 + r.score) })) }`,
+    [['sort', 'cgrace'], ['sort', 'calan'], ['sort', 'calan'], ['filter', 'zulu'], ['filter', '30']],
+    { params: 'props: { ids: string[] }', props: { ids: ['grace', 'alan'] } },
+  ),
   'parameters with a default': scenario(
-    `{ data: () => rows(), ...paged(), columns: [column('name'), column('score', undefined, 'points'), column('code', (r) => r.score), keyed('grace'), keyed('Ada', props.label), keyed('Linus', props.other), named('Ada', props.other)] }`,
+    `{ data: () => rows(), ...paged(), rowId: undefined, filterFn: undefined, columns: [column('name'), column('score', undefined, 'points'), column('code', (r) => r.score), keyed('grace'), keyed('Ada', props.label), keyed('Linus', props.other), named('Ada', props.other)] }`,
     [['sort', 'name'], ['sort', 'points'], ['sort', 'code'], ['sort', 'gracex'], ['sort', 'chosen'], ['sort', 'Linusx'], ['sort', 'first'], ['page', 1]],
     {
       pre: `
@@ -745,6 +752,7 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
   const EXACT = 'const exact = (r: { name: string }, q: string) => r.name === q'
   const refused: [string, string, RegExp, Holder?][] = [
     ['options that nobody knows', 'load()', /its options are not an object that the source gives/, { pre: 'declare function load(): any' }],
+    ['options from a function that gets a prop', `{ ...sized(props.category), data: () => rows() }`, /may not depend on a value of the running app/, { pre: `const sized = (name: string) => ({ columns: [{ id: name }], ...(name === 'x' ? load() : {}) })\ndeclare function load(): any` }],
     ['no data', `{ columns: [{ id: 'name' }] }`, /it has no `data`/],
     ['data that is a value', `{ data: [], columns: [{ id: 'name' }] }`, /`data` is a value: write a function that gives the rows/],
     ['an unknown option', `{ data: () => rows(), columns: [{ id: 'name' }], manualSorting: true }`, /`manualSorting` is not an option of a table \(`data`, `columns`, `pageSize`, `rowId`, `filterFn`\)/],

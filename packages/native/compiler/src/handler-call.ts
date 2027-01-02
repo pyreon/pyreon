@@ -67,9 +67,9 @@ export interface HandlerScope {
   /** How many parameters the function `ref` names takes; undefined when it names no function in scope. */
   readonly arity: (ref: Identifier | string) => number | undefined
   /** A signal or computed in scope. */
-  readonly isState: (name: string) => boolean
-  /** The component's props binding (`props`), when it has one. */
-  readonly propsParam: string | undefined
+  readonly isState: (ref: Identifier) => boolean
+  /** Whether an expression is the component's props binding (`props`). */
+  readonly isProps: (ref: ExprIR) => boolean
   readonly infer: (e: ExprIR) => TypeIR
   readonly warn: (message: string) => void
 }
@@ -86,11 +86,11 @@ const isNothing = (e: ExprIR): boolean => (e.kind === 'identifier' && e.name ===
 
 /** The prop `e` reads (`props.save`), when it reads one. */
 const propOf = (e: ExprIR, scope: HandlerScope): string | undefined =>
-  e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === scope.propsParam ? e.property : undefined
+  e.kind === 'member' && scope.isProps(e.object) ? e.property : undefined
 
 /** `draft.set`, the setter of a signal, which takes the value. */
 const isSetter = (e: ExprIR, scope: HandlerScope): boolean =>
-  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object.name)
+  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object)
 
 /** How many of `available` arguments `fn` takes; all of them when its type is not known. */
 export function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): number {
@@ -105,7 +105,7 @@ export function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScop
 function stateRead(e: ExprIR, scope: HandlerScope): string | undefined {
   let found: string | undefined
   walkScoped(e, [], (x, isBound) => {
-    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee.name) && !isBound(x.callee.name)) found ??= x.callee.name
+    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee) && !isBound(x.callee.name)) found ??= x.callee.name
 
     return found !== undefined || x.kind === 'arrow'
   })

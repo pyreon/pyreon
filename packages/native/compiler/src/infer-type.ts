@@ -25,11 +25,12 @@ import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
-import { eitherOf, functionsInScope, functionTypeOf, withResults } from './function-values'
+import { eitherOf, functionsInScope, functionTypeOf, itemTypeOf, withResults } from './function-values'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
-import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
-import { rootReceiverName } from './expr-lowering'
+import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import { isWritten } from './scope-resolve'
+import { rootReceiver } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
 import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
@@ -119,6 +120,8 @@ export interface InferenceCtx {
   propsParamName?: string | undefined
   /** A declaration scope whose parameter exposes its own signal/computed members. */
   signalReceiver?: string | undefined
+  /** Whether a name is one of a nested scope where it is written, typed or not (`isNearerName`). */
+  isNested?: ((ref: IdentifierIR) => boolean) | undefined
   /**
    * FILE-SCOPE `const` / `let` name → type (`const NAMES = ['a', 'b']` above
    * the component). Looked up LAST for a bare identifier, so every narrower
@@ -190,7 +193,7 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
     if (e.kind === 'literal') return (typeof e.value === 'string' && cases.has(e.value)) || e.value === null
     if (e.kind === 'ternary') return leaf(e.then, false) && leaf(e.otherwise, false)
     if (e.kind === 'logical' && e.op === '??') return leaf(e.left, false) && leaf(e.right, false)
-    if (e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)) {
+    if (e.kind === 'identifier' && !isNearerName(e, ctx) && !ctx.signals.has(e.name)) {
       const value = ctx.enums?.constStrings.get(e.name)
       if (value !== undefined && cases.has(value)) return true
     }
@@ -576,8 +579,10 @@ export function buildInferenceCtx(
   moduleItems: readonly ExtModuleItem[] = [],
   signalReceiver?: string | undefined,
   enums?: EnumTyping | undefined,
+  isNested?: InferenceCtx['isNested'],
 ): InferenceCtx {
   const ctx: InferenceCtx = {
+    isNested,
     signalReceiver,
     enums,
     // Before Pass 1.5/2 below, so a component const or computed over a
@@ -603,8 +608,9 @@ export function buildInferenceCtx(
     // 3 vs 4), so a nested helper made the same source answer differently on
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
-    helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionsInScope(decls, props, helperReturns, moduleConsts),
+    // Behind a receiver (`self.total`) a bare name is the file's.
+    helperReturns: signalReceiver === undefined ? componentFnReturns(decls, helperReturns) : new Map([...(componentFnReturns(decls, undefined) ?? []), ...(helperReturns ?? [])]),
+    functions: functionsInScope(signalReceiver === undefined ? decls : [], props, helperReturns, moduleConsts),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -668,6 +674,9 @@ export function buildInferenceCtx(
       ctx.computeds.set(d.name, inferComputedReturnType(d, ctx))
     }
   }
+  // What a computed's body declares ends with it.
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
 
   return ctx
 }
@@ -772,9 +781,9 @@ function findFirstReturnExpr(
 }
 
 /**
- * Every `return` of a body, in source order, each visited with the body's `let`s above it bound in `ctx.locals` (so
- * its expression infers through them). A bare `return` is visited with `undefined`. `visit` answers true to stop.
- * Returns true when it was stopped.
+ * Every `return` of a body, in source order, each visited with the `let`s above it, of its own block and the blocks
+ * around it, bound in `ctx.locals` (so its expression infers through them). A bare `return` is visited with `undefined`.
+ * `visit` answers true to stop. Returns true when it was stopped: the locals are then those of that `return`.
  */
 function forEachReturn(
   stmts: readonly StatementIR[],
@@ -787,7 +796,15 @@ function forEachReturn(
       continue
     }
     if (s.kind === 'return' && visit(s.expr)) return true
-    if (childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))) return true
+    for (const body of childReturnLists(s)) {
+      const { locals, objectLocals } = ctx
+      ctx.locals = new Map(locals)
+      ctx.objectLocals = new Map(objectLocals)
+      if (s.kind === 'for-of') bindLocal(ctx, s.item, walkedItemType(s.iterable, ctx))
+      if (forEachReturn(body, ctx, visit)) return true
+      ctx.locals = locals
+      ctx.objectLocals = objectLocals
+    }
   }
 
   return false
@@ -820,7 +837,7 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
   while (initExpr.kind === 'paren') initExpr = initExpr.inner
   if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
     ctx.objectLocals.set(s.name, initExpr)
-  }
+  } else ctx.objectLocals.delete(s.name)
 }
 
 /**
@@ -1484,6 +1501,63 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
   scan(stmts, { ...outer, locals: new Map(outer.locals) })
 }
 
+/** The type of what a loop over `iterable` gets each turn. */
+export function walkedItemType(iterable: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  return itemTypeOf(inferType(iterable, ctx))
+}
+
+/** Names with the types that are known of them. */
+export type LocalNames = readonly (readonly [name: string, type: TypeIR | undefined])[]
+
+/** The names that a statement itself binds in the lists in it, with their types: the item or the counter of a loop. */
+export function namesOfStatement(s: StatementIR, ctx: InferenceCtx): LocalNames {
+  if (s.kind === 'for-of') return [[s.item, walkedItemType(s.iterable, ctx)]]
+
+  return s.kind === 'for-range' ? [[s.item, { kind: 'number' }]] : []
+}
+
+// ---- A name belongs to the list of statements that declares it -----------------------------------------------------------
+// `ctx.locals` holds one type for a name. The body of a function gives its own locals their types before anything in it is
+// emitted (`seedHandlerLocals`); a list inside it starts with `enterList`, and types its own as they are declared (`bindLet`).
+
+/** The `let`s that a body has given their types before its statements are emitted. */
+const seededLets = new WeakSet<StatementIR>()
+
+/** Give `name` the type `t` in this scope. When `t` is not known, the name still hides what an outer one is. */
+export function bindLocal(ctx: InferenceCtx, name: string, t: TypeIR | undefined): void {
+  if (t !== undefined && t.kind !== 'unknown') ctx.locals.set(name, t)
+  else if (ctx.locals.has(name)) ctx.locals.set(name, { kind: 'unknown' })
+}
+
+/**
+ * Give `ctx` the locals of the list `stmts` inside its present ones: `names`, which the statement around the list binds for it,
+ * and nothing yet for a name that the list declares itself. The caller puts the locals back.
+ */
+export function enterList(stmts: readonly StatementIR[], ctx: InferenceCtx, names: LocalNames = []): void {
+  ctx.locals = new Map(ctx.locals)
+  for (const [name, t] of names) bindLocal(ctx, name, t)
+  for (const s of stmts) if (s.kind === 'let' && !seededLets.has(s)) bindLocal(ctx, s.name, undefined)
+}
+
+/** The parameters of a function with the types that are written. `given` names those that the call around it has typed already. */
+export function paramsOf(fn: Extract<ExprIR, { kind: 'arrow' }>, given: ReadonlySet<string>): LocalNames {
+  return fn.params.flatMap((name, i) => {
+    const t = fn.paramTypes?.[i]
+    const hasType = t !== undefined && t.kind !== 'unknown'
+
+    return hasType || !given.has(name) ? [[name, hasType ? t : undefined] as const] : []
+  })
+}
+
+/** Give a `let` its type once it is emitted. The body's own have theirs, with more than what the value alone says. */
+export function bindLet(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+  if ((ctx.locals.get(s.name)?.kind ?? 'unknown') !== 'unknown') return
+  const t = localBindingType(s, inferType(s.expr, ctx), ctx)
+  // Any known type, not only an optional one: every type-gated lowering of a nested local
+  // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
+  if (t.kind !== 'unknown') ctx.locals.set(s.name, t)
+}
+
 /** Run `visit` on every nested statement list of a control-flow statement. */
 function forEachNestedBody(s: StatementIR, visit: (body: StatementIR[]) => void): void {
   for (const body of childStatementLists(s)) visit(body)
@@ -1607,6 +1681,31 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
   return (nilLocalWrites.get(s) ?? []).some((v) => isNilLiteral(v) || typeIsOptional(inferType(v, ctx)))
 }
 
+/**
+ * Whether `ref` names a parameter or a local of a nested scope: what the component or the module declares by that name
+ * is not meant. A local whose type is not known is one too.
+ */
+export function isNearerName(ref: IdentifierIR, ctx: InferenceCtx): boolean {
+  return ctx.locals.has(ref.name) || ctx.isNested?.(ref) === true
+}
+
+/** The type of the signal or computed that the bare name `ref` reads. The code of a model reads its own through `self`. */
+function bareStateType(ref: IdentifierIR, ctx: InferenceCtx): TypeIR | undefined {
+  if (ctx.signalReceiver !== undefined && isWritten(ref)) return undefined
+
+  return ctx.signals.get(ref.name) ?? ctx.computeds.get(ref.name)
+}
+
+/** `ctx` inside the callback of an array's method: its first parameter is an element, its second the index. */
+function arrayCallbackCtx(ctx: InferenceCtx, cb: Extract<ExprIR, { kind: 'arrow' }>, element: TypeIR): InferenceCtx {
+  const [item, index] = cb.params
+  const locals = new Map(ctx.locals)
+  if (item !== undefined) locals.set(item, element)
+  if (index !== undefined) locals.set(index, { kind: 'number' })
+
+  return { ...ctx, locals }
+}
+
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
@@ -1623,6 +1722,7 @@ export function seedHandlerLocals(
   ctx.locals = new Map(saved)
   const twice = namesDeclaredTwice(stmts)
   for (const s of stmts) {
+    if (s.kind === 'let') seededLets.add(s)
     if (s.kind === 'let' && twice.has(s.name)) {
       const t = inferType(s.expr, ctx)
       const own: TypeIR = { ...localBindingType(s, t, ctx) }
@@ -1726,19 +1826,14 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
     try {
       for (const s of list) {
         bind(s)
-        if (s.kind === 'for-of') {
-          const iterable = inferType(s.iterable, ctx)
-          const saved = ctx.locals
-          ctx.locals = new Map(saved)
-          if (iterable.kind === 'array') ctx.locals.set(s.item, iterable.element)
-          try {
-            walk(s.body)
-          } finally {
-            ctx.locals = saved
-          }
-          continue
+        const saved = ctx.locals
+        ctx.locals = new Map(saved)
+        try {
+          for (const [name, t] of namesOfStatement(s, ctx)) bindLocal(ctx, name, t)
+          for (const child of childStatementLists(s)) walk(child)
+        } finally {
+          ctx.locals = saved
         }
-        for (const child of childStatementLists(s)) walk(child)
       }
     } finally {
       ctx.locals = outer
@@ -2144,9 +2239,6 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'union', branches: [resolved, { kind: 'undefined' }] }
 }
 
-/** `locals` and one name more, where there is one: a callback may leave its parameter out. */
-const withLocal = (locals: ReadonlyMap<string, TypeIR>, name: string | undefined, type: TypeIR): Map<string, TypeIR> => new Map(name === undefined ? locals : [...locals, [name, type]])
-
 /** The type of what a list, a field or a signal holds: a function named there is still something to call. */
 export const heldType = (e: ExprIR, ctx: InferenceCtx): TypeIR => functionTypeOf(e, ctx, inferType) ?? inferType(e, ctx)
 
@@ -2155,8 +2247,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
   if (cast !== undefined) return cast
   if (ctx.moduleItems?.size && (expr.kind === 'call' || expr.kind === 'member')) {
-    const root = rootReceiverName(expr)
-    if (root !== undefined && !ctx.locals.has(root) && !ctx.signals.has(root) &&
+    const receiver = rootReceiver(expr)
+    const root = receiver?.name
+    if (receiver !== undefined && root !== undefined && !isNearerName(receiver, ctx) && !ctx.signals.has(root) &&
       !ctx.computeds.has(root) && !ctx.valueConsts.has(root) && !ctx.extDecls?.has(root) &&
       !ctx.props?.has(root) && root !== ctx.propsParamName) {
       const item = ctx.moduleItems.get(root)
@@ -2243,10 +2336,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const loc = ctx.locals.get(expr.name)
       if (loc === undefined && isNumberGlobal(expr.name)) return { kind: 'number', float: true }
       if (loc) return loc
-      const sig = ctx.signals.get(expr.name)
-      if (sig) return sig
-      const cmp = ctx.computeds.get(expr.name)
-      if (cmp) return cmp
+      if (isNearerName(expr, ctx)) return { kind: 'unknown' }
+      const state = bareStateType(expr, ctx)
+      if (state) return state
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
@@ -2260,7 +2352,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'call': {
       // A plugin-lowered function declares what it returns (`FunctionLowering.returns`). Not when a local of the same name shadows it.
-      if (expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const returns = findFunctionLowering(expr.callee.name)?.lowering.returns
         if (returns !== undefined) return returns
       }
@@ -2268,21 +2360,21 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (
         expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' &&
-        !ctx.locals.has(expr.callee.object.name)
+        !isNearerName(expr.callee.object, ctx)
       ) {
         const svcKey = ctx.services.get(expr.callee.object.name)
         const returns = svcKey === undefined ? undefined : findService(svcKey)?.methodReturns?.[expr.callee.property]
         if (returns !== undefined) return returns
       }
       // A bare call of a service container (`net()`, `motion()`) — the value its `callRead` property holds.
-      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const svcKey = ctx.services.get(expr.callee.name)
         const readType = svcKey === undefined ? undefined : findService(svcKey)?.callReadType
         if (readType !== undefined) return readType
       }
       if (expr.args.length === 0 && expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' && expr.callee.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.callee.object.name)) {
+        !isNearerName(expr.callee.object, ctx)) {
         const type = ctx.signals.get(expr.callee.property) ?? ctx.computeds.get(expr.callee.property)
         if (type !== undefined) return type
       }
@@ -2316,11 +2408,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
-      if (expr.callee.kind === 'identifier' && expr.args.length === 0) {
-        const sig = ctx.signals.get(expr.callee.name)
-        if (sig) return sig
-        const cmp = ctx.computeds.get(expr.callee.name)
-        if (cmp) return cmp
+      if (expr.callee.kind === 'identifier' && expr.args.length === 0 && !isNearerName(expr.callee, ctx)) {
+        const state = bareStateType(expr.callee, ctx)
+        if (state) return state
         // …and the bare call of a CALLABLE plugin declaration (`tags()` on a `useUrlState`), typed by its owner.
         const ext = ctx.extDecls?.get(expr.callee.name)
         const declared = ext === undefined ? undefined : pluginValueType(ext)
@@ -2543,7 +2633,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow') {
-                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2567,7 +2657,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow') {
-                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2711,7 +2801,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'member': {
       if (expr.object.kind === 'identifier' && expr.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.object.name)) {
+        !isNearerName(expr.object, ctx)) {
         const type = ctx.signals.get(expr.property) ?? ctx.computeds.get(expr.property)
         if (type !== undefined) return type
       }
@@ -2765,7 +2855,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         ctx.props !== undefined &&
         ctx.propsParamName !== undefined &&
         expr.object.kind === 'identifier' &&
-        expr.object.name === ctx.propsParamName
+        expr.object.name === ctx.propsParamName &&
+        !isNearerName(expr.object, ctx)
       ) {
         const pt = ctx.props.get(expr.property)
         if (pt) return pt

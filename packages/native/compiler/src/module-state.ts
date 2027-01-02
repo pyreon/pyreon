@@ -11,8 +11,10 @@
  * The singleton's name carries the file's suffix (the one synthesized structs use), so two files of one app target
  * never declare the same type.
  */
+import type { MemberEmitScope } from './emit-context'
 import { synthStructSuffix } from './expr-utils'
-import type { DeclIR, ModuleDeclIR } from './types'
+import { nativeNames } from './own-names'
+import type { ComponentIR, DeclIR, ModuleDeclIR, TypeIR } from './types'
 
 /** Whether a module declaration is reactive module state rather than a plain binding. */
 export function isModuleState(md: ModuleDeclIR): boolean {
@@ -21,6 +23,11 @@ export function isModuleState(md: ModuleDeclIR): boolean {
 
 /** A signal or computed. */
 export type StateDecl = Extract<DeclIR, { kind: 'signal' | 'computed' }>
+
+/** The plain bindings of the module by name. */
+export function moduleConstsByName(mds: readonly ModuleDeclIR[]): ReadonlyMap<string, ModuleDeclIR> {
+  return new Map(mds.filter((md) => !isModuleState(md)).map((md) => [md.name, md]))
+}
 
 /** The module state as the component-shaped declarations inference already understands. */
 export function moduleStateDecls(mds: readonly ModuleDeclIR[]): StateDecl[] {
@@ -37,29 +44,53 @@ export function moduleStateClassName(suffix: string = synthStructSuffix()): stri
   return `PyreonModuleState${suffix}`
 }
 
-/** What a call by its name reaches inside a store or a model: its own functions, and the file's it has no name for. */
-export function callableNames(decls: readonly DeclIR[], leftOut: readonly string[] | undefined, ofFile: ReadonlySet<string>): Set<string> {
-  const own = namesDeclared(decls, leftOut)
+/** What a call by its name reaches inside a store or a model: a store's own functions, and the file's it has no name for. */
+export function callableNames(scope: MemberEmitScope, ofFile: ReadonlySet<string>): Set<string> {
+  const own = namesDeclared(scope)
 
-  return new Set([...[...ofFile].filter((name) => !own.has(name)), ...functionNames(decls)])
+  return new Set([...[...ofFile].filter((name) => !own.has(name)), ...functionNames(scope.declarations)])
 }
 
-/** The names a store declares, with the ones that have no native form: none of them is the file's. */
-export function namesDeclared(decls: readonly DeclIR[], leftOut: readonly string[] | undefined): Set<string> {
-  return new Set([...shadowingNames(decls, []), ...(leftOut ?? [])])
+/**
+ * The names a store declares, with the ones that have no native form: none of them is the file's. A model declares none:
+ * its code reads the members through `self`, so a bare name is the file's.
+ */
+export function namesDeclared({ declarations, leftOut, receiver }: MemberEmitScope): Set<string> {
+  return receiver === undefined ? new Set([...declaredNames(declarations), ...(leftOut ?? [])]) : new Set()
+}
+
+/**
+ * The members of a model by the names native code gives them, with their types. In the class of the model a bare name is
+ * the member's, so what the file declares under one is reached through its alias.
+ */
+export function membersBehindReceiver({ declarations, receiver }: MemberEmitScope): ReadonlyMap<string, TypeIR> {
+  if (receiver === undefined) return new Map()
+
+  return new Map(
+    declarations.flatMap((d): [string, TypeIR][] => {
+      if (d.kind === 'function') return [[nativeNames(d.name), { kind: 'function', params: d.params.map(({ type }) => ({ type })), returnType: d.returnType ?? { kind: 'unknown' } }]]
+      if (d.kind === 'signal') return [[nativeNames(d.name), d.type]]
+
+      return d.kind === 'computed' ? [[nativeNames(d.name), { kind: 'unknown' }]] : []
+    }),
+  )
 }
 
 export function functionNames(decls: readonly DeclIR[]): string[] {
   return decls.flatMap((d) => (d.kind === 'function' ? [d.name] : []))
 }
 
-/** The names a component (or helper) binds itself, which shadow module state of the same name. */
-export function shadowingNames(decls: readonly DeclIR[], props: readonly { name: string }[]): Set<string> {
-  const out = new Set<string>()
-  for (const d of decls) {
+/** The names a component binds itself, which shadow module state of the same name. A prop it reads as `props.x` binds none. */
+export function shadowingNames(c: ComponentIR): Set<string> {
+  const props = c.propsParamName === undefined ? c.props.map((p) => p.name) : []
+
+  return new Set([...declaredNames(c.decls), ...props])
+}
+
+function declaredNames(decls: readonly DeclIR[]): string[] {
+  return decls.flatMap((d) => {
     const name = (d as { name?: unknown }).name
-    if (typeof name === 'string') out.add(name)
-  }
-  for (const p of props) out.add(p.name)
-  return out
+
+    return typeof name === 'string' ? [name] : []
+  })
 }

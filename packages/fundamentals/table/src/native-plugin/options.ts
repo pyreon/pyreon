@@ -62,7 +62,7 @@ interface Source {
 const OPTIONS = ['data', 'columns', 'pageSize', 'rowId', 'filterFn'] as const
 type Option = (typeof OPTIONS)[number]
 
-const isNothing = (e: ExprIR | undefined): boolean => e === undefined || (e.kind === 'identifier' && e.name === 'undefined')
+const isNothing = (e: ExprIR | undefined): boolean => e === undefined || (e.kind === 'identifier' && e.name === 'undefined') || (e.kind === 'literal' && e.undefined === true)
 const isAbsent = (e: ExprIR): boolean => isNothing(e) || (e.kind === 'literal' && (e.value === null || e.value === false))
 
 /** The value of `option` in the options, which can be a choice between two objects. */
@@ -209,7 +209,7 @@ function asksForOthers(root: unknown, table: string, ids: ReadonlySet<string>): 
 function readOptions(name: string, given: ExprIR, component: ComponentIR, source: Source): TablePayload {
   const { read, refuse }: Source = source
   const options = read(given)
-  if (!isObject(options)) refuse(given, 'its options are not an object that the source gives')
+  if (!isObject(options)) refuse(given, 'its options are not an object that the source gives: write the object here. What it spreads, and a function that returns it, may not depend on a value of the running app')
   const unknown = optionNames(options).find((n) => !(OPTIONS as readonly string[]).includes(n))
   if (unknown !== undefined) refuse(given, `\`${unknown}\` is not an option of a table (${OPTIONS.map((o) => `\`${o}\``).join(', ')})`)
   const data = pick(options, 'data')

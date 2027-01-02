@@ -4,7 +4,7 @@
 // of a signal, so `f()` became `f`: Swift refuses that line, and Kotlin drops it without a word.
 
 import { bodyReturnsValue } from './async-function'
-import { functionPathIn, type InferenceCtx } from './infer-type'
+import { functionPathIn, type InferenceCtx, isNearerName } from './infer-type'
 import { type ScopeBinding, walkScoped } from './scope-resolve'
 import { thrownIn } from './source-location'
 import { sameType } from './type-unify'
@@ -91,7 +91,7 @@ function givesNothing(e: ExprIR, ctx: InferenceCtx, infer: Infer): boolean {
   if (x.callee.kind !== 'member' || x.callee.object.kind !== 'identifier') return false
   const { object, property } = x.callee
 
-  return !ctx.locals.has(object.name) && (object.name === 'console' || (ctx.signals.has(object.name) && (property === 'set' || property === 'update')))
+  return !isNearerName(object, ctx) && (object.name === 'console' || (ctx.signals.has(object.name) && (property === 'set' || property === 'update')))
 }
 
 /** The functions of a component with the results that were inferred for them. One may return what the next one gives. */
@@ -126,7 +126,7 @@ export function functionTypeOf(e: ExprIR, ctx: InferenceCtx, infer: Infer): Type
   if (x.kind === 'ternary') return eitherFunction([x.then, x.otherwise], ctx, infer)
   // A function is only ever falsy by being absent.
   if (x.kind === 'logical' && x.op !== '&&') return eitherFunction([x.left, x.right], ctx, infer, nilOf(bare(x.right)) === undefined)
-  const type = x.kind === 'identifier' && !ctx.locals.has(x.name) ? (ctx.functions?.get(x.name) ?? infer(x, ctx)) : infer(x, ctx)
+  const type = x.kind === 'identifier' && !isNearerName(x, ctx) ? (ctx.functions?.get(x.name) ?? infer(x, ctx)) : infer(x, ctx)
 
   return type.kind === 'function' || (type.kind === 'union' && partsOf(type).fn !== undefined) ? type : undefined
 }
