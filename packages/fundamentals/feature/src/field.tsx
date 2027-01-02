@@ -56,6 +56,22 @@ function toDateInputValue(v: unknown): string {
   return ''
 }
 
+/** What `<Field>` uses of the form, whose field names are not known here. */
+interface FormOfField {
+  register: (n: string, o?: { type: 'checkbox' | 'number' }) => Record<string, unknown>
+  labelProps: (n: string) => Record<string, unknown>
+  errorProps: (n: string) => Record<string, unknown>
+  fields: Record<
+    string,
+    {
+      error: () => unknown
+      touched: () => boolean
+      value: () => unknown
+      setValue: (v: unknown) => void
+    }
+  >
+}
+
 /**
  * Build the `<Field>` component bound to a feature's schema fields.
  *
@@ -84,20 +100,7 @@ export function createFieldComponent<TValues extends object>(
       )
     }
 
-    const form = props.form as unknown as {
-      register: (n: string, o?: { type: 'checkbox' | 'number' }) => Record<string, unknown>
-      labelProps: (n: string) => Record<string, unknown>
-      errorProps: (n: string) => Record<string, unknown>
-      fields: Record<
-        string,
-        {
-          error: () => unknown
-          touched: () => boolean
-          value: () => unknown
-          setValue: (v: unknown) => void
-        }
-      >
-    }
+    const form = props.form as unknown as FormOfField
     // Defined whenever we get past `form.register(name)` below, which throws
     // the actionable unknown-field error first.
     const state = form.fields[info.name]!
