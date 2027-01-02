@@ -2470,7 +2470,7 @@
         "axe-core": "^4.14.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [

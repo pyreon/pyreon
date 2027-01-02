@@ -48,6 +48,7 @@ const layers: [string, () => Promise<Layer>][] = [
 const path = (): string => '/docs/next'
 const entries = ['start', 'next', 'last'].map((name) => ({ title: name, url: `/docs/${name}`, group: 'Guide' }))
 const headings = [{ level: 2, text: 'one', slug: 'one' }]
+
 const first: blog.BlogPost = {
   slug: 'post',
   url: '/blog/post',
@@ -64,14 +65,17 @@ const first: blog.BlogPost = {
   readingMinutes: 1,
   entry: {} as blog.BlogPost['entry'],
 }
+
 const posts = [first]
 
 const commands = createCommands()
+
 commands.register([
   { id: 'copy', title: 'Copy' },
   { id: 'slow', title: 'Slow', children: () => new Promise(() => {}) },
   { id: 'broken', title: 'Broken', children: () => Promise.reject(new Error('offline')) },
 ])
+
 const paletteOn = (page?: string, typed = ''): Palette => {
   const palette = createPalette({ commands, hotkey: false, debounceMs: 0 })
   palette.open(page)
@@ -79,6 +83,7 @@ const paletteOn = (page?: string, typed = ''): Palette => {
 
   return palette
 }
+
 const flowOf = () =>
   flow.createFlow({
     nodes: [
