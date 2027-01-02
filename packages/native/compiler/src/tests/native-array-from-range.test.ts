@@ -72,8 +72,8 @@ describe('P1 — Array.from numeric-range form (`{ length: n }, (_, i) => …`)'
     expect(kt(intRange)).not.toContain('Array.from')
   })
 
-  it('Swift/Kotlin: a signal-valued length lowers (`0..<count` / `0 until count`)', () => {
-    expect(sw(dynRange)).toContain('(0..<count).map(')
+  it('Swift/Kotlin: a signal-valued length lowers (`0..<Swift.max(0, count)` / `0 until count`)', () => {
+    expect(sw(dynRange)).toContain('(0..<Swift.max(0, count)).map(')
     expect(kt(dynRange)).toContain('(0 until count).map(')
     expect(sw(dynRange)).not.toContain('Array.from')
     expect(kt(dynRange)).not.toContain('Array.from')

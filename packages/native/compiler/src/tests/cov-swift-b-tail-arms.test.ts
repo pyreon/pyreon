@@ -312,7 +312,7 @@ ${decl}
 
   it('Array(n).fill(v) reads the count from the Array() call; arr.fill(v) uses arr.count', () => {
     expect(m(`  const a = computed(() => Array(n()).fill(0))`)).toContain(
-      'Array(repeating: 0, count: n)',
+      'Array(repeating: 0, count: pyreonLength(n))',
     )
     expect(m(`  const a = computed(() => nums().fill(0))`)).toContain('count: nums.count')
   })

@@ -3717,7 +3717,7 @@ public func patternMarks(_ p: PyreonChartPattern, _ bounds: PyreonChartRect) -> 
     }
     let base = (p.angle ?? 45.0)
     let sets = p.kind == "cross" ? 2 : 1
-    for set in 0..<sets {
+    for set in 0..<Swift.max(0, sets) {
       let a = (set == 0 ? base : base + 90.0) * DEG
       let cosA = cos(Double(a))
       let sinA = sin(Double(a))
@@ -4002,10 +4002,10 @@ public func fixed(_ places: Int) -> (Double) -> String {
       let s = "\(pyreonNumberString(r))"
       let dot = pyreonIndexOf(s, ".")
       if dot < 0 {
-        return "\(s).\(String(repeating: "0", count: p))"
+        return "\(s).\(String(repeating: "0", count: pyreonLength(p)))"
       }
       let decimals = pyreonSub(pyreonSub(s.utf16.count, dot), 1)
-      return decimals >= p ? s : "\(s)\(String(repeating: "0", count: pyreonSub(p, decimals)))"
+      return decimals >= p ? s : "\(s)\(String(repeating: "0", count: pyreonLength(pyreonSub(p, decimals))))"
     }
   }
 
@@ -4021,7 +4021,7 @@ public func percent(_ places: Int = 0) -> (Double) -> String {
 
 public func padded(_ v: Double, _ width: Int) -> String {
     let s = "\(pyreonNumberString(pyreonRound(Double(v))))"
-    return s.utf16.count >= width ? s : "\(String(repeating: "0", count: pyreonSub(width, s.utf16.count)))\(s)"
+    return s.utf16.count >= width ? s : "\(String(repeating: "0", count: pyreonLength(pyreonSub(width, s.utf16.count))))\(s)"
   }
 
 public func formatDate(_ ms: Double, _ pattern: String) -> String {
@@ -4305,7 +4305,7 @@ public func barBand(_ spec: ChartSpec) -> Double {
     }
     let sorted = xs.filter({ v in isFiniteNumber(v) }).sorted(by: { a, b in (a - b) < 0 })
     var gap = 0.0
-    for i in 1..<sorted.count {
+    for i in 1..<Swift.max(1, sorted.count) {
       let d = sorted[i] - sorted[pyreonSub(i, 1)]
       if d > 0.0 && (gap == 0.0 || d < gap) {
         gap = d
@@ -4331,7 +4331,7 @@ public func bandFrame(_ spec: ChartSpec, _ plot: PyreonChartRect, _ horizontal: 
     let start = horizontal ? plot.y : plot.x
     let slot = span > 0.0 ? (band / span) * len : len
     var shifts: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let c = scaleLinear(dom, start, start + len, i < xs.count ? xs[i] : 0.0)
       shifts.append(isFiniteNumber(c) ? c - slot / 2.0 - (start + slot * Double(i)) : 0.0)
     }
@@ -4539,13 +4539,13 @@ public func smooth(_ points: [PyreonChartPt]) -> [PyreonChartPt] {
     }
     var dx: [Double] = []
     var slope: [Double] = []
-    for i in 0..<pyreonSub(n, 1) {
+    for i in 0..<Swift.max(0, pyreonSub(n, 1)) {
       let dxi = points[pyreonAdd(i, 1)].x - points[i].x
       dx.append(dxi)
       slope.append(dxi == 0.0 ? 0.0 : (points[pyreonAdd(i, 1)].y - points[i].y) / dxi)
     }
     var m = [slope[0]]
-    for i in 1..<pyreonSub(n, 1) {
+    for i in 1..<Swift.max(1, pyreonSub(n, 1)) {
       let s0 = slope[pyreonSub(i, 1)]
       let s1 = slope[i]
       if s0 * s1 <= 0.0 {
@@ -4559,11 +4559,11 @@ public func smooth(_ points: [PyreonChartPt]) -> [PyreonChartPt] {
     m.append(slope[pyreonSub(n, 2)])
     let steps = 16
     var out = [points[0]]
-    for i in 0..<pyreonSub(n, 1) {
+    for i in 0..<Swift.max(0, pyreonSub(n, 1)) {
       let p0 = points[i]
       let p1 = points[pyreonAdd(i, 1)]
       let h = dx[i]
-      for k in 1...steps {
+      for k in stride(from: 1, through: steps, by: 1) {
         let t = Double(k) / Double(steps)
         let t2 = t * t
         let t3 = t2 * t
@@ -4583,7 +4583,7 @@ public func step(_ points: [PyreonChartPt]) -> [PyreonChartPt] {
       return points
     }
     var out = [points[0]]
-    for i in 1..<n {
+    for i in 1..<Swift.max(1, n) {
       out.append(PyreonChartPt(x: points[i].x, y: points[pyreonSub(i, 1)].y))
       out.append(points[i])
     }
@@ -4620,7 +4620,7 @@ public func layoutArcsWith(_ slices: [Slice], _ cfg: ArcConfig) -> [ArcGeometry]
     var angles: [Double] = []
     var rest = cfg.sweep
     var bigSum = 0.0
-    for k in 0..<count {
+    for k in 0..<Swift.max(0, count) {
       let v = slices[kept[k]].value
       var a = cfg.rose == "area" ? cfg.sweep / Double(count) : total > 0.0 ? v * unit : unit
       if a < minPad {
@@ -4632,7 +4632,7 @@ public func layoutArcsWith(_ slices: [Slice], _ cfg: ArcConfig) -> [ArcGeometry]
       angles.append(a)
     }
     if rest < TAU {
-      for k in 0..<count {
+      for k in 0..<Swift.max(0, count) {
         let v = slices[kept[k]].value
         if rest <= 0.001 {
           angles[k] = cfg.sweep / Double(count)
@@ -4644,7 +4644,7 @@ public func layoutArcsWith(_ slices: [Slice], _ cfg: ArcConfig) -> [ArcGeometry]
       }
     }
     var at = cfg.start
-    for k in 0..<count {
+    for k in 0..<Swift.max(0, count) {
       let s = slices[kept[k]]
       let a = angles[k]
       let from = cfg.padAngle > a ? at + (dir * a) / 2.0 : at + dir * halfPad
@@ -4669,11 +4669,11 @@ public func arcPolygon(_ center: PyreonChartPt, _ outerR: Double, _ innerR: Doub
     let sweep = abs(end - start)
     let steps = max(2, ceil(Double((sweep / TAU) * 64.0)))
     var pts: [PyreonChartPt] = []
-    for i in 0...Int(ceil(Double(steps))) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(steps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(center, outerR, start + (sweep * Double(i)) / steps))
     }
     if innerR > 0.0 {
-      for i in stride(from: Int(floor(Double(steps))), through: 0, by: -1) {
+      for i in stride(from: pyreonFirstTurn(Double(steps), down: true), through: 0, by: -1) {
         pts.append(pointOnCircle(center, innerR, start + (sweep * Double(i)) / steps))
       }
     } else {
@@ -5070,7 +5070,7 @@ public func shiftOnY(_ list: [Int], _ ty: [Double], _ rh: Double, _ minBound: Do
     let half = rh / 2.0
     var p0: [Double] = []
     var lastPos = 0.0
-    for k in 0..<len {
+    for k in 0..<Swift.max(0, len) {
       let delta = start[k] - half - lastPos
       let y = delta < 0.0 ? start[k] - delta : start[k]
       p0.append(y)
@@ -5085,7 +5085,7 @@ public func shiftOnY(_ list: [Int], _ ty: [Double], _ rh: Double, _ minBound: Do
     let p5 = gapTop(p4) < 0.0 ? squeezeWhenBailout(p4, -gapTop(p4)) : p4
     let pos = gapBottom(p5) < 0.0 ? squeezeWhenBailout(p5, gapBottom(p5)) : p5
     var adjusted = false
-    for k in 0..<len {
+    for k in 0..<Swift.max(0, len) {
       if pos[k] != start[k] {
         adjusted = true
       }
@@ -5105,7 +5105,7 @@ public func squeezeGaps(_ pos0: [Double], _ rh: Double, _ d: Double, _ maxPct: D
     let len = pos0.count
     var gaps: [Double] = []
     var total = 0.0
-    for k in 1..<len {
+    for k in 1..<Swift.max(1, len) {
       let g = max(pos0[k] - pos0[pyreonSub(k, 1)] - rh, 0.0)
       gaps.append(g)
       total = total + g
@@ -5116,7 +5116,7 @@ public func squeezeGaps(_ pos0: [Double], _ rh: Double, _ d: Double, _ maxPct: D
     let pct = min(abs(d) / total, maxPct)
     var pos = pos0
     if d > 0.0 {
-      for k in 0..<pyreonSub(len, 1) {
+      for k in 0..<Swift.max(0, pyreonSub(len, 1)) {
         pos = shiftRange(pos, gaps[k] * pct, 0, pyreonAdd(k, 1))
       }
     } else {
@@ -5146,7 +5146,7 @@ public func squeezeWhenBailout(_ pos0: [Double], _ d: Double) -> [Double] {
     var rest = abs(d)
     let each = ceil(Double(rest / Double((pyreonSub(len, 1)))))
     var pos = pos0
-    for k in 0..<pyreonSub(len, 1) {
+    for k in 0..<Swift.max(0, pyreonSub(len, 1)) {
       pos = dir > 0.0 ? shiftRange(pos, each, 0, pyreonAdd(k, 1)) : shiftRange(pos, -each, pyreonSub(pyreonSub(len, k), 1), len)
       rest = rest - each
       if rest <= 0.0 {
@@ -5252,7 +5252,7 @@ public func radarAngles(_ count: Int) -> [Double] {
     if count <= 0 {
       return out
     }
-    for i in 0..<count {
+    for i in 0..<Swift.max(0, count) {
       out.append(RADAR_START + (Double.pi * 2.0 * Double(i)) / Double(count))
     }
     return out
@@ -5262,7 +5262,7 @@ public func radarPolygon(_ values: [Double], _ axes: [RadarAxis], _ center: Pyre
     let n = min(values.count, axes.count)
     let angles = radarAngles(n)
     var out: [PyreonChartPt] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let axisMax = axes[i].max
       let t = axisMax <= 0.0 ? 0.0 : max(0.0, min(1.0, values[i] / axisMax))
       out.append(pointOnCircle(center, radius * t, angles[i]))
@@ -5280,7 +5280,7 @@ public func renderRadar(_ axes: [RadarAxis], _ series: [RadarSeries], _ box: Pyr
     let radius = max(0.0, min(box.w, box.h) / 2.0 - pad)
     let center = PyreonChartPt(x: box.x + box.w / 2.0, y: box.y + box.h / 2.0)
     let angles = radarAngles(n)
-    for r in 1...opts.rings {
+    for r in stride(from: 1, through: opts.rings, by: 1) {
       let rr = (radius * Double(r)) / Double(opts.rings)
       var ring: [PyreonChartPt] = []
       for a in angles {
@@ -5306,7 +5306,7 @@ public func renderRadar(_ axes: [RadarAxis], _ series: [RadarSeries], _ box: Pyr
       out.append(PyreonDrawCmd(kind: "polyline", stroke: s.color, width: 2.0, points: closed))
     }
     if opts.showLabels {
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let at = pointOnCircle(center, radius + opts.fontSize * 1.2, angles[i])
         let dx = at.x - center.x
         let align = abs(dx) < 1.0 ? "middle" : dx > 0.0 ? "start" : "end"
@@ -5747,7 +5747,7 @@ public func intRatio(_ num: Double, _ den: Double) -> IntRatio {
     var k = 0
     var kd = 0.0
     let m = pows.count
-    for q in 0..<m {
+    for q in 0..<Swift.max(0, m) {
       let j = pyreonSub(pyreonSub(m, 1), q)
       let nd = kd + powsD[j]
       if nd * den <= num {
@@ -5778,7 +5778,7 @@ public func bandTicksY(_ categories: [String], _ plot: PyreonChartRect) -> [Tick
       return out
     }
     let bh = plot.h / Double(n)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(Tick(value: Double(i), pos: plot.y + bh * (Double(i) + 0.5), label: categories[i]))
     }
     return out
@@ -5791,7 +5791,7 @@ public func bandTicks(_ categories: [String], _ plot: PyreonChartRect) -> [Tick]
       return out
     }
     let bw = plot.w / Double(n)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(Tick(value: Double(i), pos: plot.x + bw * (Double(i) + 0.5), label: categories[i]))
     }
     return out
@@ -5808,7 +5808,7 @@ public func layoutBars(_ values: [Double], _ plot: PyreonChartRect, _ yDomain: D
     let bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let raw = values[i]
       let v = isFiniteNumber(raw) ? raw : zero
       let vy = yPx(yDomain, plot, v)
@@ -5826,7 +5826,7 @@ public func layoutSeriesPoints(_ values: [Double], _ plot: PyreonChartRect, _ yD
       return out
     }
     let band = plot.w / Double(n)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(PyreonChartPt(x: plot.x + band * Double(i) + band / 2.0, y: yPx(yDomain, plot, values[i])))
     }
     return out
@@ -5842,7 +5842,7 @@ public func layoutSeriesPointsEdge(_ values: [Double], _ plot: PyreonChartRect, 
       out.append(PyreonChartPt(x: plot.x + plot.w / 2.0, y: yPx(yDomain, plot, values[0])))
       return out
     }
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(PyreonChartPt(x: plot.x + (Double(i) / Double((pyreonSub(n, 1)))) * plot.w, y: yPx(yDomain, plot, values[i])))
     }
     return out
@@ -5855,7 +5855,7 @@ public func layoutSeriesPointsH(_ values: [Double], _ plot: PyreonChartRect, _ v
       return out
     }
     let band = plot.h / Double(n)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(PyreonChartPt(x: xPx(vDomain, plot, values[i]), y: plot.y + band * Double(i) + band / 2.0))
     }
     return out
@@ -5864,7 +5864,7 @@ public func layoutSeriesPointsH(_ values: [Double], _ plot: PyreonChartRect, _ v
 public func layoutSeriesPointsAt(_ values: [Double], _ xs: [Double], _ plot: PyreonChartRect, _ yDomain: Domain, _ xDomain: Domain) -> [PyreonChartPt] {
     let n = min(values.count, xs.count)
     var out: [PyreonChartPt] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(PyreonChartPt(x: xPx(xDomain, plot, xs[i]), y: yPx(yDomain, plot, values[i])))
     }
     return out
@@ -5881,7 +5881,7 @@ public func layoutBarsH(_ values: [Double], _ plot: PyreonChartRect, _ vDomain: 
     let bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let raw = values[i]
       let v = isFiniteNumber(raw) ? raw : zero
       let vx = xPx(vDomain, plot, v)
@@ -5907,7 +5907,7 @@ public func hitNearestX(_ points: [PyreonChartPt], _ px: Double) -> Int {
     }
     var best = 0
     var bestD = abs(points[0].x - px)
-    for i in 1..<points.count {
+    for i in 1..<Swift.max(1, points.count) {
       let d = abs(points[i].x - px)
       if d < bestD {
         bestD = d
@@ -5927,13 +5927,13 @@ public func stackLevels(_ seriesValues: [[Double]]) -> StackLevels {
     }
     var flatBase: [Double] = []
     var flatTop: [Double] = []
-    for _ in 0..<pyreonMul(k, n) {
+    for _ in 0..<Swift.max(0, pyreonMul(k, n)) {
       flatBase.append(Double.nan)
       flatTop.append(Double.nan)
     }
-    for s in 0..<k {
+    for s in 0..<Swift.max(0, k) {
       let own = seriesValues[s]
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let v = i < own.count ? own[i] : Double.nan
         if !isFiniteNumber(v) {
           continue
@@ -5954,10 +5954,10 @@ public func stackLevels(_ seriesValues: [[Double]]) -> StackLevels {
     }
     var bases: [[Double]] = []
     var tops: [[Double]] = []
-    for s in 0..<k {
+    for s in 0..<Swift.max(0, k) {
       var bRow: [Double] = []
       var tRow: [Double] = []
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         bRow.append(flatBase[pyreonAdd(pyreonMul(s, n), i)])
         tRow.append(flatTop[pyreonAdd(pyreonMul(s, n), i)])
       }
@@ -6004,7 +6004,7 @@ public func layoutStackLevels(_ levels: StackLevels, _ values: [[Double]], _ plo
     let band = plot.w / countOf(n)
     let bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     var fi = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       for s in 0..<levels.tops.count {
         let top = levels.tops[s][i]
         if !isFiniteNumber(top) {
@@ -6037,7 +6037,7 @@ public func layoutStackLevelsH(_ levels: StackLevels, _ values: [[Double]], _ pl
     let band = plot.h / countOf(n)
     let bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     var fi = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       for s in 0..<levels.tops.count {
         let top = levels.tops[s][i]
         if !isFiniteNumber(top) {
@@ -6083,9 +6083,9 @@ public func layoutGroupedBarsH(_ seriesValues: [[Double]], _ plot: PyreonChartRe
     let pitchH = barH * (1.0 + gapH)
     let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let gy = plot.y + band * Double(i) + (band - (barH + pitchH * (countOf(k) - 1.0))) / 2.0
-      for s in 0..<k {
+      for s in 0..<Swift.max(0, k) {
         let raw = (pyreonAt(seriesValues[s], i) ?? 0.0)
         let v = raw == raw ? raw : zero
         let vx = xPx(vDomain, plot, v)
@@ -6130,9 +6130,9 @@ public func layoutGroupedBars(_ seriesValues: [[Double]], _ plot: PyreonChartRec
     let pitchW = barW * (1.0 + gapW)
     let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let gx = plot.x + band * Double(i) + (band - (barW + pitchW * (countOf(k) - 1.0))) / 2.0
-      for s in 0..<k {
+      for s in 0..<Swift.max(0, k) {
         let raw = (pyreonAt(seriesValues[s], i) ?? 0.0)
         let v = isFiniteNumber(raw) ? raw : zero
         let vy = yPx(yDomain, plot, v)
@@ -6145,7 +6145,7 @@ public func layoutGroupedBars(_ seriesValues: [[Double]], _ plot: PyreonChartRec
 public func layoutScatter(_ xs: [Double], _ ys: [Double], _ plot: PyreonChartRect, _ xDomain: Domain, _ yDomain: Domain) -> [PyreonChartPt] {
     let n = min(xs.count, ys.count)
     var out: [PyreonChartPt] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(PyreonChartPt(x: xPx(xDomain, plot, xs[i]), y: yPx(yDomain, plot, ys[i])))
     }
     return out
@@ -6159,7 +6159,7 @@ public func normalizeStack(_ seriesValues: [[Double]]) -> [[Double]] {
       }
     }
     var totals: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       var sum = 0.0
       for s in seriesValues {
         let v = i < s.count ? s[i] : 0.0
@@ -6192,7 +6192,7 @@ public func layoutWaterfall(_ values: [Double], _ plot: PyreonChartRect, _ yDoma
     let band = plot.w / Double(n)
     let bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
     var acc = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let v = values[i]
       if !isFiniteNumber(v) {
         continue
@@ -6232,7 +6232,7 @@ public func symbolPoints(_ cell: PyreonChartRect, _ symbol: String) -> [PyreonCh
       let cx = cell.x + cell.w / 2.0
       let cy = cell.y + cell.h / 2.0
       var pts: [PyreonChartPt] = []
-      for i in 0..<POLYGON_CIRCLE_SIDES {
+      for i in 0..<Swift.max(0, POLYGON_CIRCLE_SIDES) {
         let a = (Double.pi * 2.0 * Double(i)) / Double(POLYGON_CIRCLE_SIDES)
         pts.append(PyreonChartPt(x: cx + cos(Double(a)) * r, y: cy + sin(Double(a)) * r))
       }
@@ -6324,22 +6324,22 @@ public func sausagePolygon(_ center: PyreonChartPt, _ outer: Double, _ inner: Do
     var pts: [PyreonChartPt] = []
     let capSteps = 12
     let c0 = PyreonChartPt(x: center.x + cos(Double(lo)) * mid, y: center.y + sin(Double(lo)) * mid)
-    for i in 0...capSteps {
+    for i in stride(from: 0, through: capSteps, by: 1) {
       let phi = lo + Double.pi + (Double.pi * Double(i)) / Double(capSteps)
       pts.append(PyreonChartPt(x: c0.x + cos(Double(phi)) * dr, y: c0.y + sin(Double(phi)) * dr))
     }
     let sweep = hi - lo
     let steps = max(2, ceil(Double((sweep / (Double.pi * 2.0)) * 64.0)))
-    for i in 0...Int(ceil(Double(steps))) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(steps), inclusive: true), by: 1) {
       let a = lo + (sweep * Double(i)) / steps
       pts.append(PyreonChartPt(x: center.x + cos(Double(a)) * r, y: center.y + sin(Double(a)) * r))
     }
     let c1 = PyreonChartPt(x: center.x + cos(Double(hi)) * mid, y: center.y + sin(Double(hi)) * mid)
-    for i in 0...capSteps {
+    for i in stride(from: 0, through: capSteps, by: 1) {
       let phi = hi + (Double.pi * Double(i)) / Double(capSteps)
       pts.append(PyreonChartPt(x: c1.x + cos(Double(phi)) * dr, y: c1.y + sin(Double(phi)) * dr))
     }
-    for i in stride(from: Int(floor(Double(steps))), through: 0, by: -1) {
+    for i in stride(from: pyreonFirstTurn(Double(steps), down: true), through: 0, by: -1) {
       let a = lo + (sweep * Double(i)) / steps
       pts.append(PyreonChartPt(x: center.x + cos(Double(a)) * r0, y: center.y + sin(Double(a)) * r0))
     }
@@ -6372,7 +6372,7 @@ public func renderDial(_ spec: DialSpec, _ center: PyreonChartPt, _ r: Double, _
     let step = span / Double(spec.splitNumber)
     let subStep = step / Double(spec.tickSplit)
     var angle = start
-    for i in 0...spec.splitNumber {
+    for i in stride(from: 0, through: spec.splitNumber, by: 1) {
       let ux = cos(Double(angle))
       let uy = sin(Double(angle))
       if spec.splitShow {
@@ -6411,7 +6411,7 @@ public func renderDial(_ spec: DialSpec, _ center: PyreonChartPt, _ r: Double, _
       }
       if spec.tickShow && i != spec.splitNumber {
         let d = spec.tickDistance != 0.0 ? spec.tickDistance + spec.lineWidth : spec.lineWidth
-        for j in 0...spec.tickSplit {
+        for j in stride(from: 0, through: spec.tickSplit, by: 1) {
           let tx = cos(Double(angle))
           let ty = sin(Double(angle))
           let stroke = spec.tickColor == "auto" ? dialColor(spec.stops, (Double(i) + Double(j) / Double(spec.tickSplit)) / Double(spec.splitNumber)) : spec.tickColor
@@ -6488,7 +6488,7 @@ public func renderDial(_ spec: DialSpec, _ center: PyreonChartPt, _ r: Double, _
     }
     let count = spec.data.count
     var ring = 0.0
-    for i in 0..<count {
+    for i in 0..<Swift.max(0, count) {
       let d = spec.data[i]
       let f = fraction(d.value, spec.min, spec.max)
       let auto = dialColor(spec.stops, f)
@@ -6560,7 +6560,7 @@ public func pointAlong(_ pts: [PyreonChartPt], _ dist: Double) -> PyreonChartPt 
       return PyreonChartPt(x: 0.0, y: 0.0)
     }
     var remaining = dist
-    for i in 1..<pts.count {
+    for i in 1..<Swift.max(1, pts.count) {
       let a = pts[pyreonSub(i, 1)]
       let b = pts[i]
       let seg = sqrt(Double((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)))
@@ -6580,7 +6580,7 @@ public func subPath(_ pts: [PyreonChartPt], _ from: Double, _ to: Double) -> [Py
     }
     out.append(pointAlong(pts, from))
     var walked = 0.0
-    for i in 1..<pts.count {
+    for i in 1..<Swift.max(1, pts.count) {
       let a = pts[pyreonSub(i, 1)]
       let b = pts[i]
       walked = walked + sqrt(Double((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)))
@@ -6594,7 +6594,7 @@ public func subPath(_ pts: [PyreonChartPt], _ from: Double, _ to: Double) -> [Py
 
 public func pathLength(_ pts: [PyreonChartPt]) -> Double {
     var total = 0.0
-    for i in 1..<pts.count {
+    for i in 1..<Swift.max(1, pts.count) {
       let a = pts[pyreonSub(i, 1)]
       let b = pts[i]
       total = total + sqrt(Double((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)))
@@ -6945,15 +6945,15 @@ public func endLabelReserve(_ spec: ChartSpec, _ measure: (String, Double) -> Do
 public func spreadLabels(_ ys: [Double], _ gap: Double, _ top: Double, _ bottom: Double) -> [Double] {
     let n = ys.count
     var order: [Int] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       order.append(i)
     }
     order.sort(by: { a, b in (ys[a] - ys[b]) < 0 })
     var placed: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       placed.append(ys[i])
     }
-    for k in 1..<n {
+    for k in 1..<Swift.max(1, n) {
       let prev = placed[order[pyreonSub(k, 1)]]
       if placed[order[k]] < prev + gap {
         placed[order[k]] = prev + gap
@@ -6962,11 +6962,11 @@ public func spreadLabels(_ ys: [Double], _ gap: Double, _ top: Double, _ bottom:
     if n > 0 {
       let over = placed[order[pyreonSub(n, 1)]] - bottom
       if over > 0.0 {
-        for k in 0..<n {
+        for k in 0..<Swift.max(0, n) {
           placed[order[k]] = placed[order[k]] - over
         }
       }
-      for k in 0..<n {
+      for k in 0..<Swift.max(0, n) {
         if placed[order[k]] < top {
           placed[order[k]] = top
         }
@@ -7114,7 +7114,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let cut = Double(span) * progress
       let whole = floor(Double(cut))
       var outPts: [PyreonChartPt] = []
-      for i in 0...Int(ceil(Double(whole))) {
+      for i in stride(from: 0, through: pyreonLastTurn(Double(whole), inclusive: true), by: 1) {
         outPts.append(pts[i])
       }
       let frac = cut - whole
@@ -7603,7 +7603,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       var idx = -1
       if m.at == "max" {
         idx = 0
-        for i in 1..<n {
+        for i in 1..<Swift.max(1, n) {
           if s.values[i] > s.values[idx] {
             idx = i
           }
@@ -7611,7 +7611,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       } else {
         if m.at == "min" {
           idx = 0
-          for i in 1..<n {
+          for i in 1..<Swift.max(1, n) {
             if s.values[i] < s.values[idx] {
               idx = i
             }
@@ -7619,12 +7619,12 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         } else {
           if m.at == "average" {
             var sum = 0.0
-            for i in 0..<n {
+            for i in 0..<Swift.max(0, n) {
               sum = sum + s.values[i]
             }
             let mean = sum / Double(n)
             idx = 0
-            for i in 1..<n {
+            for i in 1..<Swift.max(1, n) {
               if abs(s.values[i] - mean) < abs(s.values[idx] - mean) {
                 idx = i
               }
@@ -7633,7 +7633,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             let rawAt = (m.atIndex ?? -1.0)
             if m.atIndex != nil {
               var jf = 0.0
-              for j in 0..<n {
+              for j in 0..<Swift.max(0, n) {
                 if jf <= rawAt {
                   idx = j
                 }
@@ -7715,7 +7715,7 @@ public func tickLines(_ ticks: [Tick], _ vertical: Bool, _ plot: PyreonChartRect
 public func minorLines(_ ticks: [Tick], _ n: Double, _ vertical: Bool, _ plot: PyreonChartRect, _ stroke: String) -> [PyreonDrawCmd] {
     var mid: [Tick] = []
     let parts = floor(Double(n))
-    for i in 1..<ticks.count {
+    for i in 1..<Swift.max(1, ticks.count) {
       let a = ticks[pyreonSub(i, 1)]
       let b = ticks[i]
       var k = 1.0
@@ -7753,7 +7753,7 @@ public func splitRuns(_ values: [Double], _ place: ([Double]) -> [PyreonChartPt]
       } else {
         if runStart >= 0 {
           var run: [PyreonChartPt] = []
-          for j in runStart..<i {
+          for j in runStart..<Swift.max(runStart, i) {
             run.append(pts[j])
           }
           runs.append(run)
@@ -7763,7 +7763,7 @@ public func splitRuns(_ values: [Double], _ place: ([Double]) -> [PyreonChartPt]
     }
     if runStart >= 0 {
       var run: [PyreonChartPt] = []
-      for j in runStart..<pts.count {
+      for j in runStart..<Swift.max(runStart, pts.count) {
         run.append(pts[j])
       }
       runs.append(run)
@@ -7995,7 +7995,7 @@ public func renderCandles(_ candles: [Ohlc], _ plot: PyreonChartRect, _ domain: 
     let bw = band * ratio
     let y0 = plot.y + plot.h
     var iF = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let c = candles[i]
       let cx = plot.x + band * iF + band / 2.0
       let color = c.close >= c.`open` ? up : down
@@ -8025,7 +8025,7 @@ public func hitCandle(_ count: Int, _ plot: PyreonChartRect, _ px: Double, _ py:
     let target = (px - plot.x) / band
     var i = 0
     var jf = 0.0
-    for j in 0..<count {
+    for j in 0..<Swift.max(0, count) {
       if jf <= target {
         i = j
       }
@@ -8040,7 +8040,7 @@ public func buildHeatGrid(_ cols: [String], _ rows: [String], _ colOf: [Double],
     var cellCol: [Double] = []
     var cellRow: [Double] = []
     var cellVal: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let c = colOf[i]
       let r = rowOf[i]
       if c < 0.0 || r < 0.0 {
@@ -8127,7 +8127,7 @@ public func rampColor(_ stops: [String], _ t: Double) -> String {
     var b = stops[1]
     var iF = 0.0
     let last = pyreonSub(n, 1)
-    for i in 0..<last {
+    for i in 0..<Swift.max(0, last) {
       if iF == idx {
         a = stops[i]
         b = stops[pyreonAdd(i, 1)]
@@ -8676,12 +8676,12 @@ public func layoutFunnel(_ stages: [FunnelStage], _ plot: PyreonChartRect, _ opt
     let align = (options?.align ?? "center")
     var order: [Int] = []
     var nf = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       order.append(i)
       nf = nf + 1.0
     }
     if sort != "none" {
-      for i in 1..<n {
+      for i in 1..<Swift.max(1, n) {
         let cur = order[i]
         var j = pyreonSub(i, 1)
         while j >= 0 {
@@ -8705,7 +8705,7 @@ public func layoutFunnel(_ stages: [FunnelStage], _ plot: PyreonChartRect, _ opt
     }
     let stageH = (plot.h - gap * (nf - 1.0)) / nf
     var kf = 0.0
-    for k in 0..<n {
+    for k in 0..<Swift.max(0, n) {
       let idx = order[k]
       let next = pyreonAdd(k, 1) < n ? order[pyreonAdd(k, 1)] : -1
       let topRatio = maxV <= 0.0 ? 1.0 : stages[idx].value / maxV
@@ -8898,7 +8898,7 @@ public func orderByValue(_ children: [TreeNode]) -> [Int] {
       order.append(i)
       vals.append(nodeValue(children[i]))
     }
-    for i in 1..<order.count {
+    for i in 1..<Swift.max(1, order.count) {
       let cur = order[i]
       let cv = vals[cur]
       var j = pyreonSub(i, 1)
@@ -9487,12 +9487,12 @@ public func layoutRiver(_ series: [RiverSeries], _ box: PyreonChartRect, _ optio
     let nF = Double(n)
     var xs: [Double] = []
     var iF = 0.0
-    for _ in 0..<n {
+    for _ in 0..<Swift.max(0, n) {
       xs.append(nF <= 1.0 ? plot.x + plot.w / 2.0 : plot.x + (plot.w * iF) / (nF - 1.0))
       iF = iF + 1.0
     }
     var totals: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       var t = 0.0
       for s in series {
         t = t + riverValue(s, i)
@@ -9507,7 +9507,7 @@ public func layoutRiver(_ series: [RiverSeries], _ box: PyreonChartRect, _ optio
     var lo = 0.0
     var hi = 1.0
     var seen = false
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let b = base[i]
       let top = b + totals[i]
       if !seen || b < lo {
@@ -9532,7 +9532,7 @@ public func layoutRiver(_ series: [RiverSeries], _ box: PyreonChartRect, _ optio
       var bottom: [PyreonChartPt] = []
       var widest = 0.0
       var widestAt = 0
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let v = riverValue(s, i)
         let b = cursor[i]
         bottom.append(PyreonChartPt(x: xs[i], y: plot.y + plot.h - ((b - lo) / (hi - lo)) * plot.h))
@@ -9573,7 +9573,7 @@ public func smoothPoints(_ pts: [PyreonChartPt]) -> [PyreonChartPt] {
       return out
     }
     out.append(pts[0])
-    for i in 0..<pyreonSub(pts.count, 1) {
+    for i in 0..<Swift.max(0, pyreonSub(pts.count, 1)) {
       let p1 = pts[i]
       let p2 = pts[pyreonAdd(i, 1)]
       let p0 = i > 0 ? pts[pyreonSub(i, 1)] : p1
@@ -9811,7 +9811,7 @@ public func ribbonPolygon(_ layout: ChordLayout, _ r: ChordRibbon, _ progress: D
     var pts: [PyreonChartPt] = []
     let sSweep = r.sourceEnd - r.sourceStart
     let sSteps = max(2, ceil(Double((abs(sSweep) / CHORD_TAU) * 64.0)))
-    for i in 0...Int(ceil(Double(sSteps))) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(sSteps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(c, inner, r.sourceStart + (sSweep * Double(i)) / sSteps))
     }
     let a = pointOnCircle(c, inner, r.sourceEnd)
@@ -9821,7 +9821,7 @@ public func ribbonPolygon(_ layout: ChordLayout, _ r: ChordRibbon, _ progress: D
     }
     let tSweep = r.targetEnd - r.targetStart
     let tSteps = max(2, ceil(Double((abs(tSweep) / CHORD_TAU) * 64.0)))
-    for i in 0...Int(ceil(Double(tSteps))) {
+    for i in stride(from: 0, through: pyreonLastTurn(Double(tSteps), inclusive: true), by: 1) {
       pts.append(pointOnCircle(c, inner, r.targetStart + (tSweep * Double(i)) / tSteps))
     }
     let a2 = pointOnCircle(c, inner, r.targetEnd)
@@ -9839,7 +9839,7 @@ public func quadPoints(_ from: PyreonChartPt, _ control: PyreonChartPt, _ to: Py
     let my = (from.y + to.y) / 2.0
     let cx = mx + (control.x - mx) * progress
     let cy = my + (control.y - my) * progress
-    for i in 1...steps {
+    for i in stride(from: 1, through: steps, by: 1) {
       let t = Double(i) / Double(steps)
       let u = 1.0 - t
       let x = u * u * from.x + 2.0 * u * t * cx + t * t * to.x
@@ -9977,7 +9977,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
     let columnsF = Double(columns.count)
     var stackTop: [Double] = []
     for _ in 0..<columns.count {
-      for _ in 0..<n {
+      for _ in 0..<Swift.max(0, n) {
         stackTop.append(0.0)
       }
     }
@@ -9994,7 +9994,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
           }
         }
       }
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         if i >= s.values.count {
           continue
         }
@@ -10029,7 +10029,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
     var categoryLabels: [PolarCategoryLabel] = []
     var running: [Double] = []
     for _ in 0..<columns.count {
-      for _ in 0..<n {
+      for _ in 0..<Swift.max(0, n) {
         running.append(0.0)
       }
     }
@@ -10051,7 +10051,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         }
         let color = (s.color ?? paletteAt(palette, si))
         var iF = 0.0
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           if i < s.values.count {
             let v = s.values[i]
             if isFiniteNumber(v) {
@@ -10076,7 +10076,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         let color = (s.color ?? paletteAt(palette, si))
         var points: [PolarPoint] = []
         var iF = 0.0
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           if i < s.values.count {
             let v = s.values[i]
             if isFiniteNumber(v) {
@@ -10089,7 +10089,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         lines.append(PolarLine(series: si, color: color, points: points, scatter: s.kind == "scatter", radius: (s.radius ?? (s.kind == "scatter" ? 4.0 : 2.5))))
       }
       var iF = 0.0
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let a = start + dir * slot * (iF + 0.5)
         let at = pointOnCircle(center, outerR + fontSize * 0.6, a)
         let c = cos(Double(a))
@@ -10112,7 +10112,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         }
         let color = (s.color ?? paletteAt(palette, si))
         var iF = 0.0
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           if i < s.values.count {
             let v = s.values[i]
             if isFiniteNumber(v) {
@@ -10135,7 +10135,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         let color = (s.color ?? paletteAt(palette, si))
         var points: [PolarPoint] = []
         var iF = 0.0
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           if i < s.values.count {
             let v = s.values[i]
             if isFiniteNumber(v) {
@@ -10147,7 +10147,7 @@ public func layoutPolar(_ axes: PolarAxes, _ series: [PolarSeries], _ box: Pyreo
         lines.append(PolarLine(series: si, color: color, points: points, scatter: s.kind == "scatter", radius: (s.radius ?? (s.kind == "scatter" ? 4.0 : 2.5))))
       }
       var iF = 0.0
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         categoryLabels.append(PolarCategoryLabel(text: axes.categories[i], at: PyreonChartPt(x: center.x + 4.0, y: center.y - (innerR + ring * (iF + 0.5))), align: "start"))
         iF = iF + 1.0
       }
@@ -10330,7 +10330,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
     }
     let n = nodes.count
     var depth: [Int] = []
-    for _ in 0..<n {
+    for _ in 0..<Swift.max(0, n) {
       depth.append(0)
     }
     var live: [Bool] = []
@@ -10374,20 +10374,20 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
       flowV.append(keptV[k])
     }
     var maxDepth = 0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       if depth[i] > maxDepth {
         maxDepth = depth[i]
       }
     }
     if align == "justify" {
       var hasOut: [Bool] = []
-      for _ in 0..<n {
+      for _ in 0..<Swift.max(0, n) {
         hasOut.append(false)
       }
       for s in flowS {
         hasOut[s] = true
       }
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         if !hasOut[i] {
           depth[i] = maxDepth
         }
@@ -10395,7 +10395,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
     }
     var inSum: [Double] = []
     var outSum: [Double] = []
-    for _ in 0..<n {
+    for _ in 0..<Swift.max(0, n) {
       inSum.append(0.0)
       outSum.append(0.0)
     }
@@ -10404,15 +10404,15 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
       inSum[flowT[k]] = inSum[flowT[k]] + flowV[k]
     }
     var value: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       value.append(inSum[i] > outSum[i] ? inSum[i] : outSum[i])
     }
     var ky = 0.0
     var kySeen = false
-    for d in 0...maxDepth {
+    for d in stride(from: 0, through: maxDepth, by: 1) {
       var total = 0.0
       var members = 0.0
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         if depth[i] != d {
           continue
         }
@@ -10431,13 +10431,13 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
     let maxDepthF = Double(maxDepth)
     var y0: [Double] = []
     var hgt: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       y0.append(0.0)
       hgt.append(value[i] * ky)
     }
-    for d in 0...maxDepth {
+    for d in stride(from: 0, through: maxDepth, by: 1) {
       var y = box.y
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         if depth[i] != d {
           continue
         }
@@ -10446,7 +10446,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
       }
     }
     var itF = 0.0
-    for _ in 0..<Int(ceil(Double(iterations))) {
+    for _ in stride(from: 0, through: pyreonLastTurn(Double(iterations), inclusive: false), by: 1) {
       let alpha = 0.99 - itF * (0.99 / (iterations > 1.0 ? iterations : 1.0))
       for pass in 0..<2 {
         let forward = pass == 0
@@ -10456,7 +10456,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
         var d = dStart
         var more = forward ? d <= dEnd : d >= dEnd
         while more {
-          for i in 0..<n {
+          for i in 0..<Swift.max(0, n) {
             if depth[i] != d {
               continue
             }
@@ -10476,12 +10476,12 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
             }
           }
           var col: [Int] = []
-          for i in 0..<n {
+          for i in 0..<Swift.max(0, n) {
             if depth[i] == d {
               col.append(i)
             }
           }
-          for a in 1..<col.count {
+          for a in 1..<Swift.max(1, col.count) {
             let cur = col[a]
             let cc = y0[cur] + hgt[cur] / 2.0
             var b = pyreonSub(a, 1)
@@ -10517,14 +10517,14 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
       itF = itF + 1.0
     }
     var outNodes: [SankeyLayoutNode] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let depthF = Double(depth[i])
       let x = maxDepthF <= 0.0 ? box.x : box.x + ((box.w - nodeWidth) * depthF) / maxDepthF
       outNodes.append(SankeyLayoutNode(name: nodes[i].name, index: i, depth: depth[i], value: value[i], rect: PyreonChartRect(x: x, y: y0[i], w: nodeWidth, h: hgt[i]), color: (nodes[i].color ?? paletteAt(palette, i))))
     }
     var outCursor: [Double] = []
     var inCursor: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       outCursor.append(y0[i])
       inCursor.append(y0[i])
     }
@@ -10538,7 +10538,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
     for k in 0..<flowS.count {
       orderOut.append(k)
     }
-    for a in 1..<orderOut.count {
+    for a in 1..<Swift.max(1, orderOut.count) {
       let cur = orderOut[a]
       let ct = y0[flowT[cur]] + hgt[flowT[cur]] / 2.0
       var b = pyreonSub(a, 1)
@@ -10561,7 +10561,7 @@ public func layoutSankey(_ nodes: [SankeyNode], _ links: [SankeyLink], _ box: Py
     for k in 0..<flowS.count {
       orderIn.append(k)
     }
-    for a in 1..<orderIn.count {
+    for a in 1..<Swift.max(1, orderIn.count) {
       let cur = orderIn[a]
       let cs = y0[flowS[cur]] + hgt[flowS[cur]] / 2.0
       var b = pyreonSub(a, 1)
@@ -10752,7 +10752,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
     var px: [Double] = []
     var py: [Double] = []
     var radius: [Double] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       px.append(cx)
       py.append(cy)
       let v = (nodes[i].value ?? -1.0)
@@ -10762,7 +10762,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
       let half = (box.w < box.h ? box.w : box.h) / 2.0 - base
       let R = half < 0.0 ? 0.0 : half
       var iF = 0.0
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let ang = -Double.pi / 2.0 + (nF <= 0.0 ? 0.0 : (iF / nF) * GRAPH_TAU)
         px[i] = cx + cos(Double(ang)) * R
         py[i] = cy + sin(Double(ang)) * R
@@ -10795,7 +10795,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
         let spanX = maxX - minX
         let spanY = maxY - minY
         let pad = base
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           let fx = spanX <= 0.0 ? 0.5 : (((nodes[i].x ?? 0.0)) - minX) / spanX
           let fy = spanY <= 0.0 ? 0.5 : (((nodes[i].y ?? 0.0)) - minY) / spanY
           px[i] = box.x + pad + (box.w - pad * 2.0) * fx
@@ -10814,7 +10814,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
         let pullX = box.w <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.w
         let pullY = box.h <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.h
         let spread = (box.w < box.h ? box.w : box.h) / 3.0
-        for i in 0..<n {
+        for i in 0..<Swift.max(0, n) {
           seed = graphNextSeed(seed)
           px[i] = cx + (seed / GRAPH_LCG_M - 0.5) * spread
           seed = graphNextSeed(seed)
@@ -10824,18 +10824,18 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
         let cool = iterations <= 0.0 ? 0.0 : temp / iterations
         var dx: [Double] = []
         var dy: [Double] = []
-        for _ in 0..<n {
+        for _ in 0..<Swift.max(0, n) {
           dx.append(0.0)
           dy.append(0.0)
         }
         var it = 0.0
         while it < iterations {
-          for i in 0..<n {
+          for i in 0..<Swift.max(0, n) {
             dx[i] = 0.0
             dy[i] = 0.0
           }
-          for i in 0..<n {
-            for j in pyreonAdd(i, 1)..<n {
+          for i in 0..<Swift.max(0, n) {
+            for j in stride(from: pyreonAdd(i, 1), to: n, by: 1) {
               var ddx = px[i] - px[j]
               var ddy = py[i] - py[j]
               var d = sqrt(Double(ddx * ddx + ddy * ddy))
@@ -10870,7 +10870,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
             dx[l.target] = dx[l.target] + fx
             dy[l.target] = dy[l.target] + fy
           }
-          for i in 0..<n {
+          for i in 0..<Swift.max(0, n) {
             dx[i] = dx[i] + (cx - px[i]) * pullX
             dy[i] = dy[i] + (cy - py[i]) * pullY
             let d = sqrt(Double(dx[i] * dx[i] + dy[i] * dy[i]))
@@ -10902,7 +10902,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
       }
     }
     var outNodes: [GraphLayoutNode] = []
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let nd = nodes[i]
       let cat = nd.category
       let color = (nd.color ?? paletteAt(palette, (cat ?? i)))
@@ -11554,7 +11554,7 @@ public func reversedRing(_ ring: [PyreonChartPt]) -> [PyreonChartPt] {
 
 public func bridgeOne(_ ring: [PyreonChartPt], _ hole: [PyreonChartPt], _ all: [[PyreonChartPt]]) -> [PyreonChartPt] {
     var mi = 0
-    for k in 1..<hole.count {
+    for k in 1..<Swift.max(1, hole.count) {
       if hole[k].x > hole[mi].x {
         mi = k
       }
@@ -11582,14 +11582,14 @@ public func bridgeOne(_ ring: [PyreonChartPt], _ hole: [PyreonChartPt], _ all: [
         continue
       }
       var out: [PyreonChartPt] = []
-      for k in 0...best {
+      for k in stride(from: 0, through: best, by: 1) {
         out.append(ring[k])
       }
       for k in 0..<hole.count {
         out.append(hole[pyreonRem((pyreonAdd(mi, k)), hole.count)])
       }
       out.append(m)
-      for k in best..<ring.count {
+      for k in best..<Swift.max(best, ring.count) {
         out.append(ring[k])
       }
       return out
@@ -12066,7 +12066,7 @@ public func flowRuns(_ layout: GeoLayout, _ f: GeoFlow, _ samples: Double, _ pro
 
 public func runBetween(_ pts: [PyreonChartPt], _ from: Int, _ to: Int) -> [PyreonChartPt] {
     var out: [PyreonChartPt] = []
-    for k in from..<to {
+    for k in from..<Swift.max(from, to) {
       out.append(pts[k])
     }
     return out
@@ -12773,7 +12773,7 @@ public func layoutParallel(_ axes: [ParallelAxis], _ rows: [[Double]], _ box: Py
     let nF = Double(n)
     var outAxes: [ParallelLayoutAxis] = []
     var aF = 0.0
-    for a in 0..<n {
+    for a in 0..<Swift.max(0, n) {
       let axis = axes[a]
       let x = n <= 1 ? box.x + box.w / 2.0 : box.x + (box.w * aF) / (nF - 1.0)
       let isCat = axis.type == "category"
@@ -12836,7 +12836,7 @@ public func layoutParallel(_ axes: [ParallelAxis], _ rows: [[Double]], _ box: Py
       let row = rows[i]
       var points: [PyreonChartPt] = []
       var present: [Bool] = []
-      for a in 0..<n {
+      for a in 0..<Swift.max(0, n) {
         let v = a < row.count ? row[a] : Double.nan
         let placed = parallelPlace(outAxes[a], v)
         points.append(PyreonChartPt(x: outAxes[a].x, y: placed.y))
@@ -12882,7 +12882,7 @@ public func renderParallel(_ layout: ParallelLayout, _ options: ParallelOptions?
           if !visible && runStart >= 0 {
             if pyreonSub(i, runStart) >= 2 {
               var run: [PyreonChartPt] = []
-              for k in runStart..<i {
+              for k in runStart..<Swift.max(runStart, i) {
                 run.append(line.points[k])
               }
               out.append(PyreonDrawCmd(kind: "polyline", stroke: stroke, width: w, points: run))
@@ -12893,7 +12893,7 @@ public func renderParallel(_ layout: ParallelLayout, _ options: ParallelOptions?
         }
         if runStart >= 0 && pyreonSub(line.points.count, runStart) >= 2 {
           var run: [PyreonChartPt] = []
-          for k in runStart..<line.points.count {
+          for k in runStart..<Swift.max(runStart, line.points.count) {
             run.append(line.points[k])
           }
           out.append(PyreonDrawCmd(kind: "polyline", stroke: stroke, width: w, points: run))
@@ -12931,7 +12931,7 @@ public func hitParallelIndex(_ layout: ParallelLayout, _ px: Double, _ py: Doubl
     var bestD = tol
     for k in 0..<layout.lines.count {
       let line = layout.lines[k]
-      for i in 1..<line.points.count {
+      for i in 1..<Swift.max(1, line.points.count) {
         if !line.present[pyreonSub(i, 1)] || !line.present[i] {
           continue
         }
@@ -13117,7 +13117,7 @@ public func fiveNumber(_ values: [Double]) -> FiveNumber {
       let pos = p * (Double(n) - 1.0)
       var lo = 0
       var jf = 1.0
-      for k in 1..<n {
+      for k in 1..<Swift.max(1, n) {
         if jf <= pos {
           lo = k
         }
@@ -13204,7 +13204,7 @@ public func renderBoxplot(_ rows: [FiveNumber], _ plot: PyreonChartRect, _ domai
     let band = plot.w / Double(n)
     let bw = band * ratio
     let yOf = { (v: Double) -> Double in scaleLinear(domain, plot.y + plot.h, plot.y, v) }
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let r = rows[i]
       let cx = plot.x + band * Double(i) + band / 2.0
       let yMed = yOf(r.median)
@@ -13237,7 +13237,7 @@ public func hitBox(_ count: Int, _ plot: PyreonChartRect, _ px: Double, _ py: Do
     let band = plot.w / Double(count)
     var idx = 0
     var jf = 1.0
-    for k in 1..<count {
+    for k in 1..<Swift.max(1, count) {
       if plot.x + band * jf <= px {
         idx = k
       }
@@ -13284,7 +13284,7 @@ public func heatGridFrom(_ xs: [String], _ ys: [String], _ values: [Double]) -> 
     var rowOf: [Double] = []
     var vals: [Double] = []
     let n = xs.count
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let x = xs[i]
       var ci = -1.0
       var cf = 0.0
@@ -14540,7 +14540,7 @@ public func renderSliderZoom(_ values: [Double], _ win: ZoomWindow, _ strip: Pyr
       let gaps = n > 1 ? Double(pyreonSub(n, 1)) : 0.0
       let step = strip.w / gaps
       var px = strip.x
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let v = values[i]
         let u = !isFiniteNumber(v) ? lo : v
         let f = b > a ? (u - a) / (b - a) : 0.5
@@ -14704,7 +14704,7 @@ public func pointInBrushArea(_ area: BrushArea, _ x: Double, _ y: Double) -> Boo
         n = pyreonAdd(n, 1)
       }
       var j = pyreonSub(n, 1)
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         let a = area.points[i]
         let b = area.points[j]
         let aAbove = a.y > y
@@ -14936,7 +14936,7 @@ public func applyChartAction(_ s: ChartActionState, _ a: ChartActionInput) -> Ch
     if t == "legendInverseSelect" {
       let n = a.series >= 0 ? a.series : s.seriesCount
       var next: [Int] = []
-      for i in 0..<n {
+      for i in 0..<Swift.max(0, n) {
         if !has(s.hidden, i) {
           next.append(i)
         }
@@ -15221,7 +15221,7 @@ public func chartTable(_ input: A11yInput, _ limit: Int = -1) -> A11yTable {
     let n = chartRowCount(input)
     let count = limit >= 0 && limit < n ? limit : n
     var rows: [[String]] = []
-    for i in 0..<count {
+    for i in 0..<Swift.max(0, count) {
       rows.append(chartTableRow(input, i))
     }
     return A11yTable(headers: headers, rows: rows, total: n)
@@ -15285,7 +15285,7 @@ public func smaValues(_ values: [Double], _ window: Int) -> [Double] {
     var out: [Double] = []
     let w = window < 1 ? 1 : window
     var sum = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let v = values[i]
       sum = sum + (finite(v) ? v : 0.0)
       if i >= w {
@@ -15304,7 +15304,7 @@ public func emaValues(_ values: [Double], _ window: Int) -> [Double] {
     let alpha = 2.0 / (Double(w) + 1.0)
     var prev = GAP
     var seed = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let v = values[i]
       let vv = finite(v) ? v : 0.0
       if i < pyreonSub(w, 1) {
@@ -15327,18 +15327,18 @@ public func stdevValues(_ values: [Double], _ window: Int) -> [Double] {
     let n = values.count
     var out: [Double] = []
     let w = window < 1 ? 1 : window
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       if i < pyreonSub(w, 1) {
         out.append(GAP)
         continue
       }
       var mean = 0.0
-      for k in pyreonAdd(pyreonSub(i, w), 1)...i {
+      for k in stride(from: pyreonAdd(pyreonSub(i, w), 1), through: i, by: 1) {
         mean = mean + values[k]
       }
       mean = mean / Double(w)
       var acc = 0.0
-      for k in pyreonAdd(pyreonSub(i, w), 1)...i {
+      for k in stride(from: pyreonAdd(pyreonSub(i, w), 1), through: i, by: 1) {
         let d = values[k] - mean
         acc = acc + d * d
       }
@@ -15358,7 +15358,7 @@ public func trendValues(_ values: [Double]) -> [Double] {
     var sxx = 0.0
     var sxy = 0.0
     var m = 0.0
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       let v = values[i]
       if !finite(v) {
         continue
@@ -15373,7 +15373,7 @@ public func trendValues(_ values: [Double]) -> [Double] {
     let denom = m * sxx - sx * sx
     let slope = m < 2.0 || denom == 0.0 ? 0.0 : (m * sxy - sx * sy) / denom
     let intercept = m == 0.0 ? 0.0 : (sy - slope * sx) / m
-    for i in 0..<n {
+    for i in 0..<Swift.max(0, n) {
       out.append(intercept + slope * Double(i))
     }
     return out
@@ -15425,7 +15425,7 @@ public func lttbIndices(_ xs: [Double], _ ys: [Double], _ threshold: Int) -> [In
     let edges = bucketEdges(span, count)
     var out = [0]
     var a = 0
-    for i in 0..<count {
+    for i in 0..<Swift.max(0, count) {
       let lo = pyreonAdd(edges[i], 1)
       let hi = pyreonAdd(edges[pyreonAdd(i, 1)], 1)
       var avgLo = pyreonAdd(edges[pyreonAdd(i, 1)], 1)
@@ -15444,7 +15444,7 @@ public func lttbIndices(_ xs: [Double], _ ys: [Double], _ threshold: Int) -> [In
       }
       var avgX = 0.0
       var avgY = 0.0
-      for j in avgLo..<avgHi {
+      for j in avgLo..<Swift.max(avgLo, avgHi) {
         avgX = avgX + xOf(xs, j)
         avgY = avgY + ys[j]
       }
@@ -15454,7 +15454,7 @@ public func lttbIndices(_ xs: [Double], _ ys: [Double], _ threshold: Int) -> [In
       let paY = ys[a]
       var best = lo
       var bestArea = -1.0
-      for j in lo..<hi {
+      for j in lo..<Swift.max(lo, hi) {
         let pX = xOf(xs, j)
         let pY = ys[j]
         let area = abs((paX - avgX) * (pY - paY) - (paX - pX) * (avgY - paY))
@@ -15477,7 +15477,7 @@ public func minMaxBuckets(_ values: [Double], _ buckets: Int) -> [Double] {
     }
     let edges = bucketEdges(n, buckets)
     var out: [Double] = []
-    for b in 0..<buckets {
+    for b in 0..<Swift.max(0, buckets) {
       let start = edges[b]
       var end = edges[pyreonAdd(b, 1)]
       if end > n {
@@ -15488,7 +15488,7 @@ public func minMaxBuckets(_ values: [Double], _ buckets: Int) -> [Double] {
       }
       var lo = values[start]
       var hi = values[start]
-      for i in start..<end {
+      for i in start..<Swift.max(start, end) {
         let v = values[i]
         if v < lo {
           lo = v
@@ -15512,7 +15512,7 @@ public func m4Pixels(_ pts: [PyreonChartPt], _ perPx: Double = 2.0) -> [PyreonCh
     if !(Double(n) > span * perPx * 4.0 + 8.0) {
       return pts
     }
-    for i in 1..<n {
+    for i in 1..<Swift.max(1, n) {
       if pts[i].x < pts[pyreonSub(i, 1)].x {
         return pts
       }

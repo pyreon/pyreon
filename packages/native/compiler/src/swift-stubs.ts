@@ -2024,6 +2024,10 @@ public final class PyreonNumberFormat {
 public func pyreonSlice<T>(_ a: [T], _ start: Int, _ end: Int? = nil) -> [T] { a }
 public func pyreonSlice(_ s: String, _ start: Int, _ end: Int? = nil) -> String { s }
 public func pyreonSliceIndex(_ d: Double) -> Int { 0 }
+public func pyreonLastTurn(_ end: Double, inclusive: Bool, down: Bool = false) -> Int { 0 }
+public func pyreonFirstTurn(_ start: Double, down: Bool = false) -> Int { 0 }
+public func pyreonLength(_ n: Double) -> Int { 0 }
+public func pyreonLength(_ n: Int) -> Int { n }
 public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> String { s }
 public func pyreonCharAt(_ s: String, _ i: Int) -> String { s }
 public func pyreonAt<T>(_ xs: [T], _ i: Int) -> T? { nil }
