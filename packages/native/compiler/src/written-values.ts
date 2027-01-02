@@ -11,9 +11,9 @@ import { authorsNames } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { cloneIr, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR } from './types'
-import { isPartial } from './worked-out'
+import { isPartial, nothing } from './worked-out'
 import { MUTATING_METHODS } from './write-sites'
-import { type Callable, called, isFixed, isNothing, nothing, returnedValue } from './written-calls'
+import { type Callable, called, type Hindrance, isFixed, isNothing, returnedValue } from './written-calls'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
 type ObjectExpr = Extract<ExprIR, { kind: 'object' }>
@@ -207,15 +207,27 @@ function merged(reading: Reading, e: ObjectExpr, site: Site): ExprIR {
   return { kind: 'object', fields: [...fields].map(([name, value]) => ({ name, value })) }
 }
 
+/** Stops the build at a call that is read when the app is built, and says what to write instead. */
+const stopAt =
+  ({ file }: Reading, e: ExprIR) =>
+  (why: Hindrance): never => {
+    const what =
+      why === 'name'
+        ? 'a function that is given to it reads a name that the called function has another one of. Rename one of the two.'
+        : 'a function in it cannot be written where it is called. Declare that function at the top of the file and use its name.'
+    throw new Error(`[Pyreon] ${file.placeOf(e)}: This call is read when the app is built for iOS and Android, and ${what}`)
+  }
+
 /** `[{ id: 'a' }, { id: 'b' }].map(…)` over a list that is written in place: what the callback gives for each. */
-function mapped(reading: Reading, { callee, args }: Extract<ExprIR, { kind: 'call' }>, site: Site): ExprIR | undefined {
+function mapped(reading: Reading, call: Extract<ExprIR, { kind: 'call' }>, site: Site): ExprIR | undefined {
+  const { callee, args } = call
   if (callee.kind !== 'member' || callee.property !== 'map' || callee.object.kind !== 'array' || args.length !== 1) return undefined
   const list = reading.valueOf(callee.object, site)
   if (list.kind !== 'array' || !list.elements.every(isFixed)) return undefined
   const elements = list.elements.map((element, at) => {
     const fn = functionOf(reading, args[0]!, site)
 
-    return fn && called(fn, [cloneIr(element), { kind: 'literal', value: at }])
+    return fn && called(fn, [cloneIr(element), { kind: 'literal', value: at }], stopAt(reading, call))
   })
 
   return elements.every((e) => e !== undefined) ? { kind: 'array', elements } : undefined
@@ -248,8 +260,7 @@ function valueAt(reading: Reading, e: ExprIR, site: Site): ExprIR {
   if (list !== undefined) return list
   const fn = functionOf(reading, e.callee, site)
   if (fn === undefined || e.args.some((a) => a.kind === 'spread')) return e
-  const value = called(fn, e.args.map(valueOf))
-  if (value === undefined) throw new Error(`[Pyreon] ${reading.file.placeOf(e)}: This call is read when the app is built for iOS and Android, and a function that is given to it reads a name that the called function has another one of. Rename one of the two.`)
+  const value = called(fn, e.args.map(valueOf), stopAt(reading, e))
 
   return value.kind === 'call' && value.callee.kind === 'arrow' ? value : valueOf(value)
 }

@@ -256,7 +256,7 @@ ${selection}
 `
     writeFileSync(join(dir, 'main.swift'), main)
     writeFileSync(join(dir, 'PyreonTableState.swift'), swiftEngine())
-    const runtime = ['PyreonNumber.swift', 'PyreonDate.swift'].map((name) => join(RUNTIME_SWIFT, name))
+    const runtime = ['PyreonNumber.swift', 'PyreonDate.swift', 'PyreonSlice.swift'].map((name) => join(RUNTIME_SWIFT, name))
     try {
       execFileSync('swiftc', ['-o', join(dir, 'run'), join(dir, 'PyreonTableState.swift'), ...runtime, join(dir, 'main.swift')], { stdio: 'pipe' })
     } catch (e) {
@@ -295,8 +295,12 @@ println("\${t.rowId(first, 0)}|\${t.selectedIds().joinToString(",")}|\${t.isSele
 import com.pyreon.runtime.pyreonDateFrom
 import com.pyreon.runtime.pyreonDateText
 import com.pyreon.runtime.pyreonMul
+import com.pyreon.runtime.pyreonNeg
 import com.pyreon.runtime.pyreonNumberString
 import com.pyreon.runtime.pyreonOptionalText
+import com.pyreon.runtime.pyreonSlice
+import com.pyreon.runtime.pyreonSplit
+import com.pyreon.runtime.pyreonSub
 ${KOTLIN_COMPOSE_STUBS}
 ${kotlinSource(join(TABLE, 'kotlin/com/pyreon/runtime/PyreonTableState.kt'))}
 ${head.replace(/^@Serializable\n/gm, '')}
@@ -314,7 +318,7 @@ ${selection}
 `
     writeFileSync(join(dir, 'main.kt'), main)
     try {
-      execFileSync('kotlinc', ['-nowarn', join(RUNTIME_KOTLIN, 'PyreonNumber.kt'), join(RUNTIME_KOTLIN, 'PyreonDate.kt'), join(dir, 'main.kt'), '-include-runtime', '-d', join(dir, 'p.jar')], { stdio: 'pipe' })
+      execFileSync('kotlinc', ['-nowarn', ...['PyreonNumber.kt', 'PyreonDate.kt', 'PyreonSlice.kt'].map((name) => join(RUNTIME_KOTLIN, name)), join(dir, 'main.kt'), '-include-runtime', '-d', join(dir, 'p.jar')], { stdio: 'pipe' })
     } catch (e) {
       throw new Error(`the Kotlin table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`, { cause: e })
     }
@@ -615,6 +619,39 @@ const asked = (id: string, show?: (r: Item) => string) => ({ id, accessor: (r: I
 const flagged = (id: string, isBig?: boolean) => ({ id, accessor: (r: Item) => (!isBig && r.score > 9 ? r.name : String(isBig)) })`,
     },
   ),
+  'functions that get a sum, a choice, a condition or a call, and chains that `null` ends': scenario(
+    `{ data: () => rows(), columns: [
+      sum('a1', (text) => text.slice(0, 2)), sum('a2', (text) => { const long = text + 'y'; return long.slice(3) }), sum('a3', (text) => (text.length > 4 ? text : text + text)),
+      choice('b1', (text) => text.slice(0, 1) + '9'), choice('b2', (text) => text.toUpperCase().slice(-2)),
+      condition('c1', (isBig) => (!isBig ? 'x' : 'z')), condition('c2', (isBig) => (isBig && 1 > 0 ? 'x' : 'z')),
+      minus('d1', (n) => 100 - n), minus('d2', (n) => -n), minus('d3', (n) => n * 2), less('e1', 2 - 5),
+      call('f1', (text) => text + '!'), call('f2', lastTwo), row('f3', (r) => { const code = reversed(r.code); return code + r.score }),
+      upper('g1', null), upper('g2', 'x'), deep('h1', null), deep('h2', { label: 'w' }), given('i1', null), given('i2', (text) => text + 'q'), first('j1', null), first('j2', ['v']),
+      shown('k1', {}), shown('k2', { show: (r) => reversed(r.code) + r.id }), tags('l1', (list) => (list.length > 3 ? list.join('-') : list.join('') + list.length)),
+    ] }`,
+    [
+      ...['a1', 'a2', 'a3', 'b1', 'b2', 'c1', 'c2', 'd1', 'd2', 'd3', 'e1', 'f1', 'f2', 'f3', 'g1', 'g2', 'h1', 'h2', 'i1', 'i2', 'j1', 'j2', 'k1', 'k2', 'l1'].map((id): Step => ['sort', id]),
+      ...['x9', 'IG', 'z', 'az', '-60', '17y', 'a-l'].map((query): Step => ['filter', query]),
+    ],
+    {
+      pre: `
+function reversed(text: string): string { let out = ''; for (const c of text.split('')) { out = c + out } return out }
+function lastTwo(text: string): string { let out = ''; for (const c of text.split('')) { out = (out + c).slice(-2) } return out }
+const sum = (id: string, show: (text: string) => string) => ({ id, accessor: (r: Item) => show(r.code + r.id) })
+const choice = (id: string, show: (text: string) => string) => ({ id, accessor: (r: Item) => show(r.score > 20 ? 'xxx' : r.name) })
+const condition = (id: string, show: (isBig: boolean) => string) => ({ id, accessor: (r: Item) => show(r.score > 20 || r.id > 3) })
+const minus = (id: string, show: (n: number) => number) => ({ id, accessor: (r: Item) => show(r.score - 50) })
+const less = (id: string, by: number) => ({ id, accessor: (r: Item) => r.score * by })
+const call = (id: string, show: (text: string) => string) => ({ id, accessor: (r: Item) => show(reversed(r.code)) })
+const row = (id: string, show: (r: Item) => string) => ({ id, accessor: (r: Item) => show(r) })
+const upper = (id: string, label: string | null) => ({ id, accessor: (r: Item) => label?.toUpperCase() ?? r.name })
+const deep = (id: string, more: { label: string } | null) => ({ id, accessor: (r: Item) => more?.label ?? r.code })
+const given = (id: string, show: ((text: string) => string) | null) => ({ id, accessor: (r: Item) => show?.(r.code) ?? r.name })
+const first = (id: string, list: string[] | null) => ({ id, accessor: (r: Item) => list?.[0] ?? r.code })
+const shown = (id: string, { show }: { show?: (r: Item) => string }) => ({ id, accessor: (r: Item) => show?.(r) ?? r.name })
+const tags = (id: string, show: (list: string[]) => string) => ({ id, accessor: (r: Item) => show(r.code.split('').filter((c) => c !== 'z')) })`,
+    },
+  ),
   'a default that reads a constant, and one that reads the parameter before it': scenario(
     `{ data: () => rows(), columns: [{ id: 'name' }, { id: 'code' }], ...paged() }`,
     [['sort', 'name'], ['page', 1], ['sort', 'code'], ['page', 1], ['filter', 'a']],
@@ -868,6 +905,26 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
       /a function that is given to it reads a name that the called function has another one of\. Rename one of the two/,
       { body: `const row = 'x'`, pre: `type Named = { name: string }\nconst columnsFor = (pick: (r: Named) => string, all: Named[]) => all.map((row) => ({ id: row.name, accessor: pick }))` },
     ],
+    ...Object.entries({
+      'its value is used twice and can be another one each time': 'show(next(r.name))) = (text) => text + text',
+      'its value is a random number that is used twice': 'show(String(Math.random()))) = (text) => text + text',
+      'its value does something and is not used': `show(next(r.name))) = () => 'x'`,
+      'its value does something, and something else is read before it': 'show(next(r.name))) = (text) => asked + text',
+      'its value is read in a function in it': `show(next(r.name))) = (text) => ['a', 'b'].map((c) => c + text).join('')`,
+      'a function in it has a parameter of the same name': `show(r.name)) = (text) => ['a', 'b'].map((r) => text + r).join('-')`,
+      'a branch declares a name again': `show(r.name)) = (text) => { const it = text; if (text.length > 3) { const it = 'x'; if (text.length > 9) return it } return it }`,
+      'it has a loop': `show(r.name)) = (text) => { let out = ''; for (const c of ['a']) { out = out + c + text } return out }`,
+      'it has a loop and no parameter': `show(r.name)) = () => { let out = ''; for (const c of ['a']) { out = out + c } return out }`,
+    }).map(([why, form]): [string, string, RegExp, Holder] => {
+      const [body, given] = form.split(') = ') as [string, string]
+
+      return [
+        `a function that a column gets, when ${why},`,
+        `{ data: () => rows(), columns: [column('a', ${given})] }`,
+        /a function in it cannot be written where it is called\. Declare that function at the top of the file and use its name/,
+        { pre: `let asked = 0\nfunction next(text: string): string { asked = asked + 1; return text + asked }\nconst column = (id: string, show: (text: string) => string) => ({ id, accessor: (r: { name: string }) => ${body} })` },
+      ]
+    }),
     ['a constant that a function changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]`, body: `const more = () => { COLUMNS.push({ id: 'id' }) }` }],
   ]
 
