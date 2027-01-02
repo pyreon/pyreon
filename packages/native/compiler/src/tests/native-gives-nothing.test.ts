@@ -22,6 +22,7 @@ export function c_same_name_in_a_list(): string { const check = (n: number): boo
 function kept(xs: number[], check: (n: number) => boolean): string { return xs.filter((x) => x > 1 && check(x)).join() }
 export function c_same_name_of_a_parameter(): string { return kept([1, 2, 3], (n) => n !== 2) }
 `
+
 const NAMES = caseNames(CASES)
 
 describe('a function that gives nothing', () => {
