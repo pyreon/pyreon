@@ -77,17 +77,23 @@ export const listBooks = api.endpoint('GET /books', { response: s.array(Book) })
 /**
  * Fetches `GET /books/:bookId` and renders it through `children`.
  *
+ * `children` receives the data, the error when there is no data because the request failed, and `refetch` to ask again. While it loads, both are `undefined`.
+ *
  * Takes `bookId` as a prop and re-fetches when it changes.
  */
-export function GetBookData(props: { bookId: string; children: (data: Book | undefined) => VNodeChild }): VNodeChild {
+export function GetBookData(props: { bookId: string; children: (data: Book | undefined, error: Error | undefined, refetch: () => void) => VNodeChild }): VNodeChild {
   const __q = useQuery<Book>(() => getBook.query({ params: { bookId: props.bookId } }))
-  return (() => props.children(__q.data())) as VNodeChild
+  return (() => props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())) as VNodeChild
 }
 
-/** Fetches `GET /books` and renders it through `children`. */
-export function ListBooksData(props: { children: (data: Book[] | undefined) => VNodeChild }): VNodeChild {
+/**
+ * Fetches `GET /books` and renders it through `children`.
+ *
+ * `children` receives the data, the error when there is no data because the request failed, and `refetch` to ask again. While it loads, both are `undefined`.
+ */
+export function ListBooksData(props: { children: (data: Book[] | undefined, error: Error | undefined, refetch: () => void) => VNodeChild }): VNodeChild {
   const __q = useQuery<Book[]>(() => listBooks.query())
-  return (() => props.children(__q.data())) as VNodeChild
+  return (() => props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())) as VNodeChild
 }
 
 /**
