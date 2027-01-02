@@ -467,9 +467,10 @@ ordinary layout, and is not named.
 
 An element in between bounds the inner scroller when the emit gives it a
 definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
-vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
-style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
-native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
+vertical, `width` / `maxWidth` for horizontal. In a conditional style, a `height` or a
+`width` counts in any branch and a maximum in the first one: that is what the emit
+writes, for both states and with a warning. A percentage, `minHeight` or a `height`
+prop on a `<Stack>` lowers to no native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
 `<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
 around it. It does bound the `<Scroll>`'s content: the size sits inside the
 scroll modifier, so a `<For>` anywhere in the content of a `<Scroll style={{ height: 300 }}>`

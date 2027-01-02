@@ -211,6 +211,16 @@ describe('#5919: a <For> where nothing limits its height lays its rows out where
   it('a <For> with a fixed height around it is a lazy list of its own', () => {
     expect(kotlin(`<Scroll><Text>Header</Text><Stack style={{ height: 200 }}>${FOR}</Stack></Scroll>`)).toContain('LazyColumn')
   })
+
+  // `{ height: 200 }` in one branch is written for both states, as its message says. So the list scrolls in these 200.
+  it.each([
+    ['a <Stack>', `<Stack style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Stack>`],
+    ['a <Scroll>', `<Scroll style={show() ? { padding: 4 } : { height: 200 }}>${FOR}</Scroll>`],
+  ])('the same with the height in only one branch of the style of %s', (_around, view) => {
+    expect(kotlin(`<Scroll><Text>Header</Text><Stack>${view}</Stack></Scroll>`, '', [expect.stringContaining('exist in only one branch')])).toMatch(
+      /Column\(modifier = Modifier\.height\(200\.dp\)[^\n]*\) \{\n\s+LazyColumn \{\n/,
+    )
+  })
 })
 
 describe('#5919: a list that a component renders stops the build where nothing limits its height', () => {
