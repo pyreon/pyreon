@@ -86,8 +86,8 @@ function inGradleCache(jar: Jar): string | undefined {
  */
 export function fetchPinned(url: string, sha256: string, target: string): boolean {
   const part = `${target}.${process.pid}`
-  mkdirSync(dirname(target), { recursive: true })
   try {
+    mkdirSync(dirname(target), { recursive: true })
     execFileSync('curl', ['-fsSL', '--max-time', '60', '-o', part, url], { stdio: 'pipe' })
     if (matches(part, sha256)) {
       renameSync(part, target)
