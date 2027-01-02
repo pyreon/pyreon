@@ -20,7 +20,7 @@
  */
 import { typeIsFunctionOrOptionalFunction } from './infer-type'
 import { unparenExpr } from './render-slots'
-import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, IdentifierIR, StatementIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, StatementIR } from './types'
 
 /** What a name resolves to: what the module declares, or a binding that shadows it (and whether that one is callable). */
 export type ScopeBinding =
@@ -261,10 +261,19 @@ function componentFrame(c: ComponentIR, isCallableDecl: (d: DeclIR) => boolean):
   for (const d of c.decls) {
     const name = (d as { name?: unknown }).name
     if (typeof name === 'string') frame.set(name, d.kind === 'function' ? OWN_FUNCTION : valueBinding(d, true, isCallableDecl(d)))
+    if (d.kind === 'ext') for (const part of partsOf(d.payload)) frame.set(part, OWN_VALUE)
   }
 
   return frame
 }
+
+/** The names that a plugin's declaration gives to parts of what it reads, one by one: `id` of `const { id } = useParams()`. */
+const partsOf = (payload: ExtDecl['payload']): string[] =>
+  Object.values(payload).flatMap((v) => (Array.isArray(v) ? (v as readonly unknown[]) : [])).flatMap((part) => {
+    const local = (part as { local?: unknown } | null)?.local
+
+    return typeof local === 'string' ? [local] : []
+  })
 
 /**
  * Visit every expression in `root`, outermost first. `isBound` says whether a name is bound where the expression

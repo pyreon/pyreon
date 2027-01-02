@@ -517,7 +517,7 @@ describe('in any app', () => {
         expect(new Set(exported).size, `${path}: an export comes twice\n${shown}`).toBe(exported.length)
       }
       const again = createModuleIndex({ readModule: (path) => after[path], compiledModules: Object.keys(after) })
-      const view = { key: 'after', rewrite: (source: string) => source, written: (name: string) => name, spelled: (name: string) => name, isRuntime: false }
+      const view = { key: 'after', rewrite: (source: string) => source, written: (name: string) => name, spelled: (name: string) => name, isRuntime: false, hasPropsBesideState: false }
       for (const [path, code] of Object.entries(after)) {
         for (const [, clause, from] of code.matchAll(/^(?:import|export) (?:type )?\{ ([^}]*) \} from '\.\/(\w)'/gm)) {
           for (const part of clause!.split(', ').filter((text) => text !== '')) {

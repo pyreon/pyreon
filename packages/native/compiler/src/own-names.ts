@@ -17,8 +17,10 @@ import type { ExtModuleItem } from './types'
 import { escapeRegExp } from './verbatim-call-warning'
 
 const OWN = '__pyOwn'
-/** The end of a name that is another one in native code. */
-const APART = `__apart${OWN}`
+/** The end of a name that is another one in native code: one underscore more there for each of its first part. */
+const STEP = '__apart'
+const APART = `${STEP}${OWN}`
+const MARKS = new RegExp(`((?:${STEP})*)${OWN}`, 'g')
 
 /** Whether native code cannot have `name` for something of the app. `compact_` is what it has for an own `compact`, so that one steps aside too. */
 export function isRuntimeName(name: string): boolean {
@@ -31,11 +33,14 @@ export function isRuntimeName(name: string): boolean {
 /** What the compiled file calls the app's own `name`. A type and a key of a store have the author's name in native code (`isPlain`). */
 export const ownName = (name: string, isPlain = false): string => `${name}${isRuntimeName(name) && !isPlain ? APART : OWN}`
 
+/** What the compiled file calls an own `name` that has `times` underscores more in native code: a prop of the component has it already (`state-beside-prop.ts`). */
+export const steppedAside = (name: string, times: number): string => `${authorsNames(name)}${STEP.repeat(times)}${OWN}`
+
 /** `text`, or a single name, as the author has it. */
-export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replaceAll(APART, '').replaceAll(OWN, '') : text)
+export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replace(MARKS, '') : text)
 
 /** The emitted `code`, or a single name, with the names that native code has for what the app declares. */
-export const nativeNames = (code: string): string => (code.includes(OWN) ? code.replaceAll(APART, '_').replaceAll(OWN, '') : code)
+export const nativeNames = (code: string): string => (code.includes(OWN) ? code.replace(MARKS, (_, steps: string) => '_'.repeat(steps.length / STEP.length)) : code)
 
 /** What the compiled file can call a binding that native code writes as it writes the key `key` (`props.signal`). */
 export const spellingsOf = (key: string): readonly string[] => [...new Set([key, nativeNames(key), nativeNames(key) + OWN])]

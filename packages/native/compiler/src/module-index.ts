@@ -85,10 +85,12 @@ export interface SourceView {
   readonly spelled: (name: string) => string
   /** Whether these are sources of a native runtime, which declare the names that an app steps aside for (`own-names.ts`). */
   readonly isRuntime: boolean
+  /** Whether a prop and the state of a component are members of one type (a Swift struct), which cannot share a name (`state-beside-prop.ts`). */
+  readonly hasPropsBesideState: boolean
 }
 
 /** The files as written: what a package's name and a type's own name are is the same for every target. */
-export const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name, isRuntime: false }
+export const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name, isRuntime: false, hasPropsBesideState: false }
 
 export interface ModuleIndex {
   /** Read a module by absolute path, once per build; `undefined` when it does not exist. */

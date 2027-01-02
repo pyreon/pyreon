@@ -2345,8 +2345,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
-      // post-rewrite in the emit) — the declared prop type.
-      const pr = ctx.props?.get(expr.name)
+      // post-rewrite in the emit) — the declared prop type. Where the props
+      // have a parameter, a bare name of the app is never one of them.
+      const pr = ctx.propsParamName !== undefined && isWritten(expr) ? undefined : ctx.props?.get(expr.name)
       if (pr) return pr
       const mc = ctx.moduleConsts?.get(expr.name)
       if (mc) return mc
