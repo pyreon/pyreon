@@ -142,7 +142,19 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | `wrapComponent` | `ComponentFn \| HTMLTags` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 
-Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `by` and `itemProps` callbacks.
+The callbacks of `itemProps` and `wrapProps` get the position of an item as their second argument: `{ index, first, last, odd, even, position }`.
+
+Without `data` the children are the items. Since 0.64 it does not matter if one stands alone, in an array or in a fragment:
+
+- An element or text is shown as it is.
+- A component that is not made yet, `<List itemProps={…}>{Row}</List>`, is made with what `itemProps` gives.
+- A function without parameters is a value that can change. The compiler makes one of `{open() ? <A /> : <B />}`, and the list shows the value of now.
+
+`Util` and `Overlay` read their children by the same rule. Write `<Panel />` for a component. `{Panel}` without parameters is a function that is read, so the panel is made again when a signal changes that it reads in its setup. Its effects and `onCleanup` callbacks of the time before end then; `onMount` and `onUnmount` in it are for the first time only.
+
+In an app that is written for React, Preact, Vue or Solid, `{Panel}` keeps its state when the app renders again, and `A` and `B` of `{flag ? A : B}` each have their own. In React and Preact the text of the function tells them apart, because a function that stands in the JSX is a new one in each render. Two components that one function of yours makes have the same text: write `<A />` and `<B />`, or give them a `displayName`.
+
+JavaScript counts no parameter in `(props = {}) => …` and `(...all) => …`. Such a component is read as a value too and gets no props from `itemProps`. Remove the default, give it a `displayName`, or pass it as `component`.
 
 ## `Iterator` — lower-level data iterator
 

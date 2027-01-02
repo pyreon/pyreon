@@ -97,11 +97,12 @@ describe('onErrorCaptured()', () => {
     ['watcher callback', () => watchEffect(() => fail())],
     ['watcher getter', () => watch(() => fail(), () => {})],
     ['watcher getter', () => watch([() => fail()], () => {})],
+    ['ref function', () => () => h('b', { ref: () => fail() }, 'child')],
   ])('is asked for an error in a %s', async (info, setup) => {
     const Child = component(() => {
       const render = setup()
 
-      return typeof render === 'function' && info === 'render function' ? render : () => h('b', null, 'child')
+      return typeof render === 'function' && /render|ref/.test(info) ? render : () => h('b', null, 'child')
     })
     show(guard(Child))
     await settle()
@@ -246,6 +247,41 @@ describe('onErrorCaptured()', () => {
     expect(calls).toEqual(['page: 0 in render function', 'mounted', 'page: 2 in render function'])
   })
 
+  it('is asked once for a setup() that fails: it does not run again, and its hooks do', async () => {
+    let setups = 0
+    let k!: Ref<number>
+    const Child = defineComponent({
+      name: 'Test',
+      props: ['k'],
+      setup() {
+        setups++
+        onMounted(() => calls.push('mounted'))
+        onUnmounted(() => calls.push('unmounted'))
+
+        return fail('setup')
+      },
+    })
+    const unmount = show(
+      component(() => {
+        k = ref(0)
+        capture('page', false)
+
+        return () => h('p', null, h(Child, { k: k.value }))
+      }),
+    )
+    k.value++
+    await settle()
+    expect([setups, page()]).toEqual([1, '<p></p>'])
+    unmount()
+    expect(calls).toEqual(['page: setup in setup function', 'mounted', 'unmounted'])
+  })
+
+  it('says "render function" for a component that is a plain function, as Vue does', async () => {
+    show(guard(() => fail()))
+    await settle()
+    expect(calls).toEqual(['page: x in render function'])
+  })
+
   it('can show the error', async () => {
     const Page = component(() => {
       const message = ref('')
@@ -354,6 +390,7 @@ describe('onErrorCaptured()', () => {
     cleanups.push(hydrateRoot(el, h(Page, null)))
     await settle()
     expect(calls).toEqual(['page: browser in render function'])
+    // As in Vue, a component that fails shows nothing, also in the place of what the server sent.
     expect(page()).toBe('<p></p>')
   })
 })

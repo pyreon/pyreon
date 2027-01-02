@@ -1,5 +1,5 @@
 /**
- * One run of the body of a React or Preact component. Its layer runs the body again without a new mount. So what the body sets
+ * One run of the body of a React, Preact or Vue component. Its layer runs the body again without a new mount. So what the body sets
  * up belongs to the run: an effect, and Pyreon's own hooks (`onMount`, `onUnmount`, and `useHead` or `useQuery`, which are made
  * of them).
  */
@@ -8,10 +8,12 @@ import { _compatProps, _devCountStart, _endParts, _hooksOfRun, _lendParts, type 
 import { _peekCurrentHooks } from '@pyreon/core/internal'
 import { EffectScope, effectScope, getContextOwner, runUntracked } from '@pyreon/reactivity'
 import {
+  _asksOnly,
   _captureRun,
   _currentScope,
   _dropRun,
   _effectOwned,
+  _errorHandler,
   _newRun,
   _releaseRun,
   _requestOwner,
@@ -100,6 +102,29 @@ export function keep<T>(x: CompatInstance, keeper: Keeper, make: () => T): T {
   } else if (scope._isDroppable()) return value
   else (x.keeps ??= []).push(() => keeper.scope?.dispose())
   keeper.scope = scope
+
+  return value
+}
+
+/**
+ * The first run of a body that may be a setup of Vue. If it gives back a function, that one renders from now on, and what the setup
+ * made lasts until the component goes. Any other body runs again, so what this one made belongs to this run.
+ */
+export function setUp<T>(x: CompatInstance, body: () => T): T {
+  if (_requestOwner()) return body()
+  const thisRun = _currentScope() as BodyScope
+  const { value, scope } = outlive(x, () => {
+    const { _last, _lastWith, _lastOn } = thisRun
+    Object.assign(_currentScope()!, { _last, _lastWith, _lastOn })
+
+    return body()
+  })
+  const end = (): void => scope.dispose()
+  if (typeof value === 'function') {
+    const parts = x.lent.splice(0)
+    scope.add(() => _endParts(parts))
+    ;(x.keeps ??= []).push(end)
+  } else thisRun.add(end)
 
   return value
 }
@@ -244,12 +269,13 @@ function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
     return { error }
   }
   const scope = new BodyScope()
-  const parts = _lendParts(x, scope, (make) => outlive(x, make))
+  const parts = (x.lent = _lendParts(x, scope, (make) => outlive(x, make)))
   let ran = false
   const reads = runUntracked(() =>
     _effectOwned(() => {
       if (ran) return x.scheduleRerender()
       ran = true
+      _asksOnly()
       try {
         x.out = scope.run(render)
       } catch (err) {
@@ -297,12 +323,12 @@ function runGiven(x: CompatInstance): Thrown {
   // something up (an effect, a form, a query), it runs once, as Pyreon's own do: a second
   // run would lose that. What it made lives until it goes or its parent renders it anew.
   reads.dispose()
-  const setUp =
+  const isSetUp =
     scope!._effects || parts!.some((part) => part.whole) || frame !== _peekCurrentHooks() || registered !== around?._effects?.length
   // Its hooks stay with the mount.
   if (parts!.length) onMount(() => startParts(x))
 
-  return hold(x, { ...ran, reads: setUp ? reads : follow(x, own) })
+  return hold(x, { ...ran, reads: isSetUp ? reads : follow(x, own) })
 }
 
 /** Run the body: `x.out` is what it gave. Gives back what it threw. */
@@ -335,8 +361,10 @@ export function run(x: CompatInstance): Thrown {
   return error
 }
 
-function nameOf(x: CompatInstance): string {
-  const type = (x.slot.v as VNode | null)?.type
+/** The name of the component, for messages. */
+export function nameOf(x: CompatInstance): string {
+  // The renderer mounts the first one of a tree itself, and its slot has no element. In development a layer says which one it is.
+  const type = x.type ?? (x.slot.v as VNode | null)?.type
 
   return (typeof type === 'function' && type.name) || 'Component'
 }
@@ -380,4 +408,45 @@ export function startHooks(x: CompatInstance): void {
   // A hook can take its own component off the page.
   if (x.dead) stop()
   else x.stops = stop
+}
+
+/** On a server the output of a body that waits is the promise of the next one: this is that one. */
+export function runAgain(x: CompatInstance): VNodeChild {
+  x.waits = false
+  let out: VNodeChild
+  const hooks = _hooksOfRun(() => {
+    try {
+      out = x.render(x, { ...x.props })
+    } catch (err) {
+      if (!x.waits) throw err
+      out = x.out
+    }
+  })
+  if (x.waits) endRun(x, hooks)
+
+  return out
+}
+
+/** How often each component has rendered by itself since the flush began. */
+const renders = new Map<CompatInstance, number>()
+
+/** The flush is over. */
+export const forgetRenders = (): void => renders.clear()
+
+/** Whether `x` asked for a render so often that it will not come to rest. */
+export function isEndless(x: CompatInstance): boolean {
+  // Vue has the higher limit.
+  const most = x.turn ? 100 : 50
+  const count = (renders.get(x) ?? 0) + 1
+  renders.set(x, count)
+  if (count <= most) return false
+  const who = process.env.NODE_ENV === 'production' ? 'a component' : `<${nameOf(x)}>`
+  const why =
+    process.env.NODE_ENV === 'production'
+      ? ''
+      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
+        'Set the state only when the value differs.'
+  _errorHandler(new Error(`[Pyreon] Stopped ${who} after ${most} renders in a row.${why}`))
+
+  return true
 }

@@ -1,9 +1,8 @@
 /**
  * A template ref made in a component re-rendered it without end (#5447): the
- * element it got asked for a render, which made a new element. An element that
- * stores itself in its template ref asks for a render only when a render has
- * read the ref. Every other write asks for one, unless the value stays the
- * same. The cases run through `createApp().mount()`, the first ones through
+ * element it got asked for a render, which made a new element. An element stays
+ * over the renders now, and a write asks for a render only when a render has
+ * read the ref and the value is another one. The cases run through `createApp().mount()`, the first ones through
  * hydration too, with a render counter that ends a loop by throwing.
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
@@ -144,7 +143,7 @@ describe.each([
 })
 
 const found = (box: { value: unknown }): string => (box.value ? 'has it' : 'none')
-const Finder = nativeCompat<ComponentFn>((props) => h('i', null, found(props.box as ElementRef)))
+const Finder = nativeCompat<ComponentFn>((props) => h('i', null, () => found(props.box as ElementRef)))
 
 describe('a template ref on updates', () => {
   it('holds the element on the page, and null after the removal', async () => {
@@ -218,22 +217,46 @@ describe('a template ref on updates', () => {
     expect(renders.count()).toBe(3)
   })
 
-  it.each<[string, unknown, (node: Element | null) => unknown]>([
-    ['0 when its element goes', 0, (node) => (node ? 7 : 0)],
-    ['a new object each time', { size: 0 }, () => ({ size: 7 })],
-  ])('stops when a function ref stores %s', async (_what, first, measure) => {
+  it('renders once more for what a function ref measures', async () => {
     await mounted(
       counted(() => {
-        const box = ref(first)
-        const store = (node: Element | null) => {
-          box.value = measure(node)
+        const width = ref(0)
+        const measure = (node: Element | null) => {
+          width.value = node ? 7 : 0
         }
 
-        return () => jsx('p', { ref: store, children: JSON.stringify(box.value) })
+        return () => jsx('p', { ref: measure, children: width.value })
       }),
     )
-    expect(el.textContent).toContain('7')
+    expect(el.textContent).toBe('7')
     expect(renders.count()).toBe(2)
+  })
+
+  // Vue calls a function ref after every render, so this one asks for the next.
+  it('is stopped as in Vue when a function ref stores a new object each time', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let count = 0
+    await mounted(
+      defineComponent({
+        setup() {
+          const box = ref({ size: 0 })
+          const store = () => {
+            box.value = { size: 7 }
+          }
+
+          return () => {
+            if (++count > 200) throw new Error('endless')
+
+            return jsx('p', { ref: store, children: box.value.size })
+          }
+        },
+      }),
+    )
+    const messages = said.mock.calls.join()
+    said.mockRestore()
+    expect(messages).toContain('after 100 renders in a row')
+    expect(el.textContent).toBe('7')
+    expect(count).toBeLessThan(110)
   })
 
   it('renders once for another change when the page shows it', async () => {
@@ -254,8 +277,8 @@ describe('a template ref on updates', () => {
   })
 })
 
-// Pyreon's own components have no render of this layer around their body, but a
-// scope. What they read counts as shown: otherwise the text stays old.
+// A Pyreon component is no part of a render here. What it reads in a function,
+// and what its row reads, follows the ref by itself.
 describe.each<[string, (box: ElementRef) => VNodeChild]>([
   ['a native component', (box) => jsx(Finder, { box })],
   ['a <For> row', (box) => jsx(For, {
@@ -276,7 +299,8 @@ describe.each<[string, (box: ElementRef) => VNodeChild]>([
       }),
     )
     expect(el.textContent).toBe('has it')
-    expect(renders.count()).toBe(2)
+    // The component around it does not render for that.
+    expect(renders.count()).toBe(1)
   })
 
   it('is right when a signal takes the element away without a render', async () => {
@@ -294,6 +318,19 @@ describe.each<[string, (box: ElementRef) => VNodeChild]>([
     await settle()
     expect(el.textContent).toBe('none')
   })
+})
+
+it('a Pyreon component that reads a template ref in its body keeps what it was then', async () => {
+  const Reads = nativeCompat<ComponentFn>((props) => h('i', null, found(props.box as ElementRef)))
+  await mounted(
+    counted(() => {
+      const box = ref<Element | null>(null)
+
+      return () => [jsx(Reads, { box }), jsx('b', { ref: box })]
+    }),
+  )
+  expect(el.textContent).toBe('none')
+  expect(renders.count()).toBe(1)
 })
 
 /**
@@ -425,8 +462,9 @@ describe('a computed over a template ref', () => {
 })
 
 const Reader: ComponentFn = (props) => h('i', null, String((props.n as Ref<number>).value))
+const Follower: ComponentFn = (props) => h('i', null, () => String((props.n as Ref<number>).value))
 /** Runs its body once, as every component of Pyreon's own does. */
-const NativeReader = nativeCompat<ComponentFn>((props) => Reader(props))
+const NativeReader = nativeCompat<ComponentFn>((props) => Follower(props))
 
 /** Mounts a tree of its own into its element, as a wrapper around a chart or an editor does. */
 const MountsInside = nativeCompat<ComponentFn>((props) => {
@@ -435,7 +473,7 @@ const MountsInside = nativeCompat<ComponentFn>((props) => {
   return h('div', {
     ref: (node: Element | null) => {
       stop?.()
-      stop = node ? mount(Reader(props), node) : undefined
+      stop = node ? mount(Follower(props), node) : undefined
     },
   })
 })
@@ -445,8 +483,7 @@ const Never = lazy(() => new Promise<{ default: ComponentFn }>(() => {}))
 describe('a write to a ref', () => {
   it.each<[string, (n: Ref<number>) => unknown, number, string]>([
     ['that the render reads', (n) => n.value, 2, '1'],
-    // Vue renders once. Here the write cannot know that nobody else reads it.
-    ['that only a watcher reads', () => 'x', 2, 'x'],
+    ['that only a watcher reads', () => 'x', 1, 'x'],
   ])('%s', async (_what, read, count, text) => {
     let seen = 0
     await mounted(
@@ -494,18 +531,19 @@ describe('a write to a ref', () => {
 
   // Pyreon calls these readers itself, outside of a render: from an effect, or
   // later. Nothing tells the ref about them.
-  describe.each<[string, (n: Ref<number> | Ref<number | null>) => () => VNodeChild]>([
-    ['the function fallback of a <Suspense>', (n) => () => jsx(Suspense, {
+  describe.each<[string, number, (n: Ref<number> | Ref<number | null>) => () => VNodeChild]>([
+    ['the function fallback of a <Suspense>', 1, (n) => () => jsx(Suspense, {
       fallback: () => jsx('i', { children: String(n.value) }),
       children: jsx(Never, {}),
     })],
-    ['a computed of @pyreon/reactivity', (n) => {
+    // The render calls this one.
+    ['a computed of @pyreon/reactivity', 2, (n) => {
       const label = pyreonComputed(() => `${n.value}`)
 
       return () => jsx('i', { children: label() })
     }],
-    ['a tree that an element ref mounts', (n) => () => jsx(MountsInside, { n })],
-  ])('that only %s reads', (_what, setup) => {
+    ['a tree that an element ref mounts', 1, (n) => () => jsx(MountsInside, { n })],
+  ])('that only %s reads', (_what, each, setup) => {
     it('from outside', async () => {
       let n!: Ref<number>
       await mounted(
@@ -537,13 +575,13 @@ describe('a write to a ref', () => {
           return () => [view(), jsx('p', { ref: measure, title: String(turn.value) })]
         }),
       )
-      expect(renders.count()).toBe(2)
+      expect(renders.count()).toBe(each)
       expect(el.textContent).toBe('7')
 
       size = 8
       turn.value++
       await settle()
-      expect(renders.count()).toBe(4)
+      expect(renders.count()).toBe(2 * each)
       expect(el.textContent).toBe('8')
     })
 
@@ -607,7 +645,7 @@ describe('a write to a ref', () => {
           return () => [view(n), jsx('p', { ref: measure })]
         }),
       )
-      expect(renders.count()).toBe(2)
+      expect(renders.count()).toBe(1)
       expect(el.textContent).toBe('10')
     })
   })

@@ -12,23 +12,14 @@ import {
   SuspenseBoundaryContext,
   useContext as coreUseContext,
 } from '@pyreon/core'
-import { _hooksOfRun, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
+import { _isAppChild, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
 import { _createVNode, _isFlowControl, _isVNode, _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
-import {
-  ANSWER,
-  compatComponent,
-  type CompatEffect,
-  type CompatInstance,
-  type CompatState,
-  endEffect,
-  INSERTION,
-  LAYOUT,
-  PASSIVE,
-} from './compat-instance'
+import { type CompatEffect, endEffect, INSERTION, LAYOUT, PASSIVE } from './compat-effects'
+import { ANSWER, compatComponent, type CompatInstance, type CompatState } from './compat-instance'
 import { rootKids } from './compat-kind'
-import { endRun, keep, type Keeper } from './compat-run'
+import { keep, type Keeper, runAgain } from './compat-run'
 import type {
   ComponentType,
   DependencyList,
@@ -138,7 +129,7 @@ const givens = new WeakMap<Function, ComponentFn>()
  * called, or the last run counts.
  *
  * `given`: the framework mounts it (a page, a `lazy()` chunk, a slot), not JSX
- * of the app. Without a hook of the layer such a component runs once.
+ * of the app. Without a hook of the layer such a component runs once, but not one that stands for a value (`_isAppChild`).
  */
 export function wrapComponent(type: Function, reruns = 24, stop?: () => void, given = false): ComponentFn {
   const cache = given ? givens : wrappers
@@ -160,7 +151,7 @@ export function wrapComponent(type: Function, reruns = 24, stop?: () => void, gi
         startAfresh(x)
         x.self = true
       }
-    }, given && !classBody)
+    }, given && !classBody && !_isAppChild(type))
     // For error reports and the devtools.
     Object.defineProperty(wrapped, 'name', { value: nameOf(type, '') })
     cache.set(type, wrapped)
@@ -453,6 +444,8 @@ export function memo<P extends object>(
     hooks[i] = last
     const shown = body(props)
     hooks[i] = { props, shown }
+    // The parent asks before it runs this one again. One that waits, or that something else has asked to render, runs with the new props.
+    if (x && i === 0) x.skip = (given) => !x.waits && !x.asked.length && areEqual(props, given as P)
 
     return shown
   }
@@ -588,22 +581,10 @@ export function use<T>(resource: CompatContext<T> | Context<T> | PromiseLike<T>)
   throw answer
 }
 
-/** On a server the output of a body that waits is the promise of the next one. */
 function bodyAgain(x: CompatInstance): VNodeChild {
-  x.waits = false
   startAfresh(x)
-  let out: VNodeChild
-  const hooks = _hooksOfRun(() => {
-    try {
-      out = x.render(x, { ...x.props })
-    } catch (err) {
-      if (!x.waits) throw err
-      out = x.out
-    }
-  })
-  if (x.waits) endRun(x, hooks)
 
-  return out
+  return runAgain(x)
 }
 
 // ─── Stores ──────────────────────────────────────────────────────────────────

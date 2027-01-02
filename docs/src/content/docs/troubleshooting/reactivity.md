@@ -176,7 +176,7 @@ A function is always truthy, so `if (!has)` is dead code.
 (`props.hasOwnProperty(k)`, `props.toString()`, `` `${props}` ``): a component that receives any reactive (compiler-wrapped `_rp`) prop gets a NULL-prototype props object from `makeReactiveProps`, while a component with only static props gets the plain object it was passed. The prototype is call-site dependent, so the bug shows up on one usage and not another (`TypeError: props.hasOwnProperty is not a function`; the diagnose catalog maps it).
   - Use `Object.hasOwn(props, k)` or `k in props`, and `String(props.x)`. Spread, `Object.keys`, `in`, JSON and descriptor copying are unaffected.
   - Why: a per-instance getter on `{}` makes V8 build a new hidden class per component; the null prototype skips it (deep-tree mount −0.11 to −0.15 ms, 2026-11).
-  - The vue-compat wrapper calls `_compatProps` once per instance to re-link `Object.prototype` in place (getters stay live) — third-party code cannot be asked to use `Object.hasOwn`. React- and preact-compat give each render an ordinary copy. solid/svelte-compat already hand the user component a rest-destructured copy. `nativeCompat` components keep Pyreon semantics.
+  - Third-party code cannot be asked to use `Object.hasOwn`, so a compat layer hands out props with the usual prototype: vue-compat one object for the whole life of a component (live props stay getters in it), react- and preact-compat an ordinary copy per render. solid/svelte-compat already hand the user component a rest-destructured copy. `nativeCompat` components keep Pyreon semantics.
 
 ---
 
@@ -243,7 +243,7 @@ Both subscriber channels are tiered, so a one-field presence check misses single
   - Direct channel: `_d1` (inline) then `_d` (Set). Tracking channel: `_s1` (inline), then `_s` holding a second inline subscriber as a function, then a Set in `_s` (with `_s1 === null`) for 3+.
   - Use `_hasSubscribers(sig)` / `_tierCount` from `@pyreon/reactivity`; inside reactivity use `addSubscriber` / `removeSubscriber` from `tracking.ts`. Never call `.size`/`.delete`/iterate on `_s` directly.
   - `addSubscriber` must stay idempotent, and code adding to the tiers must promote inline occupants first, or a subscriber is stranded. `@pyreon/store` wires field detectors on the first `api.subscribe()`, after components already tracked the field (test: `store/src/tests/subscribe-after-tracked-read.test.ts`).
-  - Fixed readers: `solid-compat`'s `sweepUnusedSignals`, the devtools graph, `createSelector`'s sweep.
+  - Fixed readers: `dropUnused` in the store of `solid-compat`, the devtools graph, `createSelector`'s sweep.
 
 ---
 

@@ -50,7 +50,7 @@ describe.each(FRAMEWORKS)('compat aliases — %s', (fw) => {
 
   it('every entry the compat package exports is reachable through an alias', () => {
     // `jsx-dev-runtime` is reached through the dev JSX transform, which the
-    // plugin points at `jsx-runtime` (see #4284 for the dev-runtime entries).
+    // plugin points at `jsx-runtime`, or in a Solid app at that entry itself.
     const reachable = compatExports(fw).filter((e) => !e.endsWith('/jsx-dev-runtime'))
     for (const entry of reachable) expect(targets, entry).toContain(entry)
   })

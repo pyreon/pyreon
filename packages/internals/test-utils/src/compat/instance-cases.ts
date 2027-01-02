@@ -349,6 +349,40 @@ export function instanceCases(layer: CompatLayer): void {
       expect(bodies).toEqual(['between', 'reader', 'reader'])
     })
 
+    it('memo renders for its own state or a context that changes together with its parent, and with the new props', async () => {
+      const Theme = createContext('light')
+      const bodies: string[] = []
+      let set!: Setter<number>
+      let up!: Setter<number>
+      const Kept = memo(
+        ({ value }: { value: number }) => {
+          const [n, setN] = useState(0)
+          set = setN
+          bodies.push(`${value} ${n} ${useContext(Theme)}`)
+
+          return h('i', null, value, n, useContext(Theme))
+        },
+        () => true,
+      )
+      const Parent = () => {
+        const [n, setN] = useState(0)
+        up = setN
+
+        return h(Theme.Provider, { value: n < 3 ? 'light' : 'dark' }, h(Kept, { value: n }))
+      }
+      await act(() => root(page.el).render(h(Parent)))
+      await act(() => up(1))
+      expect(bodies.splice(0)).toEqual(['0 0 light'])
+      await act(() => {
+        set(1)
+        up(2)
+      })
+      expect(bodies.splice(0)).toEqual(['2 1 light'])
+      await act(() => up(3))
+      expect(bodies).toEqual(['3 1 dark'])
+      expect(html()).toBe('<i>31dark</i>')
+    })
+
     it('the inner provider wins, also after a change of the outer one', async () => {
       const Theme = createContext('none')
       const Reader = () => h('i', null, useContext(Theme))

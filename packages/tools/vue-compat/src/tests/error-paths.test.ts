@@ -120,9 +120,9 @@ describe('readonly proxies refuse writes and stay inspectable', () => {
 // ─── watch re-entrancy ───────────────────────────────────────────────────────
 
 describe('watch — a callback that writes its own source terminates', () => {
-  test('does not recurse when the callback writes the watched ref', async () => {
-    // Ordinary Vue: normalise in the watcher that produced the value. Without
-    // the `running` guard this recurses until the stack gives out.
+  test('is called again for what it writes, until it writes nothing new', async () => {
+    // Ordinary Vue: normalise in the watcher that produced the value. Each
+    // call is a job of its own, so nothing grows on the stack.
     const n = ref(1)
     let runs = 0
     watch(
@@ -134,7 +134,23 @@ describe('watch — a callback that writes its own source terminates', () => {
     )
     ;(n as { value: number }).value = 2
     await sleep(20)
-    expect(runs, 'the watcher must not recurse unboundedly').toBeLessThan(50)
+    expect(runs).toBe(50)
+  })
+
+  test('is stopped when it never comes to an end', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const n = ref(1)
+    let runs = 0
+    watch(n, () => {
+      runs++
+      n.value++
+    })
+    n.value++
+    await sleep(20)
+    const messages = said.mock.calls.flat().map(String).join('\n')
+    said.mockRestore()
+    expect(runs).toBe(100)
+    expect(messages).toContain('[Pyreon] Stopped a watcher after 100 calls in a row')
   })
 
   test('immediate: true fires before any change, with undefined as the old value', async () => {

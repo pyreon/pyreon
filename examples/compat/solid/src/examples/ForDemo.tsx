@@ -18,7 +18,7 @@ export default function ForDemo() {
   { id: 2, text: "Build an app" },
 ]);
 
-<For each={items} by={item => item.id}>
+<For each={items()} by={item => item.id}>
   {item => <li>{item.text}</li>}
 </For>`}
     >
@@ -39,7 +39,7 @@ export default function ForDemo() {
         </button>
       </div>
       <ul>
-        <For each={items} by={(item) => item.id} children={(item) => <li>{item.text}</li>} />
+        <For each={items()} by={(item) => item.id} children={(item) => <li>{item.text}</li>} />
       </ul>
     </Demo>
   )

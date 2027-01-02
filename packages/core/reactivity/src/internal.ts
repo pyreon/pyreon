@@ -83,6 +83,7 @@ export { _directRunner } from './direct'
 export { _browserSignal } from './browser-signal'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export {
+  _asksOnly,
   _b,
   _closeBatch,
   _contentOwner,
@@ -94,6 +95,7 @@ export {
   _readers,
   _reportLater,
   _restoreRunner,
+  _tellAskers,
   _waits,
   type Answer,
   type LazyNotify,

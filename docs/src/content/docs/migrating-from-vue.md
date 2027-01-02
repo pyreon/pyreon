@@ -134,7 +134,7 @@ export function Example() {
 
 ## Moving code over
 
-[`@pyreon/vue-compat`](/docs/vue-compat) lets code that imports `ref`, `computed`, `watch` or `onMounted` from `vue` run on Pyreon, so composables can move first. It does not read `.vue` files: the templates have to become JSX, with the table above. State from outside a component is read in a function there, the page of the layer shows how.
+[`@pyreon/vue-compat`](/docs/vue-compat) lets code that imports `ref`, `computed`, `watch` or `onMounted` from `vue` run on Pyreon, so an app can move step by step: composables and components first, and what is new is written in Pyreon. It does not read `.vue` files: the templates have to become JSX, with the table above. While you use it, the layer adds to the size of the app; its page has the numbers.
 
 ## Next
 

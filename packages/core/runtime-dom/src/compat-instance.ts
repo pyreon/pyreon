@@ -1,6 +1,7 @@
 /**
  * Compat instances: the patch core of the layers whose components run again on
- * every render (`@pyreon/react-compat`; preact and vue follow).
+ * every render: `@pyreon/react-compat`, `@pyreon/preact-compat` and
+ * `@pyreon/vue-compat`.
  *
  * One owner decides over the whole lifetime of a component instance: its
  * POSITION in the tree. The instance is made when that position is mounted,
@@ -20,6 +21,7 @@ import {
   _hooksOfRun,
   _hostVNode,
   _takeRunHooks,
+  type HostVNode,
   type LastingPart,
   shallowEqualProps,
 } from '@pyreon/core/compat'
@@ -29,8 +31,6 @@ import {
   _isShowingChildren,
   _isVNode,
   _isVNodeLike,
-  _peekCurrentHooks,
-  dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
   batch,
@@ -44,19 +44,18 @@ import {
 } from '@pyreon/reactivity'
 import {
   _disposeAll,
-  _errorHandler,
   _requestOwner,
-  _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
-import { type Field, keepField, shows, writeProp } from './compat-field'
+import { type CompatEffect, endEffect, fail, INSERTION, LAYOUT, PASSIVE, queues, runQueue } from './compat-effects'
+import { type Field, isNoClass, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
-import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
-import { endHooks, endRun, run, startHooks } from './compat-run'
+import { EVENT_RE, giveRef, Holes, isSame, raw, type Ref } from './compat-props'
+import { endHooks, endRun, forgetRenders, isEndless, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
+import { whenBuilt } from './on-mount'
 import { clearContent } from './portal-targets'
-import { releaseRef } from './teardown'
 
 type Cleanup = () => void
 type Hydrate = Parameters<LiveFragment['_hydrate']>[3]
@@ -77,57 +76,9 @@ function make(child: VNodeChild, parent: Node, anchor: Node | null): Cleanup {
   return cleanup
 }
 
-// ─── Effects and refs: run once the DOM of the whole pass is in place ────────
+// ─── Passes: effects and refs run once the DOM of the whole pass is in place ──
 
-/** When an effect runs: before the layout effects, after the DOM, or after paint. */
-export const INSERTION = 0
-export const LAYOUT = 1
-export const PASSIVE = 2
-
-export interface CompatEffect {
-  when: 0 | 1 | 2
-  fn: () => unknown
-  /** What the last body that asked for it gave: the same again asks for nothing. */
-  deps?: readonly unknown[] | undefined
-  cleanup?: (() => void) | undefined
-  /** The component that owns it: a throw goes to that component's error boundary. */
-  owner: CompatInstance | null
-}
-
-const queues: [CompatEffect[], CompatEffect[], CompatEffect[]] = [[], [], []]
 let depth = 0
-
-function fail(x: CompatInstance | null, err: unknown): void {
-  const dispatch = (): boolean => dispatchToErrorBoundary(err)
-  // A boundary reports what it takes; the rest goes where uncaught errors go.
-  if (!x || !(x.above ? x.above(err) : runWithContextOwner(x.slot.o, dispatch))) _errorHandler(err)
-}
-
-/** Every cleanup first, then every effect: children before parents, as queued. */
-function runQueue(when: 0 | 1 | 2): void {
-  const list = queues[when].splice(0)
-  for (const e of list) endEffect(e)
-  for (const e of list) {
-    if (e.owner?.dead) continue
-    try {
-      const cleanup = e.fn()
-      e.cleanup = typeof cleanup === 'function' ? (cleanup as Cleanup) : undefined
-    } catch (err) {
-      fail(e.owner, err)
-    }
-  }
-}
-
-/** Run an effect's cleanup, once. */
-export function endEffect(e: CompatEffect): void {
-  const { cleanup } = e
-  e.cleanup = undefined
-  try {
-    cleanup?.()
-  } catch (err) {
-    fail(e.owner, err)
-  }
-}
 
 /** How often in a row passive effects asked for another render. */
 let turns = 0
@@ -137,8 +88,30 @@ function runPassive(): void {
   if (!dirty.size) turns = 0
 }
 
-/** Run `fn` as part of one pass; the outermost pass commits its effects and refs. */
-function pass<T>(fn: () => T): T {
+/** Run `e` when the pass that runs has ended, or after one in the next microtask. */
+export function queueEffect(e: CompatEffect): void {
+  queues[e.when].push(e)
+  wake()
+}
+
+/** The DOM is in place: the effects and refs of the pass. */
+function commit(): void {
+  runUntracked(() => {
+    // What a new component waits for is done before its first effects.
+    for (const x of dirty) while (x.turn?.());
+    runQueue(INSERTION)
+    runQueue(LAYOUT)
+  })
+  // An effect that sets state in every run goes on forever, as in the
+  // original, but it must not hold the page up.
+  if (queues[PASSIVE].length) {
+    if (++turns % 50) queueMicrotask(runPassive)
+    else setTimeout(runPassive)
+  }
+}
+
+/** Run `fn` as part of one pass; the outermost pass commits its effects and refs. `when`: a mount below a Pyreon element waits for that. */
+function pass<T>(fn: () => T, when: (done: () => void) => void = (done) => done()): T {
   depth++
   try {
     return runUntracked(fn)
@@ -147,16 +120,7 @@ function pass<T>(fn: () => T): T {
       // One that wrote a state and threw may be gone by now.
       for (const x of later) if (!x.dead) dirty.add(x)
       later.clear()
-      runUntracked(() => {
-        runQueue(INSERTION)
-        runQueue(LAYOUT)
-      })
-      // An effect that sets state in every run goes on forever, as in the
-      // original, but it must not hold the page up.
-      if (queues[PASSIVE].length) {
-        if (++turns % 50) queueMicrotask(runPassive)
-        else setTimeout(runPassive)
-      }
+      when(commit)
     }
   }
 }
@@ -168,7 +132,9 @@ type Render = (x: CompatInstance, props: Props) => VNodeChild
 let ids = 0
 let passes = 0
 let queued = false
-let dirty = new Set<CompatInstance>()
+let dirty = new Set<Turn>()
+/** Those who asked since `dirty` was put in order. */
+const added = new Set<Turn>()
 /** Asked by a state while a pass was rendering: their turn is after its commit. */
 const later = new Set<CompatInstance>()
 
@@ -177,6 +143,9 @@ export interface CompatState {
   value: unknown
   shown?: unknown
 }
+
+/** What has a turn in a pass: a component, or something that a layer runs before all of them. */
+export type Turn = Pick<CompatInstance, 'id' | 'asked' | 'pass' | 'turn'>
 
 const ALWAYS: CompatState = { value: 1 }
 /** An answer that a body waited for asks for the run: nothing it reads has changed. */
@@ -198,6 +167,8 @@ export class CompatInstance {
   /** @internal The parts of Pyreon's hooks that last over the runs, and those of a run whose content is not in place yet. */
   parts: LastingPart[] = []
   nextParts: LastingPart[] | null = null
+  /** @internal Those that the run which goes on has asked for. */
+  lent: LastingPart[] = []
   dead = false
   /** The states that asked for a render since the last one. */
   asked: CompatState[] = []
@@ -205,6 +176,13 @@ export class CompatInstance {
   self = false
   /** Set by a body that shows its last render again: what that one read still counts. */
   kept = false
+  /**
+   * Does one thing that comes before this component renders, such as a watcher of Vue. Returns whether more waits. A component that
+   * has it renders as often in one pass as it is asked.
+   */
+  turn: (() => boolean) | null = null
+  /** Asked with the props of the parent's new render: true if this component does not render for them. */
+  skip: ((props: Props) => boolean) | null = null
   /** Takes this component's own errors, when it is a boundary for what it shows. */
   above: ((err: unknown) => boolean) | null = null
   /** Set by a hook that threw to stop the body: what was shown stays, or is what the hook put into `out`. */
@@ -253,32 +231,59 @@ export class CompatInstance {
     if (_requestOwner()) return
     // A ref that goes to `null` and back in one pass changes nothing in the end.
     // A context reaches its readers in the pass that changed it.
-    if (depth && state !== ALWAYS) later.add(this)
-    else dirty.add(this)
-    if (!queued) {
-      queued = true
-      queueMicrotask(flushCompat)
-    }
+    if (depth && state !== ALWAYS) {
+      later.add(this)
+      wake()
+    } else takeTurn(this)
   }
+}
+
+function wake(): void {
+  if (queued) return
+  queued = true
+  queueMicrotask(flushCompat)
+}
+
+/** Give `x` a turn in the pass that runs, or in one in the next microtask. */
+export function takeTurn(x: Turn): void {
+  // One that has rendered in this pass and has its turn in the next needs no place in this one.
+  if (!dirty.has(x) && (x.turn || x.pass !== passes)) added.add(x)
+  dirty.add(x)
+  wake()
+}
+
+/** Whether somebody asked since `dirty` was put in order, and still waits: the parent may have rendered it on the way. */
+function hasGrown(): boolean {
+  for (const x of added) if (!dirty.has(x)) added.delete(x)
+
+  return added.size > 0
 }
 
 function flush(): void {
   runPassive()
   passes++
-  // Parents first. A child its parent renders on the way is done by then.
-  dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
+  // The page hears of what a component writes once all of them have rendered: it could move or remove what is being patched.
   pass(() =>
     batch(() => {
-      // A Set visits what is added on the way (a context's readers). What was
-      // already rendered in this pass and asked again waits for the next one.
-      for (const x of dirty) {
-        if (x.pass === passes) continue
-        if (x.asked.some((s) => !Object.is(s.value, s.shown))) rerender(x, place(x.slot))
-        else {
-          x.asked = []
-          dirty.delete(x)
+      do {
+        added.clear()
+        // Parents first. A child its parent renders on the way is done by then.
+        dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
+        for (const x of dirty) {
+          while (!hasGrown() && x.turn?.());
+          // An older one may have asked, such as a parent that a watcher told something: that one is next.
+          if (hasGrown()) break
+          // What was already rendered in this pass and asked again waits for the next one.
+          if (x.pass === passes && !x.turn) continue
+          if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x as CompatInstance)) {
+            rerender(x as CompatInstance, place((x as CompatInstance).slot))
+          } else {
+            x.asked = []
+            dirty.delete(x)
+          }
+          if (hasGrown()) break
         }
-      }
+      } while (hasGrown())
     }),
   )
 }
@@ -288,21 +293,13 @@ export function flushCompat(): void {
   // Who asks now is served by this loop.
   queued = true
   try {
-    for (let again = 0; again <= 50; again++) {
-      flush()
-      if (!dirty.size) return
-    }
+    do flush()
+    while (dirty.size || queues[LAYOUT].length)
   } finally {
     queued = false
+    forgetRenders()
     if (process.env.NODE_ENV !== 'production') _devCause(undefined)
   }
-  dirty.clear()
-  const why =
-    process.env.NODE_ENV === 'production'
-      ? ''
-      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
-        'Set the state only when the value differs.'
-  _errorHandler(new Error(`[Pyreon] Stopped a component after 50 renders in a row.${why}`))
 }
 
 function rerender(x: CompatInstance, [parent, anchor]: Place): void {
@@ -442,7 +439,7 @@ class Slot extends Live {
   ): [Cleanup, ChildNode | null] {
     const { x } = this
     // One inside another slot is ended by that slot.
-    const end = this.up ? noop : (): void => remove(this)
+    const end = this.up ? noop : (): void => pass(() => remove(this))
     if (x && h && walk.length && isMarked(x, node)) {
       const close = walk[0](node)
       if (close) return [end, keep(this, node, close, h, walk)]
@@ -464,7 +461,7 @@ class Slot extends Live {
           const ours = parent.insertBefore(document.createElement('i'), at)
           queueMicrotask(() => ours.remove())
         }
-      })
+      }, whenBuilt)
 
       return [end, at]
     } finally {
@@ -505,7 +502,7 @@ function keep(s: Slot, open: Comment, close: Comment, h: Hydrate, [, next, walki
       }
       open.remove()
       close.remove()
-    })
+    }, whenBuilt)
   if (!s.x!.waits) s.t()
 
   return after
@@ -532,7 +529,9 @@ export class Hole extends Live {
 
   /** The first element shown, for a component that animates its child. */
   get el(): Node | null {
-    for (const s of this.live) return first(s)
+    // What a Pyreon component shows begins with a comment, and the content of this position ends with one.
+    for (const s of this.live) for (let n = first(s); n && n !== s.e; n = n.nextSibling) if (n.nodeType === 1) return n
+
     return null
   }
 
@@ -664,7 +663,10 @@ function fillHost(s: Slot, vnode: VNode, parent: Node, anchor: Node | null): voi
     },
   }
   const given = (s.p = _hostVNode(vnode).props)
-  for (const key in given) if (key !== 'ref' && !isCapture(key)) props[key] = wire(s, key, raw(given, key))
+  for (const key in given) {
+    const value = raw(given, key)
+    if (key !== 'ref' && !isCapture(key) && !isNoClass(key, value)) props[key] = wire(s, key, value)
+  }
   if (vnode.type === 'select') startSelect(props)
   for (const c of vnode.children) kid(s, c)
   s.c = make(_createVNode(vnode.type, props, s.k as unknown as VNodeChild[], null), parent, anchor)
@@ -726,23 +728,18 @@ function capture(s: Slot, key: string): void {
   s.n!.addEventListener(key.slice(2, -7).toLowerCase(), (e) => (s.p?.[key] as ((e: Event) => void) | undefined)?.(e), true)
 }
 
-type Ref = ((el: Node | null) => unknown) | { current: unknown } | null | undefined
-
-/** Refs are effects of the element: set once the DOM is in place. */
+/**
+ * Refs are effects of the element: set once the DOM is in place. What the last one did ends just before that. `when`: a layer
+ * whose refs are set before the effects of all components says so on the function.
+ */
 function attach(s: Slot): void {
-  const { ref } = (s.v as VNode).props as { ref?: Ref }
-  if (!ref) return
+  const { ref } = (s.v as VNode).props as { ref?: (Ref & { when?: 0 | 1 }) | null }
+  if (!ref) return detach(s)
   const el = s.n
-  const e: CompatEffect = {
-    when: LAYOUT,
-    owner: null,
-    fn: () => {
-      const cleanup = typeof ref === 'function' ? ref(el) : void (ref.current = el)
-      return typeof cleanup === 'function' ? cleanup : () => releaseRef(ref)
-    },
-  }
-  s.w!.ref = e
-  queues[LAYOUT].push(e)
+  const when = ref.when ?? LAYOUT
+  const e = ((s.w!.ref as CompatEffect | undefined) ??= s.w!.ref = { when, owner: null, at: getContextOwner(), fn: noop })
+  e.fn = () => giveRef(ref, el)
+  queues[when].push(e)
 }
 
 /** Once the DOM of the pass is in place, for the renderer itself, or for a component that is still there. */
@@ -750,8 +747,12 @@ function layout(fn: () => void, owner: CompatInstance | null = null): void {
   queues[LAYOUT].push({ when: LAYOUT, owner, fn })
 }
 
+/** The same for what can also come outside of a pass, as a component of ours that shows another element for a signal. */
+const inPlace = (fn: () => void): void => (depth ? layout(fn) : fn())
+
 function detach(s: Slot): void {
-  const e = s.w?.ref as CompatEffect | undefined
+  // `w` of a Pyreon component has the ref of the app.
+  const e = s.h ? null : (s.w?.ref as CompatEffect | undefined)
   if (!e) return
   delete s.w!.ref
   e.fn = () => undefined
@@ -819,6 +820,8 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
   return new Proxy(type, {
     apply(target, self, args) {
       const holes = s.h!
+      // The renderer has looked at every prop before.
+      holes.unfollowed = false
       const out: unknown = Reflect.apply(target, self, args)
       const { value, get } = Object.getOwnPropertyDescriptor(s.w!, 'children')!
       if (get || Array.isArray(out) || !(out === value || (out == null && value == null))) return out
@@ -832,26 +835,21 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
 
 /** The vnode of a Pyreon component, with props that follow the renders. */
 function foreign(s: Slot, vnode: VNode): VNode {
-  const live = {}
+  const live: Props = {}
   const holes = (s.h = new Holes())
   const props = look(s, vnode.type, componentProps(vnode))
   for (const key in props) {
     const v = raw(props, key)
+    if (key === 'ref' && v) {
+      live.ref = holes.ref(s, v, inPlace)
+      continue
+    }
     Object.defineProperty(live, key, {
       enumerable: true,
       configurable: true,
       ...(EVENT_RE.test(key) && typeof v === 'function'
         ? { value: wire(s, key, v) }
-        : {
-            get: () => {
-              const value: unknown = s.w?.[key]
-              holes.follow(key)
-              if (_peekCurrentHooks()) holes.setup.add(key)
-
-              // An effect runs again with the next one. Anybody else gets the same function every time, so a listener can go.
-              return !_t.e && isPlain(key, value) ? (holes.calls[key] ??= newest(s, key, value)) : value
-            },
-          }),
+        : { get: () => holes.read(s, key) }),
     })
   }
 
@@ -862,9 +860,10 @@ function foreign(s: Slot, vnode: VNode): VNode {
 
 /** Whether a prop needs another setup: it has changed, and the page shows what the last setup read. */
 function needsSetup(holes: Holes, key: string, was: Props, props: Props): boolean {
-  if (key === 'ref' || !(holes.stays(key) || (key === 'children' && holes.once))) return false
   const old = raw(was, key)
   const now = raw(props, key)
+  if (key === 'ref') return !!now && !holes.hasRef
+  if (!(holes.stays(key) || (key === 'children' && holes.once))) return false
   // A live position shows other elements by itself.
   if (old instanceof Hole) return old.v !== now && (old.taken || !(Array.isArray(now) || _isVNodeLike(now)))
   if (old === now) return false
@@ -881,12 +880,14 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   const props = componentProps(vnode)
   for (const key in props) if (!(key in was)) return false
   const holes = s.h!
-  const { children } = props
-  if (!holes.own && typeof children === 'function' && children !== was.children) return false
+  if (holes.hasOldFunction(was.children, props.children)) return false
   for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
+  if (now.ref !== was.ref) holes.moveRef(s, inPlace)
   for (const key in was) {
+    // One that has gone is there without a value, or the component would start again when it comes back.
+    if (!(key in now)) now[key] = undefined
     const v = raw(now, key)
     const old = raw(was, key)
     if (v === old || (EVENT_RE.test(key) && typeof v === 'function')) continue
@@ -915,6 +916,8 @@ function drop(s: Slot): void {
   if (!x) c?.()
   // The cleanups had it still: an error of one goes to the boundary above.
   s.v = s.w = s.h = s.r = s.n = s.e = s.o = s.t = null
+  // What its cleanups asked for once all of it has left the page.
+  if (x) settle(x)
 }
 
 function remove(s: Slot): void {
@@ -947,24 +950,21 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
     const vnode = v as VNode
     if (vnode.type === (old as VNode).type) {
       if (kind === HOST) return patchHost(s, vnode)
-      if (kind === COMPONENT && s.x && !s.x.dead) {
+      const { x } = s
+      if (kind === COMPONENT && x && !x.dead) {
+        const props = componentProps(vnode)
         s.v = v
-        s.x.props = componentProps(vnode)
-        s.x.asked.push(ALWAYS)
+        if (x.skip?.(props)) return
+        x.props = props
+        x.asked.push(ALWAYS)
 
-        return rerender(s.x, [parent, anchor])
+        return rerender(x, [parent, anchor])
       }
       if (kind === FOREIGN && patchForeign(s, vnode)) return
     }
   }
   remove(s)
   fill(s, v, parent, anchor)
-}
-
-/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
-function keepDefault(field: Field, value: unknown): void {
-  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
-  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
 }
 
 function patchHost(s: Slot, vnode: VNode): void {
@@ -996,7 +996,8 @@ function patchHost(s: Slot, vnode: VNode): void {
     // text cursor stays where it is when the field shows the value already. A
     // box keeps what was written last, so a new value is written.
     if (key === 'value' && b != null) return !shows(el as Field, b)
-    if (key === 'checked' && b != null && (el as Field).checked !== b) return true
+    // Vue leaves the box alone until a render gives another value, and its elements have no `_host`.
+    if (key === 'checked' && b != null && (vnode as HostVNode)._host && (el as Field).checked !== b) return true
 
     return a !== b && !(a && b && typeof a === 'object' && typeof b === 'object' && shallowEqualProps(a as Props, b as Props))
   }
@@ -1018,10 +1019,7 @@ function patchHost(s: Slot, vnode: VNode): void {
   }
   // The accessors read the functions of this render, once the options of a select are there.
   if (bump) s.r!.set(s.r!.peek() + 1)
-  if (ref !== vnode.props.ref) {
-    detach(s)
-    attach(s)
-  }
+  if (ref !== vnode.props.ref) attach(s)
 }
 
 const keyOf = (v: VNodeChild): unknown => (v as VNode | null)?.key ?? null

@@ -39,19 +39,21 @@ export {
   useSyncExternalStore,
   wrapComponent,
 } from './compat-hooks'
+export { type CompatEffect, endEffect, INSERTION, LAYOUT, PASSIVE } from './compat-effects'
 export {
   compatComponent,
-  type CompatEffect,
   CompatInstance,
   type CompatState,
-  endEffect,
   flushCompat,
-  INSERTION,
-  LAYOUT,
-  PASSIVE,
+  queueEffect,
+  takeTurn,
+  type Turn,
 } from './compat-instance'
 export { rootKids } from './compat-kind'
+export { isPlainFunction } from './compat-props'
+export { runAgain, setUp } from './compat-run'
 export { showValue } from './compat-field'
+export type { LiveFragment } from './live-fragment'
 export type {
   AriaOf,
   AttributesOf,

@@ -7,17 +7,15 @@
  * run) was unreached. It is a separate code path from the single-source form,
  * not a wrapper around it, so covering one says nothing about the other.
  *
- * The instance helpers are here for the shape they share: `ctx._props ?? {}`.
- * A component rendered with NO props at all is the ordinary case for a
- * layout or a leaf, and every one of `useAttrs`, `useSlots` and `emit` reads
- * props through that fallback. Without it they throw on exactly the
- * components least likely to be tested.
+ * The instance helpers are here for the component that gets NO props at all,
+ * the ordinary case for a layout or a leaf and the one least likely to be
+ * tested.
  */
 import { h } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { beginRender, endRender, type RenderContext } from '../jsx-runtime'
 import { ref, useAttrs, useSlots, watch } from '../index'
+import { createHookRunner } from './fixtures/hook-runner'
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const val = (r: unknown): { value: number } => r as { value: number }
@@ -26,22 +24,6 @@ function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Run `fn` inside a vue-compat render context, the way its jsx runtime does. */
-function withHookCtx<T>(fn: () => T): { result: T; ctx: RenderContext } {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  beginRender(ctx)
-  const result = fn()
-  endRender()
-  return { result, ctx }
 }
 
 afterEach(() => {
@@ -72,9 +54,8 @@ describe('watch over an ARRAY of sources', () => {
     expect(seen[1]![1]).toEqual([2, 10])
   })
 
-  test('immediate fires ONCE with an all-undefined old array', async () => {
-    // The array form builds its old-values array by mapping the getters; on
-    // the first call there is nothing to report, so every slot is undefined.
+  test('immediate fires ONCE with an empty old array', async () => {
+    // On the first call there is nothing to report, so the list is empty, as in Vue.
     // Reporting the CURRENT values would make an immediate watcher see
     // old === new for every source.
     const a = ref(1)
@@ -90,7 +71,7 @@ describe('watch over an ARRAY of sources', () => {
 
     expect(seen.length, 'exactly one immediate call').toBe(1)
     expect(seen[0]![0]).toEqual([1, 10])
-    expect(seen[0]![1], 'one undefined per source').toEqual([undefined, undefined])
+    expect(seen[0]![1], 'nothing for any source').toEqual([])
 
     val(a).value = 2
     await sleep(20)
@@ -98,8 +79,7 @@ describe('watch over an ARRAY of sources', () => {
     expect(seen[1]![1], 'the second call has real old values').toEqual([1, 10])
   })
 
-  test('a callback that writes one of its own sources terminates', async () => {
-    // Same re-entrancy hazard as the single-source form, with its own guard.
+  test('a callback that writes one of its own sources is called again for it', async () => {
     const a = ref(1)
     const b = ref(0)
     let runs = 0
@@ -112,7 +92,7 @@ describe('watch over an ARRAY of sources', () => {
     )
     val(a).value = 2
     await sleep(30)
-    expect(runs, 'the array watcher must not recurse unboundedly').toBeLessThan(50)
+    expect(runs).toBe(50)
   })
 
   test('a change to EITHER source fires the watcher', async () => {
@@ -130,8 +110,7 @@ describe('watch over an ARRAY of sources', () => {
 
 describe('component-instance helpers on a component with NO props', () => {
   test('useAttrs and useSlots return empty rather than throwing', () => {
-    // The `ctx._props ?? {}` fallback. A layout or leaf rendered with no props
-    // is ordinary, and it is exactly the component nobody writes a test for.
+    // A layout or leaf rendered with no props is ordinary, and it is exactly the component nobody writes a test for.
     let attrs: unknown
     let slots: unknown
     const Comp: ComponentFn = () => {
@@ -148,13 +127,8 @@ describe('component-instance helpers on a component with NO props', () => {
 })
 
 describe('watch INSIDE a component render context', () => {
-  // A different implementation from the top-level form: it stores the stop
-  // function in the component's HOOK SLOTS and registers an unmount callback,
-  // so a re-render reuses the same watcher instead of subscribing again, and
-  // the watcher stops when the component goes away. Both the single-source and
-  // array forms carry their own copy of that path and neither was reached —
-  // every existing watch test calls it at module scope, where a different
-  // branch runs.
+  // A body without a render function runs again at each render: it gets the
+  // same watcher then, instead of subscribing again.
   test('the ARRAY form registers once and is reused across re-renders', async () => {
     const a = ref(1)
     const b = ref(10)
@@ -168,10 +142,10 @@ describe('watch INSIDE a component render context', () => {
         { immediate: true },
       )
 
-    const { ctx, result: stop } = withHookCtx(setup)
+    const { run } = createHookRunner(setup)
+    const stop = run()
     expect(seen.length, 'immediate fires once inside a render context too').toBe(1)
     expect(seen[0]).toEqual([1, 10])
-    expect(ctx.hooks.length, 'the stop fn is parked in a hook slot').toBeGreaterThan(0)
 
     val(a).value = 2
     await sleep(20)
@@ -180,9 +154,7 @@ describe('watch INSIDE a component render context', () => {
     // A RE-RENDER must reuse the slot, not subscribe a second watcher —
     // otherwise every render doubles the callbacks for the rest of the
     // component's life.
-    beginRender(ctx)
-    setup()
-    endRender()
+    expect(run()).toBe(stop)
     val(a).value = 3
     await sleep(20)
     expect(seen.length, 'a re-render must not add a second subscription').toBe(3)
@@ -205,16 +177,15 @@ describe('watch INSIDE a component render context', () => {
         { immediate: true },
       )
 
-    const { ctx, result: stop } = withHookCtx(setup)
+    const { run } = createHookRunner(setup)
+    const stop = run()
     expect(seen, 'immediate fires exactly once').toEqual([1])
 
     val(n).value = 2
     await sleep(20)
     expect(seen).toEqual([1, 2])
 
-    beginRender(ctx)
-    setup()
-    endRender()
+    expect(run()).toBe(stop)
     val(n).value = 3
     await sleep(20)
     expect(seen, 'a re-render must not double-subscribe').toEqual([1, 2, 3])

@@ -3,11 +3,11 @@
 // reactive; every read method tracks, a mutation that changes nothing does not
 // notify) and https://vuejs.org/api/reactivity-core.html#reactive (a reactive
 // object assigned into another is stored raw and read back reactive).
-import { reactive, ref, watchEffect } from '../index'
+import { reactive, ref, watchSyncEffect } from '../index'
 
 function runs(read: () => void): { count: () => number } {
   let n = 0
-  watchEffect(() => {
+  watchSyncEffect(() => {
     read()
     n++
   })
@@ -98,7 +98,7 @@ describe('reactive objects — assignment and refs in arrays', () => {
     const b = reactive(inner)
     a.child = b
     const seen: number[] = []
-    watchEffect(() => {
+    watchSyncEffect(() => {
       seen.push(a.child?.n ?? 0)
     })
     b.n = 2

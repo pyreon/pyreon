@@ -45,6 +45,30 @@ describe('an element is shown as an element', () => {
     expect(shown()).toBe('<b>x</b>')
   })
 
+  it('without a class it has no such attribute, on a page and on a server', async () => {
+    let change!: (name: unknown) => void
+    const Page = (): VNodeChild => {
+      const [name, setName] = useState<unknown>(undefined)
+      change = setName
+
+      return jsx('p', { className: name, children: jsx('i', name == null ? {} : { class: name }) })
+    }
+    expect(shown(await renderToString(jsx(Page, {}) as never))).toBe('<p><i></i></p>')
+    const stop = mount(jsx(Page, {}), host)
+    expect(shown()).toBe('<p><i></i></p>')
+    for (const [name, page] of [
+      ['a', '<p class="a"><i class="a"></i></p>'],
+      [null, '<p><i></i></p>'],
+      ['', '<p class=""><i class=""></i></p>'],
+      [undefined, '<p><i></i></p>'],
+    ]) {
+      change(name)
+      await new Promise<void>((r) => setTimeout(r))
+      expect(shown()).toBe(page)
+    }
+    stop()
+  })
+
   it('the children that a Pyreon component gets, before and after a state change', async () => {
     let change!: (n: number) => void
     const Frame = nativeCompat((props: Props & { children?: VNodeChild }) => h('section', null, props.children))

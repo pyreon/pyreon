@@ -102,6 +102,14 @@
     },
     {
       "files": [
+        "packages/tools/solid-compat/src/tests/**"
+      ],
+      "rules": {
+        "no-unassigned-vars": "off"
+      }
+    },
+    {
+      "files": [
         "**/*.d.ts"
       ],
       "rules": {

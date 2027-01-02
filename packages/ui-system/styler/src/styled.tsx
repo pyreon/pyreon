@@ -15,9 +15,9 @@
  * through without transformation, so `&:hover`, `&::before`, etc. work
  * as-is in browsers supporting CSS Nesting (all modern browsers).
  */
-import type { ComponentFn, Ref, VNode } from '@pyreon/core'
+import type { ComponentFn, Props, Ref, VNode, VNodeChild } from '@pyreon/core'
 import { cx, h } from '@pyreon/core'
-import { _appComponent } from '@pyreon/core/internal'
+import { _appComponent, _childrenToPlace } from '@pyreon/core/internal'
 import { computed, isServer, renderEffect, runUntracked, signal } from '@pyreon/reactivity'
 import { _rdLabelSubscribers, _rdNoteTarget } from '@pyreon/reactivity/internal'
 import { cpseEnabled, cpseRewrite } from './cpse-state'
@@ -122,6 +122,13 @@ const variantsFor = (cache: ClassCache, a: object, b: object): ClassEntry[] => {
   }
 
   return variants
+}
+
+/** What stands between the tags, as arguments of `h()`. */
+function childrenOf(props: Props): VNodeChild[] {
+  const children = _childrenToPlace(props)
+
+  return Array.isArray(children) ? children : children == null ? [] : [children]
 }
 
 /** What a component of `styled()` renders. */
@@ -404,8 +411,7 @@ const createStyledComponent = (
     // object before invoking the component (mount.ts:404-418 doesn't mutate
     // the source vnode), so sharing the same VNode across mount sites is
     // safe. `vnode.children` is empty here because the empty-rawProps branch
-    // also implies no children were passed — `rawProps.children` would be
-    // `undefined` and the `Array.isArray ? : ?? : []` chain produces `[]`.
+    // also implies no children were passed, so `childrenOf` gives none.
     //
     // **Cache lifetime**: this VNode references `staticClassName`, which
     // is the className the sheet just inserted. The `onSheetClear`
@@ -454,11 +460,7 @@ const createStyledComponent = (
       return h(
         _appComponent(finalTag) as string,
         finalProps,
-        ...(Array.isArray(rawProps.children)
-          ? rawProps.children
-          : rawProps.children != null
-            ? [rawProps.children]
-            : []),
+        ...childrenOf(rawProps),
       )
     }
 
@@ -667,11 +669,7 @@ const createStyledComponent = (
       return h(
         _appComponent(finalTag) as string,
         finalProps,
-        ...(Array.isArray(rawProps.children)
-          ? rawProps.children
-          : rawProps.children != null
-            ? [rawProps.children]
-            : []),
+        ...childrenOf(rawProps),
       )
     }
 
@@ -784,11 +782,7 @@ const createStyledComponent = (
     return h(
       _appComponent(finalTag) as string,
       finalProps,
-      ...(Array.isArray(rawProps.children)
-        ? rawProps.children
-        : rawProps.children != null
-          ? [rawProps.children]
-          : []),
+      ...childrenOf(rawProps),
     )
   }
 

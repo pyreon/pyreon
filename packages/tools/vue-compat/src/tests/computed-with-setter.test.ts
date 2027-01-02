@@ -5,42 +5,27 @@
  * outside-component readonly throw branch around line 227.
  */
 import { describe, expect, it } from 'vitest'
-import { computed, reactive, readonly, ref, shallowReadonly } from '../index'
-import { beginRender, endRender, type RenderContext } from '../jsx-runtime'
-// vue-compat re-exports the RenderContext type — keep beginRender/endRender from jsx-runtime.
-
-function createCtx(): RenderContext {
-  return {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-}
+import { computed, nextTick, reactive, readonly, ref, shallowReadonly } from '../index'
+import { createHookRunner, withHookCtx } from './fixtures/hook-runner'
 
 describe('computed() — { get, set } setter inside component', () => {
   it('writes through to underlying ref via setter', () => {
-    const ctx = createCtx()
     const count = ref(10)
-    beginRender(ctx)
-    const dbl = computed({
-      get: () => count.value * 2,
-      set: (v: number) => {
-        count.value = Math.floor(v / 2)
-      },
+    withHookCtx(() => {
+      const dbl = computed({
+        get: () => count.value * 2,
+        set: (v: number) => {
+          count.value = Math.floor(v / 2)
+        },
+      })
+      expect(dbl.value).toBe(20)
+      dbl.value = 100
     })
-    expect(dbl.value).toBe(20)
-    dbl.value = 100
-    endRender()
     expect(count.value).toBe(50)
   })
 
   it('without a setter it is readonly', () => {
-    beginRender(createCtx())
-    const dbl = computed(() => 2)
-    endRender()
+    const dbl = withHookCtx(() => computed(() => 2))
 
     expect(() => {
       ;(dbl as { value: number }).value = 3
@@ -49,68 +34,37 @@ describe('computed() — { get, set } setter inside component', () => {
   })
 
   it('hook-indexed: same ref returned across renders', () => {
-    const ctx = createCtx()
-    let runs = 0
-    const factory = () => {
-      runs++
-      beginRender(ctx)
+    const { run, renders } = createHookRunner(() => {
       const x = ref(0)
-      const dbl = computed({
+
+      return computed({
         get: () => x.value * 2,
         set: (v: number) => {
           x.value = v / 2
         },
       })
-      endRender()
-      return dbl
-    }
-    const a = factory()
-    const b = factory()
-    expect(a).toBe(b)
-    expect(runs).toBe(2)
+    })
+    expect(run()).toBe(run())
+    expect(renders()).toBe(2)
   })
 })
 
 describe('reactive() — proxy traps inside component', () => {
-  it('deleteProperty trap fires + schedules rerender', () => {
-    let rerenders = 0
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {
-        rerenders++
-      },
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-    beginRender(ctx)
-    const obj = reactive({ a: 1, b: 2 } as { a?: number; b?: number })
-    delete obj.a
-    endRender()
-    expect(obj.a).toBeUndefined()
-    expect(obj.b).toBe(2)
-    expect(rerenders).toBeGreaterThan(0)
-  })
+  it.each<[string, (state: { a?: number }) => void, string]>([
+    ['delete', (state) => delete state.a, 'undefined'],
+    ['set', (state) => (state.a = 99), '99'],
+  ])('a %s after the render asks for another one', async (_what, change, expected) => {
+    let state!: { a?: number }
+    const { run, renders } = createHookRunner(() => {
+      state = reactive<{ a?: number }>({ a: 1 })
 
-  it('set trap fires + schedules rerender', () => {
-    let rerenders = 0
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {
-        rerenders++
-      },
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-    beginRender(ctx)
-    const obj = reactive({ a: 1 })
-    obj.a = 99
-    endRender()
-    expect(obj.a).toBe(99)
-    expect(rerenders).toBeGreaterThan(0)
+      return String(state.a)
+    })
+    expect(run()).toBe('1')
+    change(state)
+    await nextTick()
+    expect(renders()).toBe(2)
+    expect(String(state.a)).toBe(expected)
   })
 })
 

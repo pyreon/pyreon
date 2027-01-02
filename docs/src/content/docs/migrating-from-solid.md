@@ -122,7 +122,7 @@ A new object with the same `id` is the same row, so its element stays, and what 
 
 ## Moving code over
 
-[`@pyreon/solid-compat`](/docs/solid-compat) runs code that imports from `solid-js`. A component there runs again when its state changes, which Solid does not do, so use it for the move and not as the goal. A few forms need a small change there, such as a signal made outside a component, which is read in a function; the page of the layer lists them. Because the model is the same, changing a component by hand is usually quick.
+[`@pyreon/solid-compat`](/docs/solid-compat) runs code that imports from `solid-js`. A component there runs once and what it shows follows its signals, as in Solid, so components keep their code. The page of the layer lists [what is different](/docs/solid-compat#key-differences-from-solidjs), above all that JSX is no DOM element there. Because the model is the same, changing a component to Pyreon's own API by hand is usually quick, and you can do it one component at a time.
 
 ## Next
 

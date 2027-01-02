@@ -54,12 +54,14 @@
     "@pyreon/runtime-dom": "workspace:^",
     "@pyreon/runtime-server": "workspace:*",
     "@pyreon/server": "workspace:^",
+    "@pyreon/solid-compat": "workspace:^",
     "@pyreon/styler": "workspace:^",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/typescript": "workspace:^",
     "@pyreon/ui-core": "workspace:^",
     "@pyreon/vitest-config": "workspace:*",
+    "@pyreon/vue-compat": "workspace:^",
     "@vitest/browser-playwright": "^5.1.0"
   },
   "peerDependencies": {

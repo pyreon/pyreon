@@ -16,10 +16,13 @@ import {
   isRef,
   KeepAlive,
   markRaw,
+  nextTick,
+  onBeforeUnmount,
   onErrorCaptured,
   onRenderTracked,
   onRenderTriggered,
   onScopeDispose,
+  onUnmounted,
   provide,
   reactive,
   readonly,
@@ -38,12 +41,8 @@ import {
   watchPostEffect,
   watchSyncEffect,
 } from '../index'
-import {
-  beginRender,
-  endRender,
-  jsx,
-  type RenderContext,
-} from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
+import { createHookRunner } from './fixtures/hook-runner'
 
 // ─── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -51,21 +50,6 @@ function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-function withHookCtx<T>(fn: (ctx: RenderContext) => T): { result: T; ctx: RenderContext } {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  beginRender(ctx)
-  const result = fn(ctx)
-  endRender()
-  return { result, ctx }
 }
 
 describe('readonly() deep nesting', () => {
@@ -219,7 +203,7 @@ describe('markRaw()', () => {
 })
 
 describe('effectScope()', () => {
-  it('collects and disposes effects', () => {
+  it('collects and disposes effects', async () => {
     const scope = effectScope()
     let runs = 0
     const count = ref(0)
@@ -233,10 +217,12 @@ describe('effectScope()', () => {
 
     expect(runs).toBe(1)
     count.value = 1
+    await nextTick()
     expect(runs).toBe(2)
 
     scope.stop()
     count.value = 2
+    await nextTick()
     expect(runs).toBe(2) // Should not run after stop
   })
 
@@ -442,52 +428,42 @@ describe('watch() with array source', () => {
   it('array watch is hook-indexed inside component', () => {
     const a = ref(0)
     const b = ref(0)
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {},
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-
-    beginRender(ctx)
-    const stop1 = watch([a, b], () => {})
-    endRender()
-
-    beginRender(ctx)
-    const stop2 = watch([a, b], () => {})
-    endRender()
-
-    expect(stop1).toBe(stop2)
-    stop1()
+    const { run } = createHookRunner(() => watch([a, b], () => {}))
+    const stop = run()
+    expect(run()).toBe(stop)
+    stop()
   })
 })
 
 // What it gets and what it stops: `error-captured.test.ts`
 describe('onErrorCaptured()', () => {
-  it('is idempotent on re-render', () => {
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {},
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
+  it('is registered once, however often the body runs', async () => {
+    const asked: number[] = []
+    const turn = ref(0)
+    const Broken = defineComponent({
+      setup: () => () => {
+        if (turn.value === 2) throw new Error('broken')
+
+        return null
+      },
+    })
+    const Page = () => {
+      const run = turn.value
+      onErrorCaptured(() => {
+        asked.push(run)
+
+        return false
+      })
+
+      return jsx(Broken, {})
     }
-
-    beginRender(ctx)
-    onErrorCaptured(() => true)
-    endRender()
-
-    const hooksBefore = ctx.hooks.length
-
-    beginRender(ctx)
-    onErrorCaptured(() => false) // Different fn, should not overwrite
-    endRender()
-
-    expect(ctx.hooks.length).toBe(hooksBefore)
-    expect(ctx.captured).toHaveLength(1)
+    const stop = createApp(Page).mount(document.createElement('div'))
+    turn.value = 1
+    await nextTick()
+    turn.value = 2
+    await nextTick()
+    expect(asked).toEqual([0])
+    stop()
   })
 
   it('is a no-op outside component', () => {
@@ -587,7 +563,7 @@ describe('KeepAlive', () => {
 })
 
 describe('watchPostEffect()', () => {
-  it('works like watchEffect', () => {
+  it('waits for the page the first time too', async () => {
     const count = ref(0)
     const values: number[] = []
 
@@ -595,7 +571,12 @@ describe('watchPostEffect()', () => {
       values.push(count.value)
     })
 
+    expect(values).toEqual([])
+    await nextTick()
+    expect(values).toEqual([0])
     count.value = 1
+    expect(values).toEqual([0])
+    await nextTick()
     expect(values).toEqual([0, 1])
     stop()
   })
@@ -639,7 +620,7 @@ describe('customRef()', () => {
     expect(r.value).toBe(42)
   })
 
-  it('customRef integrates with watchEffect', () => {
+  it('customRef integrates with watchEffect', async () => {
     const r = customRef((track, trigger) => {
       let value = 'initial'
       return {
@@ -660,7 +641,8 @@ describe('customRef()', () => {
     })
 
     r.value = 'updated'
-    expect(values).toContain('updated')
+    await nextTick()
+    expect(values).toEqual(['initial', 'updated'])
     stop()
   })
 
@@ -740,6 +722,35 @@ describe('createApp().use()', () => {
     createApp(Comp).use(plugin1).use(plugin2)
 
     expect(installed).toEqual(['p1', 'p2'])
+  })
+})
+
+describe('createApp().unmount()', () => {
+  it('ends the app at once, and does nothing without a page', () => {
+    const calls: string[] = []
+    const Child = () => {
+      onBeforeUnmount(() => calls.push('child goes'))
+      onUnmounted(() => calls.push('child gone'))
+
+      return jsx('i', { children: 'child' })
+    }
+    const App = defineComponent({
+      setup() {
+        onBeforeUnmount(() => calls.push(`page goes with ${el.textContent}`))
+        onUnmounted(() => calls.push(`page gone, ${el.childNodes.length} left`))
+
+        return () => jsx('p', { children: jsx(Child, {}) })
+      },
+    })
+    const el = container()
+    const app = createApp(App)
+    app.unmount()
+    app.mount(el)
+    app.unmount()
+    expect(calls).toEqual(['page goes with child', 'child goes', 'child gone', 'page gone, 0 left'])
+    app.unmount()
+    expect(calls).toHaveLength(4)
+    el.remove()
   })
 })
 
@@ -1029,7 +1040,7 @@ describe('watch() flush option', () => {
 })
 
 describe('customRef() trigger forces update', () => {
-  it('trigger causes watchEffect to re-run even without value change', () => {
+  it('trigger causes watchEffect to re-run even without value change', async () => {
     let triggerFn: () => void
     const r = customRef((track, trigger) => {
       triggerFn = trigger
@@ -1054,8 +1065,8 @@ describe('customRef() trigger forces update', () => {
 
     // Trigger without changing value
     triggerFn!()
-    expect(values.length).toBeGreaterThan(1)
-    expect(values[1]).toBe('constant')
+    await nextTick()
+    expect(values).toEqual(['constant', 'constant'])
 
     stop()
   })
@@ -1096,7 +1107,7 @@ describe('type exports', () => {
 // ─── watchEffect onCleanup ──────────────────────────────────────────────────
 
 describe('watchEffect onCleanup', () => {
-  it('passes onCleanup to the callback', () => {
+  it('passes onCleanup to the callback', async () => {
     let cleaned = false
     const r = ref(1)
     const stop = watchEffect((onCleanup) => {
@@ -1107,6 +1118,7 @@ describe('watchEffect onCleanup', () => {
     })
     expect(cleaned).toBe(false)
     r.value = 2 // triggers re-run → cleanup called before re-execution
+    await nextTick()
     expect(cleaned).toBe(true)
     stop()
   })
@@ -1123,7 +1135,7 @@ describe('watchEffect onCleanup', () => {
     expect(cleaned).toBe(true)
   })
 
-  it('runs previous cleanup before re-execution', () => {
+  it('runs previous cleanup before re-execution', async () => {
     const events: string[] = []
     const r = ref(0)
     const stop = watchEffect((onCleanup) => {
@@ -1133,29 +1145,32 @@ describe('watchEffect onCleanup', () => {
     })
     expect(events).toEqual(['run:0'])
     r.value = 1
+    await nextTick()
     expect(events).toEqual(['run:0', 'cleanup:0', 'run:1'])
     r.value = 2
+    await nextTick()
     expect(events).toEqual(['run:0', 'cleanup:0', 'run:1', 'cleanup:1', 'run:2'])
     stop()
     // stop should also run the last cleanup
     expect(events).toEqual(['run:0', 'cleanup:0', 'run:1', 'cleanup:1', 'run:2', 'cleanup:2'])
   })
 
-  it('works without onCleanup being called', () => {
+  it('works without onCleanup being called', async () => {
     const r = ref(0)
     const values: number[] = []
     const stop = watchEffect(() => {
       values.push(r.value)
     })
     r.value = 1
+    await nextTick()
     expect(values).toEqual([0, 1])
     stop()
   })
 
-  it('works inside hook context', () => {
+  it('works inside hook context', async () => {
     let cleaned = false
     const r = ref(0)
-    const { ctx } = withHookCtx(() => {
+    const { run, end } = createHookRunner(() => {
       watchEffect((onCleanup) => {
         void r.value
         onCleanup(() => {
@@ -1163,18 +1178,21 @@ describe('watchEffect onCleanup', () => {
         })
       })
     })
+    run()
     expect(cleaned).toBe(false)
     r.value = 1
+    await nextTick()
     expect(cleaned).toBe(true)
-    // Dispose via unmount callbacks
-    for (const cb of ctx.unmountCallbacks) cb()
+    cleaned = false
+    end()
+    expect(cleaned).toBe(true)
   })
 })
 
 // ─── watchPostEffect / watchSyncEffect onCleanup ────────────────────────────
 
 describe('watchPostEffect onCleanup', () => {
-  it('passes onCleanup to the callback', () => {
+  it('passes onCleanup to the callback', async () => {
     let cleaned = false
     const r = ref(0)
     const stop = watchPostEffect((onCleanup) => {
@@ -1183,7 +1201,9 @@ describe('watchPostEffect onCleanup', () => {
         cleaned = true
       })
     })
+    await nextTick()
     r.value = 1
+    await nextTick()
     expect(cleaned).toBe(true)
     stop()
   })
@@ -1504,9 +1524,9 @@ describe('getCurrentInstance()', () => {
       if (renderCount === 0) inst1 = i
       else inst2 = i
       renderCount++
-      // Hook-indexed ref: its setter schedules a re-render of THIS component.
+      // The render reads it, so a write asks for another one.
       r = ref(0)
-      return jsx('div', { children: 'c' })
+      return jsx('div', { children: `c${r.value}` })
     }
 
     const el = container()
@@ -1522,13 +1542,12 @@ describe('getCurrentInstance()', () => {
     expect(typeof inst1!.slots.default).toBe('function')
     expect(inst1!.slots.default!()).toBe('kid')
 
-    // Stable uid across re-render (hook-indexed)
+    // The same instance in the next render
     expect(renderCount).toBe(1) // one render at mount
     r!.value = 1
     await new Promise((res) => setTimeout(res, 30))
     expect(renderCount).toBe(2)
-    expect(inst2).not.toBeNull()
-    expect(inst2!.uid).toBe(inst1!.uid)
+    expect(inst2).toBe(inst1)
     unmount()
   })
 

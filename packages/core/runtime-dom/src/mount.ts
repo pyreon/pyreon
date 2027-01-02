@@ -70,7 +70,7 @@ import {
 import { _at, _call, _enter, _inParent, _into, _rootAt, childNsOfForeign, MATHML_NS, NS_HTML, NS_MATHML, NS_SVG, readChildNs, SVG_NS, warnPlaced } from './child-ns'
 import { _take } from './late'
 import { setupDelegation } from './delegate'
-import type { LiveFragment } from './live-fragment'
+import { keepsItself, type LiveFragment } from './live-fragment'
 import { enqueue, type Mounted, runMount } from './on-mount'
 import { guardHook, releaseRef, report } from './teardown'
 import { portalHost } from './portal-targets'
@@ -1172,8 +1172,13 @@ export function createPolyTextCore(
   // subtree on screen with no cleanup pointing at it.
   let applyGen = 0
 
+  let shown: VNodeChild
+
   const core: PolyTextCore = {
     apply(v: VNodeChild, slot?: () => void): void {
+      // The same rule as in `mountReactive`: what brings its own DOM stays when it is given again.
+      if (mode === 'sub' && v === shown && keepsItself(v)) return
+      shown = v
       const myGen = ++applyGen
       if (isPolyTextish(v)) {
         if (mode === 'sub') {

@@ -3550,15 +3550,27 @@ export const collections = {
     }),
   },
   {
-    // @pyreon/runtime-dom `flushCompat`: a component of a compat layer that
-    // asks for a render in every render (#5249).
-    pattern: /\[Pyreon\] Stopped a component after 50 renders in a row/,
+    // @pyreon/runtime-dom `flushCompat` and @pyreon/core `compat-run.ts`: a component
+    // of a compat layer that asks for a render in every render (#5249).
+    pattern: /\[Pyreon\] Stopped .+ after .+ renders in a row/,
     diagnose: () => ({
       cause:
-        'A component of a compat layer (@pyreon/react-compat) set state every time it rendered: in its body, in a `ref` callback, or in a layout effect without a dependency list. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',
+        'A component of a compat layer (@pyreon/react-compat, @pyreon/vue-compat and the others) set state every time it rendered: in its body, in a `ref` callback, in a layout effect without a dependency list, or in `onUpdated`. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The report of the effects in the layer for Solid (runtime-dom/src/after-page.ts).
+    pattern: /\[Pyreon\] Effects keep starting each other/,
+    diagnose: () => ({
+      cause:
+        'In an app of @pyreon/solid-compat, a `createEffect` sets a signal that it reads itself, or two effects set what the other one reads. Each run gives a new value, so the next one starts, and Pyreon stopped them after 100,000 rounds. The page shows the state of the last one.',
+      fix: 'Set the signal only when the value is another one. A value that follows from other signals needs no effect: make it with `createMemo`. To read a signal without following it, use `untrack`.',
+      fixCode:
+        '// Before: each run starts the next one.\ncreateEffect(() => setItems(items().filter((item) => item.open)))\n\n// A value that follows from another one.\nconst openItems = createMemo(() => items().filter((item) => item.open))\n\n// Reads `count`, and does not follow it.\ncreateEffect(() => {\n  page()\n  setCount(untrack(count) + 1)\n})',
+      related: 'https://pyreon.dev/docs/solid-compat',
     }),
   },
   {

@@ -5,7 +5,7 @@
  * a static `isText` flag so other components can detect text children.
  */
 
-import { h, mergeProps, splitProps } from '@pyreon/core'
+import { h, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
 import type { PyreonHTMLAttributes, VNodeChild } from '@pyreon/core'
 import type { HTMLTextTags } from '@pyreon/ui-core'
 import { PKG_NAME } from '../constants'
@@ -118,11 +118,15 @@ const name = `${PKG_NAME}/Text` as const
 // took Portal-only to 2.36KB). `Object.assign` returns the SAME function
 // (identity, call sites, stack traces unchanged); the PURE marker makes the
 // branding droppable exactly when this component is unused.
-export default /* @__PURE__ */ Object.assign(Component, {
-  displayName: name,
-  pkgName: PKG_NAME,
-  PYREON__COMPONENT: name,
-  // `class` and `ref` go to the same tag as they are (see `passesClass` in the styler).
-  passesClass: true,
-  isText: true,
-})
+//
+// `nativeCompat`: see Element.
+export default /* @__PURE__ */ nativeCompat(
+  /* @__PURE__ */ Object.assign(Component, {
+    displayName: name,
+    pkgName: PKG_NAME,
+    PYREON__COMPONENT: name,
+    // `class` and `ref` go to the same tag as they are (see `passesClass` in the styler).
+    passesClass: true,
+    isText: true,
+  }),
+)

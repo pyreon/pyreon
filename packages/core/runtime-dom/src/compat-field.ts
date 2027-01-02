@@ -1,4 +1,4 @@
-/** The fields of a form in a compat layer: what they show, and what the last render wants. */
+/** What a compat layer writes to an element, and the fields of a form: what they show, and what the last render wants. */
 import type { Props } from '@pyreon/core'
 import { applyProp } from './props'
 
@@ -42,10 +42,24 @@ export function shows(el: Field, value: unknown): boolean {
   return (el.value as unknown) === value || (el.value === String(value) && !isList(el, value))
 }
 
-/** `applyProp`, and a list as the value of a `<select multiple>`. */
+/** React, Preact and Vue take the attribute away with the class. The renderer writes an empty one. */
+export const isNoClass = (key: string, value: unknown): boolean => (value == null || value === false) && /^class(Name)?$/.test(key)
+
+/** `applyProp`, an element without a class, and a list as the value of a `<select multiple>`. */
 export function writeProp(el: Element, key: string, value: unknown): (() => void) | null {
+  if (isNoClass(key, value)) {
+    el.removeAttribute('class')
+
+    return null
+  }
   if (key !== 'value' || !isList(el, value)) return applyProp(el, key, value)
   for (const option of (el as Field).options) option.selected = value.some((v) => String(v) === option.value)
 
   return null
+}
+
+/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
+export function keepDefault(field: Field, value: unknown): void {
+  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
+  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
 }

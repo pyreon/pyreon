@@ -29,15 +29,8 @@ import {
   watch,
   watchEffect,
 } from '../index'
-import {
-  beginRender,
-  endRender,
-  getCurrentCtx,
-  jsx,
-  jsxDEV,
-  jsxs,
-  type RenderContext,
-} from '../jsx-runtime'
+import { jsx, jsxDEV, jsxs } from '../jsx-runtime'
+import { createHookRunner } from './fixtures/hook-runner'
 
 // ─── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -45,46 +38,6 @@ function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Create a hook context for testing hooks outside of a full render cycle */
-function withHookCtx<T>(fn: (ctx: RenderContext) => T): { result: T; ctx: RenderContext } {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  beginRender(ctx)
-  const result = fn(ctx)
-  endRender()
-  return { result, ctx }
-}
-
-/** Run a hook function multiple times to simulate re-renders */
-function createHookRunner<T>(fn: () => T): {
-  run: () => T
-  ctx: RenderContext
-} {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  return {
-    run: () => {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-    ctx,
-  }
 }
 
 describe('@pyreon/vue-compat', () => {
@@ -113,24 +66,37 @@ describe('@pyreon/vue-compat', () => {
     expect(r2.value).toBe(100)
   })
 
-  it('ref() setter calls scheduleRerender inside component', () => {
-    let rerenders = 0
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {
-        rerenders++
-      },
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-    beginRender(ctx)
-    const count = ref(0)
-    endRender()
+  it.each<[string, () => { read: () => unknown; write: () => void }, number]>([
+    ['a write to a ref', () => {
+      const n = ref(0)
 
-    count.value = 1
-    expect(rerenders).toBe(1)
+      return { read: () => n.value, write: () => n.value++ }
+    }, 2],
+    ['triggerRef()', () => {
+      const n = ref(0)
+
+      return { read: () => n.value, write: () => triggerRef(n) }
+    }, 2],
+    ['a write to a reactive object', () => {
+      const state = reactive({ n: 0 })
+
+      return { read: () => state.n, write: () => state.n++ }
+    }, 2],
+    ['a write to what the render did not read', () => {
+      const n = ref(0)
+
+      return { read: () => 0, write: () => n.value++ }
+    }, 1],
+  ])('%s and another render', async (_what, make, count) => {
+    const { run, renders } = createHookRunner(() => {
+      const state = make()
+      state.read()
+
+      return state
+    })
+    run().write()
+    await nextTick()
+    expect(renders()).toBe(count)
   })
 
   // ─── shallowRef ────────────────────────────────────────────────────────
@@ -145,7 +111,7 @@ describe('@pyreon/vue-compat', () => {
 
   // ─── triggerRef ────────────────────────────────────────────────────────
 
-  it('triggerRef forces subscribers to re-run exactly once, never observing the sentinel', () => {
+  it('triggerRef forces subscribers to re-run exactly once, never observing the sentinel', async () => {
     const r = ref<number>(7)
     let runs = 0
     const observed: number[] = []
@@ -157,6 +123,7 @@ describe('@pyreon/vue-compat', () => {
 
     expect(runs).toBe(1)
     triggerRef(r)
+    await nextTick()
     // Fires EXACTLY once more (real Vue notifies once with the unchanged
     // value). Pre-fix the undefined-bounce fired subscribers TWICE (runs === 3)
     // AND exposed `undefined` as an intermediate — both are bugs the previous
@@ -166,26 +133,6 @@ describe('@pyreon/vue-compat', () => {
     // The effect must never have observed the sentinel `undefined` bounce value.
     expect(observed).toEqual([7, 7])
     stop()
-  })
-
-  it('triggerRef calls scheduleRerender for hook-indexed refs', () => {
-    let rerenders = 0
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {
-        rerenders++
-      },
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-    beginRender(ctx)
-    const r = ref(0)
-    endRender()
-
-    triggerRef(r)
-    expect(rerenders).toBe(1)
   })
 
   it('triggerRef is a no-op if ref has no _signal', () => {
@@ -255,7 +202,7 @@ describe('@pyreon/vue-compat', () => {
 
   // ─── reactive ──────────────────────────────────────────────────────────
 
-  it('reactive() creates deep reactive object', () => {
+  it('reactive() creates deep reactive object', async () => {
     const state = reactive({ count: 0, nested: { value: 'hello' } })
     const values: number[] = []
 
@@ -264,7 +211,9 @@ describe('@pyreon/vue-compat', () => {
     })
 
     state.count = 1
+    await nextTick()
     state.count = 2
+    await nextTick()
 
     expect(values).toEqual([0, 1, 2])
     stop()
@@ -281,29 +230,9 @@ describe('@pyreon/vue-compat', () => {
     expect(s2.x).toBe(42)
   })
 
-  it('reactive() setter calls scheduleRerender inside component', () => {
-    let rerenders = 0
-    const ctx: RenderContext = {
-      hooks: [],
-      scheduleRerender: () => {
-        rerenders++
-      },
-      pendingEffects: [],
-      pendingLayoutEffects: [],
-      unmounted: false,
-      unmountCallbacks: [],
-    }
-    beginRender(ctx)
-    const state = reactive({ count: 0 })
-    endRender()
-
-    state.count = 1
-    expect(rerenders).toBe(1)
-  })
-
   // ─── shallowReactive ──────────────────────────────────────────────────
 
-  it('shallowReactive() creates reactive object (same as reactive)', () => {
+  it('shallowReactive() creates reactive object (same as reactive)', async () => {
     const state = shallowReactive({ count: 0 })
     const values: number[] = []
 
@@ -312,6 +241,7 @@ describe('@pyreon/vue-compat', () => {
     })
 
     state.count = 5
+    await nextTick()
     expect(values).toEqual([0, 5])
     stop()
   })
@@ -570,7 +500,7 @@ describe('@pyreon/vue-compat', () => {
 
   // ─── watchEffect ───────────────────────────────────────────────────────
 
-  it('watchEffect() tracks dependencies', () => {
+  it('watchEffect() runs again once per tick', async () => {
     const count = ref(0)
     const values: number[] = []
 
@@ -580,15 +510,17 @@ describe('@pyreon/vue-compat', () => {
 
     count.value = 1
     count.value = 2
-
-    expect(values).toEqual([0, 1, 2])
+    expect(values).toEqual([0])
+    await nextTick()
+    expect(values).toEqual([0, 2])
 
     stop()
     count.value = 3
-    expect(values).toEqual([0, 1, 2])
+    await nextTick()
+    expect(values).toEqual([0, 2])
   })
 
-  it('watchEffect() is hook-indexed inside component', () => {
+  it('watchEffect() is hook-indexed inside component', async () => {
     const count = ref(0)
     const values: number[] = []
     const runner = createHookRunner(() => {
@@ -601,6 +533,7 @@ describe('@pyreon/vue-compat', () => {
     expect(stop1).toBe(stop2)
 
     count.value = 1
+    await nextTick()
     expect(values).toEqual([0, 1])
     stop1()
   })
@@ -690,23 +623,17 @@ describe('@pyreon/vue-compat', () => {
     expect(typeof onUpdated).toBe('function')
   })
 
-  it('onMounted queues pendingEffect inside hook context', () => {
-    const { ctx } = withHookCtx(() => {
-      onMounted(() => {})
-    })
-    expect(ctx.pendingEffects.length).toBe(1)
-  })
-
-  it('onUnmounted pushes to unmountCallbacks inside hook context', () => {
+  it('onMounted and onUnmounted run once, however often the body runs', () => {
     const calls: string[] = []
-    const { ctx } = withHookCtx(() => {
-      onUnmounted(() => {
-        calls.push('unmounted')
-      })
+    const { run, end } = createHookRunner(() => {
+      onMounted(() => calls.push('mounted'))
+      onUnmounted(() => calls.push('unmounted'))
     })
-    expect(ctx.unmountCallbacks.length).toBe(1)
-    ctx.unmountCallbacks[0]!()
-    expect(calls).toEqual(['unmounted'])
+    run()
+    run()
+    expect(calls).toEqual(['mounted'])
+    end()
+    expect(calls).toEqual(['mounted', 'unmounted'])
   })
 
   // ─── provide / inject ─────────────────────────────────────────────────
@@ -867,7 +794,7 @@ describe('@pyreon/vue-compat', () => {
 
   // ─── batch ────────────────────────────────────────────────────────────
 
-  it('batch is re-exported and coalesces updates', () => {
+  it('batch is re-exported and coalesces updates', async () => {
     const count = ref(0)
     const values: number[] = []
 
@@ -881,8 +808,8 @@ describe('@pyreon/vue-compat', () => {
       count.value = 3
     })
 
-    expect(values[0]).toBe(0)
-    expect(values[values.length - 1]).toBe(3)
+    await nextTick()
+    expect(values).toEqual([0, 3])
     stop()
   })
 
@@ -910,20 +837,10 @@ describe('@pyreon/vue-compat', () => {
     expect(typeof vnode.type).toBe('function')
   })
 
-  it('jsx passes key as prop', () => {
+  it('jsx gives the key to the vnode, not to its props', () => {
     const vnode = jsx('div', { children: 'test' }, 'my-key')
-    expect(vnode.props?.key).toBe('my-key')
-  })
-
-  it('getCurrentCtx returns null outside render', () => {
-    expect(getCurrentCtx()).toBeNull()
-  })
-
-  it('getCurrentCtx returns context during render', () => {
-    withHookCtx((c) => {
-      expect(getCurrentCtx()).toBe(c)
-    })
-    expect(getCurrentCtx()).toBeNull()
+    expect(vnode.key).toBe('my-key')
+    expect(vnode.props).toEqual({})
   })
 
   // ─── standalone (outside component) ──────────────────────────────────

@@ -68,11 +68,15 @@ export function runMount<T, A = void, B = void, C = void>(
   }
 }
 
-function later(run: () => void): void {
+/** Run `run` when the open operation has everything in its place. */
+export function whenBuilt(run: () => void): void {
   // No operation is open for an element built by a component called by hand.
   if (waiting) waiting.push(run)
   else run()
 }
+
+/** The list of the open operation. What is in it runs when the tree is inserted, and is dropped when the mount throws. */
+export const openOperation = (): (() => void)[] | undefined => waiting
 
 /** For React and Preact mode: `fn` as if no operation was open. The hooks it starts run at once, with the effects of the layer. */
 export function atOnce(fn: () => void): void {
@@ -97,7 +101,7 @@ export function enqueue(m: Mounted): void {
   const run = (): void =>
     owners(() => {
       // Removed while it waited. Or a `<Suspense>` keeps it off-screen, so it is not on the page yet.
-      if (!m.f || useContext(SuspenseBoundaryContext)?.hold(() => later(run))) return
+      if (!m.f || useContext(SuspenseBoundaryContext)?.hold(() => whenBuilt(run))) return
       for (const fn of m.f) {
         const hook = (): void => {
           // An earlier hook removed the component.
@@ -113,7 +117,7 @@ export function enqueue(m: Mounted): void {
       m.f = null
       if (m.s!._isDroppable()) m.s = null
     })
-  later(run)
+  whenBuilt(run)
 }
 
 /** Dev only: a `provide()` in a hook is late (`_claimContextOwner`), and warns. */

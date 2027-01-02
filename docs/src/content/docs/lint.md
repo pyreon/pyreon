@@ -384,7 +384,7 @@ With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and
 | `no-raw-addeventlistener`, `no-raw-localstorage` | Silent with every layer. `useEventListener` and `useStorage` work there too, [once for each run of the body](/docs/native-compat#without-nativecompat), but what the framework has for this is right. |
 | `no-raw-setinterval` | Silent with every layer except `svelte`. |
 | `prefer-isserver`, `prefer-cx`, `prefer-style-modifier`, `prefer-use-is-active`, `no-inline-style-object`, `no-raw-css-string` | Silent with every layer: they suggest functions of Pyreon. |
-| `no-iterate-children-without-resolve` | Silent with every layer: only Pyreon's compiler hands children on as a function. |
+| `no-iterate-children-without-resolve` | Silent with every layer. In Solid, children can be a function too, and `children()` of `solid-js` resolves them. |
 | Rules about an export of Pyreon: `no-missing-for-by` about `For`, `no-peek-in-tracked` about `effect`, `query-options-as-function` about `useQuery`, `no-submit-without-validation` about `useForm`, and so on | On in a file that imports the export from a package of Pyreon. Solid and Chakra UI have a `<For>` too, and TanStack Query a `useQuery`. |
 | `no-mutate-store-state`, `no-store-outside-provider` | On when the project depends on `@pyreon/store`. |
 
@@ -977,7 +977,7 @@ Pure effects (`effect(() => sum.set(a() + b()))`, `effect(() => console.log(coun
 
 ### `pyreon/no-signal-call-write` & `pyreon/no-signal-in-props`
 
-`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `signal` has to come from a `@pyreon/*` package: one that your own file re-exports is not reported. The same goes for `useStorage` in `no-storage-write-as-call`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
+`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `signal` has to come from a `@pyreon/*` package: one that your own file re-exports is not reported. The same goes for `useStorage` in `no-storage-write-as-call`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. A project with `@pyreon/solid-compat` is no such case since 0.64: its props stay live. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
 
 ### `pyreon/no-context-destructure`
 

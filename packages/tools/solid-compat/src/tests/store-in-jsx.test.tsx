@@ -1,8 +1,6 @@
 /** @jsxImportSource @pyreon/solid-compat */
 /**
- * A store in JSX in the plain form of Solid, `each={state.items}`. That is read
- * once, so what a part of the page was given has to go on with its place in the
- * store. The files of an app in Solid mode are compiled in the same way.
+ * A store in JSX in the plain form of Solid, `each={state.items}`.
  */
 import {
   createEffect,
@@ -74,11 +72,7 @@ afterEach(() => {
   remove = () => {}
 })
 
-/**
- * What the page shows after a step, for each plain form. A cell that moves with
- * a change to the store or to the compiler is seen here: `behind` are the steps
- * after which the page is not what the state is.
- */
+/** After each step each of these pages shows what the state is. */
 describe('a page in the plain form', () => {
   interface Page {
     items: Row[]
@@ -106,117 +100,91 @@ describe('a page in the plain form', () => {
   const bob = () => ({ name: 'Bob', tags: ['y', 'z'], address: { city: 'Praha' } })
   const aboutUser = ({ name, tags, address }: Page['user']) => `${name} ${tags.join()} ${address.city}`
 
-  // Read in a function, so each read is live.
-  const Count = (props: { items: unknown[] }) => <p>{() => props.items.length}</p>
-  const Names = (props: { items: Row[] }) => <p>{() => names(props.items)}</p>
-  const Name = (props: { row: { name: string } }) => <p>{() => props.row.name}</p>
-  const City = (props: { address: { city: string } }) => <p>{() => props.address.city}</p>
+  const Count = (props: { items: unknown[] }) => <p>{props.items.length}</p>
+  const Names = (props: { items: Row[] }) => <p>{names(props.items)}</p>
+  const Name = (props: { row: { name: string } }) => <p>{props.row.name}</p>
+  const City = (props: { address: { city: string } }) => <p>{props.address.city}</p>
   const List = (props: { items: Row[] }) => <For each={props.items}>{(item) => <li>{item.name} </li>}</For>
   const Merged = (props: { items: Row[] }) => {
     const all = mergeProps({ end: '' }, props)
 
-    return <p>{() => names(all.items)}</p>
+    return <p>{names(all.items)}</p>
   }
   const Split = (props: { items: Row[] }) => {
     const [own] = splitProps(props, ['items'])
 
-    return <p>{() => names(own.items)}</p>
+    return <p>{names(own.items)}</p>
   }
-  // Read once, when the component is made.
-  const CountOnce = (props: { items: unknown[] }) => <p>{props.items.length}</p>
-  const NamesOnce = (props: { items: Row[] }) => <p>{names(props.items)}</p>
-  const MemoOnce = (props: { items: Row[] }) => {
+  const MemoOf = (props: { items: Row[] }) => {
     const all = createMemo(() => names(props.items))
 
     return <p>{all()}</p>
   }
-  const UserOnce = (props: { user: Page['user'] }) => <p>{aboutUser(props.user)}</p>
+  const AboutUser = (props: { user: Page['user'] }) => <p>{aboutUser(props.user)}</p>
 
   interface View {
     draw: (state: Page) => unknown
-    /** What a page shows that is not behind. */
+    /** What the page has to show. */
     text: (state: Page) => string
-    behind: string
   }
   const ofItems = ({ items }: Page) => names(items)
-  const newRows = 'loaded loaded-twice loaded-as-object emptied null-and-loaded undefined-and-loaded filtered'
-  const otherList = 'list-of-another-key list-of-another-key-changes list-of-another-key-with-a-change lists-change-places'
   const views: Record<string, View> = {
     '<For each={state.items}>': {
       draw: (state) => <For each={state.items}>{(item) => <li>{item.name} </li>}</For>,
       text: ofItems,
-      behind: '',
     },
     '<Index each={state.items}>': {
       draw: (state) => <Index each={state.items}>{(item) => <li>{item().name} </li>}</Index>,
       text: ofItems,
-      behind: '',
     },
-    '<List items={state.items}>, a <For> in it': { draw: (state) => <List items={state.items} />, text: ofItems, behind: '' },
-    '<Names items={state.items}>': { draw: (state) => <Names items={state.items} />, text: ofItems, behind: '' },
+    '<List items={state.items}>, a <For> in it': { draw: (state) => <List items={state.items} />, text: ofItems },
+    '<Names items={state.items}>': { draw: (state) => <Names items={state.items} />, text: ofItems },
     '<Count items={state.items}>': {
       draw: (state) => <Count items={state.items} />,
       text: ({ items }) => String(items.length),
-      behind: '',
     },
-    'mergeProps in the component': { draw: (state) => <Merged items={state.items} />, text: ofItems, behind: '' },
-    'splitProps in the component': { draw: (state) => <Split items={state.items} />, text: ofItems, behind: '' },
-    '<List items={state.other}>': { draw: (state) => <List items={state.other} />, text: ({ other }) => names(other), behind: '' },
-    '<Name row={state.user}>': { draw: (state) => <Name row={state.user} />, text: ({ user }) => user.name, behind: '' },
+    'mergeProps in the component': { draw: (state) => <Merged items={state.items} />, text: ofItems },
+    'splitProps in the component': { draw: (state) => <Split items={state.items} />, text: ofItems },
+    '<List items={state.other}>': { draw: (state) => <List items={state.other} />, text: ({ other }) => names(other) },
+    '<Name row={state.user}>': { draw: (state) => <Name row={state.user} />, text: ({ user }) => user.name },
     '<City address={state.user.address}>': {
       draw: (state) => <City address={state.user.address} />,
       text: ({ user }) => user.address.city,
-      behind: '',
     },
     '<For each={state.user.tags}>': {
       draw: (state) => <For each={state.user.tags}>{(tag) => <li>{tag} </li>}</For>,
       text: ({ user }) => user.tags.join(' '),
-      behind: '',
     },
-    '<Name row={state.picked}>': { draw: (state) => <Name row={state.picked} />, text: ({ picked }) => picked.name, behind: '' },
+    '<Name row={state.picked}>': { draw: (state) => <Name row={state.picked} />, text: ({ picked }) => picked.name },
     '<Name row={state.picked}> beside the list': {
       draw: (state) => [<List items={state.items} />, '|', <Name row={state.picked} />],
       text: ({ items, picked }) => `${names(items)} |${picked.name}`.trim(),
-      behind: '',
     },
     '<Show when={state.alone}>': {
-      draw: (state) => <Show when={state.alone}>{(item) => <p>{() => item().name}</p>}</Show>,
+      draw: (state) => <Show when={state.alone}>{(item) => <p>{item().name}</p>}</Show>,
       text: ({ alone }) => alone?.name ?? '',
-      behind: '',
     },
     '<Count items={Object.keys(state.byId)}>': {
       draw: (state) => <Count items={Object.keys(state.byId)} />,
       text: ({ byId }) => String(Object.keys(byId).length),
-      behind: '',
     },
     '<For each={state.grid}>, a <For> in it': {
       draw: (state) => (
         <For each={state.grid}>{(line) => <li><For each={line}>{(cell) => <b>{cell} </b>}</For>/ </li>}</For>
       ),
       text: ({ grid }) => grid.map((line) => `${line.map((cell) => `${cell} `).join('')}/`).join(' '),
-      behind: '',
     },
-    // Through an index: a row, and what is in it, stays with its data.
     '<Count items={state.grid[0]}>': {
       draw: (state) => <Count items={state.grid[0] ?? []} />,
       text: ({ grid }) => String(grid[0]?.length),
-      behind: 'grid-line grid',
     },
     '<For each={state.items[0].tags}>': {
       draw: (state) => <For each={state.items[0]?.tags}>{(tag) => <li>{tag} </li>}</For>,
       text: ({ items }) => (items[0]?.tags ?? []).join(' '),
-      behind: `${newRows} updater-of-the-state produce-assigns reconciled ${otherList}`,
     },
-    // Values that are read once.
-    '{state.items.length}': { draw: (state) => <p>{state.items.length}</p>, text: ({ items }) => String(items.length), behind: `${newRows} spread-with-one-more updater-of-the-state produce-assigns produce-pushes ${otherList}` },
-    '{props.items.length}': {
-      draw: (state) => <CountOnce items={state.items} />,
-      text: ({ items }) => String(items.length),
-      behind: `${newRows} spread-with-one-more updater-of-the-state produce-assigns produce-pushes ${otherList}`,
-    },
-    '{props.items.map(…)}': { draw: (state) => <NamesOnce items={state.items} />, text: ofItems, behind: `${newRows} spread-with-one-more updater-of-the-state produce-assigns produce-pushes reconciled ${otherList} row-name picked-name` },
-    '{memo()}': { draw: (state) => <MemoOnce items={state.items} />, text: ofItems, behind: `${newRows} spread-with-one-more updater-of-the-state produce-assigns produce-pushes reconciled ${otherList} row-name picked-name` },
-    '{props.user.name}': { draw: (state) => <UserOnce user={state.user} />, text: ({ user }) => aboutUser(user), behind: 'user-merged user-as-object user-by-function user-null-and-back user-tags' },
+    '{state.items.length}': { draw: (state) => <p>{state.items.length}</p>, text: ({ items }) => String(items.length) },
+    '{memo()}': { draw: (state) => <MemoOf items={state.items} />, text: ofItems },
+    '{props.user.name}': { draw: (state) => <AboutUser user={state.user} />, text: ({ user }) => aboutUser(user) },
   }
 
   type Step = (set: Set, state: Page) => void
@@ -258,8 +226,8 @@ describe('a page in the plain form', () => {
     'grid': [(set) => set('grid', [[4], [5, 6]])],
   }
 
-  it.each(Object.entries(views))('%s', async (_name, { draw, text, behind }) => {
-    const found: string[] = []
+  it.each(Object.entries(views))('%s', async (_name, { draw, text }) => {
+    const behind: string[] = []
     for (const [name, run] of Object.entries(steps)) {
       const { state, set } = show(draw, start())
       expect(shown()).toBe(text(state))
@@ -267,10 +235,10 @@ describe('a page in the plain form', () => {
         step(set, state)
         await later()
       }
-      if (shown() !== text(state)) found.push(name)
+      if (shown() !== text(state)) behind.push(name)
       remove()
     }
-    expect(found.join(' ')).toBe(behind)
+    expect(behind).toEqual([])
   })
 })
 
@@ -374,16 +342,17 @@ describe('only the place that was written goes on', () => {
 })
 
 describe('what is held', () => {
-  it('a list goes on with its place, a copy of it does not', () => {
+  it('a list keeps what is in it when another one takes its place', () => {
     const [state, set] = createStore(start())
     const { items } = state
-    const copy = [...items]
+    const [first] = items
     set('items', [row(1)])
-    expect([names(items), names(copy)]).toEqual(['n1', 'n8 n9'])
+    expect([names(items), names(state.items)]).toEqual(['n8 n9', 'n1'])
 
-    set('items', copy)
-    expect([names(items), names(state.items)]).toEqual(['n8 n9', 'n8 n9'])
-    expect(state.items[0]).toBe(copy[0])
+    set('items', items)
+    expect(names(state.items)).toBe('n8 n9')
+    expect(state.items).toBe(items)
+    expect(state.items[0]).toBe(first)
   })
 
   it('a row stays itself, whatever takes its place', () => {
@@ -401,7 +370,7 @@ describe('an object at two places', () => {
     picked: Row
   }
   const both = (state: Picked) => {
-    const Name = (props: { row: Row }) => <b>{() => props.row.name}</b>
+    const Name = (props: { row: Row }) => <b>{props.row.name}</b>
 
     return [<For each={state.items}>{(item) => <i>{item.name} </i>}</For>, '|', <Name row={state.picked} />]
   }
