@@ -299,7 +299,7 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
   const readPerUser = (value: AnyNode): void => {
     const written = unwrapTypeLayers(value) as AnyNode
     if (written?.type === 'Literal' && typeof written.value === 'boolean') perUser = written.value
-    else report('`perUser` must be `true` or `false`, written here, to be read natively. This mutation ends when the client is cleared (`client.clear()`).')
+    else report('`perUser` must be `true` or `false`, written here, to be read natively. This mutation is ended by `signOut()` or `client.clear()`.')
   }
   const endpointOptions = (opts: AnyNode | undefined): void => {
     for (const prop of (opts?.type === 'ObjectExpression' ? (opts.properties as AnyNode[]) : []) ?? []) {
@@ -929,7 +929,7 @@ export const mutateAsyncExpr: ExprEmitter = {
 /** What a `useMutation` declaration (or a hook that is one) emits its container from. */
 interface MutationDeclPayload {
   readonly type: TypeIR
-  /** `perUser: false`: `client.clear()` leaves it alone. */
+  /** `perUser: false`: `signOut()` and `client.clear()` leave it alone. */
   readonly perUser?: false
 }
 
