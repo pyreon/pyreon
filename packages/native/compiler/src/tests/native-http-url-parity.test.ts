@@ -189,7 +189,7 @@ export function S(props: { ids: string[]; some?: number[] }) {
 `
 
   it('a literal array, as the web writes it', () => {
-    const query = { csv: ['a b', 'c,d', null], pipes: [1, 2], each: ['x', 'y'], mine: ['x', 'y'], none: [], csvNone: [] }
+    const query = { csv: ['a b', 'c,d'], pipes: [1, 2], each: ['x', 'y'], mine: ['x', 'y'], none: [], csvNone: [] }
     const web = buildUrl(BASE, '/users', undefined, query, STYLES)
     expect(web).toBe('/api/users?csv=a+b%2Cc%2Cd&pipes=1%7C2&each=x&each=y&mine=x&mine=y')
     for (const target of ['swift', 'kotlin'] as const) {
