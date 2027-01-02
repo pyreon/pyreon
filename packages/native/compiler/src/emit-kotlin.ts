@@ -3970,7 +3970,7 @@ function emitKotlinStatement(stmt: StatementIR, indent: number, ctx: KotlinCtx):
         })
         .join('\n')
       // A `when` as a STATEMENT names every value only of an enum or a Boolean: the others do nothing.
-      const rest = s.isComplete === true ? `error("${NO_CASE_MATCHES}")` : leavesValueOut(s, _kotlinExprInferCtx) ? '{}' : undefined
+      const rest = s.isComplete === true ? `throw IllegalStateException("${NO_CASE_MATCHES}")` : leavesValueOut(s, _kotlinExprInferCtx) ? '{}' : undefined
       const elseClause = rest === undefined ? '' : `\n${pad}  else -> ${rest}`
       const when = `when (${disc}) {\n${caseLines}${elseClause}\n${pad}}`
 
