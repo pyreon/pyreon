@@ -263,3 +263,46 @@ export function Screen(props: { limit?: number }) {
     expect(errors).toEqual([])
   })
 })
+
+// Natively `null` and `undefined` are one nil, so the compiler refuses `data === undefined` for such an answer, and
+// with it the whole file.
+describe('an answer that may be `null` as a whole', () => {
+  const NULL = { type: 'null' }
+  const hit = { $ref: '#/components/schemas/Hit' }
+  const answers: Record<string, unknown> = {
+    model: { anyOf: [hit, NULL] },
+    inline: { type: ['object', 'null'], required: ['n'], properties: { n: { type: 'number' } } },
+    list: { type: ['array', 'null'], items: hit },
+    text: { type: ['string', 'null'] },
+    alias: { $ref: '#/components/schemas/Maybe' },
+  }
+  const spec = JSON.stringify({
+    openapi: '3.1.0',
+    info: { title: 'N', version: '1' },
+    servers: [{ url: 'https://n.test' }],
+    paths: Object.fromEntries(
+      Object.entries(answers).map(([name, schema]) => [
+        `/${name}`,
+        { get: { operationId: name, tags: ['n'], responses: { 200: { description: 'x', content: { 'application/json': { schema } } } } } },
+      ]),
+    ),
+    components: {
+      schemas: {
+        Hit: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+        Maybe: { type: ['object', 'null'], required: ['id'], properties: { id: { type: 'string' } } },
+      },
+    },
+  })
+  const module = generate(spec, resolveConfig({ input: 'x', target: 'multiplatform' })).files.find((f) => f.path === 'n.native.tsx')?.contents as string
+
+  it('asks for the error loosely in each component', () => {
+    expect(module.match(/__q\.data\(\) == null \? __q\.error\(\) : undefined/g)).toHaveLength(Object.keys(answers).length)
+    expect(module).not.toContain('=== undefined')
+  })
+
+  it.each(['swift', 'kotlin'] as const)('lowers on %s', (target) => {
+    const r = transform(module, { target })
+    expect(r.warnings).toEqual([])
+    expect(r.code.match(/PyreonQuery</g)?.length).toBeGreaterThanOrEqual(Object.keys(answers).length)
+  })
+})

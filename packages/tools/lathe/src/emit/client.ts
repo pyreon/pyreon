@@ -83,6 +83,7 @@ import {
   isNullableStruct,
   isStructType,
   nativeModelType,
+  mayBeNull,
   nativeView,
   type NativeHoist,
 } from "./native-types";
@@ -1773,7 +1774,11 @@ export function emitNativeModules(
       // The error is only read while there is no data: a refresh in the
       // background that fails must not build the children again, because what
       // a person typed in there would be gone.
-      f.line(`  return ${renderAccessor("props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())")}`);
+      //
+      // An answer that may be `null` counts as none here. Natively `null` and
+      // `undefined` are one nil, and PMTC refuses to tell them apart.
+      const none = response && mayBeNull(nativeView(response, modelTypes)) ? "== null" : "=== undefined";
+      f.line(`  return ${renderAccessor(`props.children(__q.data(), __q.data() ${none} ? __q.error() : undefined, () => __q.refetch())`)}`);
       f.line("}");
     }
 
