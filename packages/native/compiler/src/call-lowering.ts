@@ -398,6 +398,11 @@ export interface DeclEmitter {
   /** The methods of the container that the platform answers later (`async` in Swift): `await` waits for these and for no other. */
   readonly asyncMethods?: AsyncMethods | undefined
   /**
+   * The methods of the container that have finished when they return, in both runtimes: `await router.replace('/login')` is
+   * right there. The build names an `await` of any other one that gives nothing, because that one starts something and goes on.
+   */
+  readonly finishedMethods?: readonly string[] | undefined
+  /**
    * Marks the declaration as an ASYNC SOURCE: a component's `<Suspense>` shows its fallback
    * while ANY source is pending, and `<ErrorBoundary>` while ANY has failed. Read in declaration
    * order, after the core's own sources.

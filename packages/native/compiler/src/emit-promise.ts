@@ -61,6 +61,8 @@ export interface PromiseBackend extends PromiseScope {
   isNativeCall: (e: ExprIR) => boolean
   /** A call that may be answered later only ({@link answersLater}). */
   answersLater: (e: ExprIR) => boolean
+  /** A call that has finished when it returns ({@link hasFinished}). */
+  hasFinished: (e: ExprIR) => boolean
   /** Whether the target marks a wait for `e` as one that can fail. */
   canFail: (e: ExprIR) => boolean
   /** `fn` as an arrow that takes values of these types, or the name of a function that takes none. */
@@ -120,6 +122,14 @@ export function answersLater(e: ExprIR, { methods, isKnown }: LaterScope): boole
   return later === 'all' || (x.callee.kind === 'member' && x.callee.object === root && later?.includes(x.callee.property) === true)
 }
 
+/** Whether `e` calls a method that has finished when it returns. `methods`: those of a container, by the name of its binding. */
+export function hasFinished(e: ExprIR, methods: (name: string) => readonly string[] | undefined): boolean {
+  const x = unparenExpr(e)
+  if (x.kind !== 'call' || x.callee.kind !== 'member' || x.callee.object.kind !== 'identifier' || hidesService(x.callee.object)) return false
+
+  return methods(x.callee.object.name)?.includes(x.callee.property) === true
+}
+
 /** Whether the app only declares what `callee` calls, or imports it from a file that cannot be read. */
 function isOfNativeProject(callee: ExprIR, root: IdentifierIR, isKnown: LaterScope['isKnown']): boolean {
   const is = calledInApp(callee)
@@ -139,8 +149,8 @@ const spelledCall = (e: ExprIR): string => {
 }
 
 /** Says of `await list.refetch()` that nothing waits: `list.refetch()` starts its work and gives nothing. */
-export function warnOfNoWait(e: ExprIR, b: Pick<PromiseBackend, 'infer' | 'isNativeCall' | 'answersLater' | 'warn'>): void {
-  if (!b.isNativeCall(e) || b.answersLater(e) || b.infer(e).kind !== 'unknown') return
+export function warnOfNoWait(e: ExprIR, b: Pick<PromiseBackend, 'infer' | 'isNativeCall' | 'answersLater' | 'hasFinished' | 'warn'>): void {
+  if (!b.isNativeCall(e) || b.answersLater(e) || b.hasFinished(e) || b.infer(e).kind !== 'unknown') return
   const call = spelledCall(e)
   b.warn(
     `Nothing on iOS and Android waits for \`${call}\`: it starts its work there and gives no promise, so what follows runs at once. Read what it changes where it is shown, or in an \`effect\`. Where the call has nothing to wait for on the web either, leave the \`await\` out.`,

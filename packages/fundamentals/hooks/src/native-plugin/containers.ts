@@ -228,6 +228,7 @@ const geolocationDecls = optionDecls(GEOLOCATION_TYPE, 'PyreonGeolocation', {
  */
 const clipboardDecls = optionDecls(CLIPBOARD_TYPE, 'PyreonClipboard', {
   legacyKind: 'clipboard',
+  finishedMethods: ['copy', 'reset'],
   kotlin: (d, ctx) => {
     const id = ctx.ident(d.name)
 
@@ -241,6 +242,7 @@ const clipboardDecls = optionDecls(CLIPBOARD_TYPE, 'PyreonClipboard', {
 
 export const databaseDecl: DeclEmitter = {
   legacyKind: 'database',
+  finishedMethods: ['insert', 'delete'],
   swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonDatabase()`,
   // `PyreonDatabase(context)` — NOT the bare `PyreonDatabase()` this emitted until 2026-07: the bare form resolved to the in-memory
   // backend, so a `useDatabase()` app lost every record on relaunch, silently. Android needs a Context to find app-private storage,
@@ -262,6 +264,7 @@ const accessibilityOf = (d: ExtDecl): string | undefined => (d.payload as { acce
 
 export const secureStorageDecl: DeclEmitter = {
   legacyKind: 'secureStorage',
+  finishedMethods: ['write', 'remove'],
   // Keychain-backed default (`KeychainSecureBackend`) — persists across relaunches on its own; no Context equivalent on iOS.
   // An explicit class is the `PyreonSecureAccessibility` case of the same name.
   swift: (d, ctx) => {
@@ -293,6 +296,7 @@ const mapDecls = optionDecls(MAP_TYPE, 'PyreonMapState', {
 
 export const authDecl: DeclEmitter = {
   legacyKind: 'auth',
+  finishedMethods: ['beginSignIn', 'signInSucceeded', 'signInFailed', 'signOut'],
   swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonAuth<${ctx.typeText((d.payload as unknown as { userType: TypeIR }).userType)}>()`,
   kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonAuth<${ctx.typeText((d.payload as unknown as { userType: TypeIR }).userType)}>() }`,
   // `error: Error?` on Swift and `Throwable?` on Kotlin: `{auth.error}` compiled and rendered `Optional("boom")` at runtime, and the

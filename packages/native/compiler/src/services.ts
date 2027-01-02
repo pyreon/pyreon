@@ -129,6 +129,11 @@ export interface ServiceDescriptor {
   /** The member methods that both runtimes answer later (`async` in Swift): `await` waits for these and for no other. */
   readonly asyncMethods?: AsyncMethods
   /**
+   * The member methods that have finished when they return, in both runtimes: `await lock.request()` is right there. The
+   * build names an `await` of any other one that gives nothing, because that one starts something and goes on.
+   */
+  readonly finishedMethods?: readonly string[]
+  /**
    * A member METHOD's parameters, by name, in order. An argument is built as its parameter's type: an object literal
    * for a parameter typed as one of `structs` becomes that runtime type (`PyreonPaymentActions(purchase:restore:)`),
    * and so does the object literal a closure parameter returns (`pay.connect(() => ({ purchase, restore }))`). A

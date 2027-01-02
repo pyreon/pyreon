@@ -194,6 +194,8 @@ export const routerPlugin: CompilerPlugin = {
     'router-handle': {
       legacyKind: 'router-hook',
       usesRouter: true,
+      // The address is new and the guards have answered. The `loader` of a page runs when the page appears.
+      finishedMethods: ['push', 'replace', 'back', 'forward'],
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: PyreonRouterHandle { useRouter(router: pyreonRouter) }`,
       kotlin: (decl, ctx) => `val ${ctx.ident(decl.name)} = useRouter()`,

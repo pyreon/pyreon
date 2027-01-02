@@ -48,7 +48,7 @@ import { functionInJsonWarning } from './function-in-json'
 import { againstVoid, callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult, takesPromise } from './handler-call'
 import { asBranches, bodyInBranches, readFirst, staysTheSame, withoutNothing } from './async-start'
 import { type AsyncBodyBackend, effectBody, promiseBody, promiseOfBody, startedArrow } from './async-body'
-import { answersLater, emitAwait, emitPromiseCall, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
+import { answersLater, emitAwait, emitPromiseCall, hasFinished, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
 import { arrowStatements, isNoValue, isPromiseType, isUntyped, NO_VALUE, settledType, startedCallback } from './promise-lowering'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -97,6 +97,7 @@ import {
   pluginDeclUsesRouter,
   pluginNeedsStableHost,
   asyncMethodsOf,
+  finishedMethodsOf,
   serviceFor,
   serviceLifecycle,
   isPluginElement,
@@ -4596,6 +4597,7 @@ const swiftAsyncBodies: AsyncBodyBackend = {
       methods: (name) => _serviceBindings.get(name)?.asyncMethods ?? asyncMethodsOf(_pluginScope.declByName(name)),
       isKnown: (callee) => _helperDecls.has(callee.name) || swiftAsyncBodies.infer(callee).kind !== 'unknown',
     }),
+  hasFinished: (e) => hasFinished(e, (name) => _serviceBindings.get(name)?.finishedMethods ?? finishedMethodsOf(_pluginScope.declByName(name))),
   isVariable: (e) => !staysTheSame(e, _activeInferCtx, (name) => _moduleVariables.has(name)),
   throws: (stmts) => statementsThrowUncaught(stmts, _swiftThrowingFns),
   typed: (stmts, params, f) =>
@@ -4637,6 +4639,7 @@ const swiftPromises: PromiseBackend = {
   typed: swiftAsyncBodies.typed,
   isNativeCall: swiftAsyncBodies.isNativeCall,
   answersLater: swiftAsyncBodies.answersLater,
+  hasFinished: swiftAsyncBodies.hasFinished,
   isSignal: (name) => _activeInferCtx.signals.has(name) && !_activeInferCtx.locals.has(name),
   canFail: (e) => isThrowingPluginExpr(unparenExpr(e)),
   called: (fn, given) => calledHandler(fn, given, swiftHandlerScope()),

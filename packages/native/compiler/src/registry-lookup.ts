@@ -266,6 +266,9 @@ export function extDeclLifecycle(d: ExtDecl): DeclLifecycle | undefined {
 /** The methods of a plugin's container that the platform answers later. */
 export const asyncMethodsOf = (d: ExtDecl | undefined): AsyncMethods | undefined => d && activeRegistries().calls.emitter(d.plugin, d.type)?.asyncMethods
 
+/** The methods of a plugin's container that have finished when they return. */
+export const finishedMethodsOf = (d: ExtDecl | undefined): readonly string[] | undefined => d && activeRegistries().calls.emitter(d.plugin, d.type)?.finishedMethods
+
 /** Type a read rooted at an item through its owning plugin. */
 export function pluginItemType(
   item: ExtModuleItem,

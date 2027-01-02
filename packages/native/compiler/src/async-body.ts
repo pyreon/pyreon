@@ -27,6 +27,7 @@ export interface AsyncBodyBackend {
   infer: (e: ExprIR) => TypeIR
   isNativeCall: (e: ExprIR) => boolean
   answersLater: (e: ExprIR) => boolean
+  hasFinished: (e: ExprIR) => boolean
   isVariable: (e: IdentifierIR) => boolean
   throws: (stmts: readonly StatementIR[]) => boolean
   /** `f` with the locals of `stmts` typed, and `params`. */

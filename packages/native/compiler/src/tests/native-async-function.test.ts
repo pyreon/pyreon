@@ -77,10 +77,62 @@ describe('what an async function waits for', () => {
     expect(code).toMatch(/func go\(\) \{\s*m\.send\("GO"\)\s*_Concurrency\.Task \{\s*word = "done"/)
   })
 
-  it.each(['swift', 'kotlin'] as const)('%s: a call that gives no promise there is named', (target) => {
-    const warned = transform(page(`${machine}\n  const go = async () => { await m.send('GO'); word.set('done') }`, `go()`, MACHINE), { target }).warnings
+  describe('the `await` of a call that gives no promise there', () => {
+    const PACKAGES = `import { useAudioRecorder, useAuth, useBluetooth, useClipboard, useDatabase, useDeviceMotion, useFetch, useLinking, useNotifications, useSecureStorage, useShare, useSpeech, useWakeLock } from '@pyreon/hooks'
+import { useOidc } from '@pyreon/auth'
+import { createMachine } from '@pyreon/machine'
+import { createHttp } from '@pyreon/http'
+import { useMutation, useQuery } from '@pyreon/query'
+import { useRouter } from '@pyreon/router'
+const api = createHttp({ baseUrl: 'https://example.com' })
+const getRows = api.endpoint('GET /rows')
+const addRow = api.endpoint('POST /rows')`
+    /** What gives the object of each call. */
+    const MADE_BY: Record<string, string> = {
+      auth: 'useAuth<{ id: string }>()',
+      ble: 'useBluetooth()',
+      clipboard: 'useClipboard()',
+      db: 'useDatabase()',
+      fetched: `useFetch<number[]>('https://example.com/rows')`,
+      link: 'useLinking()',
+      list: `useQuery<number[]>(() => ({ queryKey: ['rows'], queryFn: () => getRows() }))`,
+      lock: 'useWakeLock()',
+      m: machine.slice('const m = '.length),
+      motion: 'useDeviceMotion()',
+      note: 'useNotifications()',
+      oidc: `useOidc({ issuer: 'https://id.example.com', clientId: 'app', redirectUri: 'app:/back' })`,
+      recorder: 'useAudioRecorder()',
+      router: 'useRouter()',
+      save: 'useMutation({ mutationFn: (v: { n: number }) => addRow({ json: v }) })',
+      secrets: 'useSecureStorage()',
+      share: 'useShare()',
+      speech: 'useSpeech()',
+    }
+    const warned = (call: string): string[] => {
+      const name = call.slice(0, call.indexOf('.'))
+      const src = page(`const ${name} = ${MADE_BY[name]}\n  const go = async () => { await ${call}; word.set('done') }`, 'go()', PACKAGES)
 
-    expect(warned).toEqual([expect.stringContaining('Nothing on iOS and Android waits for `m.send(…)`')])
+      return (['swift', 'kotlin'] as const).flatMap((target) => transform(src, { target }).warnings.filter((w) => w.startsWith('Nothing on iOS and Android waits for')))
+    }
+
+    it.each([
+      `router.push('/a')`, `router.replace('/a')`, 'router.back()', 'router.forward()',
+      'auth.beginSignIn()', `auth.signInSucceeded({ id: 'a' })`, `auth.signInFailed('no')`, 'auth.signOut()',
+      `secrets.write('a', 'b')`, `secrets.read('a')`, `secrets.remove('a')`,
+      `clipboard.copy('a')`, 'clipboard.reset()',
+      `db.insert('a', { id: 'b', fields: {} })`, `db.get('a', 'b')`, `db.delete('a', 'b')`,
+      'lock.request()', 'lock.release()', 'recorder.stop()', 'motion.stop()', 'speech.stop()', 'ble.stopScan()', `m.send('GO')`,
+    ])('is right as it stands where the call has finished when it returns: %s', (call) => {
+      expect(warned(call)).toEqual([])
+    })
+
+    it.each([
+      'list.refetch()', 'fetched.refetch()', 'save.mutate({ n: 1 })', 'oidc.signIn()', 'oidc.refresh()', 'oidc.signOut()',
+      'recorder.start()', 'motion.start()', `speech.speak('a')`, 'ble.scan()',
+      `share.text('a')`, `link.openUrl('https://example.com')`, `note.notify('a', 'b')`, 'note.requestPermission()',
+    ])('is named where the call starts something and goes on: %s', (call) => {
+      expect(warned(call)).toHaveLength(2)
+    })
   })
 
   it('a function of a package that the platform answers later is waited for, with the values of the call', () => {

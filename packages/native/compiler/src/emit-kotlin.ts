@@ -75,7 +75,7 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { againstVoid, callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult, takesPromise } from './handler-call'
-import { answersLater, emitAwait, emitPromiseCall, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, returnsAwaited, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
+import { answersLater, emitAwait, emitPromiseCall, hasFinished, isNativeCall, isPromise, type PromiseBackend, promiseTypeText, returnsAwaited, untypedPromiseWarning, waitCanFail, warnOfMixedChoice } from './emit-promise'
 import { asyncBlock, isNoValue, isPromiseType, isUntyped, NO_VALUE, promiseArrow, settledType, startedCallback } from './promise-lowering'
 import { promiseOfBody } from './async-body'
 import { asBranches, bodyInBranches, withoutNothing } from './async-start'
@@ -119,6 +119,7 @@ import {
   kotlinLifecycleLines,
   tailLifecycleDecls,
   asyncMethodsOf,
+  finishedMethodsOf,
   serviceFor,
   isPluginElement,
   retaggedElement,
@@ -3488,6 +3489,7 @@ const kotlinPromises: PromiseBackend = {
       methods: (name) => _serviceBindingsKotlin.get(name)?.asyncMethods ?? asyncMethodsOf(_pluginScope.declByName(name)),
       isKnown: (callee) => _helperDecls.has(callee.name) || kotlinPromises.infer(callee).kind !== 'unknown',
     }),
+  hasFinished: (e) => hasFinished(e, (name) => _serviceBindingsKotlin.get(name)?.finishedMethods ?? finishedMethodsOf(_pluginScope.declByName(name))),
   isSignal: (name) => _kotlinExprInferCtx.signals.has(name) && !_kotlinExprInferCtx.locals.has(name),
   canFail: (e) => isThrowingPluginExpr(unparenExpr(e)),
   called: (fn, given) => calledHandler(fn, given, kotlinHandlerScope()),

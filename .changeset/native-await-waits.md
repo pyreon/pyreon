@@ -6,8 +6,10 @@
 '@pyreon/form': patch
 '@pyreon/hooks': patch
 '@pyreon/http': patch
+'@pyreon/machine': patch
 '@pyreon/primitives': patch
 '@pyreon/query': patch
+'@pyreon/router': patch
 '@pyreon/native-cli': patch
 ---
 
@@ -24,6 +26,6 @@ Async functions work on iOS and Android as on the web:
 - A function that may give `undefined` and ends without a `return` builds: `function name(id: number): string | undefined { if (id === 1) return 'one' }`.
 - A route guard that calls an async function is a compile error that says what to do. A native guard answers at once.
 - The build names a `return load()` in a `try`: iOS and Android wait for the promise inside of the `try`, the web does not. `return await load()` is the same on all three.
-- The build names an `await` that has nothing to wait for on iOS and Android, such as `await list.refetch()`: the call gives no promise there. It also names a `new Promise(…)` whose type is not stated and that does not tell it.
+- The build names an `await` that has nothing to wait for on iOS and Android, such as `await list.refetch()`: the call gives no promise there. A call that has finished when it returns, such as `await router.replace('/login')`, is right as it stands. It also names a `new Promise(…)` whose type is not stated and that does not tell it.
 
 Upgrade: manual — a route guard that calls an `async` function stops a native build now, also where that function waits for nothing. Leave its `async` out: a native guard answers at once.
