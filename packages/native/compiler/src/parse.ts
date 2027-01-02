@@ -904,6 +904,8 @@ function parsePyreonClassic(
   const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: new Set([...exportedValueNames(ast.program as AnyNode)].map(authorsNames)), placeOf: placeInFile })
   for (const { refine } of activeRegistries().parseRefinements)
     refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, isOwnName, valueOf: values.valueOf, placeOf: placeInFile })
+  // What only the options of a plugin read is left out. Each of the two can hold the last read of one of the other.
+  values.settle()
   callbacks.settle()
   values.settle()
 

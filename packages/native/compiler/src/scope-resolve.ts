@@ -281,6 +281,13 @@ export function walkScoped(
   else walker.expr(root, chain)
 }
 
+/** What each name is bound to at the top of `c`, outside every function of it. */
+export function topScope(c: ComponentIR): (name: string) => ScopeBinding {
+  const chain = [componentFrame(c, () => false)]
+
+  return (name) => lookup(name, chain)
+}
+
 /** What each name is bound to where `place`, an expression of `c`, stands; `undefined` when `c` does not hold it. */
 export function scopeAt(c: ComponentIR, place: ExprIR): ((name: string) => ScopeBinding) | undefined {
   let found: readonly Frame[] | undefined

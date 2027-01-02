@@ -13,7 +13,7 @@ type Declared = ParseResult['moduleDecls'][number] | ParseResult['helperFns'][nu
 const typesOf = (d: Declared): readonly TypeIR[] => ('params' in d ? [...d.params.map((p) => p.type), d.returnType] : [d.type])
 
 /** The first type in `root` that `isForeign`. */
-function foreignIn(root: unknown, isForeign: (type: TypeIR) => boolean): string | undefined {
+export function foreignIn(root: unknown, isForeign: (type: TypeIR) => boolean): string | undefined {
   if (root === null || typeof root !== 'object') return undefined
   const type = root as TypeIR
   if (type.kind === 'typeRef' && isForeign(type)) return type.name

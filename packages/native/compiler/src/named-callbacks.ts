@@ -4,7 +4,8 @@
 // Swift and Kotlin that is not the type of the runtime. In such a place the name stands for the arrow that says the same.
 
 import { type Binding, bindingOf } from './binding'
-import { scopeAt, walkScoped } from './scope-resolve'
+import { foreignIn } from './package-typed'
+import { scopeAt, topScope, walkScoped } from './scope-resolve'
 import { cloneIr, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, ModuleDeclIR, TypeIR } from './types'
 
@@ -21,7 +22,10 @@ interface Written {
 }
 
 export interface NamedCallbacks {
-  /** `e` as an arrow where it names a function that `component` sees, `e` itself where it does not. */
+  /**
+   * `e` as an arrow where it names a function that `component` sees, `e` itself where it does not. An `e` that is not in
+   * the component stands at its top: an option that a plugin reads is kept in the declaration of the plugin.
+   */
   readonly arrowOf: (e: ExprIR, component: ComponentIR) => ExprIR
   /** Leaves out the functions that only stand in such places and whose parameter has no native type. */
   readonly settle: () => void
@@ -137,8 +141,8 @@ export function namedCallbacks({ helperFns, moduleDecls, components, module, imp
   /** What `e` names. `undefined` for a parameter, a loop variable or a prop: whoever gives the value knows what it is. */
   const namedBy = (e: IdentifierIR, component: ComponentIR): Named | undefined => {
     const binding = bindingOf(e)
-    const scope = scopeAt(component, e)
-    if (scope === undefined || (binding?.kind !== 'app' && binding?.kind !== 'local')) return undefined
+    if (binding?.kind !== 'app' && binding?.kind !== 'local') return undefined
+    const scope = scopeAt(component, e) ?? topScope(component)
     const isDeclared = (d: Declared): boolean => 'name' in d && d.name === e.name
     // A function of the component reads the same names as the place, but for those that something around the place binds.
     if (binding.kind === 'local') {
@@ -174,14 +178,14 @@ export function namedCallbacks({ helperFns, moduleDecls, components, module, imp
     for (const [fn, { list, binding }] of replaced) {
       const name = (fn as { name: string }).name
       const isTyped = parameterTypes(fn).every((t) => t !== undefined && t.kind !== 'unknown')
-      const isOfRuntime = parameterTypes(fn).some((t) => t !== undefined && isForeign(t)) || (list === helperFns && warnings.some((w) => w.startsWith(parameterWarning(name))))
+      const isOfRuntime = foreignIn(parameterTypes(fn), isForeign) !== undefined || (list === helperFns && warnings.some((w) => w.startsWith(parameterWarning(name))))
       // A constant of the file is a closure without types: only where the name is used does anything need it.
       if (isTyped && !isOfRuntime && list !== moduleDecls) continue
       const others = [...components.flatMap((c) => [c.returnExpr, ...c.decls]), ...helperFns, ...moduleDecls, ...module].filter((part) => part !== fn)
       const other = others.map((part) => namedIn(part, binding)).find((found) => found !== undefined)
       if (other !== undefined && isOfRuntime) refuse(other, name, 'it is used here too, where its parameter has no native type')
       if (other !== undefined) continue
-      list.splice(list.indexOf(fn), 1)
+      if (list.includes(fn)) list.splice(list.indexOf(fn), 1)
       for (let i = warnings.length - 1; i >= 0; i--) if (warnings[i]!.startsWith(parameterWarning(name))) warnings.splice(i, 1)
     }
   }

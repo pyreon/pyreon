@@ -363,7 +363,7 @@ function settle({ file, read }: Reading): void {
     for (const [decl, { list, binding }] of read) {
       const isOfFile = list === file.moduleDecls || list === file.helperFns
       if ((isOfFile && file.exported.has(authorsNames((decl as { name: string }).name))) || everythingIn(file).some((part) => part !== decl && namedIn(part, binding) !== undefined)) continue
-      list.splice(list.indexOf(decl), 1)
+      if (list.includes(decl)) list.splice(list.indexOf(decl), 1)
       read.delete(decl)
       isDone = false
     }

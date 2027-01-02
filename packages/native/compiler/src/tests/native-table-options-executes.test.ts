@@ -443,8 +443,8 @@ describe('createTableState cells — a string union is its string, not the nativ
 })
 
 /** A scenario over one table of `ITEMS`, whose options are written as `options` and read `pre` and `props`. */
-function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean; use?: string; beside?: string } = {}): Scenario {
-  const { pre = '', props, params = '', selection = false, use = '', beside = '' } = more
+function scenario(options: string, steps: readonly Step[], more: { pre?: string; body?: string; props?: Record<string, Prop>; params?: string; selection?: boolean; use?: string; beside?: string } = {}): Scenario {
+  const { pre = '', body = '', props, params = '', selection = false, use = '', beside = '' } = more
 
   return {
     src: `
@@ -455,6 +455,7 @@ type Item = { id: number; name: string; code: string; score: number; at: Date; s
 ${pre}
 export function T(${params}) {
   const rows = signal<Item[]>(${ITEMS})
+  ${body}
   const t = createTableState(${options})
   return (<Stack>${use}<For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
 }
@@ -465,10 +466,12 @@ ${beside}
     consts: {},
     steps,
     selection,
-    pre: `type Item = any; type TableColumn<T> = any\n${pre}`,
+    pre: `type Item = any; type TableColumn<T> = any\n${pre}\n${body}`,
     ...(props === undefined ? {} : { props }),
   }
 }
+
+const ASKS_COLUMNS = `(r: Item, query: string, columns: readonly TableColumn<Item>[]): boolean => columns.length === 3 && columns.some((c) => c.id !== 'name' && String(c.accessor?.(r) ?? '').includes(query))`
 
 // A Wednesday, a Friday, a Monday and a Thursday, so that the text of a date orders them otherwise than their time.
 const ITEMS = `[
@@ -601,6 +604,17 @@ export function Other() {
     filterFn: (r, query, columns) => columns.length === 3 && columns.some((c) => c.id !== 'name' && String(c.accessor?.(r)).includes(query)),
   }`,
     [['filter', 'a'], ['filter', '20'], ['filter', 'Linus']],
+  ),
+  ...Object.fromEntries(
+    Object.entries({
+      'a constant of the file': { pre: `const hasIt = ${ASKS_COLUMNS}` },
+      'a function of the file': { pre: `function hasIt(r: Item, query: string, columns: readonly TableColumn<Item>[]): boolean { const asked = columns.filter((c) => c.id !== 'name'); return asked.some((c) => String(c.accessor?.(r) ?? '').includes(query)) }` },
+      'a constant of the file, in options that are spread': { pre: `const hasIt = ${ASKS_COLUMNS}\nconst BASE = { pageSize: 3, filterFn: hasIt }`, options: '...BASE' },
+      'a constant of the component': { body: `const hasIt = ${ASKS_COLUMNS}` },
+    }).map(([label, { options = 'filterFn: hasIt', ...more }]): [string, Scenario] => [
+      `a filter by its name that asks the columns: ${label}`,
+      scenario(`{ data: () => rows(), columns: [{ id: 'code', accessor: (r) => r.code }, { id: 'score', accessor: (r) => r.score }, { id: 'name' }], ${options} }`, [['filter', 'a'], ['filter', '20'], ['filter', 'Linus'], ['filter', 'u']], more),
+    ]),
   ),
   'dates, and values of more than one type': scenario(
     `{ data: () => rows(), columns: [{ id: 'at' }, { id: 'size' }, { id: 'either', accessor: (r) => either(r) }, { id: 'when', accessor: (r) => r.at }] }`,
@@ -775,6 +789,12 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     ['a filterFn that a condition chooses', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: props.category ? exact : undefined }`, /a condition chooses `filterFn`\. Give it one function and write the condition inside: `filterFn: \(row, query\) => /, { pre: EXACT }],
     ['a filterFn in options that a condition adds', `{ data: () => rows(), columns: [{ id: 'name' }], ...(props.category ? { filterFn: exact } : {}) }`, /a condition chooses `filterFn`/, { pre: EXACT }],
     ['a rowId in options that a condition adds', `{ data: () => rows(), columns: [{ id: 'name' }], ...(props.category && { rowId: (r: Row) => r.name }) }`, /a condition chooses `rowId`/],
+    [
+      'a filter that asks the columns and is called elsewhere too',
+      `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: asks }`,
+      /The function `asks` is called by a runtime of iOS and Android with a value of its own type, and it is used here too, where its parameter has no native type/,
+      { pre: `import type { TableColumn } from '@pyreon/table'`, body: `const asks = (r: Row, q: string, columns: readonly TableColumn<Row>[]): boolean => columns.length > 0 && r.name === q\n  const any = () => asks(rows()[0]!, 'a', [])` },
+    ],
     ['one of two accessors', `{ data: () => rows(), columns: [{ id: 'name', accessor: props.category ? (r: Row) => r.id : (r: Row) => r.name }] }`, /a condition chooses `accessor`/],
     ['one of two sources of rows', `{ data: props.category ? () => rows() : () => props.items, columns: [{ id: 'name' }] }`, /a condition chooses `data`/],
     [
