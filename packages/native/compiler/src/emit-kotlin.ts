@@ -9803,6 +9803,8 @@ interface ScrollFrame {
   readonly kind: FrameKind
   /** The component that puts it around a slot. */
   readonly via?: string | undefined
+  /** That component has another place for the slot, which no scroller is around. */
+  readonly partly?: boolean | undefined
   /** It is the one around a `<Scroll>` that does not scroll by itself there, and goes on in it. */
   readonly flows?: true
   warned: boolean
@@ -9829,7 +9831,7 @@ type FrameKind = ScrollerFrame | 'bounded' | 'unknown'
 type ScrollerFrame = 'scroll' | 'for' | 'item'
 
 /** Whether a frame of `kind` lays its content out unbounded along its axis. */
-function isScrollerFrame(kind: FrameKind | undefined): kind is ScrollerFrame {
+function isScrollerFrame(kind: SlotFrameKind | undefined): kind is ScrollerFrame {
   return kind === 'scroll' || kind === 'for' || kind === 'item'
 }
 
@@ -9838,7 +9840,16 @@ function isScrollerFrame(kind: FrameKind | undefined): kind is ScrollerFrame {
  * site (`Clamp(children = { … })`), outside the component's own frames, so the call site opens these around it. An
  * axis left out has no frame there: the call site's own frames decide it.
  */
-type SlotFrames = ReadonlyMap<ScrollAxis, FrameKind>
+type SlotFrames = ReadonlyMap<ScrollAxis, SlotFrameKind>
+/** `partly …`: the slot has more than one place, and no scroller is around one of them. */
+type SlotFrameKind = FrameKind | `partly ${ScrollerFrame}`
+
+/** What the content of a slot is emitted in: it is written once for all its places, so a scroller around one of them counts. */
+function frameOfSlot(kind: SlotFrameKind): FrameKind
+function frameOfSlot(kind: SlotFrameKind | undefined): FrameKind | undefined
+function frameOfSlot(kind: SlotFrameKind | undefined): FrameKind | undefined {
+  return kind?.startsWith('partly ') ? (kind.slice('partly '.length) as ScrollerFrame) : (kind as FrameKind | undefined)
+}
 
 /** The axes along which the `style` of `e` gives it a definite maximum size. */
 function ownBoundedAxes(e: JsxElementIR): readonly ScrollAxis[] {
@@ -9905,7 +9916,7 @@ function withForInPlace(e: JsxElementIR): JsxElementIR {
   if (e.tag !== 'For' || isEagerFor(e)) return e
   const frame = nearestFrame('vertical')
   if (frame === undefined || !isScrollerFrame(frame.kind)) return e
-  const warning = [FOR_IN_PLACE_WARNING, frame.flows && FLOWING_SCROLL, frame.via !== undefined && inSlotOf(frame.via)].filter(Boolean).join(' ')
+  const warning = [FOR_IN_PLACE_WARNING, frame.flows && FLOWING_SCROLL, frame.via !== undefined && frame.partly && inSlotOf(frame.via)].filter(Boolean).join(' ')
   if (frame.kind !== 'for' && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
   return locatedAs(e, { ...e, attrs: [...e.attrs, { kind: 'attr', name: FOR_EAGER_ATTR, value: { kind: 'literal', value: true } }] })
@@ -9917,10 +9928,10 @@ function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () 
   if (role.kind === 'scroller' || role.kind === 'flows') {
     const content = role.contentBounds.reduce<() => T>((next, axis) => () => withScrollFrame(axis, 'bounded', next), run)
     if (role.kind === 'scroller') return withScrollFrame(role.axis, role.frame, content)
-    const { kind, via } = nearestFrame(role.axis)!
-    if (via !== undefined) notePlainScroll(role.axis, via)
+    const { kind, via, partly } = nearestFrame(role.axis)!
+    if (via !== undefined && partly) notePlainScroll(role.axis, via)
 
-    return withScrollFrame(role.axis, kind, content, { via, flows: true })
+    return withScrollFrame(role.axis, kind, content, { via, partly, flows: true })
   }
   if (role.kind === 'renders') {
     renderedScrollHazards(role.exposed, `<${e.tag}>, a component that renders`)
@@ -9934,7 +9945,7 @@ function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () 
   return run()
 }
 
-/** A `<Scroll>` that is given to a component is written once too, for a place that scrolls and one that does not (`inSlotOf`). */
+/** A `<Scroll>` that is given to a component is written once too. This is for one that has a place that scrolls and one that does not. */
 function notePlainScroll(axis: ScrollAxis, via: string): void {
   const size = axis === 'vertical' ? 'height' : 'width'
   const warning = `A ${axis} <Scroll> inside another one does not scroll by itself on Android: the outer one scrolls its content too. Here that is the one ${via}. Where that component puts them into something else, such as a <Stack>, this content does not scroll: give this <Scroll> a ${size} (style={{ ${size}: 240 }}), and it scrolls in both.`
@@ -9967,7 +9978,7 @@ function withSlotScrollFrames<T>(e: JsxElementIR, slot: string, run: () => T): T
   if (frames === undefined || frames.size === 0) return run()
   const via = `<${tag}> puts around its ${slot === 'children' ? 'children' : `\`${slot}\``}`
 
-  return [...frames].reduce<() => T>((next, [axis, kind]) => () => withScrollFrame(axis, kind, next, { via }), run)()
+  return [...frames].reduce<() => T>((next, [axis, kind]) => () => withScrollFrame(axis, frameOfSlot(kind), next, { via, partly: kind !== frameOfSlot(kind) }), run)()
 }
 
 /**
@@ -9995,7 +10006,7 @@ function withUnseenComponentFrames<T>(run: () => T): T {
   return withScrollFrame('vertical', 'unknown', () => withScrollFrame('horizontal', 'unknown', run))
 }
 
-function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, from: Pick<ScrollFrame, 'via' | 'flows'> = {}): T {
+function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, from: Pick<ScrollFrame, 'via' | 'partly' | 'flows'> = {}): T {
   const frame: ScrollFrame = { axis, kind, warned: false, ...from }
   _scrollFrames.push(frame)
   try {
@@ -10161,15 +10172,16 @@ function calleeFirst(components: readonly ComponentIR[]): ComponentIR[] {
 
 /**
  * Two places a slot is rendered, as one: a scroller frame (`scroll`, `for`) in either is a hazard whatever the call
- * site has; an axis with no frame in either passes the call site's through; it is `bounded` only when both bound it.
+ * site has, and `partly` one when the other is none; an axis with no frame in either passes the call site's through; it
+ * is `bounded` only when both bound it.
  */
 function mergeSlotFrames(a: SlotFrames, b: SlotFrames): SlotFrames {
-  const out = new Map<ScrollAxis, FrameKind>()
+  const out = new Map<ScrollAxis, SlotFrameKind>()
   for (const axis of ['vertical', 'horizontal'] as const) {
     const x = a.get(axis)
     const y = b.get(axis)
-    if (isScrollerFrame(x)) out.set(axis, x)
-    else if (isScrollerFrame(y)) out.set(axis, y)
+    const scroller = [frameOfSlot(x), frameOfSlot(y)].find(isScrollerFrame)
+    if (scroller !== undefined) out.set(axis, isScrollerFrame(x) && isScrollerFrame(y) ? scroller : `partly ${scroller}`)
     else if (x !== undefined && y !== undefined) out.set(axis, x === 'bounded' && y === 'bounded' ? 'bounded' : 'unknown')
   }
 
@@ -10222,7 +10234,7 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
     }
     // The content of a component this file cannot see sits in frames it cannot see either (`isUnseenComponent`).
     if (isUnseenComponent(n)) inside = framesWith(inside, ['vertical', 'horizontal'], 'unknown')
-    const parts = partsOfLazyScroll(n, inside.get('vertical'))
+    const parts = partsOfLazyScroll(n, frameOfSlot(inside.get('vertical')))
     if (parts !== undefined) {
       walkScrollFrames(n.attrs, inside, w)
       for (const part of parts) walkScrollFrames(part, lazyListOf(part) === undefined ? framesWith(inside, ['vertical'], 'item') : inside, w)
@@ -10252,7 +10264,7 @@ function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
 
 /** The frames inside element `n`, exposing it (or what it renders) when it is a scroller nothing above it frames. */
 function elementScrollFrames(n: Extract<ExprIR, { kind: 'jsx-element' }>, frames: SlotFrames, w: ScrollWalk): SlotFrames {
-  const role = scrollRole(n, w.renderers, (axis) => frames.get(axis))
+  const role = scrollRole(n, w.renderers, (axis) => frameOfSlot(frames.get(axis)))
   if (role.kind === 'scroller') {
     if (!role.bounded) exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
 

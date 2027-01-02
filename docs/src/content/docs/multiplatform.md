@@ -506,8 +506,10 @@ compiler's warning says so.
 
 Since 0.64 a `<Scroll>` in such a place, without a size of its own along its axis, is a
 plain `Column` or `Row` on Android. It is as long as its content and the outer one scrolls
-it, as on the web and iOS. Give it a height (a horizontal one a width) and it is a window
-that scrolls by itself. A component or a view helper that renders a `<Scroll>` without a
+it. For a vertical one that is so on the web and iOS too; a horizontal one is as wide as the
+outer one on the web, and scrolls by itself there. Give it a height (a horizontal one a width)
+and it is a window that scrolls by itself. You can give such a `<Scroll>` to a component as its
+children. Where the component scrolls them in one place and not in another, a warning says so. A component or a view helper that renders a `<Scroll>` without a
 size does not know what is around it, so there it is still a warning, and that screen ends
 the app: give the `<Scroll>` in it a size, or drop it.
 

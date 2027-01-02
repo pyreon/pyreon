@@ -46,6 +46,15 @@ describe('the size of a <Scroll> on Android is the one of its window', () => {
     expect(warnings).toEqual([expect.stringContaining('<Scroll style={…}>: inline-style value(s) [height] are not literal')])
   })
 
+  it.each(['open() ? { height: 300 } : { padding: 4 }', 'open() ? { padding: 4 } : { height: 300 }', 'open() ? { padding: 4 } : size() > 9 ? { height: 300 } : { padding: 8 }', 'open() ? { maxHeight: 300 } : { padding: 4 }'])(
+    'a size that only one branch has is written for both, so it is a window in another <Scroll> too: %s',
+    (style) => {
+      const { code, warnings } = transform(`${HEADER}export function S() { const size = signal(9); const open = signal(true); return <Scroll><Text>top</Text><Scroll style={${style}}><Text>a</Text></Scroll></Scroll> }`, { target: 'kotlin', filename: 'S.tsx' })
+      expect(code).toMatch(/Modifier\.height(?:\(|In\(max = )300\.dp\)\.verticalScroll\(/)
+      expect(warnings).toEqual([expect.stringContaining('exist in only one branch')])
+    },
+  )
+
   // The background fills the window and stays where it is, and the padding goes with the content, as on the web.
   it.each([
     ['in the style', ' style={{ height: 300, padding: 16, backgroundColor: "#ffffff", borderRadius: 8 }}', `.height(300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFFFFF))${V}.padding(16.dp)`],
@@ -124,7 +133,33 @@ describe('a <Scroll> in another one of its direction, without a size, is as long
     expect(page('').scrolls).toHaveLength(1)
     expect(page(' style={{ height: 240 }}').warnings).toEqual([])
     expect(page(' style={{ height: 240 }}').scrolls).toHaveLength(2)
-    const across = emit(`<Strip><Scroll axis="horizontal">${TEXT}</Scroll></Strip>`, 'function Strip(props: { children?: VNodeChild }) { return <Scroll axis="horizontal">{props.children}</Scroll> }')
+    const across = emit(`<Strip wide={props.wide}><Scroll axis="horizontal">${TEXT}</Scroll></Strip>`, 'function Strip(props: { wide: boolean; children?: VNodeChild }) { return props.wide ? <Stack>{props.children}</Stack> : <Scroll axis="horizontal">{props.children}</Scroll> }')
     expect(across.warnings).toEqual([expect.stringMatching(/^A horizontal <Scroll> inside another one .* give this <Scroll> a width \(style=\{\{ width: 240 \}\}\)/)])
+  })
+
+  const COMPONENT = (name: string, view: string) => `function ${name}(props: { wide: boolean; children?: VNodeChild }) { return ${view} }`
+  const WINDOW = COMPONENT('Page', '<Scroll style={{ height: 400 }}>{props.children}</Scroll>')
+  const EITHER = COMPONENT('Page', 'props.wide ? <Scroll>{props.children}</Scroll> : <Stack>{props.children}</Stack>')
+  const SHELL = COMPONENT('Shell', '<Stack><Page wide={props.wide}>{props.children}</Page></Stack>')
+  const given = (name: string, child = `<Scroll>${TEXT}</Scroll>`) => `<${name} wide={props.wide}>${child}</${name}>`
+
+  // The one that scrolls is around every place of the children, so nothing gets lost and there is nothing to say.
+  it.each([
+    ['its only place scrolls', given('Page'), WINDOW],
+    ['both of its places scroll', given('Page'), COMPONENT('Page', 'props.wide ? <Scroll>{props.children}</Scroll> : <Stack><Scroll padding={4}>{props.children}</Scroll></Stack>')],
+    ['through a second component', given('Shell'), `${WINDOW}\n${SHELL}`],
+    ['a row of its list', given('Page'), COMPONENT('Page', "<For each={['a']} by={(r) => r}>{() => <Stack>{props.children}</Stack>}</For>")],
+    ['across the screen', given('Page', `<Scroll axis="horizontal">${TEXT}</Scroll>`), COMPONENT('Page', '<Scroll axis="horizontal">{props.children}</Scroll>')],
+  ])('given to a component, no warning: %s', (_which, view, components) => {
+    expect(emit(view, components).warnings).toEqual([])
+  })
+
+  it.each([
+    ['through a second component', given('Shell'), `${EITHER}\n${SHELL}`, 'Shell'],
+    ['its other place is in a second component', given('Shell'), `${WINDOW}\n${COMPONENT('Shell', 'props.wide ? <Page wide={props.wide}>{props.children}</Page> : <Stack>{props.children}</Stack>')}`, 'Shell'],
+    ['three places', given('Page'), COMPONENT('Page', '<Stack><Scroll>{props.children}</Scroll><Stack>{props.children}</Stack><Scroll>{props.children}</Scroll></Stack>'), 'Page'],
+    ['its other place has a height', given('Page'), COMPONENT('Page', 'props.wide ? <Scroll>{props.children}</Scroll> : <Stack style={{ height: 200 }}>{props.children}</Stack>'), 'Page'],
+  ])('given to a component that scrolls only one of its places, a warning: %s', (_which, view, components, name) => {
+    expect(emit(view, components).warnings).toEqual([expect.stringContaining(`the one <${name}> puts around its children. Where that component puts them into something else`)])
   })
 })
