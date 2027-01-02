@@ -11,7 +11,7 @@
 import { argumentTypes, checkLiteral, placeType, placeTypeName } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
-import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
+import { computedTypeOf, swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning, returnExprs } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
@@ -133,6 +133,7 @@ import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
 import { optionalTruthTest, swiftTruth, truthTest, type TruthTest } from './truthiness'
 import {
+  nextFreeName,
   buildComponentConstMap,
   isLiteralOfParts,
   isReReadableExpr,
@@ -773,15 +774,23 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
   return u?.kind === 'typeRef' && u.args.length === 0 && _enumNames.has(u.name) ? t : undefined
 }
 
+type ConstIR = Extract<DeclIR, { kind: 'value' }>
+
+/** `value`, which is what the constant `d` holds. Its annotation names the struct of an object or a list literal. */
+function swiftConstValue(d: ConstIR, value: ExprIR, indent: number): string {
+  const steer = d.type !== undefined && (value.kind === 'object' || value.kind === 'array') ? d.type : undefined
+
+  return withExpectedType(steer, () => emitSwiftExpr(value, indent))
+}
+
 /**
  * A plain value const as a `let`. The written annotation steers an object/array literal to its named struct (see the
  * `let` statement emit for the two failure shapes it closes). An enum annotation does NOT retype the binding: `const
  * m: Mode = 'off'` is the String it was before #4972, and becomes the case where an enum-typed position reads it
  * (`swiftIntoEnum`). An enum value under a `string` annotation is its raw value.
  */
-function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
-  const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+function emitSwiftValueLet(d: ConstIR, indent: number): string {
+  const value = swiftConstValue(d, d.expr, indent)
 
   return `let ${swiftIdent(d.name)}${holdsFunctions(d.type) ? `: ${swiftType(d.type!)}` : ''} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
@@ -1393,6 +1402,8 @@ let _componentObjectConsts: Map<string, Set<string>> = new Map()
  * body (in scope), so this is a Swift-only inline.
  */
 let _componentValueConstExprs: Map<string, ExprIR> = new Map()
+/** The same constants as they are declared. */
+let _componentConsts: Map<string, ConstIR> = new Map()
 
 /**
  * The current component's inference ctx, exposed to `emitSwiftExpr` (which
@@ -1782,6 +1793,9 @@ export function _peekSwiftEmitWarnings(): string[] {
   return _elementNames.inMessages(_emitWarnings)
 }
 
+/** Whether Swift has no type for a value of `type`, which is written `annotation`. A value of several kinds is an `Any?` on purpose. */
+const isUntyped = (annotation: string, type: TypeIR): boolean => swiftAnnotationIsUntyped(annotation) && !isAny(type) && !fullyKnown(type)
+
 /** A computed property's Swift type text, warned when it still contains `Any` (#5212) for a value nobody could type. */
 function untypedComputedCheck(
   d: { name: string; type?: TypeIR | undefined; expr?: ExprIR | undefined; body?: readonly StatementIR[] | undefined },
@@ -1789,7 +1803,7 @@ function untypedComputedCheck(
   ctx: InferenceCtx,
   type: TypeIR,
 ): string {
-  if (swiftAnnotationIsUntyped(annotation) && !isAny(type) && !fullyKnown(type)) {
+  if (isUntyped(annotation, type)) {
     const w = untypedComputedWarning(d.name, d.type, annotation, declaredTypeCanFill(d, ctx))
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
@@ -2613,14 +2627,9 @@ function emitSwiftComponent(c: ComponentIR): string {
   // inline. Inference seeding (infer-type.ts `valueConsts`) keeps ALL of them —
   // a mutated counter's TYPE is still correct; only INLINING is unsafe.
   const mutatedVars = writtenOwnNames(c.decls, _componentScopes)
-  _componentValueConstExprs = new Map(
-    c.decls
-      .filter(
-        (d): d is Extract<DeclIR, { kind: 'value' }> =>
-          d.kind === 'value' && !mutatedVars.has(d.name),
-      )
-      .map((d) => [d.name, d.expr]),
-  )
+  _componentConsts = new Map(c.decls.filter((d): d is ConstIR => d.kind === 'value' && !mutatedVars.has(d.name)).map((d) => [d.name, d]))
+  _componentValueConstExprs = new Map([..._componentConsts].map(([name, d]) => [name, d.expr]))
+  _membersOfConsts = new Map()
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
   // param) so the binary case can detect a mixed Int×Double operand pair and
   // coerce. Reset to empty after the component so non-component expr emits
@@ -3181,8 +3190,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     for (const line of swiftLifecycleLines(d, swiftEmitContext(2)))
       lines.push(line === '' ? '' : `      ${line}`)
   }
-  lines.push(`  }`)
-  lines.push(`}`)
+  lines.push(`  }`, ...swiftMembersOfConsts(inferCtx), `}`)
   if (optionalSlotNames.length > 0 && optionalSlotFallback === null) {
     if (isLayout)
       initParams.push({ name: 'content', decl: '@ViewBuilder content: @escaping () -> Content' })
@@ -3368,19 +3376,73 @@ function substituteSiblingRead(expr: ExprIR, name: string, replacement: ExprIR):
   }
 }
 
+/**
+ * The constants of the component that code reads where a nearer binding has a name that their value reads, each with the
+ * member that holds the value. `const k = props.a + 1` cannot be written into `(a: number) => a + k`: `a` is the
+ * parameter there.
+ */
+let _membersOfConsts: Map<ConstIR, string> = new Map()
+
+/** The member for the constant `d`, under a name that nothing in the component reads or binds. */
+function memberOfConst(d: ConstIR): string {
+  const known = _membersOfConsts.get(d)
+  if (known !== undefined) return known
+  const others = new Set(_membersOfConsts.values())
+  const member = nextFreeName(`__pyreonConst_${d.name}`, (taken) => others.has(taken) || _componentScopes?.uses(taken) === true)
+  _membersOfConsts.set(d, member)
+  const held = _activeInferCtx.valueConsts.get(d.name)
+  const type = computedTypeOf(d.type, held === undefined || held.kind === 'unknown' ? inferType(d.expr, { ..._activeInferCtx, locals: new Map() }) : held, true)
+  _activeInferCtx.valueConsts.set(member, type)
+  if (typeIsFunctionOrOptionalFunction(type)) _functionNames.add(member)
+
+  return member
+}
+
+/** The members of `memberOfConst`. Each value is written where only the component's own names are, and may need another member. */
+function swiftMembersOfConsts(inferCtx: InferenceCtx): string[] {
+  const members: string[] = []
+  for (const [d, member] of _membersOfConsts) {
+    const type = inferCtx.valueConsts.get(member)!
+    const value = swiftConstValue(d, inlineValueConsts(d.expr), 2)
+    const annotation = (type.kind === 'unknown' ? annotateComputedLiteral(member, d.expr, inferCtx) : null) ?? swiftType(type)
+    if (isUntyped(annotation, type)) _pushSwiftEmitWarning(untypedConstMemberWarning(d.name))
+    members.push(`  private var ${member}: ${annotation} { ${value} }`)
+  }
+
+  return members
+}
+
+const untypedConstMemberWarning = (name: string): string =>
+  `The constant \`${name}\` is read where something nearer has a name that its value reads, so on iOS it is a property of the view, and the compiler cannot tell its type: this does not compile. Give the parameter or the local that stands nearer another name.`
+
+/** The names that the value of the component's constant `name` reads, with those that the constants in it read. */
+function readsOfConst(name: string, reads: Set<string> = new Set()): ReadonlySet<string> {
+  const d = _componentConsts.get(name)
+  if (d === undefined) return reads
+  walkScoped(d.expr, [], (e, isBound) => {
+    const read = e.kind === 'member' && isPropsRef(e.object) ? memberName(e.property) : e.kind === 'identifier' && !isBound(e.name) ? e.name : undefined
+    if (read !== undefined && !reads.has(read)) readsOfConst(read, reads.add(read))
+
+    return false
+  })
+
+  return reads
+}
+
 function inlineValueConsts(expr: ExprIR): ExprIR {
   if (_componentValueConstExprs.size === 0) return expr
   let cur = expr
   for (let pass = 0; pass <= _componentValueConstExprs.size; pass++) {
     const before = JSON.stringify(cur)
-    for (const [name, def] of _componentValueConstExprs) {
+    for (const [name, d] of _componentConsts) {
       // Wrap the inlined definition in parens so precedence is preserved:
       // `b * 10` with `b = a + 1` must inline to `(a + 1) * 10`, NOT
       // `a + 1 * 10`. Redundant parens on a bare literal/identifier are
       // harmless and compile fine.
+      const isHidden = (at: ExprIR): boolean => at.kind === 'identifier' && [...readsOfConst(name)].some((read) => ownerOfKey(read, at) === 'nested')
       const next = substituteMatching(cur, {
         matches: (e) => e.kind === 'identifier' && e.name === name && ownerHere(name, e) !== 'nested',
-        replacement: { kind: 'paren', inner: def },
+        replacement: (e) => (isHidden(e) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
         shadow: name,
       })
       if (next !== null) cur = next
@@ -4568,7 +4630,10 @@ function swiftDefaultsOfBody(d: FunctionIR): string[] {
       throw thrownIn(value, new Error(`[Pyreon] The default value of \`${p.name}\` in \`${d.name}\` reads a parameter or the component, and \`${p.name}\` may be \`null\`. iOS has one missing value, so it cannot tell a \`null\` from a call without \`${p.name}\`. Take the \`null\` out of its type, or choose the value in the body.`))
     }
 
-    return `let ${swiftIdent(p.name)} = ${swiftIdent(p.name)} ?? ${swiftCoalesceOperand(swiftDefaultValue(p, value))}`
+    // With its type where the app declares one that may be missing: the body tests it like any other value of that type.
+    const type = typeIsOptional(p.type) ? `: ${swiftType(p.type)}` : ''
+
+    return `let ${swiftIdent(p.name)}${type} = ${swiftIdent(p.name)} ?? ${swiftCoalesceOperand(swiftDefaultValue(p, value))}`
   })
 }
 
@@ -4679,17 +4744,19 @@ function emitSwiftFunctionIn(
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
-    const bodyLines = [...defaults.map((line) => `    ${line}`), ...withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4))].join('\n')
+    const defaultLines = defaults.map((line) => `    ${line}`)
+    const bodyLines = withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4)).join('\n')
     const vis2 = visibility === 'private' ? 'private ' : ''
     if (isAsync) {
       const task = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
         ? `    ${SWIFT_TASK} {\n      do {\n${indentLines(bodyLines, 2)}\n      } ${SWIFT_UNHANDLED_ASYNC}\n    }`
         : `    ${SWIFT_TASK} {\n${bodyLines}\n    }`
 
-      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${task}\n  }`
+      // The defaults are values of the call, so they stand before the task.
+      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${[...defaultLines, task].join('\n')}\n  }`
     }
 
-    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${bodyLines}\n  }`
+    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${[...defaultLines, bodyLines].join('\n')}\n  }`
   } finally {
     _currentReturnType = prevReturnType
     _returnsFromTypedFunction = prevReturnsFromTyped
@@ -13989,6 +14056,8 @@ function resetSwiftEmitState(): void {
   _componentConstMap = new Map()
   _componentObjectConsts = new Map()
   _componentValueConstExprs = new Map()
+  _componentConsts = new Map()
+  _membersOfConsts = new Map()
   _activeInferCtx = emptyInferenceCtx()
   _effectEquatableStructs = new Set()
   _moduleStateNames = new Set()
