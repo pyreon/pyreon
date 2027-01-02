@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 //
 // Values flow through a typed `PyreonCell` (the analogue of the TS `unknown`
 // accessor return) so comparison is total + well-typed: numbers compare
-// numerically, everything else as a case-insensitive string (matching the TS
+// numerically, dates by time, everything else as a case-insensitive string (matching the TS
 // engine + its case-insensitive filter). Pure logic (no Compose import) so it
 // compiles + unit-tests headlessly; the `mutableStateOf` binding layers on top.
 
@@ -18,47 +18,105 @@ import androidx.compose.runtime.mutableStateOf
 sealed class PyreonCell {
     data class Str(val v: String) : PyreonCell()
     data class Num(val v: Double) : PyreonCell()
+    /** A JavaScript `Date` in epoch milliseconds: ordered by time, searched by its text. */
+    data class Date(val ms: Double) : PyreonCell()
     object None : PyreonCell()
+
+    /** What JavaScript's `String(value)` gives, and nothing for an absent value. */
+    val jsText: String?
+        get() = when (this) {
+            is Str -> v
+            is Num -> pyreonNumberString(v)
+            is Date -> pyreonDateText(ms)
+            None -> null
+        }
 
     /** The lowercased string form used for filtering + string comparison. */
     val text: String
-        get() = when (this) {
-            is Str -> v.lowercase()
-            is Num -> numberText(v)
-            None -> ""
-        }
+        get() = (jsText ?: "").lowercase()
 
     companion object {
-        fun numberText(n: Double): String =
-            if (n == Math.rint(n) && Math.abs(n) < 1e15) n.toLong().toString() else n.toString()
+        /** The cell of a value whose type the compiler does not know: `string | number`, a field of data without a type. */
+        fun of(value: Any?): PyreonCell = when (value) {
+            null -> None
+            is PyreonCell -> value
+            is String -> Str(value)
+            is Number -> Num(value.toDouble())
+            // An enum of the app says its value.
+            is Boolean, is Enum<*> -> Str(value.toString())
+            is List<*> -> Str(value.joinToString(",") { of(it).jsText ?: "" })
+            else -> Str("[object Object]")
+        }
     }
 }
 
-enum class PyreonSortDirection { ASC, DESC }
-
 /** A column: an id + how to read its cell value from a row. */
-class PyreonTableColumn<T>(val id: String, val accessor: (T) -> PyreonCell)
+class PyreonTableColumn<T>(
+    val id: String,
+    /** Without one the column shows the row's field called [id]. */
+    val accessor: ((T) -> PyreonCell)? = null,
+)
+
+/** A column as the app's own `filterFn` gets it: what its `accessor` gives, as text. */
+class PyreonFilterColumn<T>(column: PyreonTableColumn<T>) {
+    val id: String = column.id
+    val accessor: ((T) -> String?)? = column.accessor?.let { read -> { row -> read(row).jsText } }
+}
 
 /** Local table state: filter → sort → paginate over `List<T>`, plus multi-row
  *  selection. Behaviour-identical to the TS/Swift engines. */
 class PyreonTableState<T>(
-    private val dataProvider: () -> List<T>,
-    private val columns: List<PyreonTableColumn<T>> = emptyList(),
-    private val pageSize: Long = 0L,
+    private var dataProvider: () -> List<T> = { emptyList() },
+    private var columns: List<PyreonTableColumn<T>> = emptyList(),
+    private var pageSize: Long = 0L,
     rowId: ((T, Long) -> String)? = null,
     filterFn: ((T, String, List<PyreonTableColumn<T>>) -> Boolean)? = null,
+    private val field: (T, String) -> PyreonCell = { _, _ -> PyreonCell.None },
 ) {
-    private val rowIdOf: (T, Long) -> String = rowId ?: { _, index -> index.toString() }
-    private val filterImpl: (T, String, List<PyreonTableColumn<T>>) -> Boolean =
-        filterFn ?: ::defaultFilter
+    private var rowIdOf = rowId
+    private var filterImpl = filterFn
+    private var followed: List<Any?>? = null
+    private val _version = mutableStateOf(0L)
+
+    /**
+     * The options of a table whose functions read a prop or another value of one run of the composable that makes it
+     * (`{ row -> row.category == category }`): each run gives functions that see its current values. [reads] are those
+     * values; a run in which one is another recomposes what shows the rows. How many rows a page has and which columns
+     * there are is settled by the first call, as `createTableState` reads them once.
+     */
+    fun follow(
+        reads: List<Any?>,
+        data: () -> List<T>,
+        columns: List<PyreonTableColumn<T>> = emptyList(),
+        pageSize: Long = 0L,
+        rowId: ((T, Long) -> String)? = null,
+        filterFn: ((T, String, List<PyreonTableColumn<T>>) -> Boolean)? = null,
+    ): PyreonTableState<T> {
+        val last = followed
+        if (last == reads) return this
+        followed = reads
+        dataProvider = data
+        rowIdOf = rowId
+        filterImpl = filterFn
+        if (last == null) {
+            this.columns = columns
+            this.pageSize = pageSize
+        } else {
+            this.columns = this.columns.map { column -> columns.firstOrNull { it.id == column.id } ?: column }
+            _version.value += 1L
+        }
+
+        return this
+    }
 
     // Compose-observable state (direct mutableStateOf backing, like PyreonMachine)
     // so a mutation (toggleSort/setFilter/setPage/select) recomposes a reader.
     private val _sortColumn = mutableStateOf<String?>(null)
     val sortColumn: String?
         get() = _sortColumn.value
-    private val _sortDirection = mutableStateOf(PyreonSortDirection.ASC)
-    val sortDirection: PyreonSortDirection
+    private val _sortDirection = mutableStateOf("asc")
+    /** `asc` or `desc`, as on the web. */
+    val sortDirection: String
         get() = _sortDirection.value
     private val _filterValue = mutableStateOf("")
     val filterValue: String
@@ -83,17 +141,25 @@ class PyreonTableState<T>(
         get() = _selected.value
 
     // ── default filter: case-insensitive substring across every column ────────
-    private fun defaultFilter(row: T, query: String, cols: List<PyreonTableColumn<T>>): Boolean {
+    private fun defaultFilter(row: T, query: String): Boolean {
         val q = query.lowercase()
-        return cols.any { it.accessor(row).text.contains(q) }
+        return columns.any { value(row, it).text.contains(q) }
     }
+
+    /** What [column] shows for [row]: its accessor's value, or the row's field of that name. */
+    private fun value(row: T, column: PyreonTableColumn<T>): PyreonCell =
+        column.accessor?.invoke(row) ?: field(row, column.id)
+
+    /** As JavaScript sorts numbers: one that is not a number is before and after none. */
+    private fun order(a: Double, b: Double): Int = if (a < b) -1 else if (a > b) 1 else 0
 
     // ── total comparison: numeric for numbers, else case-insensitive string ───
     private fun compare(a: PyreonCell, b: PyreonCell): Int {
         if (a == b) return 0
         if (a is PyreonCell.None) return -1
         if (b is PyreonCell.None) return 1
-        if (a is PyreonCell.Num && b is PyreonCell.Num) return a.v.compareTo(b.v)
+        if (a is PyreonCell.Num && b is PyreonCell.Num) return order(a.v, b.v)
+        if (a is PyreonCell.Date && b is PyreonCell.Date) return order(a.ms, b.ms)
         return a.text.compareTo(b.text)
     }
 
@@ -102,9 +168,9 @@ class PyreonTableState<T>(
     fun toggleSort(columnId: String) {
         if (sortColumn != columnId) {
             _sortColumn.value = columnId
-            _sortDirection.value = PyreonSortDirection.ASC
-        } else if (sortDirection == PyreonSortDirection.ASC) {
-            _sortDirection.value = PyreonSortDirection.DESC
+            _sortDirection.value = "asc"
+        } else if (sortDirection == "asc") {
+            _sortDirection.value = "desc"
         } else {
             _sortColumn.value = null
         }
@@ -137,20 +203,21 @@ class PyreonTableState<T>(
     }
     fun clearSelection() { _selected.value = emptyList() }
     fun selectedIds(): List<String> = selected
-    fun rowId(row: T, index: Long): String = rowIdOf(row, index)
+    fun rowId(row: T, index: Long): String = rowIdOf?.invoke(row, index) ?: index.toString()
 
     // ── derived ────────────────────────────────────────────────────────────────
     private fun filtered(): List<T> {
+        // Read, so that `follow` can say that the functions are others.
+        _version.value
         val all = dataProvider()
         if (filterValue.isEmpty()) return all
-        return all.filter { filterImpl(it, filterValue, columns) }
+        return all.filter { filterImpl?.invoke(it, filterValue, columns) ?: defaultFilter(it, filterValue) }
     }
     private fun sorted(): List<T> {
         val col = sortColumn ?: return filtered()
-        val column = columns.firstOrNull { it.id == col }
-            ?: PyreonTableColumn<T>(col) { PyreonCell.None }
-        val dir = if (sortDirection == PyreonSortDirection.ASC) 1 else -1
-        return filtered().sortedWith { a, b -> compare(column.accessor(a), column.accessor(b)) * dir }
+        val column = columns.firstOrNull { it.id == col } ?: PyreonTableColumn<T>(col)
+        val dir = if (sortDirection == "asc") 1 else -1
+        return filtered().sortedWith { a, b -> compare(value(a, column), value(b, column)) * dir }
     }
     /** The rows for the current view: filtered → sorted → paginated. */
     fun rows(): List<T> {

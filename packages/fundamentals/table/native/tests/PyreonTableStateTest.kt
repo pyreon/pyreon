@@ -3,7 +3,6 @@
 // so a table renders identically on web, iOS, and Android.
 
 import com.pyreon.runtime.PyreonCell
-import com.pyreon.runtime.PyreonSortDirection
 import com.pyreon.runtime.PyreonTableColumn
 import com.pyreon.runtime.PyreonTableState
 
@@ -36,7 +35,7 @@ fun main() {
     val t = makeTable(seed)
     check(t.rows().map { it.name } == listOf("Ada", "Linus", "Grace", "alan"), "unsorted order")
     t.toggleSort("name")
-    check(t.sortDirection == PyreonSortDirection.ASC, "asc after first toggle")
+    check(t.sortDirection == "asc", "asc after first toggle")
     check(t.rows().map { it.name } == listOf("Ada", "alan", "Grace", "Linus"), "asc case-insensitive")
     t.toggleSort("name")
     check(t.rows().map { it.name } == listOf("Linus", "Grace", "alan", "Ada"), "desc")
@@ -103,6 +102,54 @@ fun main() {
     check(!s.isSelected("1"), "deselected")
     s.clearSelection()
     check(s.selectedIds().isEmpty(), "cleared")
+
+    // 7. A column without an accessor, and an id that no column has, show the row's field of that name.
+    val open = PyreonTableState<Row>(
+        { seed },
+        listOf(PyreonTableColumn("name")),
+        field = { row, id ->
+            when (id) {
+                "name" -> PyreonCell.Str(row.name)
+                "age" -> PyreonCell.Num(row.age.toDouble())
+                else -> PyreonCell.None
+            }
+        },
+    )
+    open.toggleSort("age")
+    check(open.rows().map { it.id } == listOf(1, 4, 3, 2), "sorted by a field that is no column")
+    open.toggleSort("missing")
+    check(open.rows().map { it.id } == listOf(1, 2, 3, 4), "an unknown field orders nothing")
+    open.setFilter("LINUS")
+    check(open.rows().map { it.id } == listOf(2), "filtered by the field of the column")
+
+    // 8. Dates are ordered by time and searched by their text; a value without a type says its JavaScript text.
+    val days = PyreonTableState<Double>(
+        { listOf(6 * 86_400_000.0, 86_400_000.0, 4 * 86_400_000.0) },
+        listOf(PyreonTableColumn("at") { PyreonCell.Date(it) }),
+    )
+    days.toggleSort("at")
+    check(days.rows() == listOf(86_400_000.0, 4 * 86_400_000.0, 6 * 86_400_000.0), "dates by time")
+    days.setFilter("1970")
+    check(days.filteredCount() == 3L, "dates by text")
+    check(PyreonCell.of(null) == PyreonCell.None && PyreonCell.of("x") == PyreonCell.Str("x"), "absent and text")
+    check(PyreonCell.of(true) == PyreonCell.Str("true") && PyreonCell.of(3) == PyreonCell.Num(3.0) && PyreonCell.of(2.5) == PyreonCell.Num(2.5), "scalars")
+    check(PyreonCell.of(listOf(1, null, 2)) == PyreonCell.Str("1,,2") && PyreonCell.of(seed[0]) == PyreonCell.Str("[object Object]"), "lists and objects")
+
+    // 9. `follow` gives new functions when a value they read is another; the page size and the set of columns stay those
+    //    of the first call.
+    val live9 = PyreonTableState<Row>()
+    fun run(least: Int, size: Long) = live9.follow(
+        listOf(least),
+        { seed },
+        listOf(PyreonTableColumn("age") { PyreonCell.Num((it.age - least).toDouble()) }),
+        size,
+        filterFn = { row, _, _ -> row.age > least },
+    )
+    run(40, 2)
+    live9.setFilter("x")
+    check(live9.filteredCount() == 3L && live9.pageCount() == 2L, "the first functions")
+    run(44, 1)
+    check(live9.filteredCount() == 2L && live9.pageCount() == 1L, "the functions of the last call")
 
     println("[PyreonTableStateTest] all assertions passed")
 }

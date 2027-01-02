@@ -140,14 +140,9 @@ export function App() {
   return <Text>{n()}</Text>
 }`
     const { code, warnings } = transform(src, { target: 'swift' })
-    // The one warning is TRUE and is not about `.parse`: `other` itself is an object literal holding a function,
-    // which no struct can be synthesized for, so it emits `let other = (parse: { x in … })` — a one-element labelled
-    // tuple swiftc rejects ("cannot create a single-element tuple with an element label"; Kotlin's
-    // `(parse = { … })` fails kotlinc too). It was silent before #4961; the `.parse` call is left alone either way.
-    // …and `n` over it is Swift `Any`, named since #5212.
-    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual(['object literal { parse }', untypedComputed('n').slice(0, untypedComputed('n').indexOf(':'))])
-    expect(warnings[0]).toContain('does NOT compile')
-    expect(code).toContain('other.parse(2)')
+    // The one warning is TRUE and is not about `.parse`: `n` is Swift `Any`, named since #5212.
+    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual([untypedComputed('n').slice(0, untypedComputed('n').indexOf(':'))])
+    expect(code).toContain('.parse(2)')
   })
 })
 

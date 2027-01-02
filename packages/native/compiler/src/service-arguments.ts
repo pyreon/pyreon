@@ -18,9 +18,10 @@ import { madeIdentifier } from './binding'
 import { rootReceiverName } from './expr-lowering'
 import { mayHaveEffect, reorderChangesEffects } from './expr-utils'
 import { inferType, type InferenceCtx } from './infer-type'
+import { pluginDeclIsCallable } from './registry-lookup'
 import { resolveComponentScopes, type ScopeBinding } from './scope-resolve'
 import type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
-import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, StatementIR, TypeIR } from './types'
 
 /** What the emitter lends: its typed emit of a value, its spelling of a closure's head, and its inference. */
 export interface ServiceArgumentEmit {
@@ -77,7 +78,7 @@ export function moduleFunctionTypes(
 export function outerFunctionType(
   v: ExprIR,
   moduleFunctions: ReadonlyMap<string, FunctionType>,
-  resolve: (name: string, ref: object) => ScopeBinding | undefined,
+  resolve: (name: string, ref: IdentifierIR) => ScopeBinding | undefined,
   ctx: InferenceCtx,
 ): FunctionType | undefined {
   if (v.kind === 'identifier') {
@@ -330,12 +331,6 @@ export function runtimeStructValue(
   return `{ ${binds.join('; ')}; return ${struct.name}(${args.join(', ')}) }()`
 }
 
-/** References (the identifier nodes) where a nested binding hides the service of that name. */
-const hiddenServiceNames = new WeakSet<object>()
-
-/** Whether `ref`, spelled like a service binding, names something else where it is written. */
-export const hidesService = (ref: object): boolean => hiddenServiceNames.has(ref)
-
 /**
  * Every use of a service method that declares its parameters, checked before the component is emitted:
  *
@@ -413,13 +408,11 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
     svc?.methodParams?.[method]
   // A name in a nested scope may hide the service (`rows.forEach((pay) => pay.connect)`): only a reference to the
   // component's own binding is the service.
-  const scopes = resolveComponentScopes(c, new Set(services.keys()), () => false)
+  const scopes = resolveComponentScopes(c, pluginDeclIsCallable)
   const serviceAt = (ref: Extract<ExprIR, { kind: 'identifier' }>): ServiceDescriptor | undefined => {
     const svc = services.get(ref.name)
-    if (svc === undefined || scopes.resolve(ref.name, ref).own === true) return svc
-    hiddenServiceNames.add(ref)
 
-    return undefined
+    return svc === undefined || scopes.resolve(ref.name, ref).own === true ? svc : undefined
   }
   const visit = (n: unknown): void => {
     if (n === null || typeof n !== 'object') return

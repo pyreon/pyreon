@@ -69,6 +69,7 @@ export type {
   MemberCallSite,
   ParseContext,
 } from './call-lowering'
+export type { ComponentReadOwner } from './component-reads'
 export type { ElementLowering, RetagContext } from './element-lowering'
 export type {
   ExprEmitter,
@@ -154,6 +155,7 @@ export { BOUND, type AppDeclaration, type Binding, type Meaning, bindingOf, boun
 export { inPlaceOf, madeName, namedTag, parsedBinding } from './parsed-binding'
 export { authorsNames } from './own-names'
 export { cloneIr } from './source-location'
+export { returnedValue } from './written-calls'
 export { forEachExpr } from './expr-walk'
 export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'
 export { accessorBody } from './block-accessor-lift'
@@ -162,6 +164,7 @@ export { unconsumedSlotWarning } from './jsx-slot-attrs'
 export { isNumericLiteralOrNegation, substituteIdentifier } from './expr-utils'
 export { interpolandAbsentSpelling } from './optional-text'
 export { updatedValue, updateWarning } from './signal-update'
+export { namingAll } from './handler-call'
 export {
   classifyHeaderValue,
   headerValueProblem,

@@ -87,8 +87,10 @@ import {
   unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
-import { importedBindings, importedItems } from './module-index'
-import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
+import { exportedValueNames, importedBindings, type ImportedDeclarations, importedItems, type ImportResolution } from './module-index'
+import { isOwnName, namedCallbacks } from './named-callbacks'
+import { authorsNames, declarationsInOwnNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
+import { packageTypedRefusals } from './package-typed'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -97,9 +99,10 @@ import type { Unknown } from './route-follow'
 import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
 import { exportWithRole, packageOf, valueOf } from './route-value'
 import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
+import { recordPartial } from './worked-out'
+import { writtenValues } from './written-values'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
-import type { ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
 import { recordPatternNames, recordWrittenName } from './component-reads'
 import { markTakenApart, rewritePropsDestructuring } from './props-destructure'
@@ -134,7 +137,7 @@ import { declaredExport } from './package-exports'
 import { elementTag, parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, placeIn, type PlaceOf, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -219,7 +222,7 @@ interface ParseCtx {
    * string`), name → parsed function TypeIR. Consumed by SUBSTITUTION: a
    * zero-arg typeRef naming one resolves to the function type inline, so the
    * emitters' existing machinery does everything — `swiftUnionType`
-   * parenthesizes the optional form, and `typeContainsFunction` sees a real
+   * parenthesizes the optional form, and `hasNoCodec` sees a real
    * function kind and drops Codable / @Serializable from structs carrying
    * one, which a name-preserving `typealias` emit could not do without
    * teaching that check to chase aliases.
@@ -375,6 +378,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
+  /** The functions and constants that sibling files export and this one imports. */
+  readonly imported?: Pick<ImportedDeclarations, 'helperFns' | 'moduleDecls'> | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -392,7 +397,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'imported' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -881,8 +886,29 @@ function parsePyreonClassic(
   // before refineHelperReturns, because a helper's return type is inferred over
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
+  const siblings = {
+    helperFns: declarationsInOwnNames(reader.imported?.helperFns ?? [], ctx.ownNames),
+    moduleDecls: declarationsInOwnNames(reader.imported?.moduleDecls ?? [], ctx.ownNames),
+  }
+  const placeInFile: PlaceOf = (...nodes) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, ...nodes)].filter((part) => part !== undefined).join(':')
+  const isForeign = (t: TypeIR): boolean => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name)
+  const callbacks = namedCallbacks({
+    helperFns: ctx.helperFns,
+    moduleDecls,
+    components,
+    module: moduleItems,
+    imported: [...siblings.helperFns, ...siblings.moduleDecls],
+    warnings: ctx.warnings,
+    isForeign,
+    placeOf: placeInFile,
+  })
+  const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: new Set([...exportedValueNames(ast.program as AnyNode)].map(authorsNames)), placeOf: placeInFile })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, helperFns: ctx.helperFns })
+    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, isOwnName, valueOf: values.valueOf, placeOf: placeInFile })
+  // What only the options of a plugin read is left out. Each of the two can hold the last read of one of the other.
+  values.settle()
+  callbacks.settle()
+  values.settle()
 
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
   // Before return inference: a parameter a caller feeds a Double must be Double, and the return re-infers over it.
@@ -983,6 +1009,7 @@ function parsePyreonClassic(
   // Items plugins synthesized outside a declaration, then each plugin's last pass over the whole list.
   moduleItems.push(...ctx.lateModuleItems)
   runModuleFinishers(moduleItems, ctx)
+  ctx.refusals.push(...packageTypedRefusals({ components, moduleItems, moduleDecls, helperFns: ctx.helperFns }, isForeign))
 
   const result: ParseResult = {
     imports: (ast.program.body as AnyNode[])
@@ -3162,7 +3189,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
   // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
   if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
-  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
+  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx, statedFunction(d, ctx))
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
   // NOT a helper. If ANY top-level return in the body resolves to JSX, leave it.
   const topLevelReturns = decl.body.filter(
@@ -5041,32 +5068,28 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
 }
 
 /** Try to extract a signal / computed / function declaration from a `const x = …`. */
-/** Whether `name` is assigned (`=`, `+=`, `++`, …) inside a function nested in `body` — a closure over it. */
+/**
+ * Whether a function nested in `body` assigns (`=`, `+=`, `++`, …) the `name` that `body` declares: a closure over it. An
+ * assignment to a parameter or a local of the function with that name is not one.
+ */
 function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
-  const walk = (n: unknown, inFn: boolean): boolean => {
-    if (Array.isArray(n)) return n.some((x) => walk(x, inFn))
-    if (n === null || typeof n !== 'object') return false
-    const node = n as AnyNode
-    const fn =
-      inFn ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration'
-    if (
-      fn &&
-      ((node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.left.name === name) ||
-        (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier' && node.argument.name === name))
-    )
-      return true
-    for (const k of Object.keys(node)) {
-      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end') continue
-      if (walk(node[k], fn)) return true
-    }
+  let found = false
+  const written = new Set<unknown>()
+  const collectWritten = (node: { readonly type: string; readonly [key: string]: unknown }): boolean => {
+    if (node.type === 'AssignmentExpression') written.add(node.left)
+    else if (node.type === 'UpdateExpression') written.add(node.argument)
+
+    return true
+  }
+  const enter = (node: { readonly type: string }): boolean => {
+    if (!isFunctionNode(node)) return !found
+    walkFree(node, (free, at) => (found ||= free === name && written.has(at)), collectWritten)
 
     return false
   }
+  for (const statement of body) walkFree(statement, () => {}, enter)
 
-  return walk(body, false)
+  return found
 }
 
 function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
@@ -5265,7 +5288,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // OR a single expression (concise arrow); we normalize both to
   // StatementIR[] so the emitter has one shape to handle.
   if (init.type === 'ArrowFunctionExpression') {
-    return tryFunctionDecl(name, init, ctx)
+    return tryFunctionDecl(name, init, ctx, statedFunction(node, ctx))
   }
 
   // Phase 5b — a plain VALUE const: `const a = 5 + 3` / `const label = 'x'` /
@@ -7068,14 +7091,31 @@ function tryFunctionDecl(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated?: FunctionTypeIR,
 ): Extract<DeclIR, { kind: 'function' }> {
-  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx)))
+  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx, stated)))
 }
+
+type FunctionTypeIR = Extract<TypeIR, { kind: 'function' }>
+
+/** The type a const states for its function: `const label: (name: string) => string = (name) => …`. */
+function statedFunction(declarator: AnyNode, ctx: ParseCtx): FunctionTypeIR | undefined {
+  const annotation = declarator.id?.typeAnnotation?.typeAnnotation as AnyNode | undefined
+  const type = annotation === undefined || annotation === null ? undefined : unwrapOptionalType(parseTypeAnnotation(annotation, ctx))
+
+  return type?.kind === 'function' ? type : undefined
+}
+
+const UNSTATED: TypeIR = { kind: 'unknown' }
+
+/** The name of a parameter that the function does not read. */
+const unreadName = (index: number): string => `pyreonUnread${index + 1}`
 
 function tryFunctionDeclBody(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated: FunctionTypeIR | undefined,
 ): Extract<DeclIR, { kind: 'function' }> {
   // Parse parameters with optional type annotations. TS params shape:
   // `(id: T, id2: T2)` where each param is an Identifier with
@@ -7093,11 +7133,15 @@ function tryFunctionDeclBody(
   const params: { name: string; type: TypeIR; defaultValue?: ExprIR | undefined }[] = []
   const destructurePrelude: StatementIR[] = []
   let synthParamIdx = 0
-  for (const p of (arrow.params as AnyNode[] | undefined) ?? []) {
+  const written = (arrow.params as AnyNode[] | undefined) ?? []
+  for (const [i, p] of written.entries()) {
+    const statedType = stated?.params[i]?.type ?? UNSTATED
     if (p?.type === 'Identifier') {
-      const paramName = p.name as string
+      // Kotlin keeps `_` for itself, so a parameter that says it is not read has a name of ours.
+      const isUnread = /^_+$/.test(p.name as string) && !containsNode(arrow.body, (n) => n.type === 'Identifier' && n.name === p.name)
+      const paramName = isUnread ? unreadName(i) : (p.name as string)
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       if (p.optional === true && base.kind !== 'unknown' && !typeIsOptional(base)) {
         // A `format?: Formatter` param is OPTIONAL-typed and omittable at the
         // call site. Dropping the `?` emitted a required non-optional param —
@@ -7107,7 +7151,7 @@ function tryFunctionDeclBody(
         params.push({
           name: paramName,
           type: { kind: 'union', branches: [base, { kind: 'undefined' }] } as TypeIR,
-          defaultValue: { kind: 'literal', value: null } as ExprIR,
+          defaultValue: { kind: 'literal', value: null, undefined: true },
         })
       } else {
         params.push({ name: paramName, type: base })
@@ -7129,7 +7173,7 @@ function tryFunctionDeclBody(
     } else if (p?.type === 'ObjectPattern') {
       const synthName = `__p${synthParamIdx++}`
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       params.push({ name: synthName, type })
       const props = (p.properties as AnyNode[] | undefined) ?? []
       const allSimple =
@@ -7162,12 +7206,18 @@ function tryFunctionDeclBody(
     }
     // Array patterns + other shapes: skip (unchanged behavior).
   }
+  // What the type gives and the function leaves out: a call may pass it, and what calls it with nothing need not.
+  if (params.length === written.length) {
+    for (const [i, { type }] of (stated?.params ?? []).entries()) {
+      if (i >= written.length) params.push({ name: unreadName(i), type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
+    }
+  }
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
   const returnTypeNode = arrow.returnType?.typeAnnotation as AnyNode | undefined
   const returnType: TypeIR = returnTypeNode
     ? parseTypeAnnotation(returnTypeNode, ctx)
-    : { kind: 'unknown' }
+    : (stated?.returnType ?? { kind: 'unknown' })
 
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
@@ -9587,6 +9637,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       const properties = node.properties as AnyNode[]
       const fields: { name: string; value: ExprIR; afterSpreads?: number }[] = []
       const spreads: ExprIR[] = []
+      let isWhole = true
       for (const p of properties) {
         // A getter or setter is a Property whose value is a FunctionExpression, like a method. Natively the field is a
         // stored value, so the function became the field itself (`total: { … }` in a number field). Named instead.
@@ -9597,6 +9648,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
               ? `[${locOf(p, ctx)}] A getter in an object literal (\`get ${key}() { … }\`) is not supported in native (PMTC): a native field holds a value and runs no code when it is read, so the field was left out. Write the value (\`${key}: …\`), or a function its readers call (\`${key}: () => …\`).`
               : `[${locOf(p, ctx)}] A setter in an object literal (\`set ${key}(v) { … }\`) is not supported in native (PMTC): assigning a native field runs no code, so the setter was left out. Write a function its writers call (\`set${key.charAt(0).toUpperCase()}${key.slice(1)}: (v) => { … }\`).`,
           )
+          isWhole = false
           continue
         }
         // A COMPUTED key (`{ [k]: v }`) has `computed: true`; its `key` is the
@@ -9612,6 +9664,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           ctx.warnings.push(
             `[${locOf(p, ctx)}] Computed object keys (\`{ [expr]: … }\`) aren't supported in native (PMTC) — a struct/data-class needs static field names. Use static keys, or build a dictionary with \`new Map()\`.`,
           )
+          isWhole = false
           continue
         }
         // A STRING-LITERAL key (`{ 'posts.*': true }`) is ordinary TS and was
@@ -9651,6 +9704,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           // What is left is a NUMERIC-literal key (`{ 1: 'a' }`) — neither an
           // identifier nor a string. It was dropped with no signal, the same
           // silent-drop the string-literal key above used to be.
+          isWhole = false
           ctx.warnings.push(
             `[${locOf(p, ctx)}] A numeric object key (\`{ 1: … }\`) is not supported in native (PMTC) — a struct/data-class field needs an identifier name, so the entry was dropped. Use a named key, or build a dictionary with \`new Map()\`.`,
           )
@@ -9691,6 +9745,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
       recordSourceLocation(literal, locOf(node, ctx))
       recordSourceLocation(fields, locOf(node, ctx))
+      if (!isWhole) recordPartial(literal)
 
       return literal
     }

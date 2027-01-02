@@ -102,6 +102,23 @@ public func pyreonDateISO(_ ms: Double) -> String {
 }
 public func pyreonDateISO(_ ms: Int) -> String { pyreonDateISO(Double(ms)) }
 
+/// `String(d)`: `Wed Dec 30 2026 12:53:33 GMT+0100 (Central European Standard Time)`, in English on every device.
+public func pyreonDateText(_ ms: Double) -> String {
+    guard ms.isFinite else { return "Invalid Date" }
+    let field = { (index: Int) in Int(pyreonDateGet(ms, index, false)) }
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let year = (field(0) < 0 ? "-" : "") + String(format: "%04d", abs(field(0)))
+    let offset = -Int(pyreonDateTimezoneOffset(ms))
+    let zone = TimeZone.current
+    let isSummer = zone.isDaylightSavingTime(for: Date(timeIntervalSince1970: ms / 1000))
+    let name = zone.localizedName(for: isSummer ? .daylightSaving : .standard, locale: Locale(identifier: "en_US")) ?? zone.identifier
+    let day = "\(days[field(3)]) \(months[field(1)]) \(String(format: "%02d", field(2))) \(year)"
+    let time = String(format: "%02d:%02d:%02d", field(4), field(5), field(6))
+    let shift = (offset < 0 ? "-" : "+") + String(format: "%02d%02d", abs(offset) / 60, abs(offset) % 60)
+    return "\(day) \(time) GMT\(shift) (\(name))"
+}
+
 /// `new Date(y, m, d, h, mi, s, ms)` (local) / `Date.UTC(…)`: out-of-range parts roll over (month 12 is January of
 /// the next year), and a year 0…99 means 1900…1999, as on the web.
 public func pyreonDateMake(_ utc: Bool, _ parts: Double...) -> Double {

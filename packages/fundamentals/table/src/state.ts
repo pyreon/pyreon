@@ -104,8 +104,9 @@ const defaultFilter = <T,>(row: T, query: string, columns: readonly TableColumn<
 
 /**
  * Stable, total comparison for mixed scalar values: numbers compare
- * numerically, everything else as a case-insensitive string (matching the
- * case-insensitive filter, and what users expect when sorting names).
+ * numerically, dates by time, everything else as a case-insensitive string
+ * (matching the case-insensitive filter, and what users expect when sorting
+ * names). The text of a date starts with its weekday, which orders nothing.
  */
 const compareValues = (a: unknown, b: unknown): number => {
   if (a === b) return 0
@@ -117,6 +118,7 @@ const compareValues = (a: unknown, b: unknown): number => {
   if (a == null) return b == null ? 0 : -1
   if (b == null) return 1
   if (typeof a === 'number' && typeof b === 'number') return a - b
+  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime() || 0
   const as = String(a).toLowerCase()
   const bs = String(b).toLowerCase()
   return as < bs ? -1 : as > bs ? 1 : 0

@@ -37,6 +37,9 @@ export const authorsNames = (text: string): string => (text.includes(OWN) ? text
 /** The emitted `code`, or a single name, with the names that native code has for what the app declares. */
 export const nativeNames = (code: string): string => (code.includes(OWN) ? code.replaceAll(APART, '_').replaceAll(OWN, '') : code)
 
+/** What the compiled file can call a binding that native code writes as it writes the key `key` (`props.signal`). */
+export const spellingsOf = (key: string): readonly string[] => [...new Set([key, nativeNames(key), nativeNames(key) + OWN])]
+
 /** Messages about the text of a file, which name what the app declares: each of `own` in them is an own name. */
 export function messagesInOwnNames(messages: readonly string[], own: ReadonlySet<string> | undefined): string[] {
   if (own === undefined || own.size === 0) return [...messages]
@@ -75,12 +78,16 @@ export function restoreAuthorsNames<T>(value: T): T {
   return visit(value) as T
 }
 
+/** Declarations of other files under the names that a file with the own names `own` has for them. */
+export const declarationsInOwnNames = <T extends { name: string }>(list: readonly T[], own: ReadonlySet<string>): T[] =>
+  list.map((one) => (own.has(one.name) ? { ...one, name: ownName(one.name) } : one))
+
 /** What `imported` binds, under the names that a file with the own names `own` has for it. */
 export function inOwnNames(imported: ImportedDeclarations, own: ReadonlySet<string> | undefined): ImportedDeclarations {
   if (own === undefined || own.size === 0) return imported
   const inFile = (name: string): string => (own.has(name) ? ownName(name) : name)
   const inMessage = (message: string): string => messagesInOwnNames([message], own)[0]!
-  const named = <T extends { name: string }>(list: readonly T[]): T[] => list.map((one) => (own.has(one.name) ? { ...one, name: ownName(one.name) } : one))
+  const named = <T extends { name: string }>(list: readonly T[]): T[] => declarationsInOwnNames(list, own)
 
   return {
     ...imported,

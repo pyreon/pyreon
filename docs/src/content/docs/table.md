@@ -1600,6 +1600,8 @@ function PeopleList(props: { people: Person[] }) {
 | `rowId` | The id of a row. The default is its index |
 | `filterFn` | `(row, query, columns) => boolean`. The default finds the text in any column and ignores upper and lower case |
 
+Numbers are sorted as numbers, dates by their time, and everything else as text, without regard to upper and lower case.
+
 **Returns (`TableState<T>`):**
 
 | Member | Description |
@@ -1667,9 +1669,21 @@ These two names belong to [`createTableState`](#createtablestateoptions). For th
 ## Multiplatform
 
 The TanStack-backed `useTable` (row models, faceting, sizing) is web only. On iOS and Android
-(PMTC), `createTableState({ data, columns, pageSize })` lowers to the native
-`PyreonTableState` port — sort, filter, paginate and select over `<For each={t.rows()}>` —
-for scalar columns. A column's `accessor` and the table's `rowId` and `filterFn` lower too, each as an inline arrow with an expression body that reads only its own parameters and module-scope values. An option that cannot lower is refused by name, and the table is not lowered.
+(PMTC), `createTableState({ data, columns, pageSize, rowId, filterFn })` lowers to the native
+`PyreonTableState` port: sort, filter, paginate and select over `<For each={t.rows()}>`.
+
+Since 0.64 the options can be written as you would write them for the web:
+
+- An option, a column or a list of columns can stand in a constant, come from a spread, or be what a function of your app returns: `columns: [...BASE, column('age')]`. Columns can also depend on the running app: `props.ids.map((id) => ({ id }))`, `props.isAdmin && { id: 'email' }` in a list that ends with `.filter(Boolean)`.
+- Columns can stand in another file of the app: `export const COLUMNS: TableColumn<Row>[] = […]` in `Columns.tsx`. They may not read what only that file has. The build names such a read, and any use of the list outside the options of a table: natively there is no `TableColumn`.
+- `data`, `accessor`, `rowId` and `filterFn` can be arrows, `function` expressions with statements, or functions given by their name. They can read the props and the state of the component, and the table follows them.
+- `pageSize` can be a number that the app knows only when it runs, such as a prop. Like the list of columns it is read once, when the table is made.
+- A column without an `accessor`, a table without `columns`, and `toggleSort(id)` with another id read the row's field of that name.
+- A `Date` is sorted by its time and searched by its text. A value whose type is not known (`string | number`) is sorted and searched as on the web.
+
+In the third parameter of `filterFn`, a column is `{ id, accessor }`, and natively its `accessor` gives the text of the value.
+
+The build stops, and names the option, when the source does not say what an option is: columns that a function from a package returns, a key that is only known at run time, an option that `createTableState` does not have. It also stops for a function that a condition chooses (`filterFn: isExact ? exact : undefined`): write one function with the condition inside.
 
 <BenchCallout id="table" />
 

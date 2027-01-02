@@ -31,6 +31,17 @@ export function irSideTable<T extends SideTable>(table: T): T {
 
 const locations = irSideTable(new WeakMap<object, string>())
 
+/** `made`, a node that stands for `from`, with every fact recorded about that one. */
+export function withFactsOf<T extends object>(from: object, made: T): T {
+  for (const table of sideTables) {
+    if (!table.has(from)) continue
+    if (table instanceof WeakSet) table.add(made)
+    else table.set(made, table.get(from))
+  }
+
+  return made
+}
+
 /** Record that `node` was parsed from `loc` (`line:col`). */
 export function recordSourceLocation(node: object, loc: string): void {
   locations.set(node, loc)
@@ -48,6 +59,16 @@ const offsets = irSideTable(new WeakMap<object, number>())
 export function recordSourceOffset(node: object, offset: number | undefined): void {
   if (offset !== undefined) offsets.set(node, offset)
 }
+
+/** The `line:col` in the file as written where the first of `nodes` that was parsed from `text` starts. */
+export function placeIn(text: string, ...nodes: readonly object[]): string | undefined {
+  const offset = nodes.map((node) => offsets.get(node)).find((at) => at !== undefined)
+
+  return offset === undefined ? undefined : writtenLocation(text, offset)
+}
+
+/** Where the first of `nodes` that has a place stands: `Board.tsx:7:3`. */
+export type PlaceOf = (...nodes: readonly object[]) => string
 
 /** `to`, which a pass made out of the node `from`, with the place of `from`: an error about it names that place. */
 export function locatedAs<T extends object>(from: object, to: T): T {

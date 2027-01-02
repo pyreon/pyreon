@@ -23,7 +23,7 @@
 import type { EmitContext, KotlinEmitContext } from './emit-context'
 import type { ExtExprSpec } from './module-items'
 import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
-import type { ExprIR, ExtDecl, ExtPayload, StatementIR, TypeIR } from './types'
+import type { ExprIR, ExtDecl, ExtPayload, IdentifierIR, StatementIR, TypeIR } from './types'
 
 /** The call a recognizer is asked about. */
 export interface CallSite {
@@ -257,6 +257,12 @@ export interface DeclLifecycle {
   readonly earlyOrder?: number | undefined
   /** Swift modifier lines (`.onDisappear { x.dispose() }`) appended after the component's view body. */
   swift?(decl: ExtDecl, ctx: EmitContext): readonly string[]
+  /**
+   * Swift statements at the top of the component's `body`, in the order of the source. They run each time the body does,
+   * so a closure they hand over sees the props of that run; a stored property's initializer sees none. On Compose the
+   * declaration itself stands in the body.
+   */
+  swiftBody?(decl: ExtDecl, ctx: EmitContext): readonly string[]
   /** Compose effect lines (`DisposableEffect(x) { … }`) appended to the component body, after mount effects. */
   kotlin?(decl: ExtDecl, ctx: KotlinEmitContext): readonly string[]
 }
@@ -671,14 +677,14 @@ export function lowerMemberCall(
   registry: CallRegistry,
   call: Extract<ExprIR, { kind: 'call' }>,
   target: 'swift' | 'kotlin',
-  receiverOf: (name: string) => ExtDecl | undefined,
+  receiverOf: (name: string, ref: IdentifierIR) => ExtDecl | undefined,
   ctx: () => EmitContext,
 ): string | undefined {
   const callee = call.callee
   if (callee.kind !== 'member' || callee.object.kind !== 'identifier') return undefined
   const owners = registry.memberCalls.get(callee.property)
   if (owners === undefined) return undefined
-  const receiver = receiverOf(callee.object.name)
+  const receiver = receiverOf(callee.object.name, callee.object)
   if (receiver === undefined) return undefined
   const lowering = owners.get(receiver.plugin)
   if (lowering === undefined) return undefined

@@ -1325,6 +1325,8 @@ Keyboard:
 
 `onlyRenderVisibleElements` culls off-screen nodes on native too.
 
+A callback may be a function given by its name: `<MiniMap nodeColor={color} />`, `flow.onNodeClick(open)`, `flow.nodes().filter(isOpen)`. Its parameter may be a `FlowNode`, only the fields it reads (`{ id: string }`), or have no type. The function must be in the same file and must not have a default for a parameter; otherwise the build names the line and asks for an inline arrow. Since 0.64; in 0.63 and older an app with such a function did not build.
+
 Animation frames (`animateViewport`, `fitView`, an animated `layout`) reach your listeners on the main thread on both platforms. On Android the flow view arranges this the first time it renders. Hand-written Kotlin that animates a `PyreonFlowState` before any flow view exists should call `pyreonFlowUseMainThreadFrames()` first.
 
 ### What does not cross, and what to use instead

@@ -55,7 +55,9 @@ export function raiseReachedRefusals(module: ParseResult, target: string): void 
   }
   const left = leftOut(declarations, reached, refused, skip)
   if (left.size === 0) return
+  const quiet = new Set(refusals.filter((r) => r.isQuiet === true).flatMap((r) => r.names))
   for (const [name, cause] of left) {
+    if (quiet.has(name)) continue
     module.warnings.push(`\`${name}\` is left out of the ${PLATFORM[target] ?? target} build: nothing it emits reads \`${name}\`, and it cannot lower there. ${cause}`)
   }
   module.helperFns = module.helperFns.filter((h) => !left.has(h.name))

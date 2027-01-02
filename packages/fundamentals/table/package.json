@@ -91,6 +91,13 @@
     "native": {
       "swift": "native/swift",
       "kotlin": "native/kotlin",
+      "kotlinServices": {
+        "PyreonTableState": [
+          "@base/PyreonNumber.kt",
+          "@base/PyreonDate.kt",
+          "PyreonTableState.kt"
+        ]
+      },
       "plugin": "./lib/native-plugin.js",
       "modules": [
         "@pyreon/table"

@@ -1,10 +1,11 @@
-// A value that travels as JSON (stored, fetched, parsed, stringified) and whose type holds a function.
+// A value that travels as JSON (stored, fetched, parsed, stringified) and whose type holds a function, or a value that has
+// no single type (`string | number`).
 //
-// JSON has no functions: the web leaves the field out when it writes and has no field when it reads. Natively such a type
+// JSON has no functions: the web leaves the field out when it writes and has no field when it reads. Natively either type
 // is not `Codable` / `@Serializable`, so Swift refuses the generated code, and Kotlin builds it and throws a
 // `SerializationException` when it runs. Neither says which type or field is the cause, so the compiler does.
 
-import { functionPathIn } from './infer-type'
+import { anyPathIn, functionPathIn } from './infer-type'
 import type { DeclIR, StructIR, TypeIR } from './types'
 
 /** The type's name as the source wrote it, when it has one. */
@@ -17,10 +18,19 @@ function nameOf(type: TypeIR): string | undefined {
   return undefined
 }
 
-/** The warning for a type `use` carries as JSON, or `undefined` when the type holds no function. */
+/** The warning for a declared type that holds a value with no single type, as JSON. */
+function anyInJsonWarning(use: string, type: TypeIR, structs: readonly StructIR[]): string | undefined {
+  const name = nameOf(type)
+  const path = name === undefined ? undefined : anyPathIn({ kind: 'typeRef', name, args: [] }, structs)
+  if (path === undefined) return undefined
+
+  return `${use} carries \`${name}\` as JSON, and its \`${path}\` has no single type. iOS does not build, and Android fails when the line runs. Give the field one type.`
+}
+
+/** The warning for a type `use` carries as JSON, or `undefined` when a codec can be derived for it. */
 export function functionInJsonWarning(use: string, type: TypeIR, structs: readonly StructIR[]): string | undefined {
   const path = functionPathIn(type, structs)
-  if (path === undefined) return undefined
+  if (path === undefined) return anyInJsonWarning(use, type, structs)
   const name = nameOf(type)
   const held = path === '' ? 'a function' : name === undefined ? `a type that holds a function (\`${path}\`)` : `\`${name}\`, which holds a function (\`${path}\`),`
 

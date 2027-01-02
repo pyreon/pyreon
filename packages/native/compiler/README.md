@@ -186,10 +186,18 @@ transparent? }]`. `<PyreonUI mode>` / `<ColorModeProvider mode>` (and a plugin's
   helper typed against one resolves instead of warning "can't be resolved". Merged into
   `compiler.registries.runtimeTypes`; one name declared by two plugins is a load-time
   error naming both. Declaring the type in the emitted file stays the plugin's `prepareIR`.
-- `refineParse` — `({ components, helperFns }) => void`: an IR edit that must land DURING
+- `refineParse` — `({ components, structs, helperFns, arrowOf, isOwnName, valueOf }) => void`: an IR edit that must land DURING
   parse, before helper return types are inferred over their parameters (the charts plugin
   widens a formatter helper's `number` parameter to `Double` this way). It mutates the
   live, call-owned IR; anything that does not need that ordering belongs in `transformIR`.
+  `arrowOf(value, component)` gives a function named there (`nodeColor={color}`) as an arrow,
+  for a place where the plugin's runtime calls it with a value of its own type.
+  `isOwnName(value, component)` says whether a name is the component's own declaration at that
+  place, and not a parameter around it.
+  `valueOf(value, component)` gives what the source says an option is, behind a constant, a
+  spread or a function of the file, for an option the plugin reads at compile time.
+  An emit hook that writes a callback passes it through `namingAll(value, given)`: the arrow
+  gets a name for each of the `given` values (`() => 0` becomes `_ => 0`), as Swift needs.
 - `requires` — plugin names that must be loaded. A missing one or a cycle is a
   load-time error naming the plugins; passes run in `requires` order (input
   order otherwise).

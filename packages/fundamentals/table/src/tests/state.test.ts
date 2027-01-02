@@ -126,6 +126,22 @@ describe('createTableState — sorting', () => {
     expect(t.rows().map((r) => String(r.v))).toEqual(['5', 'apple'])
   })
 
+  it('sorts dates by time, not by the weekday their text starts with', () => {
+    // A Wednesday, a Friday and a Monday.
+    const days = ['2026-01-07', '2026-01-02', '2026-01-05'].map((day, id) => ({ id, at: new Date(day) }))
+    const t = createTableState({ data: () => days, columns: [{ id: 'at' }] })
+    t.toggleSort('at')
+    expect(t.rows().map((r) => r.id)).toEqual([1, 2, 0])
+    t.toggleSort('at')
+    expect(t.rows().map((r) => r.id)).toEqual([0, 2, 1])
+  })
+
+  it('leaves an invalid date where it is', () => {
+    const t = createTableState({ data: () => [{ id: 1, at: new Date('none') }, { id: 2, at: new Date(0) }], columns: [{ id: 'at' }] })
+    t.toggleSort('at')
+    expect(t.rows().map((r) => r.id)).toEqual([1, 2])
+  })
+
   it('does not mutate the source data array', () => {
     const rows = seed.slice()
     const t = createTableState<Row>({ data: () => rows, columns: [{ id: 'name' }] })
