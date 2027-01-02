@@ -64,6 +64,7 @@ export const TYPECHECK_ONLY = new Set([
   // variants) co-located into their own packages, verified by the co-source gate.
   'PyreonStorageBackends',
   'PyreonJson',
+  // Needs the real OkHttp to run: `run-kotlin-tests.ts` runs its test with the jars of 4.12 and 5.x.
   'PyreonHttpOkHttp',
   // A Material 3 composable: it RUNS on the emulator (the tasks showcase's
   // /select page), and is typechecked here against the mirrored M3 surface.

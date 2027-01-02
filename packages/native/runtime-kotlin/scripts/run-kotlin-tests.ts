@@ -16,17 +16,24 @@
 //   - SKIPPED   = module/test imports `androidx`/`android.` (needs the
 //                 Android SDK + Compose jars) OR `kotlinx.*` (needs the
 //                 serialization/coroutines artifacts) — flagged, not faked.
+//   - OKHTTP    = module imports `okhttp3`. Compiled and run against the REAL
+//                 jars, once per supported major (see `okhttp-jars.ts`).
+//                 Without the jars: skipped locally, an error with
+//                 PYREON_REQUIRE_NATIVE_VALIDATE=1, which downloads them.
 //   - NO TOOLS  = kotlinc or kotlin missing → skip the whole gate (exit 0)
 //                 unless PYREON_REQUIRE_NATIVE_VALIDATE=1.
+//
+// `--only=<Name>` runs the test of one module.
 //
 // Exit 0 when every runnable smoke passes (or the gate is skipped); exit 1
 // on any compile/run failure or an unexpected smoke output.
 
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
+import { OKHTTP_SETS, resolveJars } from './okhttp-jars'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG = join(HERE, '..')
@@ -34,6 +41,7 @@ const SRC = join(PKG, 'src/main/kotlin/com/pyreon/runtime')
 const TEST = join(PKG, 'src/test/kotlin/com/pyreon/runtime')
 
 const EXTERNAL_IMPORT = /^import\s+(androidx|android\.|kotlinx\.)/m
+const OKHTTP_IMPORT = /^import\s+okhttp3\./m
 
 function toolAvailable(cmd: string, arg: string): boolean {
   try {
@@ -47,7 +55,7 @@ interface Classified {
   name: string
   modulePath: string
   testPath: string
-  status: 'runnable' | 'skip-external' | 'skip-no-test'
+  status: 'runnable' | 'okhttp' | 'skip-external' | 'skip-no-test'
 }
 
 /** Classify every module by whether it (and its test) can run dep-free. */
@@ -69,7 +77,7 @@ export function classifyModules(): Classified[] {
       name,
       modulePath,
       testPath,
-      status: external ? 'skip-external' : 'runnable',
+      status: external ? 'skip-external' : OKHTTP_IMPORT.test(moduleSrc) ? 'okhttp' : 'runnable',
     })
   }
   return out
@@ -113,7 +121,39 @@ function compileAndRun(m: Classified, tempDir: string): RunResult {
   return { name: m.name, ok: true, detail: stdout.split('\n').pop() ?? 'ran' }
 }
 
-function main(): number {
+/** Compile an OkHttp module, the dependency-free `PyreonHttp.kt` and its test with the real jars, and run the test. */
+function compileAndRunWithJars(
+  m: Classified,
+  label: string,
+  jars: string[],
+  tempDir: string,
+): RunResult {
+  const name = `${m.name} on OkHttp ${label}`
+  const jar = join(tempDir, `${m.name}-${label}.jar`)
+  const compile = spawnSync(
+    'kotlinc',
+    ['-classpath', jars.join(delimiter), join(SRC, 'PyreonHttp.kt'), m.modulePath, m.testPath, '-d', jar],
+    { encoding: 'utf8' },
+  )
+  if (compile.status !== 0) return { name, ok: false, detail: `compile failed: ${compile.stderr ?? ''}` }
+  // IPv6 first: the test server listens on 127.0.0.1 only, so `localhost` needs a second address.
+  const run = spawnSync(
+    'kotlin',
+    [
+      '-J-Djava.net.preferIPv6Addresses=true',
+      '-classpath',
+      [jar, ...jars].join(delimiter),
+      `com.pyreon.runtime.${m.name}TestKt`,
+    ],
+    { encoding: 'utf8', timeout: 120_000 },
+  )
+  const stdout = (run.stdout ?? '').trim()
+  // Every case prints its own line, so a failure shows all of them, not the first.
+  if (run.status !== 0) return { name, ok: false, detail: `${stdout}\n${run.stderr ?? ''}`.trim() }
+  return { name, ok: true, detail: stdout.split('\n').pop() ?? 'ran' }
+}
+
+async function main(): Promise<number> {
   const required = process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1'
   if (!toolAvailable('kotlinc', '-version') || !toolAvailable('kotlin', '-version')) {
     const msg = '[run-kotlin-tests] kotlinc/kotlin not on PATH'
@@ -125,12 +165,19 @@ function main(): number {
     return 0
   }
 
-  const classified = classifyModules()
+  const only = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length)
+  const classified = classifyModules().filter((c) => only === undefined || c.name === only)
+  if (classified.length === 0) {
+    console.error(`[run-kotlin-tests] no module named ${only}`)
+    return 1
+  }
   const runnable = classified.filter((c) => c.status === 'runnable')
+  const onOkHttp = classified.filter((c) => c.status === 'okhttp')
   const skippedExternal = classified.filter((c) => c.status === 'skip-external')
 
   console.log(
-    `[run-kotlin-tests] ${runnable.length} dependency-free module(s) to run; ` +
+    `[run-kotlin-tests] ${runnable.length} dependency-free module(s) to run, ` +
+      `${onOkHttp.length} on the real OkHttp; ` +
       `${skippedExternal.length} skipped (androidx/kotlinx — Android-SDK/artifact-gated).`,
   )
 
@@ -138,6 +185,21 @@ function main(): number {
   const results: RunResult[] = []
   try {
     for (const m of runnable) results.push(compileAndRun(m, tempDir))
+    for (const set of onOkHttp.length > 0 ? OKHTTP_SETS : []) {
+      const { paths, missing } = await resolveJars(set.jars, required)
+      for (const m of onOkHttp) {
+        if (missing.length === 0) results.push(compileAndRunWithJars(m, set.version, paths, tempDir))
+        else if (required) {
+          const detail = `${missing.join(', ')} could not be downloaded`
+          results.push({ name: `${m.name} on OkHttp ${set.version}`, ok: false, detail })
+        } else {
+          console.log(
+            `[run-kotlin-tests] ${m.name} on OkHttp ${set.version} SKIPPED: ${missing.join(', ')} not on this machine. ` +
+              'PYREON_REQUIRE_NATIVE_VALIDATE=1 downloads it.',
+          )
+        }
+      }
+    }
   } finally {
     try {
       rmSync(tempDir, { recursive: true, force: true })
@@ -161,10 +223,10 @@ function main(): number {
     console.error(`[run-kotlin-tests] ${failures.length} module(s) FAILED.`)
     return 1
   }
-  console.log(`[run-kotlin-tests] ✓ all ${results.length} dependency-free smoke test(s) passed.`)
+  console.log(`[run-kotlin-tests] ✓ all ${results.length} smoke test(s) passed.`)
   return 0
 }
 
 if (import.meta.main) {
-  process.exit(main())
+  process.exit(await main())
 }

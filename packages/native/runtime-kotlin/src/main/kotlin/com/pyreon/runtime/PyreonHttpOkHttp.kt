@@ -44,9 +44,19 @@
 // executor). Deliberately NOT shared with the websocket file's client: that
 // one is created lazily too, and coupling them would make an app that only
 // makes HTTP calls allocate the websocket machinery and vice versa.
+//
+// ## Sent once
+//
+// A request that may change something (every method but GET) reaches the
+// server ONCE. OkHttp alone would repeat it when a connection that was used
+// before breaks, after a 408, and after a 503 with `Retry-After: 0`, and the
+// server may have done the work already. An app that wants a repeat asks for it
+// with `retry` of `@pyreon/http`. `PyreonBodySentOnce` holds the rule.
+// `PyreonHttpOkHttpTest.kt` runs it against the real OkHttp 4.12 and 5.x.
 
 package com.pyreon.runtime
 
+import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -57,7 +67,59 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import okio.BufferedSink
 
-private val sharedHttpClient: OkHttpClient by lazy { OkHttpClient() }
+private val sharedHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder().addNetworkInterceptor(PyreonSendOnce).build()
+}
+
+/**
+ * The body of a request that may change something. `isOneShot` is the question
+ * OkHttp asks before it sends a request again, whatever the reason is: a broken
+ * connection, a 408, a 503, a redirect. Trying another address while the
+ * connection is being opened does not ask, because nothing was sent yet.
+ *
+ * The answer is "no, only once", except after the three statuses that say the
+ * request was NOT handled here and where it belongs: 307 and 308 (the same
+ * request to another URL, which `fetch` and `URLSession` follow with the body)
+ * and 421 (the same request on a connection of its own). OkHttp's own rules
+ * hold for these: 20 redirects at most, and no `Authorization` header to
+ * another origin.
+ *
+ * [content] is null for a DELETE without a body: OkHttp only asks a request that
+ * has one, so it gets this one, and [PyreonSendOnce] takes it off again.
+ */
+private class PyreonBodySentOnce(val content: RequestBody?) : RequestBody() {
+    /** The status of the last answer; 0 from the moment the request goes out until one is there. */
+    var answered: Int = 0
+
+    override fun contentType(): MediaType? = content?.contentType()
+    override fun contentLength(): Long = content?.contentLength() ?: 0L
+    override fun isOneShot(): Boolean = answered != 307 && answered != 308 && answered != 421
+    override fun writeTo(sink: BufferedSink) {
+        content?.writeTo(sink)
+    }
+}
+
+/**
+ * Runs around each time a request goes over the network (a NETWORK interceptor),
+ * after the connection is open and before the first byte is written, and keeps
+ * [PyreonBodySentOnce.answered]. A DELETE without a body is written without one,
+ * so it has no `Content-Length: 0`, as with `fetch`.
+ */
+private object PyreonSendOnce : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val body = request.body as? PyreonBodySentOnce ?: return chain.proceed(request)
+        body.answered = 0
+        val sent = if (body.content != null) {
+            request
+        } else {
+            request.newBuilder().method(request.method, null).removeHeader("Content-Length").build()
+        }
+        val response = chain.proceed(sent)
+        body.answered = response.code
+        return response
+    }
+}
 
 /**
  * OkHttp-backed [PyreonHttpExecutor].
@@ -125,7 +187,10 @@ public object PyreonHttpOkHttp : PyreonHttpExecutor {
             request.method == PyreonHttpMethod.DELETE -> request.body?.toByteArray(Charsets.UTF_8)?.toRequestBody(contentType)
             else -> (request.body ?: "").toByteArray(Charsets.UTF_8).toRequestBody(contentType)
         }
-        builder.method(request.method.verb, body)
+        builder.method(
+            request.method.verb,
+            if (request.method == PyreonHttpMethod.GET) body else PyreonBodySentOnce(body),
+        )
 
         val timeout = request.timeoutMs
         val client = if (timeout != null && timeout > 0) {
