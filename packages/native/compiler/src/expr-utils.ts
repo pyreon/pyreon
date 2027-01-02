@@ -1030,7 +1030,8 @@ export function substituteIdentifier(
  */
 export interface Substitution {
   matches: (e: ExprIR) => boolean
-  replacement: ExprIR
+  /** What stands for a node that matches, or how to make it from the node. */
+  replacement: ExprIR | ((matched: ExprIR) => ExprIR)
   shadow: string
   narrowing?: boolean
   /** An expression that stays as it is, with everything in it. */
@@ -1039,10 +1040,9 @@ export interface Substitution {
 
 /** Total structural replace — the engine behind `substituteIdentifier`. */
 export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | null {
-  const { replacement } = subst
-  const name = subst.shadow
+  const { replacement, shadow: name } = subst
   if (subst.keep?.(expr) === true) return expr
-  if (subst.matches(expr)) return replacement
+  if (subst.matches(expr)) return typeof replacement === 'function' ? replacement(expr) : replacement
   switch (expr.kind) {
     case 'new-collection': {
       if (expr.seed !== undefined) {
@@ -1839,4 +1839,12 @@ export function reorderChangesEffects(
   const a = effectful(source)
 
   return a.length > 1 && a.join('\u0000') !== effectful(ordered).join('\u0000')
+}
+
+/** `base`, or the first of `base2`, `base3`, … that is not taken. */
+export function nextFreeName(base: string, isTaken: (name: string) => boolean): string {
+  let name = base
+  for (let n = 2; isTaken(name); n++) name = `${base}${n}`
+
+  return name
 }

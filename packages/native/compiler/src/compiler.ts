@@ -180,6 +180,7 @@ function siblingResolution(reading: Reading, registries: CompilerRegistries, fil
       written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
       spelled: (name) => (renamesReserved(target, runtimeSource) && isSwiftReservedName(name) ? swiftRenamed(name) : name),
       isRuntime: runtimeSource === true,
+      hasPropsBesideState: target === 'swift',
     },
     parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,

@@ -53,6 +53,15 @@ Reactive attributes use `attr={() => …}`. If an attr's type in `packages/core/
 
 ---
 
+### Looking a binding up by its NAME in an emitter
+
+A set such as `_signalNames.has(e.name)` answers for every binding of that spelling, so a parameter, a loop variable or a callback's local that is spelled like a signal, a prop or a module constant is emitted as the outer one. Swift and Kotlin build that and say nothing: `(id) => id + props.id` becomes `id + id`.
+  - Ask with the identifier NODE (`ownerHere(e.name, e)`, `isNearerName(e, ctx)`, `declByName(name, ref)`): `scope-resolve.ts` knows the binding of each one.
+  - A set of locals kept during the emit is not enough: it misses a local whose type is unknown and keeps names of a scope that has ended. The TYPES of the locals are such a set (`ctx.locals`): a list of statements enters it with `enterList`, which hides what the list declares itself, and a local whose type is unknown hides the outer one (`bindLocal`).
+  - The test is one rule over all combinations, not a list of known cases: give the OUTER binding another name, and nothing in the output may change but that name (`nearest-binding-pairs.test.ts`).
+
+---
+
 ### Matching a hook by its bare callee name misclassifies a same-named user function, a foreign import and an aliased import
 
 PMTC compared `callee.name === 'useOnline'` at about sixty sites, so a user's own `useOnline` lowered to the framework container, `import { useOnline } from './my-hooks'` was claimed as `@pyreon/hooks`, and an aliased import matched nothing and dropped the declaration with no warning. Fixed once at the AST seam all sites read: `canonical-names.ts` renames the AST (alias to canonical, and what the app declares under such a name to an own name, `own-names.ts`). A name that is neither imported nor declared still lowers, deliberately, since snippets omit imports. Resolve what a name is bound to before a recognizer keys on it. Reference: `packages/native/compiler/src/canonical-names.ts`; tests `canonical-names.test.ts`, `hook-binding.test.ts` and the `check-native-golden` corpus.

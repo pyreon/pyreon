@@ -88,7 +88,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
-import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
+import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -136,6 +136,7 @@ import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
+import { stepAsideForProps } from './state-beside-prop'
 import { parseModule } from './module-language'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
@@ -3327,6 +3328,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   const propsWarnMark = ctx.warnings.length
   const { props, propsParamName } = parseProps(fn.params as AnyNode[] | undefined, ctx)
   ctx.propNames = new Set(props.map((prop) => prop.name))
+  if (ctx.resolution?.view.hasPropsBesideState === true && (/^[A-Z]/.test(name) || ctx.viewFns?.has(name) === true)) stepAside(body, ctx)
   for (const param of (fn.params as AnyNode[] | undefined) ?? []) collectPatternNames(param, ctx.scopeShadows ?? new Set())
 
   // Round-3 audit fix: an untyped `props` parameter (no `: { … }`
@@ -3859,39 +3861,24 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   ctx.componentDeclRequests.clear()
   // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
   returnExpr = liftBlockAccessors(decls, returnExpr)
-  warnLocalShadowsProp(name, props, decls, ctx)
   recordDeclinedReads(name, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }
 }
 
-/**
- * A component-level helper, state or computed that shares its name with a PROP.
- *
- * Legal JavaScript — the prop lives at `props.edge`, the local at `edge` — and silently wrong natively. The component
- * becomes a struct / function whose props and locals share ONE namespace: Swift cannot declare `let edge` beside
- * `func edge()` ("invalid redeclaration"), and Kotlin's parameter and local `val` collide the same way. Nothing said so:
- * the documented flow custom-edge idiom (`const edge = () => getBezierPath(…)` in a component whose props type has an
- * `edge` field) compiled to Swift that did not build, with zero warnings. Renaming is the author's call, so name both.
- */
-function warnLocalShadowsProp(
-  component: string,
-  props: readonly { name: string }[],
-  decls: readonly DeclIR[],
-  ctx: ParseCtx,
-): void {
-  if (props.length === 0) return
-  const propNames = new Set(props.map((p) => p.name))
-  const seen = new Set<string>()
-  for (const d of decls) {
-    if (d.kind !== 'function' && d.kind !== 'signal' && d.kind !== 'computed') continue
-    if (!propNames.has(nativeNames(d.name)) || seen.has(d.name)) continue
-    seen.add(d.name)
-    ctx.warnings.push(
-      `Component \`${component}\`: the local \`${d.name}\` has the same name as the prop \`${d.name}\`. Props and locals share one namespace natively, ` +
-        `so the target would declare both under the same name (Swift: "invalid redeclaration"). Rename the local (e.g. \`${d.name}Value\`).`,
-    )
-  }
+/** In Swift, what a component declares has another name than its props (`state-beside-prop.ts`). */
+function stepAside(body: readonly AnyNode[], ctx: ParseCtx): void {
+  const known = knownFunctions()
+  const renamed = stepAsideForProps(body, [...(ctx.propNames ?? [])], ctx.names, (name) => known.has(name))
+  if (renamed.size === 0) return
+  // What the passes before this one know of a name of the file.
+  const inFile = (names: ReadonlySet<string> | undefined): ReadonlySet<string> | undefined =>
+    names && new Set([...names, ...[...renamed].flatMap(([from, to]) => (names.has(from) ? [to] : []))])
+  ctx.referenceHandles = inFile(ctx.referenceHandles)
+  ctx.collectionBindings = inFile(ctx.collectionBindings)
+  ctx.freshCollectionFunctions = inFile(ctx.freshCollectionFunctions)
+  ctx.handedOnCollections = inFile(ctx.handedOnCollections)
+  ctx.arrayBindings = inFile(ctx.arrayBindings)
 }
 
 /**
@@ -5041,32 +5028,28 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
 }
 
 /** Try to extract a signal / computed / function declaration from a `const x = …`. */
-/** Whether `name` is assigned (`=`, `+=`, `++`, …) inside a function nested in `body` — a closure over it. */
+/**
+ * Whether a function nested in `body` assigns (`=`, `+=`, `++`, …) the `name` that `body` declares: a closure over it. An
+ * assignment to a parameter or a local of the function with that name is not one.
+ */
 function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
-  const walk = (n: unknown, inFn: boolean): boolean => {
-    if (Array.isArray(n)) return n.some((x) => walk(x, inFn))
-    if (n === null || typeof n !== 'object') return false
-    const node = n as AnyNode
-    const fn =
-      inFn ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration'
-    if (
-      fn &&
-      ((node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.left.name === name) ||
-        (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier' && node.argument.name === name))
-    )
-      return true
-    for (const k of Object.keys(node)) {
-      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end') continue
-      if (walk(node[k], fn)) return true
-    }
+  let found = false
+  const written = new Set<unknown>()
+  const collectWritten = (node: { readonly type: string; readonly [key: string]: unknown }): boolean => {
+    if (node.type === 'AssignmentExpression') written.add(node.left)
+    else if (node.type === 'UpdateExpression') written.add(node.argument)
+
+    return true
+  }
+  const enter = (node: { readonly type: string }): boolean => {
+    if (!isFunctionNode(node)) return !found
+    walkFree(node, (free, at) => (found ||= free === name && written.has(at)), collectWritten)
 
     return false
   }
+  for (const statement of body) walkFree(statement, () => {}, enter)
 
-  return walk(body, false)
+  return found
 }
 
 function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {

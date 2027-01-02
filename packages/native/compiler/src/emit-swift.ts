@@ -10,7 +10,7 @@
 
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
-import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
+import { computedTypeOf, swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
@@ -20,11 +20,11 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
+import { nilKindsOf, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
-import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
+import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
+import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, walkScoped, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -88,6 +88,7 @@ import {
   tailLifecycleDecls,
   swiftLifecycleLines,
   persistenceFor,
+  hasBareMembers,
   pluginDeclIsCallable,
   pluginDeclIsSnapshot,
   pluginDeclUsesRouter,
@@ -102,7 +103,6 @@ import {
 import { createPluginScope, type PluginScope } from './plugin-scope'
 import type { ServiceDescriptor } from './services'
 import {
-  hidesService,
   moduleFunctionTypes,
   outerFunctionType,
   runtimeStructNamed,
@@ -128,9 +128,10 @@ import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
 import { optionalTruthTest, swiftTruth, truthTest, type TruthTest } from './truthiness'
 import {
+  nextFreeName,
   buildComponentConstMap,
   isReReadableExpr,
-  substituteIdentifier,
+  substituteMatching,
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
@@ -173,13 +174,13 @@ import {
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
-  computeThrowingFunctions,
   ERROR_MESSAGE_FN,
   ERROR_STRING_FN,
   exprCallsThrowing,
   isErrorObjectType,
   rethrowingCallbackArgs,
   statementsThrowUncaught,
+  ThrowingScopes,
   SWIFT_THROWN_PREAMBLE,
   uncaughtThrowWarning,
 } from './throw-lowering'
@@ -210,6 +211,11 @@ import {
   rewriteObjectMapCall,
   rewriteObjectKeys,
   rewriteObjectValues,
+  bindLet,
+  bindLocal,
+  enterList,
+  namesOfStatement,
+  paramsOf,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -226,7 +232,6 @@ import {
   enumTyping,
   annotatedBindingType,
   keepsWrittenOptional,
-  localBindingType,
   mapAnnotation,
   namedEnum,
   spellsEnumCase,
@@ -235,7 +240,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { EnumTyping, InferenceCtx, LocalNames } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -333,7 +338,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
-import { authorsNames, nativeNames } from './own-names'
+import { authorsNames, nativeNames, spellingsOf } from './own-names'
 import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
@@ -352,7 +357,9 @@ import {
   unlowerableRenderValueWarning,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
+  usedSlot,
   type SlotProp,
+  type SlotUse,
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
@@ -393,6 +400,7 @@ import type {
   DeclIR,
   EnumIR,
   ExprIR,
+  IdentifierIR,
   ModuleDeclIR,
   CrossFileFacts,
   RouteGuardIR,
@@ -423,12 +431,11 @@ let _enumTyping: EnumTyping | undefined
 
 /**
  * In an enum position, a module `const` holding one of that enum's literals (`export const Shelf = 'reading'` read as
- * `const s: Shelf = Shelf`) IS that case: the literal it names, not the String binding it is natively (#4972). A
- * local or state of the same name shadows it.
+ * `const s: Shelf = Shelf`) IS that case: the literal it names, not the String binding it is natively (#4972).
  */
-function constEnumCase(name: string): string | undefined {
-  if (_activeEnumType === undefined || _activeInferCtx.locals.has(name) || _signalNames.has(name)) return undefined
-  const value = _constStringMap.get(name)
+function constEnumCase(ref: IdentifierIR): string | undefined {
+  if (_activeEnumType === undefined || ownerHere(ref.name, ref) !== 'module') return undefined
+  const value = _constStringMap.get(ref.name)
   return typeof value === 'string' && _enumCases.get(_activeEnumType)?.has(value) === true ? value : undefined
 }
 
@@ -750,22 +757,30 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
   return u?.kind === 'typeRef' && u.args.length === 0 && _enumNames.has(u.name) ? t : undefined
 }
 
+type ConstIR = Extract<DeclIR, { kind: 'value' }>
+
+/** `value`, which is what the constant `d` holds. Its annotation names the struct of an object or a list literal. */
+function swiftConstValue(d: ConstIR, value: ExprIR, indent: number): string {
+  const steer = d.type !== undefined && (value.kind === 'object' || value.kind === 'array') ? d.type : undefined
+
+  return withExpectedType(steer, () => emitSwiftExpr(value, indent))
+}
+
 /**
  * A plain value const as a `let`. The written annotation steers an object/array literal to its named struct (see the
  * `let` statement emit for the two failure shapes it closes). An enum annotation does NOT retype the binding: `const
  * m: Mode = 'off'` is the String it was before #4972, and becomes the case where an enum-typed position reads it
  * (`swiftIntoEnum`). An enum value under a `string` annotation is its raw value.
  */
-function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
-  const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+function emitSwiftValueLet(d: ConstIR, indent: number): string {
+  const value = swiftConstValue(d, d.expr, indent)
 
   return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
 const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undefined =>
-  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _activeInferCtx)
+  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => bindingAt(_componentScopes, name, ref, isLocalHere), _activeInferCtx)
 
 /**
  * `value` written into a position typed `expected` (a parameter, prop, struct field, `.set`, signal seed, array
@@ -976,10 +991,51 @@ function moduleFunctionNamesSwift(): Set<string> {
 let _scopeModuleFunctions: ReadonlySet<string> = new Set()
 /** What each name means where the active component writes it (scope-resolve.ts). */
 let _componentScopes: ComponentScopes | undefined
+/** The same for the code outside the components: helpers, constants, stores. */
+let _moduleScopes: ComponentScopes | undefined
+
+const isLocalHere = (name: string): boolean => _activeInferCtx.locals.has(name) || _exprInferCtx.locals.has(name)
+
+/** Whose name `name` is where the emit stands (`ownerOfName`). */
+const ownerHere = (name: string, ref?: IdentifierIR) => ownerOfName(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
+
+/** Who has the name that native code writes for the key `key` of `owner`: a key keeps the author's name, a binding can have an own one. */
+const ownerOfKey = (key: string, owner: IdentifierIR) => nearestOwner(spellingsOf(key).map((name) => ownerHere(name, owner)))
+
+/** Whether `ref` names a parameter or a local of a nested scope (`InferenceCtx.isNested`). */
+function isNestedName(ref: IdentifierIR): boolean {
+  const binding = (_componentScopes ?? _moduleScopes)?.find(ref)
+
+  return binding?.kind === 'local' && binding.own !== true
+}
+
+/** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
+const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
+
+/** Whether `ref` is a bare name that the code of a model has: none of the model's own, which are read through `self`. */
+const isBareInModel = (ref: IdentifierIR | undefined): boolean => _activeMemberReceiver !== undefined && ref !== undefined && isWritten(ref)
+
+/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isBareInModel(ref) && !isNestedName(ref)
+
+/** The parameter types of the file's function that `callee` names where it is written. */
+const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypes.get(callee.name) : undefined)
+
+/** The native service behind `ref`, when that is what the name stands for where it is written. */
+const serviceOf = (ref: IdentifierIR) => (isNestedName(ref) ? undefined : _serviceBindings.get(ref.name))
+
 /**
- * The active component's props when it reads them as `props.x`. Natively each is a stored property of the struct, so
- * inside it a bare `fmt` names the prop, and a module function of the same name is reached through its file-scope
- * alias (`swiftModuleCallableRef`).
+ * The prop that `props.x` reads, or the member that a model's `self.x` does: a property of the struct or the class,
+ * written with `self.` where a nearer binding has its name.
+ */
+function swiftOwnedRead(owner: IdentifierIR, name: string): string {
+  return `${ownerOfKey(name, owner) === 'module' ? '' : 'self.'}${swiftIdent(name)}`
+}
+
+/**
+ * The active component's props when it reads them as `props.x`, and a model's members, which it reads through `self`.
+ * Natively each is a property of the struct or the class, so inside it a bare `fmt` names that, and what the module
+ * declares under the name is reached through its file-scope alias (`swiftModuleCallableRef`).
  */
 let _activeMemberPropNames: ReadonlySet<string> = new Set()
 /** Module callables referenced through their alias in this file: each gets one `private let` at file scope. */
@@ -990,10 +1046,9 @@ let _swiftModuleAliases: Set<string> = new Set()
  * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
  * parameter or a loop variable that is not itself callable.
  */
-function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return isCallableLocal(name)
-  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
-  const binding = _componentScopes.resolve(name, ref)
+function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
+  if (!_functionNames.has(name) || (isBareInModel(ref) && !_scopeModuleFunctions.has(name))) return isCallableLocal(name)
+  const binding = bindingAt(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
 }
@@ -1010,6 +1065,18 @@ function isCallableLocal(name: string): boolean {
 }
 
 /**
+ * The alias of a file-scope constant: a second name for the value, or for the variable where the value changes in place
+ * (a `let`, a map or a set, which are values in Swift).
+ */
+function swiftValueAlias(name: string): string {
+  const md = _moduleConsts.get(name)
+  const type = md === undefined || !isSwiftVar(md) ? undefined : md.type.kind === 'unknown' ? _moduleConstTypes.get(name) : md.type
+  if (type === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
+
+  return `private var ${moduleAliasName(name)}: ${swiftType(type)} { get { ${swiftIdent(name)} } set { ${swiftIdent(name)} = newValue } }`
+}
+
+/**
  * The file-scope alias declaration. A function or closure const is bound by reference; a view helper (an opaque
  * `some View` result, which a stored property cannot hold) gets a forwarding view function instead.
  */
@@ -1020,13 +1087,13 @@ function swiftModuleAlias(name: string): string {
   const fn = vh === undefined ? _helperDecls.get(name) : undefined
   if (fn !== undefined && fn.async !== true) {
     const ret = fn.returnType.kind === 'unknown' ? '' : ` -> ${swiftType(fn.returnType)}`
-    const throwing = _swiftThrowingFns.has(name)
+    const throwing = _swiftThrowingFns.hasHelper(name)
     const call = `${throwing ? 'try ' : ''}${swiftIdent(name)}(${fn.params.map((p) => swiftIdent(p.name)).join(', ')})`
     const discardable = nilOnlyKind(fn.returnType) !== undefined ? '@discardableResult ' : ''
 
     return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
   }
-  if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
+  if (vh === undefined) return swiftValueAlias(name)
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
 
@@ -1051,14 +1118,15 @@ function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifi
  * component (a stored property of the struct) has the same name. Swift resolves a bare name to the member first and
  * does not fall back to the free function, so `props.fmt + fmt()` emitted as `fmt + fmt()` failed to compile.
  */
-function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+function swiftModuleCallableRef(ref: IdentifierIR): string {
   // A helper or a module constant named like a SwiftUI `View` member (`hidden`, `padding`, `opacity`, …) is captured by
-  // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`).
+  // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`). One named `self` would be the
+  // struct itself, in backticks too.
   const native = nativeNames(ref.name)
   if (
-    (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
-    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
-    _componentScopes?.resolve(ref.name, ref).kind === 'module'
+    (_activeMemberPropNames.has(native) || (_componentScopes !== undefined && (SWIFTUI_VIEW_MEMBERS.has(native) || native === 'self'))) &&
+    (_scopeModuleFunctions.has(ref.name) || _moduleConsts.has(ref.name)) &&
+    ownerHere(ref.name, ref) === 'module'
   ) {
     _swiftModuleAliases.add(ref.name)
 
@@ -1073,6 +1141,8 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
 let _helperReturns: Map<string, TypeIR> = new Map()
 /** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
+/** The file-scope `const`s and `let`s by name, those a sibling exports included; rebuilt per file. */
+let _moduleConsts: ReadonlyMap<string, ModuleDeclIR> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
@@ -1274,6 +1344,18 @@ let _moduleConstExprs: Map<string, ExprIR> = new Map()
  * after `_constStringMap`.
  */
 let _componentConstMap: Map<string, string | number | boolean> = new Map()
+/** The literal of the `const` that `ref` names: the module's, or one of the component's own. */
+function constLiteral(ref: IdentifierIR): string | number | boolean | undefined {
+  switch (ownerHere(ref.name, ref)) {
+    case 'module':
+      return _constStringMap.get(ref.name)
+    case 'own':
+      return _componentConstMap.get(ref.name)
+    case 'nested':
+      return undefined
+  }
+}
+
 /**
  * Component-scope `const` whose initializer is an OBJECT LITERAL → its field
  * names. The literal's struct (`__ObjN`) is synthesized at EMIT time, so
@@ -1290,11 +1372,13 @@ let _componentObjectConsts: Map<string, Set<string>> = new Map()
  * `private var n: Int { base + 5 }`) can't see it → `swiftc -typecheck`
  * fails with `cannot find 'base' in scope`. We fix that by INLINING the
  * value-const's expression into the computed's emitted body (`{ 10 + 5 }`),
- * via `substituteIdentifier`. Kotlin has no such bug — there the const
+ * via `substituteMatching`. Kotlin has no such bug — there the const
  * `val` and the `derivedStateOf` computed live in the same Composable
  * body (in scope), so this is a Swift-only inline.
  */
 let _componentValueConstExprs: Map<string, ExprIR> = new Map()
+/** The same constants as they are declared. */
+let _componentConsts: Map<string, ConstIR> = new Map()
 
 /**
  * The current component's inference ctx, exposed to `emitSwiftExpr` (which
@@ -1669,26 +1753,8 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     if (recvT.kind === 'array') {
       const seed = e.args[1]
       const accT = seed !== undefined ? inferType(seed, _activeInferCtx) : recvT.element
-      const bindings: [string, TypeIR][] = [
-        [cb.params[0]!, accT],
-        [cb.params[1]!, recvT.element],
-      ]
-      const saved = bindings.map(([n]) => ({
-        n,
-        had: _activeInferCtx.locals.has(n),
-        prev: _activeInferCtx.locals.get(n),
-      }))
-      for (const [n, t] of bindings) {
-        if (t.kind !== 'unknown') _activeInferCtx.locals.set(n, t)
-      }
-      try {
-        return e.args.map((a) => emitSwiftExpr(a, indent))
-      } finally {
-        for (const x of saved.reverse()) {
-          if (x.had) _activeInferCtx.locals.set(x.n, x.prev!)
-          else _activeInferCtx.locals.delete(x.n)
-        }
-      }
+
+      return withSwiftLocals([[cb.params[0]!, accT], [cb.params[1]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
     }
   }
 
@@ -1794,13 +1860,6 @@ export function emitSwift(
   // tested, which is why no wrong emit has been observed — but relying on
   // that is relying on an accident.
   _serviceBindings = new Map()
-  // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
-  // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
-  _swiftThrowingFns = computeThrowingFunctions(
-    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
-      (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
-    ),
-  )
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
   _needsSwiftSameReads = false
@@ -1834,7 +1893,7 @@ export function emitSwift(
   }
   _moduleConstExprs = new Map()
   // Per module: a declaration from a previous file must not make this file's `x.dispatch(...)` lower.
-  _pluginScope = createPluginScope(undefined, moduleItems)
+  _pluginScope = createPluginScope(undefined, moduleItems, isNestedName)
   _moduleScope = _pluginScope
   for (const md of moduleDecls) {
     if (!md.mutable) _moduleConstExprs.set(md.name, md.initial)
@@ -1870,6 +1929,10 @@ export function emitSwift(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set()
+  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems, hasBareMembers })
+  // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
+  // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
+  _swiftThrowingFns.enterModule(typedHelpers)
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1913,6 +1976,7 @@ export function emitSwift(
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConsts = moduleConstsByName([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _activeInferCtx = buildInferenceCtx(
     moduleState,
@@ -1924,6 +1988,7 @@ export function emitSwift(
     moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // BOTH contexts: Swift keeps two (`_activeInferCtx` for the type-gated call
   // lowerings, `_exprInferCtx` for the condition + optional lowerings), and
@@ -1940,6 +2005,7 @@ export function emitSwift(
     moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag per transform.
   _needsSwiftKeepAliveWrapper = false
@@ -2153,10 +2219,9 @@ function _moduleStateDeclsVisible(): DeclIR[] {
   return _moduleStateAll.filter((d) => !_moduleStateShadow.has((d as { name: string }).name))
 }
 
-/** Whether `name` here reads the module state: declared there, and bound by no component, handler or helper local. */
-function isModuleStateRead(name: string): boolean {
-  if (!_moduleStateNames.has(name) || _moduleStateShadow.has(name)) return false
-  return !_activeInferCtx.locals.has(name) && !_exprInferCtx.locals.has(name)
+/** Whether `ref` reads the module state: declared there, and bound by no component, handler or helper local. */
+function isModuleStateRead(ref: IdentifierIR): boolean {
+  return _moduleStateNames.has(ref.name) && !_moduleStateShadow.has(ref.name) && ownerHere(ref.name, ref) === 'module'
 }
 
 /** The singleton holding the file's module-scope signals and computeds. */
@@ -2353,6 +2418,14 @@ function emitSwiftStruct(s: StructIR): string {
 }
 
 /**
+ * Whether a file-scope binding is a Swift `var`: a TS `let`, and a `PyreonMap` / `PyreonSet`. Those are value types: a
+ * `const` one is still written through `set` / `add` / `delete` / `clear`, which a Swift `let` rejects (#5169).
+ */
+function isSwiftVar(md: ModuleDeclIR): boolean {
+  return md.mutable || md.initial.kind === 'new-collection' || md.type.kind === 'map' || md.type.kind === 'set'
+}
+
+/**
  * Emit a module-level mutable / immutable binding at file scope.
  *
  *   source: let nextId = 1            →  private var nextId: Int = 1
@@ -2372,10 +2445,7 @@ function emitSwiftModuleDecl(md: ModuleDeclIR): string {
   // compile at all, and a view cannot be a stored value anyway.
   const vh = viewHelperFromModuleDecl(md)
   if (vh !== null) return emitSwiftViewHelper(vh, exported ? 'internal' : 'private', 0)
-  // A `PyreonMap` / `PyreonSet` is a value type: a file-scope `const` one is still written through `set` / `add` /
-  // `delete` / `clear`, which a Swift `let` rejects (#5169).
-  const collection = md.initial.kind === 'new-collection' || md.type.kind === 'map' || md.type.kind === 'set'
-  const kw = md.mutable || collection ? 'var' : 'let'
+  const kw = isSwiftVar(md) ? 'var' : 'let'
   const visibility = exported ? '' : 'private '
   const initial = emitSwiftAgainst(md.type, md.initial, 0)
   if (md.type.kind === 'unknown') {
@@ -2473,11 +2543,13 @@ function warnSwiftViewMemberCollision(c: ComponentIR): void {
 function emitSwiftComponent(c: ComponentIR): string {
   // A fresh plugin scope per component; the outer one is restored at the end (and a file start installs a new module scope).
   const outerPluginScope = _pluginScope
-  _pluginScope = createPluginScope(c.decls, _moduleItems)
+  _pluginScope = createPluginScope(c.decls, _moduleItems, isNestedName)
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
+  _swiftThrowingFns.enterComponent(c.decls)
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -2489,7 +2561,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Shape A: pass file-scope helper return types so the computeds pre-inference
   // resolves `computed(() => dbl(21))` to `Int`, not `Any` (assigning after the
   // build would be too late — the computed type is already cached).
-  _moduleStateShadow = shadowingNames(c.decls, c.props)
+  _moduleStateShadow = shadowingNames(c)
   // Before inference: a binding passed to a service argument takes the argument's type (#5105).
   typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
@@ -2502,6 +2574,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     _moduleItems,
     undefined,
     _enumTyping,
+    isNestedName,
   )
   // Expose it to the object-literal emit so a non-literal field
   // (`{ id: count() }`) gets its struct-field type inferred.
@@ -2521,15 +2594,10 @@ function emitSwiftComponent(c: ComponentIR): string {
   // separate pre-existing concern). Immutable consts (`steps`, `factor`) still
   // inline. Inference seeding (infer-type.ts `valueConsts`) keeps ALL of them —
   // a mutated counter's TYPE is still correct; only INLINING is unsafe.
-  const mutatedVars = collectMutatedComponentVars(c.decls)
-  _componentValueConstExprs = new Map(
-    c.decls
-      .filter(
-        (d): d is Extract<DeclIR, { kind: 'value' }> =>
-          d.kind === 'value' && !mutatedVars.has(d.name),
-      )
-      .map((d) => [d.name, d.expr]),
-  )
+  const mutatedVars = writtenOwnNames(c.decls, _componentScopes)
+  _componentConsts = new Map(c.decls.filter((d): d is ConstIR => d.kind === 'value' && !mutatedVars.has(d.name)).map((d) => [d.name, d]))
+  _componentValueConstExprs = new Map([..._componentConsts].map(([name, d]) => [name, d.expr]))
+  _membersOfConsts = new Map()
   // Expose the inference ctx to the expr-emit (which doesn't receive it as a
   // param) so the binary case can detect a mixed Int×Double operand pair and
   // coerce. Reset to empty after the component so non-component expr emits
@@ -2562,7 +2630,6 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
   _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
@@ -2657,7 +2724,11 @@ function emitSwiftComponent(c: ComponentIR): string {
   }
   // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }` as
   // a handler), never read bare: after the loop, so a function declared below the value is known.
-  for (const d of c.decls) if (d.kind === 'value' && bindsCallableHere(d.expr)) _functionNames.add(d.name)
+  for (const d of c.decls) {
+    if (d.kind !== 'value' || !bindsCallableHere(d.expr)) continue
+    _functionNames.add(d.name)
+    markFunction(d)
+  }
   const lines: string[] = []
   // `swiftIdent` backtick-escapes Swift-reserved keywords. Pyreon
   // user code commonly exports functions named `guard` (route guard
@@ -3023,11 +3094,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _needsSwiftSameReads ||= rings.length > 0
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
-    const savedLocals = seedHandlerLocals(d.body, _exprInferCtx)
-    const savedLocalsAct1 = seedHandlerLocals(d.body, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(d.body, 8).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedLocalsAct1
+    const bodyLines = withBodyLocals(d.body, () => emitSwiftStmtLines(d.body, 8).join('\n'))
     lines.push(`      .onAppear {`)
     lines.push(bodyLines)
     lines.push(`      }`)
@@ -3091,8 +3158,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     for (const line of swiftLifecycleLines(d, swiftEmitContext(2)))
       lines.push(line === '' ? '' : `      ${line}`)
   }
-  lines.push(`  }`)
-  lines.push(`}`)
+  lines.push(`  }`, ...swiftMembersOfConsts(inferCtx), `}`)
   if (optionalSlotNames.length > 0 && optionalSlotFallback === null) {
     if (isLayout)
       initParams.push({ name: 'content', decl: '@ViewBuilder content: @escaping () -> Content' })
@@ -3154,45 +3220,6 @@ function emitSwiftComponent(c: ComponentIR): string {
  * against a (malformed) cyclic const chain. Returns the expr unchanged
  * when there are no value-consts (zero cost for the common case).
  */
-/**
- * Collect every component-level identifier that is REASSIGNED (an `x++` / `x--`
- * update, or an `x = …` assignment) inside a handler / function / computed body.
- * These are non-const bindings (`let nextId = 1; nextId++`), so a value-const of
- * the same name must NOT be inlined (substituting its initial value breaks the
- * mutation). A generic deep-walk over the IR (any node with a `kind`; recurse
- * into every field) so no expr/statement shape is missed. A value-const's OWN
- * initializer is never walked (only body-bearing decls), so a plain `const x =
- * 5` is never spuriously flagged.
- */
-function collectMutatedComponentVars(decls: DeclIR[]): Set<string> {
-  const mutated = new Set<string>()
-  const visit = (node: unknown): void => {
-    if (node === null || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      for (const el of node) visit(el)
-      return
-    }
-    const n = node as { kind?: string; argument?: unknown; target?: unknown }
-    if (n.kind === 'update') {
-      const a = n.argument as { kind?: string; name?: string } | undefined
-      if (a?.kind === 'identifier' && typeof a.name === 'string') mutated.add(a.name)
-    } else if (n.kind === 'assign') {
-      const t = n.target as { kind?: string; name?: string } | undefined
-      if (t?.kind === 'identifier' && typeof t.name === 'string') mutated.add(t.name)
-    }
-    for (const v of Object.values(n as Record<string, unknown>)) visit(v)
-  }
-  for (const d of decls) {
-    if (d.kind === 'function') visit(d.body)
-    else if (d.kind === 'computed') {
-      visit((d as { body?: unknown }).body)
-      visit((d as { expr?: unknown }).expr)
-    }
-  }
-
-  return mutated
-}
-
 /** Pure construction-time seed: safe to duplicate into another initializer. */
 /**
  * A seed is pure when it is fixed at construction: literals, and — when the component's prop names are given — a prop
@@ -3317,17 +3344,75 @@ function substituteSiblingRead(expr: ExprIR, name: string, replacement: ExprIR):
   }
 }
 
+/**
+ * The constants of the component that code reads where a nearer binding has a name that their value reads, each with the
+ * member that holds the value. `const k = props.a + 1` cannot be written into `(a: number) => a + k`: `a` is the
+ * parameter there.
+ */
+let _membersOfConsts: Map<ConstIR, string> = new Map()
+
+/** The member for the constant `d`, under a name that nothing in the component reads or binds. */
+function memberOfConst(d: ConstIR): string {
+  const known = _membersOfConsts.get(d)
+  if (known !== undefined) return known
+  const others = new Set(_membersOfConsts.values())
+  const member = nextFreeName(`__pyreonConst_${d.name}`, (taken) => others.has(taken) || _componentScopes?.uses(taken) === true)
+  _membersOfConsts.set(d, member)
+  const held = _activeInferCtx.valueConsts.get(d.name)
+  const type = computedTypeOf(d.type, held === undefined || held.kind === 'unknown' ? inferType(d.expr, { ..._activeInferCtx, locals: new Map() }) : held, true)
+  _activeInferCtx.valueConsts.set(member, type)
+  if (typeIsFunctionOrOptionalFunction(type)) _functionNames.add(member)
+
+  return member
+}
+
+/** The members of `memberOfConst`. Each value is written where only the component's own names are, and may need another member. */
+function swiftMembersOfConsts(inferCtx: InferenceCtx): string[] {
+  const members: string[] = []
+  for (const [d, member] of _membersOfConsts) {
+    const type = inferCtx.valueConsts.get(member)!
+    const value = swiftConstValue(d, inlineValueConsts(d.expr), 2)
+    const annotation = (type.kind === 'unknown' ? annotateComputedLiteral(member, d.expr, inferCtx) : null) ?? swiftType(type)
+    if (swiftAnnotationIsUntyped(annotation)) _pushSwiftEmitWarning(untypedConstMemberWarning(d.name))
+    members.push(`  private var ${member}: ${annotation} { ${value} }`)
+  }
+
+  return members
+}
+
+const untypedConstMemberWarning = (name: string): string =>
+  `The constant \`${name}\` is read where something nearer has a name that its value reads, so on iOS it is a property of the view, and the compiler cannot tell its type: this does not compile. Give the parameter or the local that stands nearer another name.`
+
+/** The names that the value of the component's constant `name` reads, with those that the constants in it read. */
+function readsOfConst(name: string, reads: Set<string> = new Set()): ReadonlySet<string> {
+  const d = _componentConsts.get(name)
+  if (d === undefined) return reads
+  walkScoped(d.expr, [], (e, isBound) => {
+    const read = e.kind === 'member' && isPropsRef(e.object) ? memberName(e.property) : e.kind === 'identifier' && !isBound(e.name) ? e.name : undefined
+    if (read !== undefined && !reads.has(read)) readsOfConst(read, reads.add(read))
+
+    return false
+  })
+
+  return reads
+}
+
 function inlineValueConsts(expr: ExprIR): ExprIR {
   if (_componentValueConstExprs.size === 0) return expr
   let cur = expr
   for (let pass = 0; pass <= _componentValueConstExprs.size; pass++) {
     const before = JSON.stringify(cur)
-    for (const [name, def] of _componentValueConstExprs) {
+    for (const [name, d] of _componentConsts) {
       // Wrap the inlined definition in parens so precedence is preserved:
       // `b * 10` with `b = a + 1` must inline to `(a + 1) * 10`, NOT
       // `a + 1 * 10`. Redundant parens on a bare literal/identifier are
       // harmless and compile fine.
-      const next = substituteIdentifier(cur, name, { kind: 'paren', inner: def })
+      const isHidden = (at: ExprIR): boolean => at.kind === 'identifier' && [...readsOfConst(name)].some((read) => ownerOfKey(read, at) === 'nested')
+      const next = substituteMatching(cur, {
+        matches: (e) => e.kind === 'identifier' && e.name === name && ownerHere(name, e) !== 'nested',
+        replacement: (e) => (isHidden(e) ? madeIdentifier(memberOfConst(d)) : { kind: 'paren', inner: d.expr }),
+        shadow: name,
+      })
       if (next !== null) cur = next
     }
     if (JSON.stringify(cur) === before) break
@@ -3811,16 +3896,10 @@ function emitSwiftDecl(
     // condition emitted the bare optional (a non-Bool condition). Restored
     // after (scoped to this body).
     const inlinedStmts = inlineValueConstsInStmts(d.body)
-    const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-    const savedLocalsAct3 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(inlinedStmts, 4).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedLocalsAct3
+    const bodyLines = withBodyLocals(inlinedStmts, () => emitSwiftStmtLines(inlinedStmts, 4).join('\n'))
     const last = inlinedStmts[inlinedStmts.length - 1]
-    const annotated =
-      inferred.kind === 'unknown' && last?.kind === 'return' && last.expr !== undefined
-        ? annotateComputedLiteral(d.name, last.expr, inferCtx)
-        : null
+    const returned = inferred.kind === 'unknown' && last?.kind === 'return' ? last.expr : undefined
+    const annotated = returned === undefined ? null : withBodyLocals(inlinedStmts, () => annotateComputedLiteral(d.name, returned, inferCtx))
 
     return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} {`, bodyLines, `  }`].join('\n')
   }
@@ -3868,6 +3947,27 @@ function annotateComputedLiteral(
   return anno
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/** The names whose types a caller gives for the function that is emitted next: it does not hide them as its parameters (`paramsOf`). */
+let _namesGivenTypes = NO_NAMES
+
+/**
+ * Write the body `stmts` with the types of its own `const`s and `let`s known to both inference contexts. Inside a
+ * component the two are one object, which is typed and restored once.
+ */
+function withBodyLocals<T>(stmts: StatementIR[], write: () => T): T {
+  const contexts = [...new Set([_exprInferCtx, _activeInferCtx])]
+  const saved = contexts.map((c) => seedHandlerLocals(stmts, c))
+  try {
+    return write()
+  } finally {
+    contexts.forEach((c, at) => {
+      c.locals = saved[at]!
+    })
+  }
+}
+
 /**
  * Run `fn` with the given names typed in BOTH inference contexts (they alias
  * inside a component and differ at file scope), restoring them after. Every
@@ -3886,17 +3986,16 @@ function withSwiftLocals<T>(
     hadExpr: _exprInferCtx.locals.has(name),
     prevExpr: _exprInferCtx.locals.get(name),
   }))
-  for (const [name, t] of bindings) {
-    if (t === undefined) continue
-    _activeInferCtx.locals.set(name, t)
-    _exprInferCtx.locals.set(name, t)
-  }
+  for (const [name, t] of bindings) for (const c of [_activeInferCtx, _exprInferCtx]) bindLocal(c, name, t)
+  const outer = _namesGivenTypes
+  _namesGivenTypes = new Set([...outer, ...bindings.map(([name]) => name)])
   try {
     return _pluginScope.withBindings(
       bindings.map(([name]) => ({ name })),
       fn,
     )
   } finally {
+    _namesGivenTypes = outer
     for (const s of saved.reverse()) {
       if (s.had) _activeInferCtx.locals.set(s.name, s.prev!)
       else _activeInferCtx.locals.delete(s.name)
@@ -4067,7 +4166,7 @@ function bindsCallableHere(e: ExprIR): boolean {
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
  */
-function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): string[] {
+function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number, names?: LocalNames): string[] {
   // A local declared in a NESTED list (a loop body, a switch case, an if
   // branch) is typed here as it is declared, scoped to the list. The callers
   // seed only a body's TOP-LEVEL locals, so `for (const x of xs) { const v =
@@ -4078,10 +4177,9 @@ function emitSwiftStmtLines(stmts: readonly StatementIR[], indent: number): stri
   // through one would stop reaching the other.
   const ctxs = [_exprInferCtx, _activeInferCtx] as const
   const saved = ctxs.map((c) => c.locals)
-  const exprCopy = new Map(saved[0])
-  _exprInferCtx.locals = exprCopy
-  if (_activeInferCtx !== _exprInferCtx)
-    _activeInferCtx.locals = saved[1] === saved[0] ? exprCopy : new Map(saved[1])
+  enterList(stmts, _exprInferCtx, names)
+  if (saved[1] === saved[0]) _activeInferCtx.locals = _exprInferCtx.locals
+  else enterList(stmts, _activeInferCtx, names)
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
@@ -4120,16 +4218,7 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
       return out
     }
     out.push(`${pad}${emitSwiftStatement(s, indent)}`)
-    if (s.kind === 'let') {
-      for (const c of [_exprInferCtx, _activeInferCtx]) {
-        if (c.locals.has(s.name)) continue
-        const t = inferType(s.expr, c)
-        const typed = localBindingType(s, t, c)
-        // Any known type, not only an optional one: every type-gated lowering of a nested local
-        // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
-        if (typed.kind !== 'unknown') c.locals.set(s.name, typed)
-      }
-    }
+    if (s.kind === 'let') for (const c of [_exprInferCtx, _activeInferCtx]) bindLet(s, c)
   }
 
   return out
@@ -4277,10 +4366,7 @@ function emitSwiftOptionalSlotInits(
 }
 
 /** The slot of the component being emitted that `e` references, if any. */
-function activeSlotRef(e: ExprIR): SlotProp | undefined {
-  const name = propRefName(e, _activePropsParamName)
-  return name === null ? undefined : _activeSlots.get(name)
-}
+const activeSlotRef = (e: ExprIR): SlotUse | undefined => usedSlot(e, _activeSlots, { isProps: isPropsRef, isNested: isNestedName, owned: swiftOwnedRead, ident: swiftIdent })
 
 /** Is `e` a call to something that renders — a render prop of this component, or a view helper? */
 function swiftCallRendersView(e: ExprIR): boolean {
@@ -4297,9 +4383,9 @@ function swiftCallRendersView(e: ExprIR): boolean {
  * `render(item)`, with each argument emitted against the declared parameter
  * type so an object literal constructs the parameter's struct.
  */
-function emitSwiftSlotInvocation(slot: SlotProp, args: readonly ExprIR[], indent: number): string {
+function emitSwiftSlotInvocation(slot: SlotUse, args: readonly ExprIR[], indent: number): string {
   const parts = args.map((a, i) => emitSwiftAgainst(slot.params[i], a, indent))
-  return `${swiftIdent(slot.name)}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
+  return `${slot.written}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
 }
 
 /**
@@ -4357,7 +4443,7 @@ function emitSwiftSlotArg(
   }
   // Forwarding the enclosing component's own render prop: same closure type.
   const forwarded = activeSlotRef(x)
-  if (forwarded !== undefined) return swiftIdent(forwarded.name)
+  if (forwarded !== undefined) return forwarded.written
   if (isViewHelperRefSwift(x)) {
     const h = _viewHelpersSwift.get(x.name)!
     // The closure must name every parameter the SLOT passes, even when the
@@ -4417,19 +4503,54 @@ function emitSwiftFunction(
   }
 }
 
-/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). */
-function swiftFunctionParams(d: Extract<DeclIR, { kind: 'function' }>): string {
+type FunctionIR = Extract<DeclIR, { kind: 'function' }>
+type ParamIR = FunctionIR['params'][number]
+
+/** The default of `p` in Swift. One of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972). */
+function swiftDefaultValue(p: ParamIR, value: ExprIR): string {
+  return namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, value, 0) : emitSwiftExpr(value, 0)
+}
+
+/** Whether a default reads what a Swift signature cannot: a parameter (`b = a`), or a member of the component. */
+function isDefaultOfBody({ defaultValue }: ParamIR): boolean {
+  let isOfBody = false
+  if (defaultValue !== undefined) {
+    walkScoped(defaultValue, [], (e, isBound) => {
+      isOfBody ||= e.kind === 'identifier' && !isBound(e.name) && (isPropsRef(e) || ownerHere(e.name, e) !== 'module')
+
+      return isOfBody
+    })
+  }
+
+  return isOfBody
+}
+
+/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). A default of the body leaves `nil` here. */
+function swiftFunctionParams(d: FunctionIR): string {
   return d.params
     .map((p) => {
-      // A default of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972).
-      const dflt =
-        p.defaultValue === undefined
-          ? ''
-          : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+      const isOfBody = isDefaultOfBody(p)
+      const type: TypeIR = isOfBody && !typeIsOptional(p.type) ? { kind: 'union', branches: [p.type, { kind: 'undefined' }] } : p.type
+      const dflt = p.defaultValue === undefined ? '' : ` = ${isOfBody ? 'nil' : swiftDefaultValue(p, p.defaultValue)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(type, p.name, d.body)}${dflt}`
     })
     .join(', ')
+}
+
+/** `let b = b ?? a` for each default that the signature cannot hold: the first lines of the body. */
+function swiftDefaultsOfBody(d: FunctionIR): string[] {
+  return d.params.filter(isDefaultOfBody).map((p) => {
+    const value = inlineValueConsts(p.defaultValue!)
+    if (nilKindsOf(p.type).null) {
+      throw thrownIn(value, new Error(`[Pyreon] The default value of \`${p.name}\` in \`${d.name}\` reads a parameter or the component, and \`${p.name}\` may be \`null\`. iOS has one missing value, so it cannot tell a \`null\` from a call without \`${p.name}\`. Take the \`null\` out of its type, or choose the value in the body.`))
+    }
+
+    // With its type where the app declares one that may be missing: the body tests it like any other value of that type.
+    const type = typeIsOptional(p.type) ? `: ${swiftType(p.type)}` : ''
+
+    return `let ${swiftIdent(p.name)}${type} = ${swiftIdent(p.name)} ?? ${swiftCoalesceOperand(swiftDefaultValue(p, value))}`
+  })
 }
 
 function emitSwiftFunctionIn(
@@ -4508,6 +4629,7 @@ function emitSwiftFunctionIn(
     _exprInferCtx.locals.set(p.name, p.type)
   }
   try {
+    const defaults = swiftDefaultsOfBody(d)
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
       const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
       const conciseRaw = swiftAtStringPosition(
@@ -4525,10 +4647,10 @@ function emitSwiftFunctionIn(
           ? `do { ${concise} } ${SWIFT_UNHANDLED_ASYNC}`
           : concise
 
-        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${SWIFT_TASK} { ${body} } }`
+        return `${vis}func ${swiftIdent(d.name)}(${params}) { ${[...defaults, `${SWIFT_TASK} { ${body} }`].join('; ')} }`
       }
 
-      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${concise} }`
+      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${defaults.length === 0 ? concise : `${defaults.join('; ')}; return ${concise}`} }`
     }
     // Inline component value-consts into the body — a `private func` handler,
     // like a struct-level computed, can't reference the body-local `let`s the
@@ -4538,26 +4660,19 @@ function emitSwiftFunctionIn(
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
-    const savedLocals = seedHandlerLocals(inlinedBody, _exprInferCtx)
-    // ALSO seed _activeInferCtx: the type-gated call lowerings
-    // (Number.isInteger / isNaN / numericFloatness) read _activeInferCtx,
-    // and for a TOP-LEVEL helper the two ctxs are distinct objects (they
-    // alias only inside emitSwiftComponent) — seeding one left `r` unknown
-    // to the other, so isInteger warned raw despite a resolvable type.
-    const savedActive = seedHandlerLocals(inlinedBody, _activeInferCtx)
-    const bodyLines = emitSwiftStmtLines(inlinedBody, 4).join('\n')
-    _exprInferCtx.locals = savedLocals
-    _activeInferCtx.locals = savedActive
+    const defaultLines = defaults.map((line) => `    ${line}`)
+    const bodyLines = withBodyLocals(inlinedBody, () => emitSwiftStmtLines(inlinedBody, 4)).join('\n')
     const vis2 = visibility === 'private' ? 'private ' : ''
     if (isAsync) {
       const task = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
         ? `    ${SWIFT_TASK} {\n      do {\n${indentLines(bodyLines, 2)}\n      } ${SWIFT_UNHANDLED_ASYNC}\n    }`
         : `    ${SWIFT_TASK} {\n${bodyLines}\n    }`
 
-      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${task}\n  }`
+      // The defaults are values of the call, so they stand before the task.
+      return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${[...defaultLines, task].join('\n')}\n  }`
     }
 
-    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${bodyLines}\n  }`
+    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${[...defaultLines, bodyLines].join('\n')}\n  }`
   } finally {
     _currentReturnType = prevReturnType
     _returnsFromTypedFunction = prevReturnsFromTyped
@@ -4635,7 +4750,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
-      if (bindsFunction(s)) _functionNames.add(s.name)
+      if (bindsFunction(s)) {
+        _functionNames.add(s.name)
+        markFunction(s)
+      }
       if (s.declaredType === undefined && s.expr.kind === 'literal' && s.expr.value === null) _emitWarnings.push(untypedNilLocalWarning(s.name))
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
@@ -4867,19 +4985,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Unregistered, `acc += it * RATE` over an `[Int]` inferred `it` as
       // unknown, the binary coercion never fired, and swiftc rejected
       // `Int * Double` (Kotlin promotes, so only iOS failed).
-      const iterT = inferType(s.iterable, _activeInferCtx)
       // Both contexts: the narrowing guard reads the expression context, so an
       // item typed only in the active one could not be seen as optional.
-      const itemCtxs =
-        _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-      const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      itemCtxs.forEach((c, i) => {
-        const [had, prev] = itemSaved[i]!
-        if (had) c.locals.set(s.item, prev!)
-        else c.locals.delete(s.item)
-      })
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       const lbl = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
 
       return `${lbl}for ${swiftLoopBinding(s.item, lines)} in ${iter} {\n${lines}\n${pad}}`
@@ -4923,12 +5031,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // binary-op coercion wrap `Double(i)` when it meets a Double
       // (`first + step * i` was 'Int * Double' on the charts engine; an
       // unregistered counter inferred unknown, so the coercion never fired).
-      const hadItem = _activeInferCtx.locals.has(s.item)
-      const prevItem = _activeInferCtx.locals.get(s.item)
-      _activeInferCtx.locals.set(s.item, { kind: 'number' })
-      const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
-      if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
-      else _activeInferCtx.locals.delete(s.item)
+      const lines = emitSwiftStmtLines(s.body, indent + 2, namesOfStatement(s, _activeInferCtx)).join('\n')
       // Swift has no descending range literal — a `down` loop is always a
       // negative-step stride (`stride(from: n, through: 0, by: -1)`).
       const head =
@@ -5036,7 +5139,8 @@ function emitSwiftTry(s: Extract<StatementIR, { kind: 'try' }>, indent: number):
     // to an implicit `error`, which shadowed any user identifier named `error` in the body (a signal assigned there
     // failed `swiftc` with "cannot assign to value: 'error' is immutable"). `_` binds nothing.
     const binder = s.catchParam !== undefined ? ` let ${swiftIdent(s.catchParam)}` : ' _'
-    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2).join('\n')
+    const names: LocalNames = s.catchParam === undefined ? [] : [[s.catchParam, undefined]]
+    const catchLines = emitSwiftStmtLines(s.catchBody!, inner + 2, names).join('\n')
     core = `${ipad}do {\n${bodyLines}\n${ipad}} catch${binder} {\n${catchLines}\n${ipad}}`
   } else {
     core = bodyLines
@@ -5519,11 +5623,7 @@ function emitSwiftIndexedClosure(
   try {
     if (cb.stmts !== undefined && cb.stmts.length > 0) {
       const inlinedStmts = inlineValueConstsInStmts(cb.stmts)
-      const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-      const savedLocalsAct5 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
-      const lines = emitSwiftStmtLines(inlinedStmts, indent + 2).join('\n')
-      _exprInferCtx.locals = savedLocals
-      _activeInferCtx.locals = savedLocalsAct5
+      const lines = withBodyLocals(inlinedStmts, () => emitSwiftStmtLines(inlinedStmts, indent + 2).join('\n'))
 
       return `{ (${idx}, ${el}) in\n${lines}\n${' '.repeat(indent)}}`
     }
@@ -5696,7 +5796,7 @@ function warnIntegerNaNTest(test: 'isNaN' | 'isFinite', arg: ExprIR, shown: stri
 
 /** `untrack(fn)` / `batch(fn)` / `sig.peek()` as their plain evaluation (see the call site), or `undefined`. */
 function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
-  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, _activePropsParamName) === null) {
+  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, isPropsRef) === null) {
     const read: ExprIR = { kind: 'call', callee: e.callee.object, args: [] }
     return emitSwiftExpr(read, indent)
   }
@@ -5772,11 +5872,11 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
     case 'identifier': {
       const constant = lowerPluginIdentifier(e.name, 'swift', () => swiftEmitContext(0))
       if (constant !== undefined) return constant
-      const asCase = constEnumCase(e.name)
+      const asCase = constEnumCase(e)
       if (asCase !== undefined) return `.${swiftCaseName(_activeEnumType, asCase)}`
       const numberGlobal = _activeInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'swift')
       if (numberGlobal !== undefined) return numberGlobal
-      if (isModuleStateRead(e.name)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.name)}`
+      if (isModuleStateRead(e)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.name)}`
 
       return swiftModuleCallableRef(e)
     }
@@ -5837,7 +5937,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       if (
         e.callee.kind === 'identifier' &&
-        _swiftThrowingFns.has(e.callee.name) &&
+        _swiftThrowingFns.has(e.callee.name, e.callee) &&
         !_swiftTryWrapping.has(e)
       ) {
         _swiftTryWrapping.add(e)
@@ -5867,7 +5967,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = _helperParamTypes.get(e.callee.name)
+        const paramTypes = helperParamTypes(e.callee)
         if (paramTypes !== undefined) {
           e.args.forEach((arg, idx) => {
             const pt = paramTypes[idx]
@@ -5876,9 +5976,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           })
         }
         // A plain `name(args)` call a plugin claims (a library helper function).
-        const helper = lowerPluginFunction(e.callee.name, e.args, 'swift', () =>
-          swiftEmitContext(indent),
-        )
+        const helper = ownerHere(e.callee.name, e.callee) === 'module' ? lowerPluginFunction(e.callee.name, e.args, 'swift', () => swiftEmitContext(indent)) : undefined
         if (helper !== undefined) return helper
       }
       // Chart decimators consume `[Double]`; TypeScript `number[]` can be
@@ -6314,7 +6412,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return swiftIdent(memberName(e.callee.property))
+        return swiftOwnedRead(e.callee.object, memberName(e.callee.property))
       }
       // Service accessor reads (services.ts `accessorReads`). On the web these
       // members are ACCESSORS (`bt.scanning()`, `cb.copied()`, and the hook's
@@ -6326,7 +6424,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.callee.kind === 'member' &&
         e.callee.object.kind === 'identifier' &&
         e.args.length === 0 &&
-        _serviceBindings.get(e.callee.object.name)?.accessorReads?.includes(e.callee.property) ===
+        serviceOf(e.callee.object)?.accessorReads?.includes(e.callee.property) ===
           true
       ) {
         return `${swiftIdent(e.callee.object.name)}.${swiftIdent(e.callee.property)}`
@@ -6334,7 +6432,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // A service method whose parameters the service declares (services.ts `methodParams`): each argument is built
       // as its parameter's type, a runtime struct from an object literal (#5105).
       if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
-        const svc = hidesService(e.callee.object) ? undefined : _serviceBindings.get(e.callee.object.name)
+        const svc = serviceOf(e.callee.object)
         const receiver = swiftIdent(e.callee.object.name)
         const args =
           svc === undefined
@@ -6414,7 +6512,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       // `count.subscribe(fn)`, `theme.remove()`, … — the rest of the signal OBJECT's API, called on the signal itself,
       // has no native counterpart: natively the name is a plain property holding the value (signal-object-methods.ts).
-      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && _signalNames.has(e.callee.object.name)) {
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && isStateRef(e.callee.object)) {
         const w = unloweredSignalMethodWarning(e.callee.object.name, e.callee.property, 'swift')
         if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
       }
@@ -6431,7 +6529,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // so swiftc names the site loudly.
       if (e.callee.kind === 'member' && e.callee.property === 'update' && e.args.length === 1) {
         const target = e.callee.object
-        if (target.kind === 'identifier' && _signalNames.has(target.name)) {
+        if (target.kind === 'identifier' && isStateRef(target)) {
           const value = updatedValue(e.args[0]!, target, inferType(target, _activeInferCtx))
           if (value !== undefined) return `${emitSwiftExpr(target, indent)} = ${emitSwiftExpr(value, indent)}`
           _emitWarnings.push(updateWarning('swift'))
@@ -6457,7 +6555,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // Member-expression receivers (`store.field.set(v)`) keep the old
         // behaviour: they are not tracked in _signalNames, and narrowing them
         // here would break working code rather than reveal a hole.
-        (e.callee.object.kind !== 'identifier' || _signalNames.has(e.callee.object.name))
+        (e.callee.object.kind !== 'identifier' || isStateRef(e.callee.object))
       ) {
         const target = emitSwiftExpr(e.callee.object, indent)
         // Look up whether the target signal is enum-typed (e.g.
@@ -6510,12 +6608,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // `callRead`). The bare identifier would fall through to `if net { }` —
         // uncompilable, the container isn't a Bool — so the call lowers to the
         // property read (`net.isOnline`, `state.phase`, `s.insets`).
-        const callRead = _serviceBindings.get(e.callee.name)?.callRead
+        const callRead = serviceOf(e.callee)?.callRead
         if (callRead !== undefined) {
           return `${swiftIdent(e.callee.name)}.${callRead}`
         }
         // A read of module state (module-state.ts) goes through the file's singleton.
-        if (isModuleStateRead(e.callee.name)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.callee.name)}`
+        if (isModuleStateRead(e.callee)) return `${moduleStateClassName()}.shared.${swiftObservableIdent(e.callee.name)}`
 
         return swiftIdent(e.callee.name)
       }
@@ -6536,7 +6634,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
       // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
-      const isProp = propRefName(e.callee, _activePropsParamName) !== null
+      const isProp = propRefName(e.callee, isPropsRef) !== null
       if (e.callee.kind === 'member' && !isProp) {
         const obj = emitSwiftExpr(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
@@ -7334,7 +7432,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       }
       const callee = emitSwiftExpr(e.callee, indent)
       const params =
-        e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined
+        e.callee.kind === 'identifier' ? helperParamTypes(e.callee) : undefined
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
@@ -7465,13 +7563,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Swift (`let title: String`), so the user-source-level
       // `props.title` becomes a bare `title` reference at the
       // SwiftUI View body.
-      if (
-        _activePropsParamName !== undefined &&
-        e.object.kind === 'identifier' &&
-        e.object.name === _activePropsParamName
-      ) {
-        return swiftIdent(memberName(e.property))
-      }
+      if (e.object.kind === 'identifier' && isPropsRef(e.object)) return swiftOwnedRead(e.object, memberName(e.property))
       // TS-method translation (property side). `.length` doesn't exist
       // on Swift String / Array — both use `.count` for the size
       // property. Phase 2 follow-up. Closes TodoMVC's
@@ -7679,7 +7771,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // can only ever land on the literal side.
       const left = e.left
       let enumType: string | undefined
-      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0) {
+      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0 && isStateRef(left.callee)) {
         enumType = _signalEnumTypes.get(left.callee.name)
       }
       enumType ??= enumTypeOfExpr(e.left) ?? enumTypeOfExpr(e.right)
@@ -8332,9 +8424,10 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedProps = _activePropsParamName
   const savedReceiver = _activeMemberReceiver
   const savedShadow = _moduleStateShadow
+  const savedModuleFunctions = _scopeModuleFunctions
+  const savedMembers = _activeMemberPropNames
   const decls = [...scope.declarations]
-  // Behind a receiver (`self.count`) a bare name is the file's.
-  _moduleStateShadow = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
+  _moduleStateShadow = namesDeclared(scope)
   const inference = buildInferenceCtx(
     decls,
     _structDefs,
@@ -8345,19 +8438,18 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     [...(savedInfer.moduleItems?.values() ?? [])],
     scope.receiver,
     _enumTyping,
+    isNestedName,
   )
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
   )
-  _functionNames = callableNames(decls, scope.leftOut, moduleFunctionNamesSwift())
+  _functionNames = callableNames(scope, moduleFunctionNamesSwift())
+  _activeMemberPropNames = new Set(membersBehindReceiver(scope).keys())
   _activeInferCtx = inference
   _exprInferCtx = inference
-  _helperParamTypes = new Map([
-    ...savedParams,
-    ...decls.flatMap((d) =>
-      d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-    ),
-  ])
+  const ownParams = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : []))
+  _helperParamTypes = new Map(scope.receiver === undefined ? [...savedParams, ...ownParams] : [...ownParams, ...savedParams])
+  if (scope.receiver !== undefined) _scopeModuleFunctions = moduleFunctionNamesSwift()
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
@@ -8375,6 +8467,8 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _activePropsParamName = savedProps
     _activeMemberReceiver = savedReceiver
     _moduleStateShadow = savedShadow
+    _scopeModuleFunctions = savedModuleFunctions
+    _activeMemberPropNames = savedMembers
   }
 }
 
@@ -8412,7 +8506,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       layoutModifiers: (el) => emitSwiftLayoutModifiers(el),
       action: emitSwiftAction,
       handlerName: resolveFunctionHandler,
-      constExpr: (name) => _moduleConstExprs.get(name),
+      constExpr: (name) => (ownerHere(name) === 'module' ? _moduleConstExprs.get(name) : undefined),
       argument: (value, type, at) => swiftTypedArgument(value, type, at),
       asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
@@ -8792,7 +8886,7 @@ function emitSwiftTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent:
   if (
     valueAttr &&
     valueAttr.value.kind === 'identifier' &&
-    _signalNames.has(valueAttr.value.name)
+    isStateRef(valueAttr.value)
   ) {
     const signalName = valueAttr.value.name
     const placeholder =
@@ -9316,8 +9410,8 @@ const swiftHandlerScope = (): HandlerScope => ({
 
     return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
   },
-  isState: (name) => _signalNames.has(name),
-  propsParam: _activePropsParamName,
+  isState: isStateRef,
+  isProps: isPropsRef,
   infer: (e) => inferType(e, _exprInferCtx),
   warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
 })
@@ -9351,8 +9445,6 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       // t = todos.find(…); if (t) { … }` now sees `t` is optional and lowers
       // the condition to `if t != nil`. Restored after, so the seeding is
       // scoped to this body (re-entrant-safe for nested handlers).
-      const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
-      const savedLocalsAct6 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
       // M4.5: an `async () => { … await … }` handler wraps its body in a
       // `Task { … }` so the synchronous SwiftUI action slot (`() -> Void`) can
       // launch async work. The `await` sub-expressions emit inside it.
@@ -9361,11 +9453,9 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       // An async handler whose body can let an error escape runs it inside the same `do`/`catch` a failing request
       // gets — the web reports it as an unhandled rejection and stops; so does this.
       const asyncMayThrow = isAsync && statementsThrowUncaught(inlinedStmts, _swiftThrowingFns)
-      const lines = withSwiftThrowCtx(asyncMayThrow ? 'do' : 'none', () =>
-        emitSwiftStmtLines(inlinedStmts, bodyIndent).join('\n'),
+      const lines = withBodyLocals(inlinedStmts, () =>
+        withSwiftThrowCtx(asyncMayThrow ? 'do' : 'none', () => emitSwiftStmtLines(inlinedStmts, bodyIndent).join('\n')),
       )
-      _exprInferCtx.locals = savedLocals
-      _activeInferCtx.locals = savedLocalsAct6
       if (isAsync) {
         if (bodyAwaitsFallible(inlinedStmts, isThrowingPluginExpr) || asyncMayThrow) {
           return `{\n${pad}${SWIFT_TASK} {\n${pad}  do {\n${indentLines(lines, 4)}\n${pad}  } ${SWIFT_UNHANDLED_ASYNC}\n${pad}}\n${' '.repeat(indent)}}`
@@ -9416,9 +9506,9 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
   // Closes the TodoMVC `Button("Remove") { onRemove }` trap.
   const resolved = resolveFunctionHandler(handler)
   if (resolved !== undefined) {
-    const callee = handler.kind === 'identifier' ? swiftModuleCallableRef(handler) : swiftIdent(resolved)
+    const callee = emitSwiftExpr(handler, indent)
     // A throwing helper used directly as a handler: nothing can catch it there.
-    if (_swiftThrowingFns.has(resolved)) {
+    if (handler.kind === 'identifier' && _swiftThrowingFns.has(resolved, handler)) {
       _pushSwiftEmitWarning(uncaughtThrowWarning(`The handler \`${resolved}\`, which can throw,`))
       return `{ try! ${callee}() }`
     }
@@ -9464,8 +9554,9 @@ function stripSwiftClosureBody(closure: string): string {
 function swiftProjectedSignal(value: ExprIR, handler: ExprIR | undefined): string | undefined {
   const called =
     value.kind === 'call' && value.args.length === 0 && value.optional !== true && value.callee.kind === 'identifier'
-  const name = value.kind === 'identifier' ? value.name : called ? (value.callee as { name: string }).name : undefined
-  if (name === undefined || !_signalNames.has(name)) return undefined
+  const ref = value.kind === 'identifier' ? value : called ? value.callee : undefined
+  if (ref?.kind !== 'identifier' || !isStateRef(ref)) return undefined
+  const name = ref.name
   if (handler === undefined) return called ? undefined : name
   // A handler passed by reference whose callee takes the value arrives here as
   // `(newValue) => save(newValue)` (swiftValueChangeEvent), so it takes the
@@ -9492,9 +9583,8 @@ function resolveFunctionHandler(handler: ExprIR): string | undefined {
   }
   if (
     handler.kind === 'member' &&
-    _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
-    handler.object.name === _activePropsParamName &&
+    isPropsRef(handler.object) &&
     isFunctionInScope(handler.property)
   ) {
     return handler.property
@@ -9928,10 +10018,10 @@ private struct PyreonKeepAliveWrapper<Content: View>: View {
 
 let _needsSwiftKeepAliveWrapper = false
 
-/** The file's helpers whose Swift signature is `throws`. */
-let _swiftThrowingFns: ReadonlySet<string> = new Set()
+/** The functions that can throw (throw-lowering.ts), asked where a name is written. */
+const _swiftThrowingFns = new ThrowingScopes(ownerHere)
 /** Callbacks of a rethrowing array method that keep the enclosing throw context (`case 'call'`). */
-const _swiftRethrowingArrows = new Set<ExprIR>()
+const _swiftRethrowingArrows = _swiftThrowingFns.rethrowing
 /**
  * Whether the statement being emitted may throw: inside a `throws` helper, inside a `do` body, or neither (a closure
  * that cannot throw — an event handler, an effect, a callback). Saved and restored around every scope that changes it.
@@ -10304,15 +10394,11 @@ function readStaticAttr(
       // Const-ref: `src={API_URL}` where API_URL is a module-level
       // `const` string/number/boolean binding. Resolve it to its
       // literal so naming a constant works as well as inlining it.
-      // Unknown / component-scope / non-const identifiers aren't in
-      // the map → return undefined → existing "needs static" path.
+      // So does a component's own const. Any other name (a parameter,
+      // a local, a prop) → undefined → existing "needs static" path.
       if (a.value.kind === 'identifier') {
-        const resolved = _constStringMap.get(a.value.name)
+        const resolved = constLiteral(a.value)
         if (resolved !== undefined) return resolved
-        // Component-scope const (set per emitSwiftComponent) — same
-        // resolution as a module-level const.
-        const compResolved = _componentConstMap.get(a.value.name)
-        if (compResolved !== undefined) return compResolved
       }
     }
   }
@@ -11625,7 +11711,7 @@ function emitSwiftModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
 
   // Shape 1 — the signal's own binding, which does what the handler does: closing sets the signal to `false`. A handler
   // that does anything else has to run, so it takes the custom Binding.
-  if (openAttr.value.kind === 'identifier' && _signalNames.has(openAttr.value.name)) {
+  if (openAttr.value.kind === 'identifier' && isStateRef(openAttr.value)) {
     const sig = swiftIdent(openAttr.value.name)
     if (closeBody === undefined || closeBody === `${sig} = false`) {
       return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: $${sig}) {${content}}${emitSwiftLayoutModifiers(e)}`
@@ -13392,7 +13478,7 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
   const x = e.kind === 'paren' ? e.inner : e
   const bare = activeSlotRef(x)
   if (bare !== undefined)
-    return bare.bare ? `${swiftIdent(bare.name)}${swiftSlotCallMark(bare)}()` : null
+    return bare.bare ? `${bare.written}${swiftSlotCallMark(bare)}()` : null
   if (x.kind !== 'call') return null
   const slot = activeSlotRef(x.callee)
   if (slot === undefined || slot.bare) return null
@@ -13405,9 +13491,9 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
  * itself a View, so an absent slot renders nothing), empty when a narrowing
  * has rebound the name to its unwrapped value (`if let render { render(1) }`).
  */
-function swiftSlotCallMark(slot: SlotProp): string {
+function swiftSlotCallMark(slot: SlotUse): string {
   if (!slot.optional || _optionalSlotsAsRequired.has(slot.name)) return ''
-  return _exprInferCtx.locals.has(slot.name) ? '' : '?'
+  return slot.written === swiftIdent(slot.name) && _exprInferCtx.locals.has(slot.name) ? '' : '?'
 }
 
 /**
@@ -13547,7 +13633,7 @@ function unwrapAccessorArrow(e: ExprIR): ExprIR {
  * Mirror in emit-kotlin.ts.
  */
 function callBareAccessorFn(e: ExprIR): ExprIR {
-  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name)) return e
+  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name) || !isFunctionInScope(e.name, e)) return e
   return { kind: 'call', callee: e, args: [] }
 }
 
@@ -13666,17 +13752,18 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, r
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
   const seedCtxs = _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = paramsOf(e, _namesGivenTypes)
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
-  for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
+  for (const c of seedCtxs) for (const [n, t] of seeded) bindLocal(c, n, t)
+  const outerNames = _namesGivenTypes
+  _namesGivenTypes = NO_NAMES
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
   _returnsFromTypedFunction = result !== undefined
   if (result !== undefined) _currentReturnType = result
   try {
     return emitSwiftArrowBody(e, indent)
   } finally {
+    _namesGivenTypes = outerNames
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
       if (had) c.locals.set(n, prev!)
@@ -13752,11 +13839,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
             _activeInferCtx.locals.set(pn, pt)
           })
         }
-        const saved = seedHandlerLocals(inlined, _exprInferCtx)
-        const savedAct8 = seedHandlerLocals(inlined, _activeInferCtx)
-        const lines = emitSwiftStmtLines(inlined, indent + 2).join('\n')
-        _exprInferCtx.locals = saved
-        _activeInferCtx.locals = savedAct8
+        const lines = withBodyLocals(inlined, () => emitSwiftStmtLines(inlined, indent + 2).join('\n'))
         for (const [pn, hadE, prevE, hadA, prevA] of paramBind.reverse()) {
           if (hadE) _exprInferCtx.locals.set(pn, prevE!)
           else _exprInferCtx.locals.delete(pn)
@@ -13785,8 +13868,10 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
+// oxlint-disable-next-line max-lines-per-function -- a flat list with one line for each variable of the emitter
 function resetSwiftEmitState(): void {
   _judged = false
+  _namesGivenTypes = NO_NAMES
   _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()
@@ -13825,11 +13910,13 @@ function resetSwiftEmitState(): void {
   _functionNames = new Set()
   _helperFnNames = new Set()
   _scopeModuleFunctions = new Set()
+  _moduleScopes = undefined
   _componentScopes = undefined
   _activeMemberPropNames = new Set()
   _swiftModuleAliases = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
+  _moduleConsts = new Map()
   _moduleConstTypes = new Map()
   _helperParamTypes = new Map()
   _zeroArgFnNames = new Set()
@@ -13853,6 +13940,8 @@ function resetSwiftEmitState(): void {
   _componentConstMap = new Map()
   _componentObjectConsts = new Map()
   _componentValueConstExprs = new Map()
+  _componentConsts = new Map()
+  _membersOfConsts = new Map()
   _activeInferCtx = emptyInferenceCtx()
   _effectEquatableStructs = new Set()
   _moduleStateNames = new Set()
@@ -13869,7 +13958,7 @@ function resetSwiftEmitState(): void {
   _activeSynth = undefined
   _typeSynthesisSuppressed = false
   _needsSwiftKeepAliveWrapper = false
-  _swiftThrowingFns = new Set()
+  _swiftThrowingFns.reset()
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
   _needsSwiftSameReads = false
@@ -13879,7 +13968,6 @@ function resetSwiftEmitState(): void {
   _swiftHostStateSeq = 0
   _colorScope = null
   _hostStateDecls = []
-  _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
   _elementNames.reset()
   _effectFile = NO_FILE
