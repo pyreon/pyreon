@@ -171,6 +171,7 @@ import {
   SWIFT_UNHANDLED_ASYNC,
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
+import { attributeValue, canBeMissing, hiddenWhen, isWrittenMissing, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
   computeThrowingFunctions,
@@ -10237,6 +10238,7 @@ function emitSwiftTransitionGroup(
   // Start-aligned like every other column the emit draws (#4482).
   const container = `VStack(alignment: .leading) {\n${body}\n${p}}`
   const driver = findForEachDriverSwift(e)
+  const tail = emitSwiftLayoutModifiers(e)
   // Drive the animation off the list's `.count`, NOT the list itself:
   // SwiftUI's `.animation(_:value:)` requires an `Equatable` value, and the
   // list element (a PMTC-emitted struct like `Todo`) does NOT conform to
@@ -10248,8 +10250,8 @@ function emitSwiftTransitionGroup(
   // R2 test never compiled the emit, so the uncompilable form shipped; a real
   // `xcodebuild` (M2.8 device-assertion) surfaced it.
   return driver !== undefined
-    ? `${container}\n${p}.animation(.default, value: ${driver}.count)`
-    : container
+    ? `${container}\n${p}.animation(.default, value: ${driver}.count)${tail}`
+    : `${container}${tail}`
 }
 
 /**
@@ -10340,8 +10342,9 @@ function readStringAttrExpr(
   if (stat !== undefined) return swiftStr(String(stat))
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
-      if (a.value.kind === 'template') return emitSwiftExpr(a.value, indent)
-      return `"\\(${emitSwiftExpr(a.value, indent)})"`
+      const value = unwrapAccessorArrow(a.value)
+      if (value.kind === 'template') return emitSwiftExpr(value, indent)
+      return `"\\(${emitSwiftExpr(value, indent)})"`
     }
   }
 
@@ -10390,6 +10393,10 @@ const SWIFT_CONTAINER_TAGS = new Set([
   // them would be flattened out of the accessibility tree like a VStack's.
   'Tabs',
   'Split',
+  // So do a link, and the stack that holds the content of a sheet.
+  'Link',
+  'Modal',
+  'TransitionGroup',
   'Stack',
   'Inline',
   'Layer',
@@ -10448,30 +10455,58 @@ function swiftTransformModifiers(e: Extract<ExprIR, { kind: 'jsx-element' }>): s
   return out
 }
 
-/**
- * The cross-platform a11y vocabulary (`AccessibilityProps`) as SwiftUI
- * modifiers, extracted so a SPECIAL-CASE emitter can apply it too.
- *
- * The generic modifier tail is where every element picks these up, and an
- * emitter that returns before reaching it drops them silently. `<Link>` did:
- * its own comment already said "`<Link>` is a SPECIAL-CASE emitter, so it never
- * reaches the generic modifier tail", and then hand-added only the test
- * identifier — so an `accessibilityLabel` on a link vanished on both targets.
- * That is the label VoiceOver reads, on the one element where "here" or an icon
- * is a normal thing to write.
- *
- * Shared rather than copied for the obvious reason: the copy is what made the
- * omission possible in the first place.
- */
+/** The cross-platform a11y vocabulary (`AccessibilityProps`) as SwiftUI modifiers. */
 function swiftAccessibilityModifiers(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
-  const out: string[] = []
-  const label = readStringAttrExpr(e, 'accessibilityLabel', 0)
-  if (label !== undefined) out.push(`.accessibilityLabel(${label})`)
-  if (readStaticAttr(e, 'accessibilityHidden') === true) {
-    out.push('.accessibilityHidden(true)')
-  }
+  const out = swiftLabelModifier(e)
+  const hidden = swiftHidden(e)
+  if (hidden !== undefined) out.push(`.accessibilityHidden(${hidden})`)
 
   return out
+}
+
+const swiftTypeOf = (value: ExprIR): TypeIR => inferType(value, _activeInferCtx)
+
+/** The name that VoiceOver reads. Without a value the element keeps the name it has by itself, as on the web. */
+function swiftLabelModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
+  const value = attributeValue(e, 'accessibilityLabel')
+  if (value === undefined || isWrittenMissing(value)) return []
+  const read = unwrapAccessorArrow(value)
+  if (readStaticAttr(e, 'accessibilityLabel') === undefined && canBeMissing(read, swiftTypeOf)) return [`.pyreonAccessibilityLabel(${emitSwiftExpr(read, 0)})`]
+
+  return [`.accessibilityLabel(${readStringAttrExpr(e, 'accessibilityLabel', 0)})`]
+}
+
+/** The condition of `.accessibilityHidden(…)`. Undefined: the element is never hidden. */
+function swiftHidden(e: Extract<ExprIR, { kind: 'jsx-element' }>): string | undefined {
+  const written = readStaticAttr(e, 'accessibilityHidden')
+  if (written !== undefined) return String(written) === 'true' ? 'true' : undefined
+  const value = attributeValue(e, 'accessibilityHidden')
+  if (value === undefined) return undefined
+  const read = unwrapAccessorArrow(value)
+
+  return emitSwiftExpr(hiddenWhen(read, swiftTypeOf), 0)
+}
+
+const SWIFT_TRAITS: Readonly<Record<NativeRole, string>> = { button: '.isButton', header: '.isHeader', image: '.isImage' }
+
+/** The traits of a role, as the argument of `.accessibilityAddTraits(…)`. */
+function swiftTraits(choice: RoleChoice): string {
+  if ('role' in choice) return choice.role === undefined ? '[]' : SWIFT_TRAITS[choice.role]
+  if ('cond' in choice) return `(${swiftCondition(choice.cond, (x) => emitSwiftExpr(x, 0))} ? ${swiftTraits(choice.then)} : ${swiftTraits(choice.otherwise)})`
+  const [first, ...rest] = Object.entries(NATIVE_ROLES).map(([name, role]) => [swiftStr(name), SWIFT_TRAITS[role]] as const)
+  // The type of the first one is the type of all.
+  const all = [`${first![0]}: AccessibilityTraits${first![1]}`, ...rest.map(([name, trait]) => `${name}: ${trait}`)].join(', ')
+
+  return `([${all}][${emitSwiftExpr(choice.text, 0)}] ?? [])`
+}
+
+function swiftRoleModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
+  const written = readStaticAttr(e, 'accessibilityRole')
+  const value = attributeValue(e, 'accessibilityRole')
+  if (value === undefined) return []
+  const traits = swiftTraits(written === undefined ? roleOf(unwrapAccessorArrow(value), swiftTypeOf) : { role: NATIVE_ROLES[String(written)] })
+
+  return traits === '[]' ? [] : [`.accessibilityAddTraits(${traits})`]
 }
 
 /**
@@ -10599,12 +10634,10 @@ function emitSwiftLayoutModifiers(
   // tag-gated emit. Compose is unaffected (`Modifier.testTag` adds
   // its own semantics node on any composable).
   const testid = readStringAttrExpr(e, 'data-testid', 0)
-  if (testid !== undefined) {
-    if (SWIFT_CONTAINER_TAGS.has(e.tag)) {
-      parts.push('.accessibilityElement(children: .contain)')
-    }
-    parts.push(`.accessibilityIdentifier(${testid})`)
-  }
+  // The label of a modal is the name of the dialog, and its content keeps names of its own.
+  const isNamedSheet = e.tag === 'Modal' && attributeValue(e, 'accessibilityLabel') !== undefined
+  if (testid === undefined ? isNamedSheet : SWIFT_CONTAINER_TAGS.has(e.tag)) parts.push('.accessibilityElement(children: .contain)')
+  if (testid !== undefined) parts.push(`.accessibilityIdentifier(${testid})`)
   // Cross-platform a11y vocabulary (`@pyreon/primitives` AccessibilityProps)
   // → SwiftUI a11y modifiers — the iOS lowering of the same neutral props the
   // web lowers to aria-* (`collectPassthroughAttrs`). `accessibilityLabel`
@@ -10615,18 +10648,7 @@ function emitSwiftLayoutModifiers(
   // roles that map 1:1 across targets (button/image/header → web `role`,
   // Android Compose `Role`/`heading()`). `.isHeader` marks a heading for the
   // VoiceOver rotor.
-  const a11yRole = readStaticAttr(e, 'accessibilityRole')
-  const swiftTrait =
-    a11yRole === 'button'
-      ? '.isButton'
-      : a11yRole === 'image'
-        ? '.isImage'
-        : a11yRole === 'header'
-          ? '.isHeader'
-          : null
-  if (swiftTrait !== null) {
-    parts.push(`.accessibilityAddTraits(${swiftTrait})`)
-  }
+  parts.push(...swiftRoleModifier(e))
   // A modifier a plugin derives from the element's `ref` (`@pyreon/dnd`'s `ref={s.containerRef}`), LAST so it wraps the
   // element's own padding / background — which is what an author writing the SwiftUI by hand would do.
   parts.push(...lowerPluginRefModifiers(e, 'swift', () => swiftEmitContext(0)))
@@ -11614,9 +11636,13 @@ function emitSwiftModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     return emitSwiftGeneric(e, indent)
   }
 
-  const pad = ' '.repeat(indent + 2)
-  const contentLines = e.children.map((c) => pad + emitSwiftChild(c, indent + 2)).join('\n')
-  const content = e.children.length === 0 ? ' ' : `\n${contentLines}\n${' '.repeat(indent)}`
+  // The sheet hangs on a view that nobody sees, so what the modal says about itself goes on a stack around its content.
+  const tail = emitSwiftLayoutModifiers(e)
+  const at = tail === '' ? indent : indent + 2
+  const pad = ' '.repeat(at + 2)
+  const contentLines = e.children.map((c) => pad + emitSwiftChild(c, at + 2)).join('\n')
+  const inside = e.children.length === 0 ? ' ' : `\n${contentLines}\n${' '.repeat(at)}`
+  const content = tail === '' ? inside : `\n${' '.repeat(at)}VStack {${inside}}${tail}\n${' '.repeat(indent)}`
 
   const onClose = e.attrs.find(
     (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'close',
@@ -11628,7 +11654,7 @@ function emitSwiftModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   if (openAttr.value.kind === 'identifier' && _signalNames.has(openAttr.value.name)) {
     const sig = swiftIdent(openAttr.value.name)
     if (closeBody === undefined || closeBody === `${sig} = false`) {
-      return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: $${sig}) {${content}}${emitSwiftLayoutModifiers(e)}`
+      return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: $${sig}) {${content}}`
     }
   }
 
@@ -11645,7 +11671,7 @@ function emitSwiftModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     `${inner}set: { if !$0 { ${closeBody} } }\n` +
     `${bindPad})`
 
-  return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: ${binding}) {${content}}${emitSwiftLayoutModifiers(e)}`
+  return `Color.clear.frame(width: 0, height: 0).sheet(isPresented: ${binding}) {${content}}`
 }
 
 /**
@@ -12555,28 +12581,7 @@ function emitSwiftLink(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // (a `() -> String` where a String is expected — a compile error).
   const toExpr = emitSwiftExpr(unwrapAccessorArrow(toAttr.value), indent)
   const pad = ' '.repeat(indent + 2)
-  // `<Link>` is a SPECIAL-CASE emitter, so it never reaches the generic
-  // modifier tail that turns `data-testid` into `.accessibilityIdentifier`.
-  // Without this the identifier is silently dropped and the link is
-  // UNQUERYABLE from XCUITest — which is why `Link` sat in the capability
-  // matrix's "not individually asserted" list: you cannot assert on an element
-  // you cannot select. Every other primitive carries its testid through.
-  //
-  // `.accessibilityElement(children: .contain)` is added because PyreonLink
-  // WRAPS its content: SwiftUI flattens a plain wrapper out of the
-  // accessibility tree, so an identifier on it is invisible even though the
-  // link renders (the same trap already documented for VStack/ScrollView).
-  // `.contain` keeps the child Text individually queryable.
-  const testid = readStringAttrExpr(e, 'data-testid', 0)
-  // The a11y props come from the SHARED helper. Hand-adding the identifier and
-  // stopping there is what dropped `accessibilityLabel` here for the life of
-  // this emitter, on both targets — the very audit this comment block calls for.
-  const a11y = swiftAccessibilityModifiers(e).join('')
-  const tail =
-    swiftTransformModifiers(e).join('') +
-    (testid === undefined
-      ? ''
-      : `.accessibilityElement(children: .contain).accessibilityIdentifier(${testid})`) + a11y
+  const tail = emitSwiftLayoutModifiers(e)
   if (e.children.length === 0) {
     return `PyreonLink(${toExpr}) { }${tail}`
   }

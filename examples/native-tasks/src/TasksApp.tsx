@@ -370,7 +370,7 @@ function TasksPage() {
           LazyColumn nested in Column(Modifier.verticalScroll()) is a
           measure-time crash on Android ("infinity maximum height
           constraints"). Tests tap by tag and scroll to the button first. */}
-      <Scroll direction="vertical" data-testid="tasks-actions-scroll">
+      <Scroll data-testid="tasks-actions-scroll">
         <Inline gap={2}>
           <Stack gap={2}>
             <Button onPress={addTask} data-testid="new-task-add">
@@ -789,7 +789,7 @@ function VocabScreen() {
   let showModal = state<boolean>(false)
   return (
     <Stack data-testid="vocab-page">
-      <Scroll direction="vertical" data-testid="vocab-scroll">
+      <Scroll data-testid="vocab-scroll">
         <Stack gap={3} padding={4}>
           <Text>Primitive Vocab</Text>
           <Image
@@ -1466,7 +1466,7 @@ function GalleryPage() {
   // The toolbox chart's imperative handle.
   const tbHandle = createChartHandle()
   return (
-    <Scroll direction="vertical" data-testid="gal-scroll">
+    <Scroll data-testid="gal-scroll">
       <Stack gap={3} padding={4} data-testid="gal-page">
         <Text>Chart gallery</Text>
         <CalendarChart
@@ -1671,7 +1671,7 @@ function DashboardPage() {
   let radarHit = state('none')
   let boxPick = state(-1)
   return (
-    <Scroll direction="vertical" data-testid="dash-scroll">
+    <Scroll data-testid="dash-scroll">
       <Stack gap={3} padding={4} data-testid="dash-page">
         <FunnelChart
           data={stages}
@@ -1784,7 +1784,7 @@ function StatsPage() {
     // ("infinity maximum height constraints") — the emitter's warning for
     // that shape only inspects the <Scroll>'s DIRECT children, so a <For>
     // one level down crashes the device with no compile-time diagnostic.
-    <Scroll direction="vertical" data-testid="stats-scroll">
+    <Scroll data-testid="stats-scroll">
       <Stack gap={3} padding={4} data-testid="stats-page">
         <Text data-testid="stats-total">{String(total)}</Text>
         <Text data-testid="stats-average">{String(average)}</Text>
@@ -2092,7 +2092,7 @@ function ToolkitScreen() {
         container that does not scroll. Found by the iOS device gate, and it
         is a real app bug rather than a test artifact: a user could not reach
         those controls either. */}
-      <Scroll direction="vertical" data-testid="toolkit-scroll">
+      <Scroll data-testid="toolkit-scroll">
         <Stack gap={3} padding={4} data-testid="toolkit-page">
           <Text data-testid="toolkit-title">{i18n.t('title')}</Text>
           <Text data-testid="toolkit-filter">{filter()}</Text>

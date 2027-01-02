@@ -641,6 +641,9 @@ extension View {
   // rejects fails here too — <ColorModeProvider mode> pins the colorScheme key.
   public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View { self }
   public func accessibilityLabel(_ label: String) -> some View { self }
+  // PyreonAccessibility.swift. Mirrors the real signatures.
+  public func pyreonAccessibilityLabel<T>(_ label: T?) -> some View { self }
+  public func pyreonAccessibilityLabel(_ label: Double?) -> some View { self }
   public func accessibilityValue(_ value: String) -> some View { self }
   public func accessibilityElement(children: AccessibilityChildBehavior) -> some View { self }
   public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> some View { self }

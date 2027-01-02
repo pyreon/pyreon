@@ -1,8 +1,11 @@
 // What every web primitive has in common: `draw` makes the element, with the attributes that go through to it (`data-*`,
-// `aria-*`, `id`, `class`), the shared accessibility props under their ARIA names, and the style.
+// `aria-*`, `id`, `role`, `class`), the shared accessibility props under their ARIA names, and the style.
 //
 // A prop that reads a signal is a GETTER, and a component runs once: a value that is read here is the value forever. So an
 // attribute whose prop can change is given to `h()` as an accessor. The others are given as values, and cost no effect.
+//
+// On iOS and Android `native-plugin/attributes.ts` gives `aria-label`, `aria-hidden` and `role` their native names, and warns
+// about any other `aria-*`. `data-*` (but for `data-testid`), `id` and `class` do nothing there.
 
 import { h } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
@@ -66,9 +69,9 @@ export function passthrough(props: Attributes): Attributes {
   const out: Attributes = {}
   const bind = binderOf(props)
   for (const name in props) {
-    if (name.startsWith('data-') || name.startsWith('aria-') || name === 'id' || name === 'class') out[name] = bind(name)
+    if (name.startsWith('data-') || name.startsWith('aria-') || name === 'id' || name === 'role' || name === 'class') out[name] = bind(name)
   }
-  // A raw `aria-*` is the explicit web spelling, so it wins as long as it has a value.
+  // A raw `aria-*` or `role` is the explicit web spelling, so it wins as long as it has a value.
   const shared = (name: string, from: string, convert: (value: unknown) => string | undefined): void => {
     const raw = out[name]
     const read = (): unknown => valueOf(raw) ?? convert(props[from])

@@ -31,6 +31,7 @@ export interface ColorTokens {
   danger: true
   muted: true
 }
+
 export type ColorToken = keyof ColorTokens
 
 /**
@@ -91,9 +92,10 @@ export interface ChildrenProp {
  * | `accessibilityRole`   | `role="…"`            | `.accessibilityAddTraits`  | `semantics { role / heading() }`     |
  *
  * Lowering ships on ALL THREE targets today: web via `collectPassthroughAttrs`,
- * iOS/Android via the PMTC emit. Prefer these over raw `aria-*` (web-only) so
- * the same component is accessible on every target. Raw `aria-label` /
- * `aria-hidden` / `role`, if also passed, win on web.
+ * iOS/Android via the PMTC emit. `aria-label`, `aria-hidden` and `role`
+ * (`button`, `heading`, `img`) do the same on every target. If an element has
+ * both, the one of the web wins as long as it has a value. Another `aria-*` is
+ * for the web only, and a native build names it.
  */
 export type AccessibilityRole = 'button' | 'image' | 'header'
 
@@ -180,6 +182,11 @@ export interface HtmlPassthroughProps extends AccessibilityProps, TransformProps
   [key: `data-${string}`]: string | number | boolean | undefined
   [key: `aria-${string}`]: string | number | boolean | undefined
   id?: string
+  /**
+   * The ARIA role. `button`, `heading`, `img` and `image` are the same as the `accessibilityRole` of that name, so they reach
+   * iOS and Android too. The others are for the web, and the native build says so.
+   */
+  role?: string
   /** Standard HTML class. Use `cx(...)` from `@pyreon/core` to compose. */
   class?: string
   /** Inline style override — merged AFTER the primitive's computed style

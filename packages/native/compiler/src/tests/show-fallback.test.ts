@@ -119,8 +119,8 @@ describe('a JSX-valued attribute no emitter reads is reported (central check)', 
         : `<${tag} header={<Text>H</Text>}><Text>V</Text></${tag}>`
     const { swift, kotlin } = both(body)
     for (const r of [swift, kotlin]) {
-      expect(r.warnings.join('\n')).toContain(`<${tag} header={<…/>}>`)
-      expect(r.warnings.join('\n')).toContain('DROPPED')
+      const said = tag === 'For' ? ['<For header={<…/>}>', 'DROPPED'] : [`<${tag}>: there is no attribute \`header\`, so iOS and Android leave it out.`]
+      for (const text of said) expect(r.warnings.join('\n')).toContain(text)
     }
   })
 

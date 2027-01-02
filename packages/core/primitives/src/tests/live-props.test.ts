@@ -51,6 +51,7 @@ const shared = {
   accessibilityLabel: ['one', 'two'],
   accessibilityHidden: [true, false],
   accessibilityRole: ['button', 'image'],
+  role: ['navigation', 'main'],
   translateX: [1, 2],
   translateY: [1, 2],
   scale: [1, 2],
@@ -85,7 +86,7 @@ const playback = {
   onStatusChange: event(on('audio, video', () => new Event('pause'))),
 } as const
 
-const fixedRole = 'the role of the element is fixed'
+const fixedRole = 'the element has a role of its own, which only `role` replaces'
 
 interface Entry {
   readonly component: unknown

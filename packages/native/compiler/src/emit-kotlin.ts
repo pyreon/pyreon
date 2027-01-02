@@ -69,6 +69,7 @@ import {
   KOTLIN_UNHANDLED_ASYNC,
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
+import { attributeValue, canBeMissing, hiddenWhen, isWrittenMissing, NATIVE_ROLES, type NativeRole, type RoleChoice, roleOf } from './shared-attributes'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -8542,14 +8543,14 @@ function emitKotlinTransition(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
     const enterSpec = kotlinTransitionSpec(enterDur ?? duration, enterEase ?? easing, bounce)
     const exitSpec = kotlinTransitionSpec(leaveDur ?? duration, leaveEase ?? easing, bounce)
     return (
-      `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, enterSpec).enter}, exit = ${kotlinTransitionForName(transitionName, exitSpec).exit}) {\n` +
+      `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, enterSpec).enter}, exit = ${kotlinTransitionForName(transitionName, exitSpec).exit}${tModArg}) {\n` +
       `${body}\n${' '.repeat(indent)}}`
     )
   }
   const spec = kotlinTransitionSpec(duration, easing, bounce)
 
   return (
-    `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, spec).enter}, exit = ${kotlinTransitionForName(transitionName, spec).exit}) {\n` +
+    `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, spec).enter}, exit = ${kotlinTransitionForName(transitionName, spec).exit}${tModArg}) {\n` +
     `${body}\n${' '.repeat(indent)}}`
   )
 }
@@ -8570,7 +8571,9 @@ function emitKotlinTransitionGroup(
 ): string {
   const pad = ' '.repeat(indent + 2)
   const body = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
-  return `Column(modifier = Modifier.animateContentSize()) {\n${body}\n${' '.repeat(indent)}}`
+  const layoutMod = emitKotlinLayoutModifier(e)
+
+  return `Column(modifier = ${layoutMod === '' ? 'Modifier' : layoutMod}.animateContentSize()) {\n${body}\n${' '.repeat(indent)}}`
 }
 
 /**
@@ -8637,8 +8640,9 @@ function readStringAttrExprKotlin(
   if (stat !== undefined) return kotlinStr(String(stat))
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
-      if (a.value.kind === 'template') return emitKotlinExpr(a.value, indent)
-      return `"\${${emitKotlinExpr(a.value, indent)}}"`
+      const value = unwrapAccessorArrow(a.value)
+      if (value.kind === 'template') return emitKotlinExpr(value, indent)
+      return `"\${${emitKotlinExpr(value, indent)}}"`
     }
   }
 
@@ -8713,25 +8717,52 @@ function readStaticAttrKotlin(
 }
 
 /**
- * The cross-platform a11y vocabulary as Compose modifiers, extracted so a
- * SPECIAL-CASE emitter can apply it too.
- *
- * `<Link>` and `<Modal>` both return before the generic modifier tail, so an
- * `accessibilityLabel` on either was dropped on Android — and on Modal, so was
- * `accessibilityHidden` and the test tag, leaving the dialog unselectable by
- * `onNodeWithTag` as well. Split in two because the two halves sit at opposite
- * ends of the chain: the label first, `clearAndSetSemantics` LAST, so a
- * contradictory label+hidden pair resolves to hidden, matching web and iOS.
+ * The cross-platform a11y vocabulary as Compose modifiers. The label leads and `clearAndSetSemantics` comes LAST, so an
+ * element with a label that is also hidden stays hidden, as on the web and on iOS.
  */
 function kotlinAccessibilityLabelModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
-  const label = readStringAttrExprKotlin(e, 'accessibilityLabel', 0)
-  return label === undefined ? [] : [`.semantics { contentDescription = ${label} }`]
+  const value = attributeValue(e, 'accessibilityLabel')
+  if (value === undefined || isWrittenMissing(value)) return []
+  const read = unwrapAccessorArrow(value)
+  // Without a value the element keeps the name it has by itself, as on the web. `this.`: a prop of the app can have the same name.
+  if (readStaticAttrKotlin(e, 'accessibilityLabel') === undefined && canBeMissing(read, kotlinTypeOf)) {
+    return [`.then((${emitKotlinExpr(read, 0)})?.let { Modifier.semantics { this.contentDescription = pyreonOptionalText(it, "") } } ?: Modifier)`]
+  }
+
+  return [`.semantics { this.contentDescription = ${readStringAttrExprKotlin(e, 'accessibilityLabel', 0)} }`]
 }
 
+const kotlinTypeOf = (value: ExprIR): TypeIR => inferType(value, _kotlinExprInferCtx)
+
 function kotlinAccessibilityHiddenModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
-  return readStaticAttrKotlin(e, 'accessibilityHidden') === true
-    ? ['.clearAndSetSemantics { }']
-    : []
+  const written = readStaticAttrKotlin(e, 'accessibilityHidden')
+  if (written !== undefined) return String(written) === 'true' ? ['.clearAndSetSemantics { }'] : []
+  const value = attributeValue(e, 'accessibilityHidden')
+  if (value === undefined) return []
+  const read = unwrapAccessorArrow(value)
+  const hidden = emitKotlinExpr(hiddenWhen(read, kotlinTypeOf), 0)
+
+  return [`.then(if (${hidden}) Modifier.clearAndSetSemantics { } else Modifier)`]
+}
+
+const KOTLIN_ROLES: Readonly<Record<NativeRole, string>> = { button: 'this.role = Role.Button', header: 'heading()', image: 'this.role = Role.Image' }
+
+/** What a role says inside of `.semantics { … }`. */
+function kotlinRole(choice: RoleChoice): string {
+  if ('role' in choice) return choice.role === undefined ? '' : KOTLIN_ROLES[choice.role]
+  if ('cond' in choice) return `if (${kotlinCondition(choice.cond, (x) => emitKotlinExpr(x, 0))}) { ${kotlinRole(choice.then)} } else { ${kotlinRole(choice.otherwise)} }`
+  const cases = Object.entries(NATIVE_ROLES).map(([name, role]) => `${kotlinStr(name)} -> { ${KOTLIN_ROLES[role]} }`)
+
+  return `when (${emitKotlinExpr(choice.text, 0)}) { ${[...cases, 'else -> { }'].join('; ')} }`
+}
+
+function kotlinRoleModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): string[] {
+  const written = readStaticAttrKotlin(e, 'accessibilityRole')
+  const value = attributeValue(e, 'accessibilityRole')
+  if (value === undefined) return []
+  const said = kotlinRole(written === undefined ? roleOf(unwrapAccessorArrow(value), kotlinTypeOf) : { role: NATIVE_ROLES[String(written)] })
+
+  return said === '' ? [] : [`.semantics { ${said} }`]
 }
 
 /**
@@ -8744,6 +8775,8 @@ function kotlinAccessibilityHiddenModifier(e: Extract<ExprIR, { kind: 'jsx-eleme
  * via the shared `resolveSpace`/`resolveColor`/`resolveRadius` helpers.
  */
 const EMPTY_OMIT: ReadonlySet<string> = new Set()
+
+const TRANSFORM_NAMES: ReadonlySet<string> = new Set(['rotate', 'scale', 'translateX', 'translateY'])
 
 /**
  * The {@link TransformProps} as Compose modifiers, in the fixed cross-target
@@ -8900,18 +8933,7 @@ function emitKotlinLayoutModifier(
   // enum; header to `heading()` (Compose has no `Role.Header`). Constrained to
   // the roles that map 1:1 across targets. Emitted BEFORE clearAndSetSemantics
   // so a contradictory role+hidden combo still resolves to hidden.
-  const a11yRole = readStaticAttrKotlin(e, 'accessibilityRole')
-  const kotlinSemanticsBody =
-    a11yRole === 'button'
-      ? 'role = Role.Button'
-      : a11yRole === 'image'
-        ? 'role = Role.Image'
-        : a11yRole === 'header'
-          ? 'heading()'
-          : null
-  if (kotlinSemanticsBody !== null) {
-    parts.push(`.semantics { ${kotlinSemanticsBody} }`)
-  }
+  parts.push(...kotlinRoleModifier(e))
   // `accessibilityHidden` → `.clearAndSetSemantics { }` — clears this node + its
   // descendants from the semantics (accessibility) tree, so TalkBack skips the
   // decorative element + its subtree (matching `aria-hidden` / iOS
@@ -10329,22 +10351,9 @@ function emitKotlinModal(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   )
   const onDismiss = onClose ? emitKotlinAction(onClose.handler, indent + 2) : '{}'
   const dialogPad = ' '.repeat(indent + 2)
-  // Compose's `Dialog` takes NO modifier, so the test tag and the a11y props
-  // have nowhere to go on the call itself — which is why this emitter dropped
-  // all three, leaving a `<Modal>` unselectable by `onNodeWithTag` and its
-  // `accessibilityLabel` unread by TalkBack. Both are honoured on iOS, where
-  // the sheet host reaches the generic tail.
-  //
-  // The fix is the same shape Swift uses for the same reason: carry them on a
-  // wrapper INSIDE the dialog's content. Emitted only when at least one is
-  // present, so a plain `<Modal>` is byte-identical to before.
-  const testid = readStringAttrExprKotlin(e, 'data-testid', 0)
-  const modParts =
-    kotlinTransformModifiers(e).join('') +
-    kotlinAccessibilityLabelModifier(e).join('') +
-    (testid === undefined ? '' : `.testTag(${testid})`) +
-    kotlinAccessibilityHiddenModifier(e).join('')
-  const open = modParts === '' ? '' : `Box(modifier = Modifier${modParts}) {`
+  // Compose's `Dialog` takes no modifier, so what the modal says about itself goes on a box around its content.
+  const modParts = emitKotlinLayoutModifier(e)
+  const open = modParts === '' ? '' : `Box(modifier = ${modParts}) {`
   if (e.children.length === 0) {
     const body = modParts === '' ? '{}' : `{\n${' '.repeat(indent + 4)}${open} }\n${dialogPad}}`
     return `if (${cond}) {\n${dialogPad}Dialog(onDismissRequest = ${onDismiss}) ${body}\n${' '.repeat(indent)}}`
@@ -11277,24 +11286,9 @@ function emitKotlinLink(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   const toExpr = emitKotlinExpr(unwrapAccessorArrow(toAttr.value), indent)
   const pad = ' '.repeat(indent + 2)
   const inner = ' '.repeat(indent + 4)
-  // Mirrors the Swift fix: `<Link>` is a special-case emitter that never
-  // reaches the generic modifier tail, so `data-testid` was dropped and the
-  // link could not be selected by `onNodeWithTag` — the Compose half of the
-  // same "Link not individually asserted" gap.
-  const testid = readStringAttrExprKotlin(e, 'data-testid', 0)
-  // The a11y props come from the SHARED helpers. Adding the test tag alone —
-  // which is what this did — left `accessibilityLabel` on a link dropped for
-  // the life of this emitter, on the one element where an icon or the word
-  // "here" is a normal thing to write.
-  const mod =
-    // Transforms first: Compose applies the chain outside-in, so the link's
-    // tap target moves (and scales) with what it draws.
-    'Modifier' +
-    kotlinTransformModifiers(e).join('') +
-    '.clickable { navigate() }' +
-    kotlinAccessibilityLabelModifier(e).join('') +
-    (testid === undefined ? '' : `.testTag(${testid})`) +
-    kotlinAccessibilityHiddenModifier(e).join('')
+  // Transforms first: Compose applies the chain outside-in, so the link's tap target moves (and scales) with what it draws.
+  const rest = emitKotlinLayoutModifier({ ...e, attrs: e.attrs.filter((a) => a.kind !== 'attr' || !TRANSFORM_NAMES.has(a.name)) })
+  const mod = `Modifier${kotlinTransformModifiers(e).join('')}.clickable { navigate() }${rest.slice('Modifier'.length)}`
   if (e.children.length === 0) {
     return `PyreonLink(${toExpr}) { navigate ->\n${pad}Box(modifier = ${mod}) { }\n${' '.repeat(indent)}}`
   }

@@ -2132,7 +2132,7 @@ describe('Cross-platform a11y vocabulary → SwiftUI a11y modifiers (P5 native, 
 describe('Cross-platform a11y vocabulary → Compose semantics (P5 native, Android)', () => {
   it('Kotlin: accessibilityLabel → .semantics { contentDescription = "..." }', () => {
     const out = tx(`<Stack accessibilityLabel="Close menu"><Text>x</Text></Stack>`, 'kotlin')
-    expect(out).toContain('.semantics { contentDescription = "Close menu" }')
+    expect(out).toContain('.semantics { this.contentDescription = "Close menu" }')
   })
 
   it('Kotlin: accessibilityLabel on a leaf interaction primitive (Button)', () => {
@@ -2140,7 +2140,7 @@ describe('Cross-platform a11y vocabulary → Compose semantics (P5 native, Andro
       `<Button onPress={() => {}} accessibilityLabel="Add to cart">cart</Button>`,
       'kotlin',
     )
-    expect(out).toContain('.semantics { contentDescription = "Add to cart" }')
+    expect(out).toContain('.semantics { this.contentDescription = "Add to cart" }')
   })
 
   it('Kotlin: accessibilityHidden → .clearAndSetSemantics { } (stable in Compose 1.7; not the experimental invisibleToUser)', () => {
@@ -2155,7 +2155,7 @@ describe('Cross-platform a11y vocabulary → Compose semantics (P5 native, Andro
       `<Stack accessibilityLabel="Cart" accessibilityHidden><Text>x</Text></Stack>`,
       'kotlin',
     )
-    expect(out).toContain('.semantics { contentDescription = "Cart" }')
+    expect(out).toContain('.semantics { this.contentDescription = "Cart" }')
     expect(out).toContain('.clearAndSetSemantics { }')
     // clearAndSetSemantics is emitted AFTER semantics so it clears the label (hidden wins, parity with web/iOS)
     expect(out.indexOf('.clearAndSetSemantics { }')).toBeGreaterThan(
@@ -2176,12 +2176,12 @@ describe('Cross-platform a11y vocabulary → Compose semantics (P5 native, Andro
 
   it('Kotlin: accessibilityRole="button" → .semantics { role = Role.Button }', () => {
     const out = tx(`<Stack accessibilityRole="button"><Text>x</Text></Stack>`, 'kotlin')
-    expect(out).toContain('.semantics { role = Role.Button }')
+    expect(out).toContain('.semantics { this.role = Role.Button }')
   })
 
   it('Kotlin: accessibilityRole="image" → .semantics { role = Role.Image }', () => {
     const out = tx(`<Stack accessibilityRole="image"><Text>x</Text></Stack>`, 'kotlin')
-    expect(out).toContain('.semantics { role = Role.Image }')
+    expect(out).toContain('.semantics { this.role = Role.Image }')
   })
 
   it('Kotlin: accessibilityRole="header" → .semantics { heading() } (Compose has no Role.Header)', () => {

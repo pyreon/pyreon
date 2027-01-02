@@ -30,7 +30,7 @@ export const Toggle = (props: ToggleProps): VNode =>
       // W3C Switch pattern: a checkbox with role="switch" is announced as an
       // on/off switch (the native `checked` maps to aria-checked) — matching
       // the iOS Toggle / Android Switch this lowers to on native targets.
-      role: 'switch',
+      role: bind('role', (role) => role ?? 'switch'),
       // An accessor always: `value` may be one itself.
       checked: () => valueOf(props.value),
       disabled: bind('disabled', (disabled) => disabled || undefined),
