@@ -4663,6 +4663,19 @@ function emitSwiftWaitingLogical(e: Extract<ExprIR, { kind: 'logical' }>, indent
   return `(try await { () async throws${type.kind === 'unknown' ? '' : ` -> ${swiftType(type)}`} in let __pyLeft = ${emitSwiftExpr(e.left, indent)}; ${chosen}; return ${emitSwiftExpr(e.right, indent)} }())`
 }
 
+/**
+ * `v === undefined ? await f() : v`, and `v ? v.name : await f()`. In an expression a test for a missing value is written
+ * with `??` or `map`, and neither can wait, so such a choice is an `if` with two `return`s. Undefined for any other choice.
+ */
+function emitSwiftWaitingChoice(e: Extract<ExprIR, { kind: 'ternary' }>, indent: number): string | undefined {
+  if (!containsAwait([e.then, e.otherwise]) || narrowingFor(e.cond, _exprInferCtx, _activePropsParamName) === null) return undefined
+  const type = inferType(e, _activeInferCtx)
+  const stmts: StatementIR[] = [{ kind: 'if', cond: e.cond, then: [{ kind: 'return', expr: e.then }] }, { kind: 'return', expr: e.otherwise }]
+  const lines = swiftPromises.lines(stmts, indent + 2, { value: type, label: '', params: [] })
+
+  return `(try await { () async throws${type.kind === 'unknown' ? '' : ` -> ${swiftPromises.type(type)}`} in\n${lines}\n${' '.repeat(indent)}}())`
+}
+
 /** An async function with what it does at the call in its own body. */
 function startedSwiftFunction(d: Extract<DeclIR, { kind: 'function' }>): Extract<DeclIR, { kind: 'function' }> {
   if (d.async === true) {
@@ -7978,6 +7991,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `${emitSwiftExpr(e.left, indent)} ${e.op} ${emitSwiftExpr(e.right, indent)}`
     case 'ternary': {
       warnOfMixedChoice(e, swiftPromises)
+      const waiting = emitSwiftWaitingChoice(e, indent)
+      if (waiting !== undefined) return waiting
       {
         // `a !== undefined && b !== undefined ? a > b : false`: one nested ternary per test, each narrowing what follows (#5078).
         const nested = narrowingTernary(e, _activeInferCtx, _activePropsParamName)

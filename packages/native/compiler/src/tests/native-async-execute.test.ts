@@ -205,6 +205,26 @@ export function WaitsForOneSide() {
   }
   return <Button onPress={() => { run(); isOn.set(false); console.log('pressed') }}>x</Button>
 }
+export function WaitsWhereAValueIsMissing() {
+  const kept = signal<Row | undefined>(undefined)
+  const run = async () => {
+    await tick()
+    const k = kept()
+    const r = k === undefined ? await row(1) : k
+    console.log(r.name)
+    const t = atonce(2)
+    console.log(t !== undefined ? t : await send(1))
+    console.log(k ? k.name : await send(1))
+    const u = atonce(1)
+    console.log(u === undefined ? await send(2) : u)
+    console.log(k ? (await row(k.id)).name : 'none')
+    kept.set({ id: 1, name: 'kept' })
+    const now = kept()
+    console.log(now === undefined ? 'none' : await send(now.id))
+    console.log((now ? await find(now.id) : now)?.name ?? 'none')
+  }
+  return <Button onPress={run}>x</Button>
+}
 export function GivesOneSide() {
   const isOn = signal(true)
   const bio = useBiometrics()
