@@ -481,7 +481,7 @@ fun testEachCollectionHasAFileOfItsOwn() {
     // PyreonDatabaseTests.swift has the same steps. The first three had one file before 0.64, `%0D.json`.
     val dir = tempDbDir("names")
     try {
-        val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "list", "a/b", "a.b", "\u540D".repeat(50))
+        val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "\u00E9", "e\u0301", "\u1F60" + "0", "list", "a/b", "a.b", "\u540D".repeat(50))
         val db = FileDatabaseBackend(dir)
         for ((i, name) in names.withIndex()) check(db.insert(name, PyreonRecord("$i"))) { "$name is saved" }
         val relaunched = FileDatabaseBackend(dir)
@@ -491,6 +491,28 @@ fun testEachCollectionHasAFileOfItsOwn() {
     } finally {
         dir.deleteRecursively()
     }
+}
+
+fun testMemoryAndFileGoTogether() {
+    // Swift has the same steps. Each name in turn, and then what both have, before and after a relaunch.
+    fun idsOf(one: String, other: String): List<List<String>> {
+        val dir = tempDbDir("memory")
+        try {
+            val db = FileDatabaseBackend(dir)
+            for ((i, name) in listOf(one, other, one).withIndex()) check(db.insert(name, PyreonRecord("$i"))) { "saved" }
+            return listOf(db, FileDatabaseBackend(dir)).flatMap { listOf(it.all(one), it.all(other)) }.map { all -> all.map { it.id } }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+    // The same letter to look at, and one `String` for Swift.
+    val own = listOf(listOf("0", "2"), listOf("1"))
+    val accents = idsOf("\u00E9", "e\u0301")
+    check(accents == own + own) { "each has its own: $accents" }
+    // These two have one file, so they are one collection.
+    val both = listOf("0", "1", "2")
+    val empty = idsOf("", "_")
+    check(empty == listOf(both, both, both, both)) { "nothing is written over: $empty" }
 }
 
 fun testTwoNamesThatHadOneFileKeepTheirOwnRecords() {
@@ -526,11 +548,13 @@ fun testTheFileOfAnEarlierVersionGoesToOneCollection() {
         val long = "\u540D".repeat(60)
         val before = PyreonRecordJson.encode(listOf(PyreonRecord("before")))
         for (name in listOf("%0D", "my%20list", "%0D".repeat(60))) File(dir, "$name.json").writeText(before)
+        val leftover = File(dir, "my%20list.json.tmp").apply { writeText(before) }
         val db = FileDatabaseBackend(dir)
         check(db.insert("\u540D", PyreonRecord("new"))) { "saved" }
         check(db.all("\u010D").isEmpty()) { "the other one does not get it as well" }
         check(db.insert("\u010D", PyreonRecord("other"))) { "saved" }
         check(db.get("my list", "before") != null) { "a read takes it over too" }
+        check(!leftover.exists()) { "what a write left there is gone" }
         check(db.insert(long, PyreonRecord("new"))) { "a name that is too long now goes on with its file" }
         check(File(dir, "my=0020list.json").delete()) { "it has moved" }
         check(db.all("my list").isEmpty()) { "a file that is gone is an empty collection" }
@@ -640,6 +664,7 @@ fun main() {
     testAFileThatIsGoneIsAnEmptyCollection()
     testAFileThatHasComeBackIsReadAgain()
     testEachCollectionHasAFileOfItsOwn()
+    testMemoryAndFileGoTogether()
     testTwoNamesThatHadOneFileKeepTheirOwnRecords()
     testTheFileOfAnEarlierVersionGoesToOneCollection()
     testFileBackendRejectsPathTraversal()

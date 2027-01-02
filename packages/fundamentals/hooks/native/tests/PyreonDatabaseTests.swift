@@ -27,6 +27,7 @@ enum PyreonDatabaseTests {
         aFileThatIsGoneIsAnEmptyCollection()
         aFileThatHasComeBackIsReadAgain()
         eachCollectionHasAFileOfItsOwn()
+        memoryAndFileGoTogether()
         twoNamesThatHadOneFileKeepTheirOwnRecords()
         theFileOfAnEarlierVersionGoesToOneCollection()
         onDiskFormatMatchesKotlinBytes()
@@ -367,7 +368,7 @@ enum PyreonDatabaseTests {
     // PyreonDatabaseTest.kt has the same steps. The first three had one file before 0.64, `%0D.json`.
     static func eachCollectionHasAFileOfItsOwn() {
         withDirectory { dir in
-            let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "list", "../list", "a/b", "a.b", String(repeating: "\u{540D}", count: 50)]
+            let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "\u{E9}", "e\u{301}", "\u{1F60}0", "list", "../list", "a/b", "a.b", String(repeating: "\u{540D}", count: 50)]
             let db = FileDatabaseBackend(directory: dir)
             for (i, name) in names.enumerated() { expect(db.insert(name, PyreonRecord(id: "\(i)")), "\(name) is saved") }
             let relaunched = FileDatabaseBackend(directory: dir)
@@ -376,6 +377,25 @@ enum PyreonDatabaseTests {
             expect(files.count == names.count, "one file each: \(files)")
             expect(files.contains("list.json") && files.contains("my=0020list.json"), "they can be read by their names")
         }
+    }
+
+    // Kotlin has the same steps. Each name in turn, and then what both have, before and after a relaunch.
+    static func memoryAndFileGoTogether() {
+        func ids(of one: String, _ other: String) -> [[String]] {
+            var all: [[String]] = []
+            withDirectory { dir in
+                let db = FileDatabaseBackend(directory: dir)
+                for (i, name) in [one, other, one].enumerated() { expect(db.insert(name, PyreonRecord(id: "\(i)")), "saved") }
+                for backend in [db, FileDatabaseBackend(directory: dir)] { all += [one, other].map { backend.all($0).map(\.id) } }
+            }
+            return all
+        }
+        // The same letter to look at, and one `String` for Swift.
+        let accents = ids(of: "\u{E9}", "e\u{301}")
+        expect(accents == [["0", "2"], ["1"], ["0", "2"], ["1"]], "each has its own: \(accents)")
+        // These two have one file, so they are one collection.
+        let empty = ids(of: "", "_")
+        expect(empty == Array(repeating: ["0", "1", "2"], count: 4), "nothing is written over: \(empty)")
     }
 
     // U+4E2D and U+5F2D end in the same two digits, so both were in `%2D.json` before 0.64. Kotlin has the same steps.

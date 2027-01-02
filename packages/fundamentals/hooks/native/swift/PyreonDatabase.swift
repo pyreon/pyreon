@@ -159,6 +159,43 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     private let onError: ((String, Error) -> Void)?
     private let known: Known
 
+    /// The name of a collection. Two are equal when they have the same file, so that what is in memory and what is on
+    /// the disk go together. As a `String`, "\u{E9}" is equal to "e\u{301}", and those two have a file each.
+    private struct Name: Hashable, CustomStringConvertible {
+        let description: String
+        /// The name of its file, without `.json`. No other name has it, but the empty one has that of `_`.
+        /// Mirrors Kotlin.
+        let file: String
+
+        init(_ name: String) {
+            description = name
+            file = Self.escaped(name.utf16.map(UInt32.init)) { String(format: "=%04X", $0) }
+        }
+
+        /// What `file` was before 0.64, with only the last two digits of a code.
+        var oldFile: String {
+            Self.escaped(description.unicodeScalars.map(\.value)) { String(format: "%%%02X", $0 & 0xFF) }
+        }
+
+        static func == (one: Name, other: Name) -> Bool { one.file == other.file }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(file) }
+
+        // A collection name is app-supplied, so it can contain "/" or ".." and
+        // must never be pasted into a path. Escaping everything outside a
+        // conservative allowlist makes traversal structurally impossible while
+        // keeping ordinary names ("todos") readable on disk.
+        private static func escaped(_ codes: [UInt32], _ escape: (UInt32) -> String) -> String {
+            let name = codes.map { code in
+                switch code {
+                case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x5F: return String(UnicodeScalar(UInt8(code)))
+                default: return escape(code)
+                }
+            }.joined()
+            return name.isEmpty ? "_" : name
+        }
+    }
+
     /// The collections as they are in memory. No file is read twice, and `all()`
     /// keeps insertion order because `order` IS the order.
     private final class Known: @unchecked Sendable {
@@ -166,13 +203,13 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         /// Recursive, so `onError` may ask the database something.
         let lock = NSRecursiveLock()
         /// Read from the disk, or not there yet.
-        var loaded: Set<String> = []
+        var loaded: Set<Name> = []
         /// Those that have a file, as far as this app knows.
-        var saved: Set<String> = []
-        var order: [String: [String]] = [:]
-        var store: [String: [String: PyreonRecord]] = [:]
+        var saved: Set<Name> = []
+        var order: [Name: [String]] = [:]
+        var store: [Name: [String: PyreonRecord]] = [:]
         /// The ids whose last change is not in the file, in the order in which they came.
-        var waiting: [String: [String]] = [:]
+        var waiting: [Name: [String]] = [:]
 
         private static let sharedLock = NSLock()
         nonisolated(unsafe) private static var shared: [String: Known] = [:]
@@ -227,12 +264,10 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return base.appendingPathComponent("PyreonDatabase", isDirectory: true)
     }
 
-    /// The file of a collection. No other name has it, but the empty one has that of `_`. Mirrors Kotlin.
-    private func fileURL(_ collection: String) -> URL {
-        let url = fileNamed(collection.utf16.map(UInt32.init)) { String(format: "=%04X", $0) }
-        // Before 0.64 two names could have one file, because only the last two digits of a code were in it. It goes to
-        // the one that asks first.
-        let old = fileNamed(collection.unicodeScalars.map(\.value)) { String(format: "%%%02X", $0 & 0xFF) }
+    private func fileURL(_ collection: Name) -> URL {
+        let url = directory.appendingPathComponent(collection.file + ".json", isDirectory: false)
+        // Two names could have one file before, so it goes to the one that asks first.
+        let old = directory.appendingPathComponent(collection.oldFile + ".json", isDirectory: false)
         guard old != url, !fileManager.fileExists(atPath: url.path), fileManager.fileExists(atPath: old.path) else { return url }
         do {
             try fileManager.moveItem(at: old, to: url)
@@ -242,25 +277,11 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         }
     }
 
-    // A collection name is app-supplied, so it can contain "/" or ".." and
-    // must never be pasted into a path. Escaping everything outside a
-    // conservative allowlist makes traversal structurally impossible while
-    // keeping ordinary names ("todos") readable on disk.
-    private func fileNamed(_ codes: [UInt32], _ escape: (UInt32) -> String) -> URL {
-        let name = codes.map { code in
-            switch code {
-            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x5F: return String(UnicodeScalar(UInt8(code)))
-            default: return escape(code)
-            }
-        }.joined()
-        return directory.appendingPathComponent((name.isEmpty ? "_" : name) + ".json", isDirectory: false)
-    }
-
     /// Read the collection from the disk unless it is known. Returns false when
     /// there is a file that cannot be read; then only what was inserted since the
     /// launch is known. Once the file can be read it counts, and what it does not
     /// have is added to it.
-    private func load(_ collection: String) -> Bool {
+    private func load(_ collection: Name) -> Bool {
         let isSaved = fileManager.fileExists(atPath: fileURL(collection).path)
         if isSaved != known.saved.contains(collection) {
             // The app has deleted the file, so nothing of the collection comes back.
@@ -291,7 +312,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// What the file holds, in its order. Nothing when there is none. `nil` when it is corrupt. Throws when it cannot be read.
-    private func read(_ collection: String) throws -> (ids: [String], records: [String: PyreonRecord])? {
+    private func read(_ collection: Name) throws -> (ids: [String], records: [String: PyreonRecord])? {
         var ids: [String] = []
         var records: [String: PyreonRecord] = [:]
         let url = fileURL(collection)
@@ -310,7 +331,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return (ids, records)
     }
 
-    private func forget(_ collection: String) {
+    private func forget(_ collection: Name) {
         known.loaded.remove(collection)
         known.saved.remove(collection)
         known.order[collection] = nil
@@ -319,7 +340,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// Save the last change, which is that of `id`, and all that waits. Returns whether that change is on the disk.
-    private func save(_ collection: String, _ id: String) -> Bool {
+    private func save(_ collection: Name, _ id: String) -> Bool {
         wait(collection, id)
         do {
             try write(collection, records(collection))
@@ -332,13 +353,13 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return !isWaiting(collection, id)
     }
 
-    private func isWaiting(_ collection: String, _ id: String) -> Bool { known.waiting[collection]?.contains(id) == true }
+    private func isWaiting(_ collection: Name, _ id: String) -> Bool { known.waiting[collection]?.contains(id) == true }
 
-    private func wait(_ collection: String, _ id: String) {
+    private func wait(_ collection: Name, _ id: String) {
         if !isWaiting(collection, id) { known.waiting[collection, default: []].append(id) }
     }
 
-    private func stopWaiting(_ collection: String, _ ids: [String]) {
+    private func stopWaiting(_ collection: Name, _ ids: [String]) {
         known.waiting[collection]?.removeAll { ids.contains($0) }
     }
 
@@ -346,7 +367,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// the file holds: a record that is deleted to make room is gone for good, also
     /// while a larger one still waits. What fits into the room it leaves goes along.
     /// Those that are saved wait no more.
-    private func saveAlone(_ collection: String, _ id: String) throws {
+    private func saveAlone(_ collection: Name, _ id: String) throws {
         let now = known.store[collection] ?? [:]
         // Corrupt: one change on top of it would be all that is left, and the rest is known here.
         guard var (ids, file) = try read(collection) else { return }
@@ -389,7 +410,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     }
 
     /// Throws when they are not on the disk. Then the file is as it was.
-    private func write(_ collection: String, _ records: [PyreonRecord]) throws {
+    private func write(_ collection: Name, _ records: [PyreonRecord]) throws {
         let data = try encode(records)
         // The app may have deleted it.
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -397,7 +418,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         known.saved.insert(collection)
     }
 
-    private func records(_ collection: String) -> [PyreonRecord] {
+    private func records(_ collection: Name) -> [PyreonRecord] {
         guard let ids = known.order[collection], let records = known.store[collection] else { return [] }
         return ids.compactMap { records[$0] }
     }
@@ -406,37 +427,41 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     public func insert(_ collection: String, _ record: PyreonRecord) -> Bool {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let readable = load(collection)
-        if known.store[collection]?[record.id] == nil {
-            known.order[collection, default: []].append(record.id)
+        let name = Name(collection)
+        let readable = load(name)
+        if known.store[name]?[record.id] == nil {
+            known.order[name, default: []].append(record.id)
         }
-        known.store[collection, default: [:]][record.id] = record
-        if !readable { wait(collection, record.id) }
-        return readable && save(collection, record.id)
+        known.store[name, default: [:]][record.id] = record
+        if !readable { wait(name, record.id) }
+        return readable && save(name, record.id)
     }
 
     public func get(_ collection: String, id: String) -> PyreonRecord? {
         known.lock.lock()
         defer { known.lock.unlock() }
-        _ = load(collection)
-        return known.store[collection]?[id]
+        let name = Name(collection)
+        _ = load(name)
+        return known.store[name]?[id]
     }
 
     public func all(_ collection: String) -> [PyreonRecord] {
         known.lock.lock()
         defer { known.lock.unlock() }
-        _ = load(collection)
-        return records(collection)
+        let name = Name(collection)
+        _ = load(name)
+        return records(name)
     }
 
     @discardableResult
     public func delete(_ collection: String, id: String) -> Bool {
         known.lock.lock()
         defer { known.lock.unlock() }
-        let readable = load(collection)
-        guard known.store[collection]?.removeValue(forKey: id) != nil else { return false }
-        known.order[collection]?.removeAll { $0 == id }
-        return readable && save(collection, id)
+        let name = Name(collection)
+        let readable = load(name)
+        guard known.store[name]?.removeValue(forKey: id) != nil else { return false }
+        known.order[name]?.removeAll { $0 == id }
+        return readable && save(name, id)
     }
 
     public func find(_ collection: String, field: String, equals value: String) -> [PyreonRecord] {
