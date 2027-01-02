@@ -118,10 +118,20 @@ describe('a default that reads a parameter or the component', () => {
     expect(code).toMatch(/func add\(_ c: Int, _ b: Int = a, _ d: \[Int\] = \[1\]\.map/)
   })
 
-  it('an async function and a body of several statements take it too', () => {
-    const { code } = transform(app("function add(a: number, b: number = a): number { if (a > 1) return b; return a }\n async function later(a: number, b: number = a) { console.log(b) }", 'add(1)'), { target: 'swift' })
+  it('a body of several statements takes it too', () => {
+    const { code } = transform(app('function add(a: number, b: number = a): number { if (a > 1) return b; return a }', 'add(1)'), { target: 'swift' })
     expect(code).toMatch(/func add\(_ a: Int, _ b: Int\? = nil\) -> Int \{\n\s+let b = b \?\? a\n/)
-    expect(code).toMatch(/func later\(_ a: Int, _ b: Int\? = nil\) \{[^]*?let b = b \?\? a\n/)
+  })
+
+  it('an async function takes it when it is called, not when its task runs', () => {
+    const { code } = transform(app("async function short(a: number, b: number = a) { console.log(b) }\n async function long(a: number, b: number = a) { const c = a + b; console.log(c) }", '1'), { target: 'swift' })
+    expect(code).toMatch(/func short\(_ a: Int, _ b: Int\? = nil\) \{\s+let b = b \?\? a\n\s+_Concurrency\.Task/)
+    expect(code).toMatch(/func long\(_ a: Int, _ b: Int\? = nil\) \{\s+let b = b \?\? a\n\s+_Concurrency\.Task/)
+  })
+
+  it('keeps the declared type of a parameter that the body tests for `undefined`', () => {
+    const { code } = transform(app('function add(a: number, b: number | undefined = a): number { if (b === undefined) return 0; return a + b }', 'add(1)'), { target: 'swift' })
+    expect(code).toContain('let b: Int? = b ?? a')
   })
 
   it('stops the iOS build where the parameter may be `null`, which Swift cannot tell from a call without it', () => {

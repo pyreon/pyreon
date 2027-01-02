@@ -190,6 +190,8 @@ function above(width: number, top: number = width): number { return top - width 
 function more(picked: number, step: number = picked): number { return picked * 10 + step }
 function either(mode: Mode, other: Mode = mode): string { return mode + other }
 function ran(n: number, run: (x: number) => number = (x) => x + n): number { return run(1) }
+function kept(a: number, b: number | undefined = a): number { if (b === undefined) return 0; return a + b }
+function told(a: number, b: number | undefined = a): number { return b === undefined ? 0 : a + b }
 type Mode = 'grid' | 'list'
 function Started(props: { a: number; text?: string }) {
   const by = signal(3)
@@ -200,8 +202,42 @@ function Started(props: { a: number; text?: string }) {
   return <Stack><Text>{[add(1), add(1, 1), plus(1), plus(1, 1)].join(',')}</Text><Text>{named('x') + named('x', 'y')}</Text><Button onPress={() => { by.set(5) }}>x</Button></Stack>
 }
 export function CaseDefaults() {
-  return <Stack><Text>{[next(1), next(1, 1), next(1, 1, 1), above(1), above(1, 3), more(4), more(4, 1), ran(5), ran(5, (x) => x * 7)].join(',')}</Text><Text>{either('grid') + either('grid', 'list')}</Text><Started a={100} text="z" /><Started a={100} /></Stack>
+  return <Stack><Text>{[next(1), next(1, 1), next(1, 1, 1), above(1), above(1, 3), more(4), more(4, 1), ran(5), ran(5, (x) => x * 7), kept(1), kept(1, 5), told(1), told(1, 5)].join(',')}</Text><Text>{either('grid') + either('grid', 'list')}</Text><Started a={100} text="z" /><Started a={100} /></Stack>
 }
+
+// A constant whose value reads a prop, a signal and what the file declares, beside nearer bindings of those names.
+function Fixed(props: { a: number; mode?: string; save: (x: number) => string }) {
+  const n = signal(7)
+  const out = signal(0)
+  const k = props.a + 1
+  const twice = k * 2
+  const wide = width + above(1, 3)
+  const seen = n() + 1
+  const list = [props.a, 2]
+  const size = { w: props.a, h: 2 }
+  const rates: Record<string, number> = { x: props.a }
+  const save = props.save
+  const mode = props.mode ?? 'none'
+  const near = (a: number): number => a + k
+  const byDefault = (a: number, b: number = twice): number => a + b
+  const file = (width: number, above: number): number => width + above + wide
+  const state = (n: number): number => n + seen
+  const local = (c: number): number => { const a = 5; return a + k + c }
+  const loop = (c: number): number => {
+    let sum = c
+    for (const a of list) sum += a + k
+
+    return sum
+  }
+  const both = (a: number, mode: string): string => mode + (a > size.w ? 'more' : 'less') + String(list.length)
+  const told = (a: string): string => (mode === 'none' ? a : a + mode)
+  const given = (props: number): string => save(props) + String(props + k)
+  const rate = (a: string): number => rates[a] ?? 0
+  const row = computed(() => [1, 2].map((a) => a + k).join('-'))
+
+  return <Stack><Text>{[near(1), byDefault(1), byDefault(1, 2), file(1, 2), state(1), local(1), loop(1), rate('x')].join(',')}</Text><Text>{both(1, 'x') + told('y') + given(1)}</Text><Text>{row()}</Text><Text>{out()}</Text><For each={[3, 4]} by={(a) => a}>{(a) => <Stack><Text>{a + k}</Text><Button onPress={() => { const b = a + k; out.set(b) }}>x</Button></Stack>}</For></Stack>
+}
+export function CaseConstants() { return <Fixed a={100} save={(x) => 's' + String(x)} /> }
 
 // What the file declares beside the members of a model with the same names: a model reads its own through \`self\`.
 const rate = 100
@@ -241,7 +277,8 @@ describe('a name means the nearest binding on every target', () => {
       CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
       CaseCertain: ['abfour none'],
       CaseNamed: ['316|3'],
-      CaseDefaults: ['7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,104,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,106,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7|gridgridgridlist|101,2,106,2|xzxy|101,2,106,2|x-xy'],
+      CaseDefaults: ['7,4,3,0,2,44,41,6,7,2,6,2,6|gridgridgridlist|101,2,104,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7,2,6,2,6|gridgridgridlist|101,2,106,2|xzxy|101,2,104,2|x-xy', '7,4,3,0,2,44,41,6,7,2,6,2,6|gridgridgridlist|101,2,106,2|xzxy|101,2,106,2|x-xy'],
+      CaseConstants: ['0', '104', '105'].map((out) => `102,203,3,105,9,107,305,100|xless2ys1102|102-103|${out}|104|105`),
       CaseModel: ['114', '124', '232'],
       CaseHanded: ['2,3 9'],
     })
@@ -252,6 +289,19 @@ describe('a name means the nearest binding on every target', () => {
   it.skipIf(!canRunKotlinLite())('on Android', () => {
     expect(runKotlinComponents(CASES)).toEqual(web)
   }, 180_000)
+})
+
+describe('a constant that is a member of the view on iOS', () => {
+  it('needs a type that the compiler knows', () => {
+    const source = `import { Text } from '@pyreon/primitives'
+export function Card(props: { a: number; find: (id: number) => string }) {
+  const found = props.find(props.a)
+  const named = (a: number): string => a + found
+  return <Text>{named(1)}</Text>
+}`
+    expect(transform(source, { target: 'swift', filename: 'App.tsx' }).warnings).toEqual([expect.stringMatching(/^The constant `found` is read where something nearer has a name that its value reads.*another name\.$/)])
+    expect(transform(source.replaceAll('(a: number)', '(b: number)').replace('a + found', 'b + found'), { target: 'swift', filename: 'App.tsx' }).warnings).toEqual([])
+  })
 })
 
 // Members that a view or a model has on its own natively, beside bindings of the app with their names.
