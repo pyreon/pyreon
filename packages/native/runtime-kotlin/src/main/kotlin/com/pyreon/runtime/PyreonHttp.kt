@@ -1205,6 +1205,16 @@ object PyreonURL {
         return if (out.isEmpty()) "" else joiner + out.joinToString("&")
     }
 
+    /**
+     * The value of a parameter that the endpoint sends as ONE entry (`queryStyle` with `explode: false`): an array
+     * joined, `null` where nothing is left to send.
+     */
+    @JvmStatic
+    fun joined(value: Any?, delimiter: String): String? {
+        val texts = queryValues(value)
+        return if (texts.isEmpty()) null else texts.joinToString(delimiter)
+    }
+
     internal fun queryValues(value: Any?): List<String> = when (value) {
         null -> emptyList()
         is Iterable<*> -> value.filterNotNull().map(::jsString)

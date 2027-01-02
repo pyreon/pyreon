@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // The ORACLE: the web's own query serializer, not a re-statement of it.
 import { buildQuery } from '../../../../fundamentals/http/src/url'
+import type { QueryStyle } from '../../../../fundamentals/http/src/types'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
 
@@ -48,6 +49,26 @@ const CASES: readonly Case[] = [
   // An optional parameter: only an absent one is left out.
   [['q', ''], ['page', 0], ['open', false], ['gone', undefined]],
 ]
+
+/** An array that the API takes as ONE entry: the endpoint's `queryStyle` joins it. */
+const JOINED: readonly (readonly [value: Value, style: QueryStyle, delimiter: string])[] = [
+  [['a', 'b c', null, 'd&e'], { style: 'form', explode: false }, ','],
+  [[1, 2.5, undefined, 1e21], { style: 'spaceDelimited', explode: false }, ' '],
+  [[true, false], { style: 'tabDelimited', explode: false }, '\t'],
+  [['žluť', '🙂', "it's"], { style: 'pipeDelimited', explode: false }, '|'],
+  // A value that holds the delimiter itself is written like any other: the API cannot tell it from two.
+  [['a,b', 'c'], { style: 'form', explode: false }, ','],
+  [['a|b', 'c'], { style: 'pipeDelimited', explode: false }, '|'],
+  [['one'], { style: 'form', explode: false }, ','],
+  [[''], { style: 'form', explode: false }, ','],
+  // Nothing to join: no entry at all. One text is itself.
+  [[], { style: 'form', explode: false }, ','],
+  [[null, undefined], { style: 'form', explode: false }, ','],
+  [null, { style: 'form', explode: false }, ','],
+  ['a,b', { style: 'form', explode: false }, ','],
+]
+
+const joinedExpected = JOINED.map(([ids, style]) => buildQuery({ ids, last: 'x' } as never, { ids: style }))
 
 /** What the web sends for a case. */
 const expected = (c: Case): string => buildQuery(Object.fromEntries(c) as never)
@@ -109,6 +130,16 @@ const callFor = (c: Case, lang: 'swift' | 'kotlin'): string => {
   return `PyreonURL.query(${args.join(', ')})`
 }
 
+const joinedCallFor = ([value, , delimiter]: (typeof JOINED)[number], lang: 'swift' | 'kotlin'): string => {
+  const lit = lang === 'swift' ? swiftLit : kotlinLit
+
+  return `PyreonURL.query("?", "ids", PyreonURL.joined(${valueFor(value, lang)}, ${lit(delimiter)}), "last", "x")`
+}
+
+/** Every call of one language, and what each has to print. */
+const callsFor = (lang: 'swift' | 'kotlin'): string[] => [...CASES.map((c) => callFor(c, lang)), ...JOINED.map((c) => joinedCallFor(c, lang))]
+const allExpected = (): string[] => [...CASES.map(expected), ...joinedExpected]
+
 function withTempDir<T>(prefix: string, fn: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   try {
@@ -149,6 +180,9 @@ describe('PyreonURL.query -- parity with the web buildQuery', () => {
     expect(all).toContain('')
     expect(all.some((q) => q.includes('tag=a&tag=b+c&tag=d'))).toBe(true)
     expect(all.some((q) => q.includes('%7E'))).toBe(true)
+    expect(joinedExpected).toContain('?ids=a%2Cb+c%2Cd%26e&last=x')
+    expect(joinedExpected).toContain('?ids=a%7Cb%7Cc&last=x')
+    expect(joinedExpected.filter((q) => q === '?last=x')).toHaveLength(3)
   })
 
   it.skipIf(!isSwiftcAvailable())('the SHIPPED Swift helper matches, executed', () => {
@@ -159,13 +193,13 @@ ${readFileSync(SWIFT_JSON_SRC, 'utf8').replace(/^import .*$/gm, '')}
 
 ${extract(SWIFT_SRC, 'public enum PyreonURL {')}
 
-${CASES.map((c) => `print(${callFor(c, 'swift')})`).join('\n')}
+${callsFor('swift').map((call) => `print(${call})`).join('\n')}
 `
       writeFileSync(join(dir, 'main.swift'), harness)
       execFileSync('swiftc', ['-O', join(dir, 'main.swift'), '-o', join(dir, 'run')], { stdio: 'pipe' })
       return execFileSync(join(dir, 'run'), { encoding: 'utf8' }).split('\n')
     })
-    expect(got.slice(0, CASES.length)).toEqual(CASES.map(expected))
+    expect(got.slice(0, allExpected().length)).toEqual(allExpected())
   })
 
   it.skipIf(!isKotlincAvailable() || jvmPath() === undefined)(
@@ -176,7 +210,7 @@ ${CASES.map((c) => `print(${callFor(c, 'swift')})`).join('\n')}
         const harness = `${extract(KOTLIN_SRC, 'object PyreonURL {')}
 
 fun main() {
-${CASES.map((c) => `    println(${callFor(c, 'kotlin')})`).join('\n')}
+${callsFor('kotlin').map((call) => `    println(${call})`).join('\n')}
 }
 `
         writeFileSync(join(dir, 'Main.kt'), harness)
@@ -185,7 +219,7 @@ ${CASES.map((c) => `    println(${callFor(c, 'kotlin')})`).join('\n')}
         })
         return execFileSync(java, ['-jar', join(dir, 'run.jar')], { encoding: 'utf8' }).split('\n')
       })
-      expect(got.slice(0, CASES.length)).toEqual(CASES.map(expected))
+      expect(got.slice(0, allExpected().length)).toEqual(allExpected())
     },
     240_000,
   )

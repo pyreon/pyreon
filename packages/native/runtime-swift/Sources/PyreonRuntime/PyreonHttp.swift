@@ -1367,6 +1367,13 @@ public enum PyreonURL {
         return out.isEmpty ? "" : joiner + out.joined(separator: "&")
     }
 
+    /// The value of a parameter that the endpoint sends as ONE entry (`queryStyle` with `explode: false`): an array
+    /// joined, `nil` where nothing is left to send.
+    public static func joined(_ value: Any?, _ delimiter: String) -> String? {
+        let texts = queryValues(value)
+        return texts.isEmpty ? nil : texts.joined(separator: delimiter)
+    }
+
     /// The strings one query value contributes: none for `nil`, one per element for an array.
     static func queryValues(_ value: Any?) -> [String] {
         guard let present = unwrap(value) else { return [] }

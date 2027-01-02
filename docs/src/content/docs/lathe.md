@@ -1332,6 +1332,8 @@ stream would open without the token.
 - **Query `style` / `explode`** — CSV (`form`, `explode: false`), space- and
   pipe-delimited arrays, `deepObject` and exploded `form` objects are declared
   on the endpoint (`queryStyle`), so the wire matches the spec on every client.
+  iOS and Android write an array the same way; an object in the query is for the
+  web only.
 - **Non-JSON responses** decode by media type: `text/*` and XML as a string,
   `text/event-stream` / NDJSON as a `ReadableStream`, everything else (PDFs,
   images, octet-stream) as a `Blob` — typed accordingly.

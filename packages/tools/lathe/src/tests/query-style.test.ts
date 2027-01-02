@@ -6,6 +6,8 @@
  * states wherever it differs from the runtime's default.
  */
 import type { HttpMiddleware } from '@pyreon/http'
+import { resolveConfig } from '../core/config'
+import { generate } from '../core/generate'
 import { cleanEmitted, emitToDisk } from './helpers/emit-to-disk'
 import { typecheckSpec } from './helpers/typecheck'
 
@@ -35,6 +37,13 @@ const SPEC = JSON.stringify({
 afterAll(() => cleanEmitted('b2'))
 
 describe('query serialization follows the spec', () => {
+  it('the native file declares the same styles, so a device writes the same address', () => {
+    const { files } = generate(SPEC, resolveConfig({ input: 'x', target: 'multiplatform' }))
+    const styles = (path: RegExp): string[] => files.filter((f) => path.test(f.path)).flatMap((f) => f.contents.match(/queryStyle: \{.*?\} \}/g) ?? [])
+    expect(styles(/^endpoints/)).toEqual(["queryStyle: { ids: { style: 'form', explode: false }, words: { style: 'spaceDelimited', explode: false }, page: { style: 'form', explode: true } }"])
+    expect(styles(/\.native\.tsx$/)).toEqual(styles(/^endpoints/))
+  })
+
   it('declares only the styles that differ from the runtime default', () => {
     const e = emitToDisk('b2', SPEC, { plugins: ['schemas', 'client'] })
     const ep = e.layer('endpoints')

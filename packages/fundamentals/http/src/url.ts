@@ -222,6 +222,16 @@ function scalars(values: readonly (Scalar | null | undefined)[]): string[] {
 
 const DELIMITER = { form: ',', spaceDelimited: ' ', pipeDelimited: '|', tabDelimited: '\t' } as const
 
+/**
+ * What stands between the values of an array that is sent as ONE entry (`explode: false`), or `undefined` for an array
+ * that repeats its key. The native lowering asks the same question, so one endpoint has one address.
+ */
+export function arrayDelimiter(style: QueryStyle | undefined): string | undefined {
+  const kind = style?.style
+
+  return kind !== undefined && kind !== 'deepObject' && style?.explode === false ? DELIMITER[kind] : undefined
+}
+
 function appendStyled(
   search: URLSearchParams,
   key: string,
@@ -230,11 +240,9 @@ function appendStyled(
 ): void {
   if (Array.isArray(value)) {
     const items = scalars(value as readonly Scalar[])
-    const kind = style?.style
-    // `explode: false` (or a delimited style that is not exploded) joins the
-    // values into ONE entry; everything else repeats the key.
-    if (kind !== undefined && kind !== 'deepObject' && style?.explode === false) {
-      if (items.length > 0) search.append(key, items.join(DELIMITER[kind]))
+    const delimiter = arrayDelimiter(style)
+    if (delimiter !== undefined) {
+      if (items.length > 0) search.append(key, items.join(delimiter))
       return
     }
     for (const item of items) search.append(key, item)

@@ -31,6 +31,7 @@ import { importSiblingFacts } from './cross-file'
 import { endpointQueryHash } from './query-hash'
 import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
+import type { QueryStyle } from '../types'
 // The web's OWN path-segment encoder (`applyPathParams` calls it), imported
 // rather than re-spelled: the native literal path and the web must agree
 // byte-for-byte, because one source file produces both URLs — `'a b'` must be
@@ -38,7 +39,7 @@ import { encodeForm } from '../body'
 // on every platform. Encoding at COMPILE time is free for a literal, so the
 // emitted URL is a fully-encoded constant. Un-encoded substitution was not
 // cosmetic: `#` truncated the URL, `?` / `&` injected query structure.
-import { encodePathParam, joinPrefix, literalTemplateText, pathPartEnd, pathPartStart, pathTemplateTail } from '../url'
+import { arrayDelimiter, encodePathParam, joinPrefix, literalTemplateText, pathPartEnd, pathPartStart, pathTemplateTail } from '../url'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -62,6 +63,8 @@ export interface EndpointDef {
   declUnlowerable: string[]
   /** `'stream'` is what a streamed endpoint is declared with; honoured by `useStream`, WARNED on `useFetch` / `useQuery`. */
   responseType?: string
+  /** The declaration's `queryStyle`: what stands between the values of an array that is sent as one entry, by parameter. */
+  arrayDelimiters?: ReadonlyMap<string, string>
   /** The declaration's `timeout` (see {@link TimeoutSetting}); absent when it declares none. */
   timeout?: TimeoutSetting
   /**
@@ -168,16 +171,18 @@ function buildQueryString(entries: readonly (readonly [string, string])[]): stri
  * Read an endpoint call's `query` object into ORDERED key/value pairs.
  *
  * Ordered PAIRS rather than a record because the web repeats a key per array
- * entry (`{ tag: ['a','b'] }` → `?tag=a&tag=b`). `undefined` / `null` entries
+ * entry (`{ tag: ['a','b'] }` → `?tag=a&tag=b`), unless the endpoint's
+ * `queryStyle` joins them (`delimiters`). `undefined` / `null` entries
  * are dropped, matching `buildQuery`. Anything else that cannot be read as a
  * literal is reported through `onUnlowerable` rather than dropped — a query
  * parameter that silently disappears from the native request is a data bug,
  * not a missing feature.
  */
-type QueryEntry = readonly [key: string, value: string | { readonly runtime: AnyNode }]
+type QueryEntry = readonly [key: string, value: string | { readonly runtime: AnyNode; readonly delimiter?: string }]
 
 function readQueryEntries(
   obj: AnyNode | undefined,
+  delimiters: ReadonlyMap<string, string> | undefined,
   onUnlowerable: (key: string) => void,
 ): QueryEntry[] {
   const out: QueryEntry[] = []
@@ -200,16 +205,17 @@ function readQueryEntries(
     const v = prop.value as AnyNode | undefined
     // The web DROPS nullish entries rather than serializing "undefined".
     if (isNullishLiteral(v)) continue
+    const delimiter = delimiters?.get(key)
     if (v?.type === 'ArrayExpression') {
+      const items: string[] = []
       for (const el of (v.elements as AnyNode[] | undefined) ?? []) {
         if (isNullishLiteral(el)) continue
         const item = literalScalar(el)
-        if (item === undefined) {
-          onUnlowerable(key)
-          continue
-        }
-        out.push([key, String(item)])
+        if (item === undefined) onUnlowerable(key)
+        else items.push(String(item))
       }
+      if (delimiter === undefined) out.push(...items.map((item): QueryEntry => [key, item]))
+      else if (items.length > 0) out.push([key, items.join(delimiter)])
       continue
     }
     const scalar = literalScalar(v)
@@ -223,7 +229,35 @@ function readQueryEntries(
       onUnlowerable(key)
       continue
     }
-    out.push([key, { runtime: v }])
+    out.push([key, delimiter === undefined ? { runtime: v } : { runtime: v, delimiter }])
+  }
+
+  return out
+}
+
+/** A value of the running app as `PyreonURL.query` takes it: an array repeats its key there, unless the endpoint joins it. */
+function runtimeQueryValue(value: { readonly runtime: AnyNode; readonly delimiter?: string }, ctx: ParseContext): ExprIR {
+  const expr = ctx.expr(value.runtime)
+  if (value.delimiter === undefined) return expr
+
+  return {
+    kind: 'call',
+    callee: { kind: 'member', object: madeIdentifier('PyreonURL'), property: 'joined' },
+    args: [expr, { kind: 'literal', value: value.delimiter }],
+  }
+}
+
+/**
+ * The `queryStyle` of an endpoint as far as an array is concerned, or `undefined` when the source does not give it. The
+ * style of an object is not needed: a query object has no native form, and a call that passes one is reported.
+ */
+function readArrayDelimiters(node: AnyNode | undefined): ReadonlyMap<string, string> | undefined {
+  const styles = readJsonLiteral(unwrapTypeLayers(node) as AnyNode | undefined)?.value
+  if (typeof styles !== 'object' || styles === null) return undefined
+  const out = new Map<string, string>()
+  for (const [key, style] of Object.entries(styles)) {
+    const delimiter = arrayDelimiter(style as QueryStyle)
+    if (delimiter !== undefined) out.set(key, delimiter)
   }
 
   return out
@@ -545,6 +579,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       let keyScope: string | null | undefined
       let responseSchema: ResponseSchemaRef | undefined
       let endpointTimeout: TimeoutSetting | undefined
+      let arrayDelimiters: ReadonlyMap<string, string> | undefined
       const optsArg = init.arguments?.[1] as AnyNode | undefined
       const declHeaders = readLiteralHeaders(readObjectProp(optsArg, 'headers'), (what) =>
         declUnlowerable.push(what),
@@ -582,6 +617,11 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
           endpointTimeout = readTimeout(prop.value as AnyNode | undefined)
           continue
         }
+        if (key === 'queryStyle') {
+          arrayDelimiters = readArrayDelimiters(prop.value as AnyNode | undefined)
+          if (arrayDelimiters === undefined) declUnlowerable.push(key)
+          continue
+        }
         if (key === 'throwHttpErrors') {
           // The native harness ALWAYS rejects a non-2xx, so `true` matches it
           // exactly and only an opt-OUT is unhonourable.
@@ -602,6 +642,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
         ...(responseSchema !== undefined ? { responseSchema } : {}),
         ...(keyScope !== undefined ? { keyScope } : {}),
         ...(endpointTimeout !== undefined ? { timeout: endpointTimeout } : {}),
+        ...(arrayDelimiters !== undefined ? { arrayDelimiters } : {}),
       })
     }
   }
@@ -806,7 +847,7 @@ function resolveEndpointParts(
   quasis[0] = prefix + (quasis[0] ?? '')
 
   // --- query -------------------------------------------------------------
-  const queryEntries = readQueryEntries(readObjectProp(arg, 'query'), (key) => {
+  const queryEntries = readQueryEntries(readObjectProp(arg, 'query'), def.arrayDelimiters, (key) => {
     warn(
       `query parameter \`${key}\` is a nested object or an array holding a non-literal, which has no native serialization — it is OMITTED on iOS and Android. Pass a scalar or an array of scalars.`,
     )
@@ -833,7 +874,7 @@ function resolveEndpointParts(
     const args: ExprIR[] = [{ kind: 'literal', value: url.includes('?') ? '&' : '?' }]
     for (const [key, value] of queryEntries) {
       args.push({ kind: 'literal', value: key })
-      args.push(typeof value === 'string' ? { kind: 'literal', value } : ctx.expr(value.runtime))
+      args.push(typeof value === 'string' ? { kind: 'literal', value } : runtimeQueryValue(value, ctx))
     }
     exprs.push({
       kind: 'call',

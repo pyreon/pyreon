@@ -1064,11 +1064,7 @@ function endpointDecl(
     errorTypes.push(`${key}: typeof ${binding}`)
   }
   if (errorEntries.length > 0) entries.push(`errors: { ${errorEntries.join(', ')} }`)
-  const styles = op.queryParams.flatMap((p) => {
-    const style = runtimeQueryStyle(p, models);
-    return style ? [`${propKey(p.name)}: ${style}`] : [];
-  });
-  if (styles.length > 0) entries.push(`queryStyle: { ${styles.join(", ")} }`);
+  entries.push(...queryStyleEntry(op, models));
   // Declared ON the endpoint because they are properties of the API, not of a
   // call: a raw body's media type, and how each form field serializes.
   if (op.body) {
@@ -1114,16 +1110,11 @@ function endpointDecl(
  * `QueryOptionsLike<unknown>` and every generated hook fails to typecheck in
  * the consumer's repo. It also buys real runtime validation for free.
  */
-function responseCfg(
-  op: IrOperation,
-  native: boolean,
-  validator: ValidatorName = "pyreon",
-  models?: ReadonlyMap<string, IrType>,
-): string {
+function nativeResponseEntry(op: IrOperation, validator: ValidatorName, models: ReadonlyMap<string, IrType>): string[] {
   const response = typedResponse(op);
-  if (!response) return "";
-  const nameStructs = native && models !== undefined && !nestsReferences(response, models);
-  return `, { response: ${schemaExpr(response, { native, validator, models, nameStructs })} }`;
+  if (!response) return [];
+
+  return [`response: ${schemaExpr(response, { native: true, validator, models, nameStructs: !nestsReferences(response, models) })}`];
 }
 
 /**
@@ -1151,6 +1142,17 @@ export function typedResponse(op: IrOperation): IrType | undefined {
 function nativeTs(type: IrType, models: ReadonlyMap<string, IrType>): string {
   // PMTC has no bigint: an int64 is the platform integer on native. `native` spells a number `Int` / `Double`.
   return tsType(bigintAsNumber(nativeView(type, models)), 0, true, true);
+}
+
+/** The `queryStyle` of an endpoint, in the web files and in the native one: none when every default is right. */
+function queryStyleEntry(op: IrOperation, models: ReadonlyMap<string, IrType>): string[] {
+  const styles = op.queryParams.flatMap((p) => {
+    const style = runtimeQueryStyle(p, models);
+
+    return style ? [`${propKey(p.name)}: ${style}`] : [];
+  });
+
+  return styles.length > 0 ? [`queryStyle: { ${styles.join(", ")} }`] : [];
 }
 
 /**
@@ -1745,11 +1747,13 @@ export function emitNativeModules(
       const client = op.baseUrl ? (clientOf.get(op.baseUrl) as string) : "api";
       // A streamed endpoint hands back the raw body on the web — the same
       // declaration the web layout's `<op>Stream` builds on.
-      const cfg = streams(op)
-        ? ", { responseType: 'stream' }"
-        : responseCfg(op, true, dialect.name, modelTypes);
+      const entries = [
+        ...(streams(op) ? ["responseType: 'stream'"] : nativeResponseEntry(op, dialect.name, modelTypes)),
+        ...queryStyleEntry(op, modelTypes),
+      ];
+      const config = entries.length > 0 ? `, { ${entries.join(", ")} }` : "";
       f.line(
-        `export const ${op.id} = ${client}.endpoint(${q(`${op.method} ${op.path}`)}${cfg})`,
+        `export const ${op.id} = ${client}.endpoint(${q(`${op.method} ${op.path}`)}${config})`,
       );
     }
 
