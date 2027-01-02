@@ -9,6 +9,7 @@ The components Lathe generates for iOS and Android (`<Op>Data`, `<Op>Mutation`, 
 
 - An optional query parameter is an optional prop. It is left out of the request while it is `undefined`; `''`, `0` and `false` are sent. Before, the component did not have it.
 - `<Op>Data` calls `children(data, error, refetch)`. `error` is set while there is no data because the request failed, and `refetch` asks again. An existing `(data) => …` stays as it is.
+- A read whose whole answer may be `null` has no component and is reported as web-only, with the reason. A write may answer `null`.
 - A write with a required query parameter gets a component. Before, it was web-only.
 - A `number` parameter can be a fraction on iOS and Android, an `integer` is a whole number. Before, both were whole numbers there.
 - `<Op>Stream` sends its query parameters. Before, a stream with a required one opened without it.

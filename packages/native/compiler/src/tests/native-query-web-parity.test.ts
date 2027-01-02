@@ -515,7 +515,9 @@ export function App() { return <Items limit={5} /> }
     for (const target of ['swift', 'kotlin'] as const) {
       const { code, warnings } = transform(source, { target })
       expect(warnings, target).toEqual([])
-      expect(code, target).toContain('PyreonURL.query("?", "q", q, "limit", limit, "open", open, "page", page)')
+      // `open` is a word of Swift.
+      const open = target === 'swift' ? '`open`' : 'open'
+      expect(code, target).toContain(`PyreonURL.query("?", "q", q, "limit", limit, "open", ${open}, "page", page)`)
     }
   })
 

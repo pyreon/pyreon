@@ -734,8 +734,13 @@ export function nativeDataBlocker(op: IrOperation, models: ReadonlyMap<string, I
   }
   const props = requestProps(op, models, "data");
   if ("blocker" in props) return props.blocker;
-  if (typedResponse(op) === undefined) {
+  const response = typedResponse(op);
+  if (response === undefined) {
     return "no typed JSON response (no content, or a media type Lathe cannot type) -- a native query decodes into a declared type, so there is nothing to lower it to.";
+  }
+  // `swiftc` refuses it too: the query of an `Order | null` holds an `Order??`.
+  if (mayBeNull(response, models)) {
+    return "its answer may be `null`, and natively `null` is also what stands for an answer that is not there yet -- a data component could not tell the two apart.";
   }
 
   return nativeGaps(op, models)?.reason;
@@ -1807,11 +1812,7 @@ export function emitNativeModules(
       // The error is only read while there is no data: a refresh in the
       // background that fails must not build the children again, because what
       // a person typed in there would be gone.
-      //
-      // An answer that may be `null` counts as none here. Natively `null` and
-      // `undefined` are one nil, and PMTC refuses to tell them apart.
-      const none = response && mayBeNull(nativeView(response, modelTypes)) ? "== null" : "=== undefined";
-      f.line(`  return ${renderAccessor(`props.children(__q.data(), __q.data() ${none} ? __q.error() : undefined, () => __q.refetch())`)}`);
+      f.line(`  return ${renderAccessor("props.children(__q.data(), __q.data() === undefined ? __q.error() : undefined, () => __q.refetch())")}`);
       f.line("}");
     }
 
