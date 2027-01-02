@@ -64,7 +64,7 @@ export interface UseDatabaseResult {
    * Remove by id. `true`: the record was there and is gone for good. `false`:
    * there was none, or the storage did not take the change. Then the record is
    * gone until the page is reloaded or the app is closed, and the next change of
-   * the collection that can be saved removes it for good.
+   * the collection that saves the deletion too removes it for good.
    */
   delete(collection: string, id: string): boolean
   /** Linear scan for `fields[field] === equals`. */
