@@ -332,21 +332,100 @@ public fun interface PyreonStreamTransport {
     public fun open(request: PyreonStreamRequest, headers: Map<String, String>): PyreonStreamResponse
 }
 
-/** The default transport: the JDK's `HttpURLConnection`. */
+/** One request on its way: where it goes and what it carries. A redirect makes the next one out of it. */
+internal class PyreonStreamHop(
+    val url: java.net.URL,
+    val method: String,
+    val headers: Map<String, String>,
+    val body: String?,
+) {
+    /**
+     * The request that follows an answer with [status] and this `Location`, by the rules of `fetch`, or null when the
+     * answer is the last one:
+     *
+     * - 301 and 302 after a POST, and 303 after everything but GET and HEAD, become a GET without the body and the
+     *   headers that describe it. All others keep the method and the body.
+     * - Another origin does not get `Authorization` and `Cookie`.
+     * - From `https` to `http` nothing is followed: a page on `https` may not do that either.
+     */
+    fun next(status: Int, location: String?): PyreonStreamHop? {
+        if (status !in REDIRECTS || location == null) return null
+        val to = java.net.URL(url, location)
+        if (to.protocol != "http" && to.protocol != "https") throw java.io.IOException("a redirect to ${to.protocol}:")
+        if (url.protocol == "https" && to.protocol == "http") return null
+        val dropsBody = if (status == 303) method != "GET" && method != "HEAD" else status <= 302 && method == "POST"
+        val sameOrigin = url.protocol == to.protocol && url.host.equals(to.host, ignoreCase = true) && port(url) == port(to)
+        return PyreonStreamHop(
+            to,
+            if (dropsBody) "GET" else method,
+            headers.filterKeys {
+                val name = it.lowercase()
+                !(dropsBody && name in OF_THE_BODY) && (sameOrigin || (name != "authorization" && name != "cookie"))
+            },
+            if (dropsBody) null else body,
+        )
+    }
+
+    private fun port(url: java.net.URL): Int = if (url.port == -1) url.defaultPort else url.port
+
+    private companion object {
+        val REDIRECTS = setOf(301, 302, 303, 307, 308)
+        val OF_THE_BODY =
+            setOf("content-type", "content-length", "content-encoding", "content-language", "content-location")
+    }
+}
+
+/**
+ * The default transport: the JDK's `HttpURLConnection`.
+ *
+ * A request that is not a GET or HEAD leaves ONCE for each connection the loop
+ * opens; only `reconnect` decides about another one. `HttpURLConnection` alone
+ * keeps the body in memory and sends the request again when a connection that
+ * was used before breaks, and the server may have acted on the first one. With
+ * a length that is set up front it keeps nothing and reports the error.
+ *
+ * It does not follow redirects as `fetch` does. With such a body the JVM's
+ * follows none. Android's makes a GET without a body out of a PUT after a 302,
+ * and ends with the status at a 307 or 308 after a POST. So the redirects are
+ * followed here ([PyreonStreamHop]), at most 20 as in `fetch`.
+ */
 public object PyreonStreamHttpTransport : PyreonStreamTransport {
+    private const val MAX_REDIRECTS = 20
+
     override fun open(request: PyreonStreamRequest, headers: Map<String, String>): PyreonStreamResponse {
-        val conn = java.net.URL(request.url).openConnection() as java.net.HttpURLConnection
-        conn.requestMethod = request.method
+        var hop = PyreonStreamHop(java.net.URL(request.url), request.method, headers, request.body)
+        var redirects = 0
+        while (true) {
+            val conn = send(hop)
+            val status = conn.responseCode
+            val next = hop.next(status, conn.getHeaderField("Location"))
+            if (next == null) {
+                val body = if (status in 200..299) conn.inputStream else null
+                return PyreonStreamResponse(status, body) { conn.disconnect() }
+            }
+            // Nobody reads the text of a redirect, so a connection that still holds one is closed.
+            conn.disconnect()
+            if (++redirects > MAX_REDIRECTS) throw java.io.IOException("more than $MAX_REDIRECTS redirects")
+            hop = next
+        }
+    }
+
+    private fun send(hop: PyreonStreamHop): java.net.HttpURLConnection {
+        val conn = hop.url.openConnection() as java.net.HttpURLConnection
+        conn.requestMethod = hop.method
+        conn.instanceFollowRedirects = false
         conn.readTimeout = 0 // a stream may be silent for a long time
         conn.useCaches = false
-        for ((k, v) in headers) conn.setRequestProperty(k, v)
-        if (request.body != null) {
+        for ((k, v) in hop.headers) conn.setRequestProperty(k, v)
+        // A POST without a body is repeated too, so it gets an empty one: `Content-Length: 0`, as `fetch` sends it.
+        val text = hop.body ?: if (hop.method == "GET" || hop.method == "HEAD") null else ""
+        if (text != null) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
             conn.doOutput = true
-            conn.outputStream.use { it.write(request.body.toByteArray(Charsets.UTF_8)) }
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
         }
-        val status = conn.responseCode
-        val body = if (status in 200..299) conn.inputStream else null
-        return PyreonStreamResponse(status, body) { conn.disconnect() }
+        return conn
     }
 }
 
