@@ -167,7 +167,7 @@ describe('the platforms take it', () => {
   it('SwiftUI', () => expect(validateSwiftTypecheck(code('swift'))).toMatchObject({ ok: true }))
 
   it.runIf(isSwiftUIAvailable())('SwiftUI draws each row with the font and the color that it names', { timeout: 180_000 }, () => {
-    const rows: readonly [name: string, props: object, around: string, as: Said][] = [
+    const rows: (readonly [name: string, props: object, around: string, as: Said])[] = [
       ...ROWS.map(([name, props, as]) => [name, props, '', as] as const),
       ['a weight keeps the size around it', { weight: 'bold' }, '.font(.system(size: 20))', { size: 20, weight: 'bold' }],
       ['a weight of a text that is cut', { weight: 'bold', truncate: true }, '', { weight: 'bold' }],
