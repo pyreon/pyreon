@@ -6,12 +6,12 @@
  *      is hydrated into the router BEFORE the first render — otherwise
  *      `useLoaderData()()` reads undefined on direct URL navigation and the
  *      page shows the fallback indefinitely.
- *   2. On SPA cold start (no SSR loader data), startClient triggers the
- *      router's loader pipeline for the current path so loaders run.
+ *   2. On SPA cold start (no SSR loader data), the router loads the first page
+ *      when it is mounted. startClient asks for it before that when its
+ *      middleware runs on the server.
  *
  * Bisect-verified: revert the `hydrateLoaderData` call → "hydrates SSR loader
- * data" fails. Revert the `router.replace(currentPath)` cold-start call →
- * "kicks off loaders on SPA cold start" fails.
+ * data" fails.
  */
 
 import { query } from '@pyreon/test-utils'
@@ -23,12 +23,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const replaceMock = vi.fn(() => Promise.resolve())
 const currentRouteMock = vi.fn(() => ({ path: '/users/42' }))
 const currentPathMock = vi.fn(() => '/users/42')
+const visitMock = vi.fn(() => Promise.resolve('committed'))
+let matched: Partial<RouteRecord>[] = []
 const routerStub = {
   replace: replaceMock,
+  _visit: visitMock,
+  _routeAtPath: () => ({ matched }),
   currentRoute: currentRouteMock,
-  // `_currentPath` is the router's internal base-stripped path+search signal.
-  // startClient uses this when present (W13 from #960) to preserve query
-  // strings on SPA cold-start without double-prepending the base prefix.
+  // The router's internal base-stripped path+search signal.
   _currentPath: Object.assign(currentPathMock, { peek: () => '/users/42' }),
   // The SSR path waits for the matched chain and its data before it mounts
   // (`_beforeHydration`).
@@ -74,6 +76,8 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>'
   delete (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
   replaceMock.mockClear()
+  visitMock.mockClear()
+  matched = []
   hydrateLoaderDataMock.mockClear()
   currentPathMock.mockClear()
   // The current mock returns '/users/42' from _currentPath; just rebind
@@ -97,18 +101,19 @@ describe('startClient — loader integration', () => {
 
     expect(hydrateLoaderDataMock).toHaveBeenCalledTimes(1)
     expect(hydrateLoaderDataMock.mock.calls[0]?.[1]).toBe(ssrData)
-    // No SPA cold-start router.replace — SSR data path skips it
-    expect(replaceMock).not.toHaveBeenCalled()
+    // The server has run the middleware of this page.
+    expect(visitMock).not.toHaveBeenCalled()
   })
 
-  it('kicks off loaders on SPA cold start (no SSR loader data)', async () => {
+  it.each([true, false])('SPA cold start (no SSR loader data): asks for the page only when its middleware is on the server (%s)', async (hasServerMiddleware) => {
     const { startClient } = await import('../client')
+    matched = [{ hasServerMiddleware }]
 
     startClient({ routes: [route] })
 
     expect(hydrateLoaderDataMock).not.toHaveBeenCalled()
-    expect(replaceMock).toHaveBeenCalledTimes(1)
-    expect(replaceMock.mock.calls[0]?.[0]).toBe('/users/42')
+    expect(replaceMock).not.toHaveBeenCalled()
+    expect(visitMock).toHaveBeenCalledTimes(hasServerMiddleware ? 1 : 0)
   })
 
   it('throws when #app container is missing', async () => {

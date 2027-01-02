@@ -4496,7 +4496,7 @@ Where an API wants the signal itself, pass `signalOf(count)`.
 - **Tests:** a test that mounts a route with a `loader` awaits `router.isReady()` before it looks at the page.
 - **`router.isReady()` in a guard or a loader:** take the `await` out. It also waits for the loaders of the first page, so there it would wait for itself.
 - **An `await router.replace(location.pathname)` at the start**, there only to run the first loaders, can go. If it stays, they still run once.
-- **Page views counted in `afterEach`:** `startClient` of `@pyreon/server` in an empty container does not call it for the first page any more. Count that one yourself.
+- **Page views counted in `afterEach`:** `startClient` of `@pyreon/server` in an empty container does not call it for the first page any more. Count that one yourself until you are on 0.64, where the hook runs for the first page of every app.
 
 A loader that returns nothing has loaded: the route shows its page, and not the `errorComponent`.
 
@@ -4864,7 +4864,7 @@ The codemod `router-guard-order` changes nothing and lists the places to read. *
   ```
 
 - **A `beforeEnter` of a parent that checks what a child loads.** Move the check into the child, behind the step that loads: `middleware: [loadTeam, () => !team()?.isLocked]`.
-- **A global guard that counts visits** also runs for a page that the route then refuses. Count in `afterEach`, and count the first page when the app starts, because `afterEach` does not run for it.
+- **A global guard that counts visits** also runs for a page that the route then refuses. Count in `afterEach`, and count the first page when the app starts, because `afterEach` does not run for it before 0.64.
 - **`beforeLeave` of a layout, and `onBeforeRouteLeave()` in one,** ask when the layout is left, not for another page inside it. A new value of a path param of the layout leaves it too: `/teams/1` to `/teams/2` ([every case](/docs/router#guard-execution-order)). To ask for every page, use a global guard:
 
   ```ts

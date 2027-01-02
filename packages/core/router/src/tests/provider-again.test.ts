@@ -207,6 +207,40 @@ describe('the provider comes back', () => {
   })
 })
 
+describe('the fragment of the address', () => {
+  const again = {
+    'resetScope()': () => resetScope('user'),
+    'a provider that comes back': (router: RouterInstance, shown: { leave: () => void }) => (shown.leave(), put(view(router))),
+  }
+
+  it.each(
+    (['history', 'hash', 'memory'] as const).flatMap((mode) =>
+      ['', '?page=2'].flatMap((query) =>
+        ['opened there', 'after a click'].flatMap((how) => (Object.keys(again) as (keyof typeof again)[]).map((what) => [mode, query, how, what] as const)),
+      ),
+    ),
+  )('stays as it is, however often the page loads again (%s, query "%s", %s, %s)', async (mode, query, how, what) => {
+    const address = `/orders${query}#two`
+    const isClicked = how === 'after a click'
+    window.history.replaceState(null, '', `${mode === 'hash' ? '/#' : ''}${isClicked ? '/other' : address}`)
+    undo.push(() => window.history.replaceState(null, '', '/'))
+    const { router, loads } = make({ mode, initialEntries: mode === 'memory' ? [isClicked ? '/other' : address] : undefined } as Partial<RouterOptions>)
+    undo.push(() => router.destroy())
+    let shown = put(view(router))
+    await settle()
+    if (isClicked) await router.push(address)
+    const before = [window.location.pathname + window.location.search + window.location.hash, 'two', '/orders']
+    if (mode !== 'memory') expect(before[0]).toBe(`${mode === 'hash' ? '/#' : ''}${address}`)
+    for (let nth = 2; nth < 5; nth++) {
+      shown = ((await again[what](router, shown)) as typeof shown | undefined) ?? shown
+      await settle()
+      const { hash, path } = router.currentRoute()
+      expect([window.location.pathname + window.location.search + window.location.hash, hash, path]).toEqual(before)
+      expect([shown.text(), loads.mock.calls.length]).toEqual(['orders: three', nth])
+    }
+  })
+})
+
 describe('a navigation of the app goes first', () => {
   it('push, then the provider: the target is shown, loaded once', async () => {
     const { router, loads, guard } = await left('/other')
@@ -353,12 +387,14 @@ describe('the last provider ends what is under way', () => {
     router.afterEach(seen)
     const page = put(view(router))
     await settle()
+    // The first page.
+    expect(seen).toHaveBeenCalledTimes(1)
     void router.push('/orders', { viewTransition: true })
     await vi.waitFor(() => expect(started).toHaveBeenCalled())
     page.leave()
     await callBack()
     await settle()
-    expect([router.currentRoute().path, seen.mock.calls.length]).toEqual(['/other', 0])
+    expect([router.currentRoute().path, seen.mock.calls.length]).toEqual(['/other', 1])
   })
 
   it('a first load that rejects afterwards: no failure, and the next provider shows its page', async () => {

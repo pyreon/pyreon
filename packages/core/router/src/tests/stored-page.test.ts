@@ -5,7 +5,7 @@
 import { h } from '@pyreon/core'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, defineSearch, lazySearch, type Router, type RouteRecord, type RouteSearch, RouterProvider, RouterView, useLoaderData, useRoute, useSearch } from '../index'
+import { createRouter, defineSearch, lazySearch, type Router, type RouteRecord, type RouterOptions, type RouteSearch, RouterProvider, RouterView, useLoaderData, useRoute, useSearch } from '../index'
 import { _hydrateStored, _otherQuery, _storedQuery } from '../stored-page'
 import { hydrateLoaderData } from '../loader'
 import type { RouterInstance } from '../types'
@@ -114,12 +114,14 @@ describe('_storedQuery: the shortest query that means the same', () => {
 describe('_hydrateStored: the browser at another address than the page was rendered for', () => {
   let router: Router | null = null
   let cleanup: (() => void) | null = null
+  let options: Partial<RouterOptions> = {}
 
   afterEach(() => {
     cleanup?.()
     router?.destroy()
     router = null
     cleanup = null
+    options = {}
   })
 
   const loader = vi.fn(({ search }: { search: { page: number } }) => `rows of ${search.page}`)
@@ -149,7 +151,7 @@ describe('_hydrateStored: the browser at another address than the page was rende
     const node = container.querySelector('p')!
     seen.length = 0
     loader.mockClear()
-    router = createRouter({ routes: pages, mode: 'history' })
+    router = createRouter({ ...options, routes: pages, mode: 'history' })
     const app = h(RouterProvider, { router }, h(RouterView, null))
     const other = _otherQuery()
     const hydrate = () => hydrateRoot(container, app)
@@ -176,6 +178,48 @@ describe('_hydrateStored: the browser at another address than the page was rende
     expect(container.textContent).toBe('3 - rows of 3')
     expect(container.querySelector('p')).toBe(node)
     expect(location.search).toBe('?page=3')
+  })
+
+  describe('`afterEach` is told of the page once', () => {
+    const heard = (): string[] => {
+      const said: string[] = []
+      options = { afterEach: [(to, from) => void said.push(`${to.path} ${JSON.stringify(to.query)} from ${from.matched.length > 0 ? JSON.stringify(from.query) : 'nowhere'}`)] }
+
+      return said
+    }
+
+    it.each([
+      ['/list?page=3', '/list {"page":"3"} from nowhere'],
+      ['/list?ref=mail', '/list {"ref":"mail"} from nowhere'],
+      ['/shown?page=3', '/shown {"page":"3"} from nowhere'],
+    ])('with the query of the address: %s', async (address, said) => {
+      const all = heard()
+      open(address, '', '1 - rows of 1', data)
+      await settle(10)
+      expect(all).toEqual([said])
+      await router!.push('/plain')
+      expect(all).toHaveLength(2)
+    })
+
+    it('with the query that it was stored at, when that page stays', async () => {
+      const all = heard()
+      const { container } = open('/list?page=3', '', '1 - rows of 1', data)
+      router!.beforeEach((to) => to.query.page !== '3')
+      await settle(10)
+      expect(container.textContent).toBe('1 - rows of 1')
+      expect(all).toEqual(['/list {} from nowhere'])
+    })
+
+    it.each([
+      ['a page that is there at once counts as the first one', '/plain', ['/plain {} from nowhere']],
+      ['a page that loads leaves the stored one', '/old', ['/list {} from nowhere', '/old {} from {}']],
+    ])('when another page is opened meanwhile: %s', async (_, next, said) => {
+      const all = heard()
+      open('/list?page=3', '', '1 - rows of 1', data)
+      await router!.push(next)
+      await settle(10)
+      expect(all).toEqual(said)
+    })
   })
 
   it.each(['/list?page=3#row', '/list?ref=mail#row', '/plain?ref=mail#row'])('keeps the fragment: %s', async (address) => {

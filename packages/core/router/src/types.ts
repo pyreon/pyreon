@@ -49,7 +49,7 @@ export type ExtractParams<T extends string> = T extends `${string}:${infer Param
  * }
  */
 export interface RouteMeta {
-  /** Sets document.title on navigation */
+  /** The title of the document while the page shows: since 0.64 also for the first page. */
   title?: string
   /** Page description (for meta tags) */
   description?: string
@@ -619,6 +619,9 @@ interface RouteFields<TPath extends string> {
    * `hasServerLoader`. On the server it runs exactly like `loader` (full
    * `LoaderContext`, incl. `request` during SSR). A record must not have
    * BOTH — zero's scanner fails the build with the fix spelled out.
+   *
+   * On a record you write yourself, use `loader`: the browser does not run a
+   * `serverLoader`, and says so in development (since 0.64).
    */
   serverLoader?: RouteLoaderFn
   /**
@@ -771,7 +774,7 @@ export interface RouterOptions {
    * createRouter({ routes, beforeEach: [(to) => to.path !== '/admin' || isAdmin()] })
    */
   beforeEach?: NavigationGuard[]
-  /** Hooks run after every committed navigation. Same contract as `router.afterEach(hook)`, which appends. */
+  /** Hooks run after every page that is shown in the browser, since 0.64 after the first one too. Same contract as `router.afterEach(hook)`, which appends. */
   afterEach?: AfterEachHook[]
   /**
    * Where the location lives:
@@ -1019,7 +1022,10 @@ export interface Router<TNames extends string = string> {
   go(delta: number): void
   /** Register a global before-navigation guard. Returns an unregister function. */
   beforeEach(guard: NavigationGuard): () => void
-  /** Register a global after-navigation hook. Returns an unregister function. */
+  /**
+   * Register a hook that runs after every page that is shown in the browser: since 0.64 after the first one too, once,
+   * when it is mounted. `from` has no records then (`from.matched` is empty). Returns an unregister function.
+   */
   afterEach(hook: AfterEachHook): () => void
   /** Current resolved route (reactive signal) */
   readonly currentRoute: () => ResolvedRoute
@@ -1252,18 +1258,25 @@ export interface RouterInstance extends Router {
   /**
    * What is on the screen. `page`: a view has shown a page, or a navigation has committed. A record: a view shows the error of
    * that one, in the place of its page. `drawn`: the page that the server drew, until the views take it over
-   * (`_beforeHydration`). Not set: no page has been shown.
+   * (`_beforeHydration`). Empty, or not set: no page has been shown, by a view that is there, or because there is none.
    */
-  _shows?: 'page' | 'drawn' | RouteRecord | undefined
+  _shows?: 'page' | 'drawn' | '' | RouteRecord | undefined
+  /** The app is not mounted yet (`_beforeHydration`): a page that comes meanwhile is told to `afterEach` when a view shows it. */
+  _isHeld?: boolean
+  /** The page on the screen was stored for another query, and the one of the address is on its way (`_hydrateStored`). */
+  _isStored?: boolean
+  /** A view shows a page, or its error. The first of them in a browser is told to `afterEach`, when no navigation has brought it. */
+  _show(what: 'page' | 'drawn' | RouteRecord): void
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**
    * Load the page at the current path in the state of the first load, its error
    * page included: for `resetScope()`, which took it away, for `_enter()`, and
    * when a navigation has ended since with nothing shown.
-   * Never rejects.
+   * Never rejects. `isFirst`: nothing was shown before. `afterEach` runs unless
+   * its hooks have heard of this page before it was taken away.
    */
-  _visit(): Promise<NavigationResult>
+  _visit(isFirst?: boolean): Promise<NavigationResult>
   /**
    * A provider shows the router again after `destroy()`: load its page, unless
    * a navigation has or does. While a reset runs, that waits for its end like
