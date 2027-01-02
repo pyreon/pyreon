@@ -60,6 +60,7 @@ export type {
   SignalDeclSpec,
   SignalSpec,
   CallSite,
+  ContainerState,
   DeclEmitter,
   DeclValueBinding,
   DeclLifecycle,
@@ -157,6 +158,8 @@ export { cloneIr } from './source-location'
 export { forEachExpr } from './expr-walk'
 export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'
 export { accessorBody } from './block-accessor-lift'
+export { requireNativeMember } from './container-members'
+export { knownEntries, knownValue } from './known-entries'
 export { PRESSED_STATE_IDENT, styleUsesPressedState } from './style-to-native'
 export { unconsumedSlotWarning } from './jsx-slot-attrs'
 export { isNumericLiteralOrNegation, substituteIdentifier } from './expr-utils'

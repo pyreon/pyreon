@@ -150,7 +150,8 @@ function collectUsage(program: Node): Usage {
   return { tags, calls }
 }
 
-function containsJsx(node: Node): boolean {
+/** Whether the parsed `node` has an element in it. */
+export function containsJsx(node: Node): boolean {
   let found = false
   const visit = (n: Node): void => {
     if (found || !n || typeof n !== 'object') return

@@ -104,7 +104,7 @@ export function Hello() {
     expect(kotlin.code).not.toContain('fallbackLocale =')
   })
 
-  it('warns + falls through to silent-drop on non-literal config', () => {
+  it('a config without a locale is named, and declares nothing', () => {
     const source = `
 import { createI18n } from '@pyreon/i18n/core'
 const cfg: any = {}
@@ -118,7 +118,6 @@ export function App() {
       w.includes('createI18n declaration `i18n`'),
     )
     expect(i18nWarning).toBeDefined()
-    // No PyreonI18n line in emit (silent-drop preserved).
     expect(swift.code).not.toContain('PyreonI18n(')
   })
 

@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const RECIPE = `
@@ -80,7 +80,7 @@ export function App() {
     )
     expect(aliased.code).toContain('PyreonI18n(locale: PyreonLocales.match(PyreonLocales.preferred(), ["en", "cs"], "en")')
 
-    const local = transform(
+    const local = transformOrRefusal(
       `import { createI18n } from '@pyreon/i18n'
 import { Text } from '@pyreon/primitives'
 function matchLocale(a: string[], b: string[], c: string): string { return c }
@@ -94,8 +94,8 @@ export function App() {
     expect(local.warnings.some((w) => w.includes('createI18n declaration `i18n`') && w.includes('matchLocale'))).toBe(true)
   })
 
-  it('any other non-literal locale keeps the named decline, unchanged', () => {
-    const r = transform(
+  it('any other non-literal locale is named, and stops the build', () => {
+    const r = transformOrRefusal(
       `import { createI18n } from '@pyreon/i18n'
 import { Text } from '@pyreon/primitives'
 export function App(props: { start: string }) {
@@ -166,8 +166,8 @@ export function App(${params}) {
     ]
     it.each(declined)('%s: named and declined on BOTH targets, never emitted into the initializer', (_name, source, named) => {
       for (const target of ['swift', 'kotlin'] as const) {
-        const r = transform(source, { target })
-        expect(r.code, target).not.toContain('PyreonI18n(')
+        const r = transformOrRefusal(source, { target })
+        expect(r.refused, target).toMatch(/`i18n` is read in App, but its declaration/)
         const warning = r.warnings.find((w) => w.includes('`locale: matchLocale(…)` needs'))
         expect(warning, `${target}: ${r.warnings.join('\n')}`).toBeDefined()
         expect(warning).toContain(named)

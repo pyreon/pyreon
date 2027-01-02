@@ -238,8 +238,8 @@ The same API is backed by a runtime shipped as Swift and Kotlin source.
 | `@pyreon/auth` | useOidc(&#123; issuer, clientId, redirectUri, nativeRedirectUri &#125;) lowers to the native OIDC session (PyreonOidcAuth): system browser, PKCE, ID-token verification, Keychain/Keystore persistence. |
 | `@pyreon/form` | useForm(&#123; initialValues &#125;) lowers to a native form controller over the form runtime. |
 | `@pyreon/hooks` | the device/data hooks (useFetch/useAuth/useCamera/…) lower onto ~30 co-located native service runtimes. |
-| `@pyreon/i18n` | createI18n(&#123; locale, messages &#125;) lowers to a native PyreonI18n container with baked dictionaries. |
-| `@pyreon/machine` | createMachine(config) lowers to a native state machine over the machine runtime. |
+| `@pyreon/i18n` | createI18n(&#123; locale, messages &#125;) lowers to a native PyreonI18n container with baked dictionaries: one for the app at the top level of a file, one for each component inside it. |
+| `@pyreon/machine` | createMachine(config) lowers to a native state machine over the machine runtime: one for the app at the top level of a file, one for each component inside it. |
 | `@pyreon/permissions` | usePermissions(grants) lowers to a native PyreonPermissions container over the permissions runtime. |
 | `@pyreon/query` | useQuery&lt;T&gt;(() =&gt; (&#123; queryKey, queryFn, staleTime &#125;)) lowers to a native PyreonQuery over the query runtime, and useMutation&lt;T&gt;(endpoint.mutation()) to a native PyreonMutation whose mutate / mutateAsync build the request at the call site from runtime values. |
 | `@pyreon/sized-map` | ships a co-located native bounded-map runtime used by the data packages. |

@@ -1636,6 +1636,7 @@ export function emitKotlin(
   for (const e of enums) if (!e.external) parts.push(emitKotlinEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitKotlinStruct(s))
   _signalNames = new Set(_moduleStateNamesKt)
+  for (const item of itemsInSlot(moduleItems, 'instances')) parts.push(...lowerPluginItem(item, 'kotlin', () => kotlinEmitContext(0)))
   if (moduleState.length > 0) parts.push(emitKotlinModuleState(moduleState))
   for (const md of moduleDecls) parts.push(emitJudged(md, () => emitKotlinModuleDecl(md)))
   // File-scope items declared before free helper functions.
@@ -2458,6 +2459,7 @@ let _effectFileKt: EffectFile = NO_FILE
 
 function kotlinEffectRead(r: EffectRead): string {
   if (r.kind === 'state') return `${r.file.stateOwner}.${kotlinIdent(r.decl.name)}`
+  if (r.kind === 'container') return `${kotlinIdent(r.name)}.${r.property}`
   if (r.kind === 'item') return lowerItemRead(r.item, r.expr, 'kotlin', () => kotlinEmitContext(0)) ?? ''
 
   return emitKotlinExpr(r.expr, 0)

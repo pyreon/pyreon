@@ -27,8 +27,8 @@
  * is never a module-level cache.
  */
 import { platform } from 'node:os'
-import { isAbsolute, resolve, sep } from 'node:path'
-import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { freshDiskReader, isAppImport, isRelative, resolveJson, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
 import { FUNCTIONS } from './name-table'
 import { unwrapTypeLayers } from './plugin-ast'
@@ -108,6 +108,8 @@ export interface ModuleIndex {
   compiles(path: string): boolean
   /** The app module `spec` names from `fromFile`: relative or a `tsconfig` path alias. `undefined` for a package. */
   resolve(fromFile: string, spec: string): { path: string; source: string } | undefined
+  /** The `.json` file `spec` names from `fromFile`, with its text. */
+  resolveJson(fromFile: string, spec: string): { path: string; source: string } | undefined
   /** Whether `spec` names an app module (relative, or claimed by a path alias), whether or not it is found. */
   isAppImport(fromFile: string, spec: string): boolean
   /** `path` as `view` reads it (Swift's reserved-name rename applied), once per view. */
@@ -162,6 +164,23 @@ export function compareBuildPaths(a: string, b: string): number {
   if (la !== lb) return la < lb ? -1 : 1
 
   return ka < kb ? -1 : ka > kb ? 1 : 0
+}
+
+/** Where the file at `path` is among those of the build, the same on every machine. A file compiled alone has its name only. */
+export function placeInBuild(path: string, index: ModuleIndex | undefined): string {
+  const files = index?.compiledModules ?? []
+  // As the build spells it: an import can write the letters of a path in another case.
+  const file = files.find((one) => pathKey(one) === pathKey(path))
+
+  return file === undefined ? basename(path) : relative(folderOf(files), file).split(sep).join('/')
+}
+
+/** The folder that holds all of `files`. */
+function folderOf(files: readonly string[]): string {
+  let folder = dirname(files[0]!)
+  for (const file of files) while (relative(folder, file).split(sep)[0] === '..') folder = dirname(folder)
+
+  return folder
 }
 
 /** `read`, asked once for each path: every step of a build looks its imports up, and sees the same text of a file. */
@@ -225,6 +244,7 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
     otherModules: Object.freeze((options.otherModules ?? []).map((p) => resolve(p))),
     compiles: (path) => (compiledKeys === undefined ? isCompiledModule(path) : compiledKeys.has(pathKey(path))),
     resolve: (fromFile, spec) => resolveModule(fromFile, spec, readModule),
+    resolveJson: (fromFile, spec) => resolveJson(fromFile, spec, readModule),
     isAppImport: (fromFile, spec) => isAppImport(fromFile, spec, readModule),
     source: read,
     parsed,
@@ -294,8 +314,9 @@ function importGraph(index: ModuleIndex, view: SourceView, body: (p: string) => 
       for (const sp of imp.specifiers as Node[]) {
         if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !used.has(sp.local.name)) continue
         const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
-        const found = index.resolveExport(mod.path, exportName, view)
-        if ('reason' in found || pathKey(found.path) === pathKey(file)) continue
+        const answer = index.resolveExport(mod.path, exportName, view)
+        const found = 'reason' in answer ? answer.declaredAt : answer
+        if (found === undefined || pathKey(found.path) === pathKey(file)) continue
         const names = out.get(pathKey(found.path)) ?? new Set<string>()
         names.add(found.name)
         out.set(pathKey(found.path), names)
@@ -370,7 +391,8 @@ function findExport(
     for (const stmt of stmts) {
       if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
       const found = scope.follow(stmt.source.value, exportName)
-      if (!('reason' in found)) return found
+      // `export const { t } = …` in the file behind the star has no declaration of its own, and the star still passes it on.
+      if (!('reason' in found) || found.declaredAt !== undefined) return found
       // A package's own exports are not read, so the name can be any of theirs.
       packages.push(...(found.standsFor ?? []))
     }
@@ -895,15 +917,24 @@ interface ImportSite {
 }
 
 /**
- * Why a relative import resolved to no module: a data or asset file (`./data.json`) may well exist, but PMTC reads only
- * TypeScript and JavaScript sources, so saying it was not found would send the author looking for a file that is there.
+ * Why a relative import resolved to no module: an asset (`./logo.svg`) may well exist, but PMTC reads only TypeScript,
+ * JavaScript and JSON, so saying it was not found would send the author looking for a file that is there.
  */
 export function notFoundReason(spec: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(spec)?.[1]
 
-  return ext !== undefined && !/^[cm]?[jt]sx?$/.test(ext)
-    ? `is a \`.${ext}\` file, and native code reads only TypeScript and JavaScript modules (a \`.${ext}\` import has no native lowering)`
+  return ext !== undefined && !/^(?:[cm]?[jt]sx?|json)$/.test(ext)
+    ? `is a \`.${ext}\` file, and native code reads only TypeScript, JavaScript and JSON (a \`.${ext}\` import has no native lowering)`
     : 'was not found next to this file'
+}
+
+/** The message for a declaration whose file, at `path`, native code is not made from. */
+function notCompiled({ local, spec }: ImportSite, path: string, what: string): string {
+  const why = isCompiledModule(path)
+    ? `which this build does not compile (it is outside the build's source directory)`
+    : `which the native build does not compile (only \`.tsx\` sources are emitted)`
+
+  return `\`${local}\` is imported from '${spec}', ${why}, so no native file declares the ${what} and every use of it here fails to build. Move it into a \`.tsx\` module the build compiles.`
 }
 
 /** Resolve one import into `out`; returns the warning that names it when native code cannot reach it. */
@@ -925,19 +956,18 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
     return unresolved(notFoundReason(spec))
   }
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
-  if ('reason' in found) return isReadAsPackage(found, site.members, resolution) ? undefined : unresolved(found.reason)
+  const isCompiled = (path: string): boolean => resolution.index.compiles(path)
+  if ('reason' in found) {
+    if (isReadAsPackage(found, site.members, resolution)) return undefined
+    const { declaredAt } = found
+
+    return declaredAt === undefined || quiet || isCompiled(declaredAt.path) ? unresolved(found.reason) : notCompiled(site, declaredAt.path, `value \`${local}\``)
+  }
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
   // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives
   // inlining is named by `inline-hooks.ts` (`remainingImportedHookCalls`), never here.
-  if (quiet && !resolution.index.compiles(found.path)) return undefined
-  if (!resolution.index.compiles(found.path)) {
-    const why = isCompiledModule(found.path)
-      ? `which this build does not compile (it is outside the build's source directory)`
-      : `which the native build does not compile (only \`.tsx\` sources are emitted)`
-
-    return `\`${local}\` is imported from '${spec}', ${why}, so no native file declares the ${what.kind} \`${found.name}\` and every use of it here fails to build. Move it into a \`.tsx\` module the build compiles.`
-  }
+  if (!isCompiled(found.path)) return quiet ? undefined : notCompiled(site, found.path, `${what.kind} \`${found.name}\``)
   if (local !== found.name) {
     return `\`${local}\` is imported from '${spec}' under another name than the ${what.kind} \`${found.name}\` it binds; an app's files compile into one Swift module / Kotlin package, where a declaration has ONE name, so the native emit cannot reach it as \`${local}\`. Import it under its declared name \`${found.name}\` (through any \`export { … as … }\` or default export on the way, too).`
   }

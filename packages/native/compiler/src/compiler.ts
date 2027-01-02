@@ -14,6 +14,10 @@ import { scanStateOf } from './module-scan'
 import { authorsNames, inOwnNames, nativeNames, ownName, restoreAuthorsNames } from './own-names'
 import { parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
+import { readSharedParts } from './shared-parts'
+import { writeJsonImports } from './json-imports'
+import { writeTakenNames } from './taken-apart'
+import { leaveOutUnread } from './unread-constants'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
 import type { GuardImport, GuardRead, GuardReads } from './guard-reach'
@@ -42,6 +46,7 @@ import {
 } from './plugin'
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
+import { isSharedInstance } from './registry-lookup'
 import { layoutNames } from './route-ir-helpers'
 import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
@@ -134,6 +139,8 @@ interface FileNames {
   /** The types that have another name in `source`. */
   readonly types: TypeRename | undefined
   readonly reserved: SwiftReservedRename | undefined
+  /** The constants that the steps before the parse wrote: native code needs one only where it reads it. */
+  readonly made: ReadonlySet<string>
 }
 
 /** Whether the output is Swift that is compiled beside the runtime's own sources, whose names an app must not take. */
@@ -148,19 +155,22 @@ interface Reading {
 }
 
 /**
- * Every later pass, and every plugin, sees the source with its names for native code. A name that an app module only
- * passes on from a package is imported from that package first. Then each type gets its one name in the app. Swift: a user
- * type named like a name the runtime sources spell bare shadows it inside the app target, so it is renamed as well. An
- * import of an app module is renamed with what it names, including one through a `tsconfig` path alias the index resolves.
+ * Every later pass, and every plugin, sees the source with its names for native code. First each name reads as what it
+ * stands for: one that an app module only passes on from a package is imported from that package, and the data of a
+ * `.json` file, a part of a shared instance and a name of a top-level pattern are written out. Then each type gets its one
+ * name in the app. Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target,
+ * so it is renamed as well. An import of an app module is renamed with what it names, including one through a `tsconfig`
+ * path alias the index resolves.
  */
 function namesOfFile(source: string, filename: string | undefined, { target, runtimeSource, index, types }: Reading): FileNames {
   const enabled = renamesReserved(target, runtimeSource)
   const isAppImport = filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
-  const direct = importPassedOnNamesDirectly(source, filename, index)
-  const typed = types === undefined ? undefined : withNativeTypeNames(direct, filename, types, index)
-  const reserved = enabled ? renameSwiftReservedNames(typed?.code ?? direct, filename, isAppImport) : undefined
+  const withData = writeJsonImports(importPassedOnNamesDirectly(source, filename, index), filename, index)
+  const direct = writeTakenNames({ source: readSharedParts(withData.source, source, filename, index), made: withData.made }, filename)
+  const typed = types === undefined ? undefined : withNativeTypeNames(direct.source, filename, types, index)
+  const reserved = enabled ? renameSwiftReservedNames(typed?.code ?? direct.source, filename, isAppImport) : undefined
 
-  return { enabled, source: reserved?.code ?? typed?.code ?? direct, types: typed, reserved }
+  return { enabled, source: reserved?.code ?? typed?.code ?? direct.source, types: typed, reserved, made: direct.made }
 }
 
 /**
@@ -220,9 +230,12 @@ function parseWithSiblings(
   const ownTypes = new Set([...module.structs.map((st) => st.name), ...module.enums.map((e) => e.name)])
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
+  const instances = module.moduleItems.filter((item) => item.external !== true && isSharedInstance(item))
+  const visible = moduleVisibleNames(source, filename, resolution, new Set([...module.moduleDecls, ...instances].map((declared) => authorsNames(declared.name))))
+  for (const item of instances) if (visible.has(authorsNames(item.name))) item.visible = true
   module.crossFile = {
     // A type has the author's name, and a value under the same one an own name.
-    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => authorsNames(md.name))))].flatMap((name) => (module.ownNames?.has(name) ? [name, ownName(name)] : [name])),
+    exported: [...visible].flatMap((name) => (module.ownNames?.has(name) ? [name, ownName(name)] : [name])),
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -909,6 +922,7 @@ export function createCompiler<Target extends string = never>(
     const merged = mergedTypeNames(() => module, () => {
       module = runPasses('prepareIR', module)
     })
+    leaveOutUnread(module, fileNames.made, target, parsed.imported.bindings)
     inSourceSpelling(fileNames, () => raiseReachedRefusals(module, target))
     const emitted = withSynthStructSuffix(suffix, () =>
       invoke(backend.owner, 'emit', () => {

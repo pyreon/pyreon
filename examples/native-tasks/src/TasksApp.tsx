@@ -1867,8 +1867,8 @@ function StatsPage() {
   )
 }
 
-// state-tree lowers at MODULE scope only — the mirror of createI18n, which
-// lowers only inside a component. Both were snippet-proven; neither had ever
+// state-tree lowers at MODULE scope only. createI18n lowers in a component and
+// at MODULE scope. Both were snippet-proven; neither had ever
 // run in an app.
 const prefs = model({ state: { compact: false, pageSize: 20 } }).create()
 
@@ -1965,8 +1965,8 @@ const seen = new SizedMap<string, number>({ maxEntries: 8 })
 
 function ToolkitScreen() {
   const navigate = useNavigate()
-  // createI18n lowers only INSIDE a component body — it becomes a `remember {}`
-  // / an @State, which has no meaning at file scope.
+  // createI18n in a component becomes a `remember {}` / an @State of it; at file
+  // scope it is one object for the app.
   const i18n = createI18n({
     locale: 'en',
     messages: {
@@ -1979,9 +1979,9 @@ function ToolkitScreen() {
   // Seeded form: self-contained on every target. `usePermissions([...])` is
   // what PMTC lowers to a PyreonPermissions, and it now needs no provider on
   // the web either — before that, this exact line threw in a browser.
-  // machine: a two-state toggle. `createMachine` lowers only INSIDE a component
-  // body — it becomes a `remember {}` / an @State, which has no meaning at file
-  // scope, the same rule createI18n follows.
+  // machine: a two-state toggle. `createMachine` in a component
+  // becomes a `remember {}` / an @State of it; at file scope it is one object
+  // for the app, the same rule createI18n follows.
   const mode = createMachine({
     initial: 'off',
     states: { off: { on: { TOGGLE: 'on' } }, on: { on: { TOGGLE: 'off' } } },

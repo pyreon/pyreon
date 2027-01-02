@@ -17,7 +17,7 @@
 // - A function whose body is not in the source (one the component gets as a prop) cannot be looked into. When the effect
 //   uses its answer, that is a warning.
 
-import { EffectNames, memberAt, NOTHING, UNKNOWN, type Bound, type Callable, type EffectFile, type FunctionDecl, type Held, type Holder, type Names, type Place } from './effect-names'
+import { EffectNames, memberAt, NOTHING, UNKNOWN, type Bound, type Callable, type Container, type EffectFile, type FunctionDecl, type Held, type Holder, type Names, type Place } from './effect-names'
 import { forEachChildExpr } from './expr-walk'
 import { describeAccess, unwrap } from './value-alias'
 import type { StateDecl } from './module-state'
@@ -31,6 +31,8 @@ export type EffectRead =
   | { readonly kind: 'expr'; readonly expr: ExprIR }
   /** Rooted at an item of a file (`useApp().store.n()`), which the component need not name itself. */
   | { readonly kind: 'item'; readonly item: ExtModuleItem; readonly expr: CallIR }
+  /** The property of a library's container that all its answers follow: `state` of a machine. */
+  | { readonly kind: 'container'; readonly name: string; readonly property: string }
   /** A module-scope signal or computed. */
   | { readonly kind: 'state'; readonly file: EffectFile; readonly decl: StateDecl }
 
@@ -323,10 +325,20 @@ class EffectWalk {
   }
 
   private callPlace(at: Place, given: readonly Bound[], used: boolean): void {
-    if (this.look.isProp(at) || at.expr.kind === 'call' || this.look.holdsUnknown(at)) {
+    const container = this.look.containerOf(at)
+    if (container !== undefined) this.callContainer(container)
+    else if (this.look.isProp(at) || at.expr.kind === 'call' || this.look.holdsUnknown(at)) {
       if (used) this.unseen(`${describeAccess(at.expr)}()`)
       // `useApp()` is the hook of a store, not one of its values.
     } else if (given.length === 0 && (at.item === undefined || at.expr.kind !== 'identifier')) this.readPlace(at)
+  }
+
+  /** `door()`, `door.matches('open')` and `t('hello')` read one value each: the state, the language. `door.send('CLOSE')` changes it. */
+  private callContainer({ name, method, state, at }: Container): void {
+    const held = { kind: 'place', at } as const
+    const read: EffectRead = { kind: 'container', name, property: state.property }
+    if (method === undefined || state.changedBy?.includes(method) !== true) this.read(held, read)
+    else if (!this.inComputed) this.record('writes', held, read)
   }
 
   /** `given` is handed to something that is not in the source. */
@@ -347,10 +359,16 @@ class EffectWalk {
       met.add(key)
       if (held.kind === 'function') this.go(held, each, used)
       else if (held.kind === 'state') this.readState(held)
-      else if (held.kind === 'place' && this.look.isSignal(held.at)) this.readPlace(held.at)
+      else if (held.kind === 'place') this.callGivenPlace(held.at)
       // `{ onSuccess: () => … }` answers an event.
       else if (held.kind === 'holder') this.callGiven(this.look.partsOf(held, undefined, (field) => /^on[A-Z]/.test(field)), each, used, met)
     }
+  }
+
+  private callGivenPlace(at: Place): void {
+    const container = this.look.containerOf(at)
+    if (container !== undefined) this.callContainer(container)
+    else if (this.look.isSignal(at)) this.readPlace(at)
   }
 
   /** Go into `f`, called with `given`. A call that was walked before adds nothing, unless a name holds something new since. */

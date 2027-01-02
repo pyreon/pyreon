@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { batch, computed, effect, signal, untrack } from '../../../../core/reactivity/src/index'
+import { createI18n } from '../../../../fundamentals/i18n/src/create-i18n'
+import { createMachine } from '../../../../fundamentals/machine/src/machine'
 import { model } from '../../../../fundamentals/state-tree/src/index'
 import { defineStore } from '../../../../fundamentals/store/src/index'
 import { effectUse } from '../effect-deps'
@@ -20,6 +22,8 @@ import { batch, computed, effect, signal, untrack } from '@pyreon/reactivity'
 import { onMount } from '@pyreon/core'
 import { defineStore } from '@pyreon/store'
 import { model } from '@pyreon/state-tree'
+import { createI18n } from '@pyreon/i18n'
+import { createMachine } from '@pyreon/machine'
 `
 
 /** A component with one effect. `n` is the value that changes: a signal of the component, unless `props` or `top` has it. */
@@ -75,6 +79,8 @@ async function runsAgainOnTheWeb(shape: Shape): Promise<boolean> {
     '@pyreon/core': { onMount: (run: () => void) => mounts.push(run) },
     '@pyreon/store': { defineStore },
     '@pyreon/state-tree': { model },
+    '@pyreon/i18n': { createI18n },
+    '@pyreon/machine': { createMachine },
   }
   const loaded: Record<string, Record<string, unknown>> = {}
   const load = (file: string, source: string): Record<string, unknown> => {
@@ -141,6 +147,31 @@ const LOAD = 'const load = async () => 1'
 const RUN = '{ run: (f: () => number) => void }'
 const ITEM = 'interface Item { size: number; next?: Item; left?: Item; right?: Item }'
 const FIRST = 'const first: Item = { size: 1, next: { size: 2 } }'
+
+const DOOR = `const door = createMachine({ initial: 'closed', states: { closed: { on: { PRESS: 'open' } }, open: { on: { SHUT: 'closed', LOCK: 'closed' } } } })`
+const PRESSED = `onMount(() => { door.send('PRESS') })`
+const TEXTS = `const i18n = createI18n({ locale: 'en', messages: { en: { hello: 'Hello', books_other: '{{count}} books' }, cs: { hello: 'Ahoj', books_other: '{{count}} knih' } } })`
+const SPOKEN = `onMount(() => { i18n.locale.set('cs') })`
+
+/** What an effect can ask a machine or an i18n instance: every answer follows the one state behind it, and is another number after the change. */
+const ASKED: Record<string, readonly [made: string, change: string, asked: string, trigger: string]> = {
+  'the state of a machine': [DOOR, PRESSED, 'door().length', 'door.state'],
+  'whether a machine is in a state': [DOOR, PRESSED, "door.matches('open') ? 1 : 0", 'door.state'],
+  'whether a machine can': [DOOR, PRESSED, "door.can('PRESS') ? 1 : 0", 'door.state'],
+  'the next events of a machine': [DOOR, PRESSED, 'door.nextEvents().length', 'door.state'],
+  'the language': [TEXTS, SPOKEN, "i18n.locale() === 'en' ? 1 : 0", 'i18n.locale'],
+  'a text': [TEXTS, SPOKEN, "i18n.t('hello').length", 'i18n.locale'],
+  'a text with values': [TEXTS, SPOKEN, "i18n.t('books', { count: 5 }).length", 'i18n.locale'],
+}
+
+const ASKED_SHAPES = Object.fromEntries(
+  Object.entries(ASKED).flatMap(([name, [made, change, asked, trigger]]): [string, Shape][] => [
+    [`${name}, made in the component`, { before: `${made}; ${change}`, effect: `log.set(${asked})`, triggers: [trigger] }],
+    [`${name}, made in the file`, { top: made, before: change, effect: `log.set(${asked})`, triggers: [trigger] }],
+    [`${name}, asked by a function of the file`, { top: `${made}\nfunction ask(): number { return ${asked} }`, before: change, effect: 'log.set(ask())', triggers: [trigger] }],
+    [`${name}, in a computed`, { top: `${made}\nfunction ask(): number { return ${asked} }`, before: `${change}; const answer = computed(() => ask())`, effect: 'log.set(answer())', triggers: ['answer'] }],
+  ]),
+)
 
 /** The effect reads it while it runs itself. */
 const RUNS_AGAIN: Record<string, Shape> = {
@@ -307,6 +338,8 @@ const RUNS_AGAIN: Record<string, Shape> = {
 
 /** Something else runs it, later or never. */
 const DOES_NOT: Record<string, Shape> = {
+  'an event that is sent to a machine': { before: `${DOOR}; ${PRESSED}`, effect: "door.send('PRESS')" },
+  'a machine that is asked later': { top: DOOR, before: PRESSED, effect: "setTimeout(() => { if (door.matches('open')) log.set(1) }, 1)" },
   'setTimeout': { effect: 'setTimeout(() => { log.set(n()) }, 1)' },
   'setTimeout with a function of the component': { before: 'const f = () => { log.set(n()) }', effect: 'setTimeout(f, 1)' },
   'setTimeout inside a function that is called': { before: 'const soon = () => { setTimeout(() => { log.set(n()) }, 1) }', effect: 'soon()' },
@@ -376,7 +409,7 @@ const ONLY_NATIVELY: Record<string, Shape> = {
 const TARGETS = ['swift', 'kotlin'] as const
 
 describe('an effect runs again when something it read while it ran itself changes', () => {
-  describe.each(Object.entries(RUNS_AGAIN))('%s', (_, shape) => {
+  describe.each([...Object.entries(RUNS_AGAIN), ...Object.entries(ASKED_SHAPES)])('%s', (_, shape) => {
     it('web', async () => expect(await runsAgainOnTheWeb(shape)).toBe(true))
     it.each(TARGETS)('%s', (target) => expect(natively(shape, target)).toEqual({ triggers: shape.triggers ?? ['n'], warnings: [] }))
   })
@@ -465,6 +498,27 @@ describe('an effect that writes the signal of the file that it reads', () => {
 
     expect(warnings).toEqual([])
     expect(code).toContain('Settle()')
+  })
+})
+
+describe('an effect that sends an event to the machine it asks', () => {
+  it.each(TARGETS)('%s: settles in one step', (target) => {
+    const { code, warnings } = transform(sourceOf({ top: DOOR, effect: "if (door() === 'closed') door.send('PRESS')" }), { target })
+
+    expect(warnings).toEqual([])
+    expect(code).toContain('Settle()')
+  })
+})
+
+describe('a machine that the component hides from its effect', () => {
+  const hides = (top: string): Shape => ({ top: `${top}\nfunction isOpen(): boolean { return door.matches('open') }`, before: 'const door = signal(0)', effect: 'if (isOpen()) log.set(door())' })
+
+  it.each(TARGETS)('%s: has a name of its own, which the effect follows', (target) => {
+    expect(natively(hides(DOOR), target)).toEqual({ triggers: [expect.stringMatching(/^pyreonShared_\w+\.state$/), 'door'], warnings: [] })
+  })
+
+  it.each(TARGETS)('%s: is named where other files read it under the same name', (target) => {
+    expect(() => natively(hides(`export ${DOOR}`), target)).toThrow(/Component App: effect\(\) calls a function that reads `door` of its file, and the component calls something else `door`/)
   })
 })
 

@@ -18,7 +18,8 @@
  *     `ParseContext.requests`, so a fact crosses plugins with no package edge.
  */
 
-import type { AstNode, ParseContext } from './call-lowering'
+import type { AstNode, DeclEmitter, ParseContext } from './call-lowering'
+import { sharedCallsOf } from './shared-declaration'
 import type { DeclIR, ExprIR, ExtModuleItem, JsxElementIR, JsxFragmentIR } from './types'
 
 /** What a scanner may read and record while the file's top level is walked. */
@@ -248,6 +249,7 @@ type ScanPlugin = {
   readonly requestSources?: readonly RequestSource[] | undefined
   readonly destructureCalls?: readonly string[] | undefined
   readonly componentOnlyCalls?: readonly string[] | undefined
+  readonly decls?: Readonly<Record<string, DeclEmitter>> | undefined
 }
 
 export interface ScanRegistry {
@@ -263,6 +265,8 @@ export interface ScanRegistry {
   readonly destructureCalls: ReadonlySet<string>
   /** Calls that lower only inside a component body (a file-scope declaration of one is reported as misplaced). */
   readonly componentOnlyCalls: ReadonlySet<string>
+  /** Calls whose instance a file can make at its top level (`DeclEmitter.shared`), with the packages each comes from. */
+  readonly sharedCalls: ReadonlyMap<string, readonly string[]>
 }
 
 /** Build the registry from every plugin's scan-side hooks, in plugin order. */
@@ -301,5 +305,6 @@ export function createScanRegistry(plugins: readonly ScanPlugin[]): ScanRegistry
     sources: Object.freeze(sources),
     destructureCalls,
     componentOnlyCalls,
+    sharedCalls: sharedCallsOf(plugins),
   })
 }

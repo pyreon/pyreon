@@ -26,7 +26,9 @@
  */
 
 import type { ThemeTable } from './theme-native'
-import { isJson, type AstNode } from './call-lowering'
+import { isJson, type AstNode, type DeclEmitter } from './call-lowering'
+import type { ReceiverLowering } from './expr-lowering'
+import { sharedItemsOf } from './shared-declaration'
 import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
 import type {
   EmitContext,
@@ -185,11 +187,12 @@ export interface ModuleItemTyping {
 /** Renders one item type, and says how it takes part in the core's cross-cutting passes. */
 export interface ModuleItemEmitter {
   /**
-   * Where this item emits: after ordinary file bindings and before free helpers (`'bindings'`), after helpers (`'models'`, a legacy slot name), then the
+   * Where this item emits: before everything else that has a value (`'instances'`, containers other declarations read
+   * from), after ordinary file bindings and before free helpers (`'bindings'`), after helpers (`'models'`, a legacy slot name), then the
    * plugin DECLARATIONS a file introduces by name before its schemas (`'declarations'` — a feature's schema struct
    * and its binding), then every other data declaration (`'data'`, the default). Items of one slot emit in file order.
    */
-  readonly after?: 'bindings' | 'models' | 'declarations' | 'data' | undefined
+  readonly after?: 'instances' | 'bindings' | 'models' | 'declarations' | 'data' | undefined
   /**
    * Only an item that used to be a closed core array needs this: the name of the array it hashed in
    * (`moduleTag`, the hash that names synthesized structs, hashes each lane's payloads where the array stood).
@@ -370,6 +373,8 @@ type ItemPlugin = {
   readonly name: string
   readonly topLevel?: TopLevelRecognizer | undefined
   readonly items?: Readonly<Record<string, ModuleItemEmitter>> | undefined
+  readonly decls?: Readonly<Record<string, DeclEmitter>> | undefined
+  readonly receivers?: Readonly<Record<string, ReceiverLowering>> | undefined
   readonly methodCalls?: Readonly<Record<string, MethodCallRecognizer>> | undefined
   readonly callExprs?: CallExprRecognizer | undefined
   readonly exprs?: Readonly<Record<string, ExprEmitter>> | undefined
@@ -421,7 +426,8 @@ export function createItemRegistry(plugins: readonly ItemPlugin[]): ItemRegistry
   const finishers: { owner: string; finish: ModuleFinish }[] = []
   for (const plugin of plugins) {
     if (plugin.topLevel !== undefined) topLevel.push({ owner: plugin.name, recognize: plugin.topLevel })
-    if (plugin.items !== undefined) emitters.set(plugin.name, new Map(Object.entries(plugin.items)))
+    const items = { ...sharedItemsOf(plugin), ...plugin.items }
+    if (plugin.items !== undefined || Object.keys(items).length > 0) emitters.set(plugin.name, new Map(Object.entries(items)))
     for (const [method, recognize] of Object.entries(plugin.methodCalls ?? {})) {
       if (method === '*') {
         anyMethodCalls.push({ owner: plugin.name, recognize })

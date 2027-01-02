@@ -1947,6 +1947,7 @@ export function emitSwift(
   for (const e of enums) if (!e.external) parts.push(emitSwiftEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitSwiftStruct(s))
   _signalNames = new Set(_moduleStateNames)
+  for (const item of itemsInSlot(moduleItems, 'instances')) parts.push(...lowerPluginItem(item, 'swift', () => swiftEmitContext(0)))
   if (moduleState.length > 0) parts.push(emitSwiftModuleState(moduleState))
   for (const md of moduleDecls) parts.push(emitJudged(md, () => emitSwiftModuleDecl(md)))
   // File-scope items declared before free helper functions.
@@ -2047,6 +2048,7 @@ function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type:
 
     return { code: `${r.file.stateOwner}.shared.${swiftObservableIdent(r.decl.name)}`, type: known ?? { kind: 'unknown' } }
   }
+  if (r.kind === 'container') return { code: `${swiftIdent(r.name)}.${r.property}`, type: { kind: 'string' } }
   const code = r.kind === 'item' ? lowerItemRead(r.item, r.expr, 'swift', () => swiftEmitContext(0)) : emitSwiftExpr(r.expr, 0)
 
   return { code: code ?? '', type: inferType(r.expr, _activeInferCtx) }
