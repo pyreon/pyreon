@@ -144,7 +144,7 @@ export function S() {
     ['with a height around the list', `<Scroll><Text>h</Text><Panel><Stack style={{ height: 200 }}>${FOR}</Stack></Panel></Scroll>`, ''],
     ['with a height around the component', `<Scroll><Text>h</Text><Stack style={{ maxHeight: 200 }}><Panel>${FOR}</Panel></Stack></Scroll>`, ''],
     ['with an app component around it that caps its children', `<Scroll><Text>h</Text><Clamp><Panel>${FOR}</Panel></Clamp></Scroll>`, ''],
-    ['in a <Scroll> with a height', `<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Panel>${FOR}</Panel></Scroll></Stack>`, ''],
+    ['in a <Scroll> with a height', `<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Panel>${FOR}</Panel></Scroll></Stack>`, 'passed into <Panel> is rendered inside a <Scroll>'],
     ['outside a <Scroll>', `<Stack><Panel>${FOR}</Panel></Stack>`, ''],
   ])('%s', (_label, view, expected) => {
     const w = refusal(`import { Panel } from '@acme/ui'

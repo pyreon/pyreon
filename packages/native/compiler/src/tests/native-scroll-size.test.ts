@@ -1,0 +1,90 @@
+// A `<Scroll>` with a size of its own is a window of that size, and its content scrolls in it. In Compose a modifier wraps
+// the ones after it, so what belongs to the window (size, background, corners) stands before the scroll modifier, and the
+// padding, which scrolls with the content, after it. Written the other way round the size was the one of the content:
+// what did not fit was cut off, and nothing scrolled.
+import { describe, expect, it } from 'vitest'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+
+const HEADER = `import { signal } from '@pyreon/reactivity'
+import { For } from '@pyreon/core'
+import { Scroll, Stack, Text } from '@pyreon/primitives'
+`
+
+/** The modifier of the container that scrolls, and the warnings. */
+const scrolls = (attrs: string, around: (scroll: string) => string = (scroll) => `<Stack>${scroll}</Stack>`) => {
+  const source = `${HEADER}export function S(props: { rows: string[] }) { const size = signal(300); const open = signal(true); return ${around(`<Scroll${attrs}><Text>a</Text><Text>b</Text></Scroll>`)} }`
+  const { code, warnings } = transform(source, { target: 'kotlin', filename: 'S.tsx' })
+
+  return { chain: code.split('\n').find((line) => /(?:vertical|horizontal)Scroll\(/.test(line))?.trim(), warnings }
+}
+const V = '.verticalScroll(rememberScrollState())'
+const H = '.horizontalScroll(rememberScrollState())'
+
+describe('the size of a <Scroll> on Android is the one of its window', () => {
+  it.each([
+    ['a height', ' style={{ height: 300 }}', `.height(300.dp)${V}`],
+    ['a greatest height', ' style={{ maxHeight: 300 }}', `.heightIn(max = 300.dp)${V}`],
+    ['a smallest height', ' style={{ minHeight: 300 }}', `.heightIn(min = 300.dp)${V}`],
+    ['a width', ' style={{ width: 300 }}', `.width(300.dp)${V}`],
+    ['a width and a height', ' style={{ height: 300, width: 200 }}', `.width(200.dp).height(300.dp)${V}`],
+  ])('%s', (_what, attrs, chain) => {
+    expect(scrolls(attrs)).toEqual({ chain: `Column(modifier = Modifier${chain}) {`, warnings: [] })
+  })
+
+  it.each([
+    ['a width', ' style={{ width: 300 }}', `.width(300.dp)${H}`],
+    ['a greatest width', ' style={{ maxWidth: 300 }}', `.widthIn(max = 300.dp)${H}`],
+    ['a height', ' style={{ height: 300 }}', `.height(300.dp)${H}`],
+  ])('across the screen: %s', (_what, attrs, chain) => {
+    expect(scrolls(` axis="horizontal"${attrs}`)).toEqual({ chain: `Row(modifier = Modifier${chain}) {`, warnings: [] })
+  })
+
+  it('a size that depends on a condition, and one that only a signal knows, which has no native form', () => {
+    expect(scrolls(' style={open() ? { height: 300 } : { height: 100 }}').chain).toBe(`Column(modifier = Modifier.height((if (open) 300 else 100).dp)${V}) {`)
+    const { chain, warnings } = scrolls(' style={{ height: size() }}')
+    expect(chain).toBe(`Column(modifier = Modifier${V}) {`)
+    expect(warnings).toEqual([expect.stringContaining('<Scroll style={…}>: inline-style value(s) [height] are not literal')])
+  })
+
+  // The background fills the window and stays where it is, and the padding goes with the content, as on the web.
+  it.each([
+    ['in the style', ' style={{ height: 300, padding: 16, backgroundColor: "#ffffff", borderRadius: 8 }}', `.height(300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFFFFF))${V}.padding(16.dp)`],
+    ['as tokens', ' padding={4} background="surface" radius="md" style={{ height: 300 }}', `.height(300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFFFFF))${V}.padding(16.dp)`],
+    ['a token beside the style', ' background="surface" style={{ height: 300, padding: 12, opacity: 0.5 }}', `.height(300.dp).alpha(0.5f).background(Color(0xFFFFFFFF))${V}.padding(12.dp)`],
+    ['a margin stays outside', ' margin={2} padding={4} style={{ height: 300 }}', `.padding(8.dp).height(300.dp)${V}.padding(16.dp)`],
+    ['a name for tests', ' padding={4} data-testid="list"', `${V}.padding(16.dp).testTag("list")`],
+    ['no size', ' padding={4}', `${V}.padding(16.dp)`],
+  ])('padding and background: %s', (_what, attrs, chain) => {
+    expect(scrolls(attrs).chain).toBe(`Column(modifier = Modifier${chain}) {`)
+  })
+
+  it('an empty one keeps its size', () => {
+    const { code } = transform(`${HEADER}export function S() { return <Stack><Scroll style={{ height: 300 }}></Scroll></Stack> }`, { target: 'kotlin', filename: 'S.tsx' })
+    expect(code).toContain(`Column(modifier = Modifier.height(300.dp)${V}) {}`)
+  })
+
+  it.each([
+    ['in a <Scroll>', (scroll: string) => `<Scroll><Text>top</Text><Stack>${scroll}</Stack></Scroll>`],
+    ['in a row of a list', (scroll: string) => `<For each={props.rows} by={(r) => r}>{(r) => ${scroll}}</For>`],
+  ])('%s one with a height is no scroller without an end', (_where, around) => {
+    const { code, warnings } = transform(`${HEADER}export function S(props: { rows: string[] }) { return ${around('<Scroll style={{ height: 300 }}><Text>a</Text></Scroll>')} }`, { target: 'kotlin', filename: 'S.tsx' })
+    expect(code).toContain(`Column(modifier = Modifier.height(300.dp)${V}) {`)
+    expect(warnings).toEqual([])
+  })
+
+  it('kotlinc and swiftc take every one of them', () => {
+    const windows = [
+      `<Scroll style={{ height: 300, padding: 16, backgroundColor: '#ffffff', borderRadius: 8 }}><Text>a</Text></Scroll>`,
+      `<Scroll axis="horizontal" background="surface" padding={4} style={{ maxWidth: 200 }}><Text>a</Text></Scroll>`,
+      `<Scroll style={open() ? { height: 300 } : { height: 100 }}><Stack><Text>a</Text></Stack></Scroll>`,
+      `<Scroll style={{ maxHeight: 120 }}><Text>title</Text><For each={props.rows} by={(r) => r}>{(r) => <Text>{r}</Text>}</For></Scroll>`,
+    ]
+    const source = `${HEADER}export function S(props: { rows: string[] }) { const open = signal(true); return <Scroll><Text>top</Text>${windows.join('')}</Scroll> }`
+    for (const [target, validate] of [['kotlin', validateKotlin], ['swift', validateSwiftWithStubs]] as const) {
+      const { code, warnings } = transform(source, { target, filename: 'S.tsx' })
+      expect(warnings).toEqual([])
+      const result = validate(code)
+      expect(result.ok, result.error).toBe(true)
+    }
+  })
+})

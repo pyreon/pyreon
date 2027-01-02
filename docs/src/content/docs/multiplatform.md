@@ -469,11 +469,10 @@ An element in between bounds the inner scroller when the emit gives it a
 definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
 vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
 style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
-native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
-`<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
-around it. It does bound the `<Scroll>`'s content: the size sits inside the
-scroll modifier, so a `<For>` anywhere in the content of a `<Scroll style={{ height: 300 }}>`
-is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
+native size and bounds nothing. Since 0.64 a `<Scroll>`'s own size counts too:
+`<Scroll style={{ height: 240 }}>` is a window of that height, wherever it stands,
+and its content scrolls in it, as on the web. It does not bound that content: a
+`<For>` deeper in it has no limit to its height. The content of a `<Modal open>` (a `Dialog`, a window of its own)
 is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
 
 Since 0.64 a `<For>` in such a place is no lazy list on Android. Its rows are laid

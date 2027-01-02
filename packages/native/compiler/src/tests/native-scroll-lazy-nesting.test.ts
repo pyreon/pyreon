@@ -103,15 +103,15 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
       ['alone in it', '<Stack><Scroll>', '</Scroll></Stack>'],
       ['beside a header', '<Stack><Scroll><Text>H</Text>', '</Scroll></Stack>'],
       ['in a <Stack> in it', '<Stack><Scroll><Stack>', '</Stack></Scroll></Stack>'],
-    ])('a <Scroll> in a <Scroll> has the warning of every other one, with a <For> %s', (_label, open, close) => {
-      // The screen still ends the app, and the list is not why: one warning, about the <Scroll>.
+    ])('a <Scroll> in a <Scroll> has the warning of every other one too, with a <For> %s', (_label, open, close) => {
+      // The screen still ends the app, and the list is not why: a warning about the <Scroll>, and one about the rows.
       const { code, warnings } = kotlin(deeper(open, close))
       expect(code).toMatch(ROWS)
       expect(code).not.toContain('LazyColumn')
       const plain = deeper(open, close).replace(/<For[^]*<\/For>/, '<Text>one</Text><Text>two</Text>')
       expect(plain).not.toContain('<For')
-      expect(warnings).toEqual(kotlin(plain).warnings)
-      expect(warnings).toEqual([expect.stringMatching(/^A vertical <Scroll> is rendered inside a <Scroll> that keeps .* throws an IllegalStateException/)])
+      expect(kotlin(plain).warnings).toEqual([expect.stringMatching(/^A vertical <Scroll> is rendered inside a <Scroll> that keeps .* throws an IllegalStateException/)])
+      expect(warnings).toEqual([...kotlin(plain).warnings, expect.stringContaining('builds all its rows at once on Android')])
     })
 
     it('CONTROL: a nested <Stack> with NO <For> anywhere stays silent', () => {

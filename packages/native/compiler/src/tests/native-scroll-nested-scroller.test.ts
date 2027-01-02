@@ -129,7 +129,7 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['a <For> under a <Stack> bounded in only one style branch', inScroll(`<Stack style={show() ? { height: 200 } : { padding: 4 }}>${FOR}</Stack>`), IN_PLACE],
   ['a <For> in a <For> row (the form fixture)', inRow(FOR), IN_ROW],
   ['a vertical <Scroll> in a kept <Scroll>', inScroll(`<Stack>${INNER_SCROLL}</Stack>`), SCROLL_IN_SCROLL],
-  ['a <Scroll> sized by its own style in a kept <Scroll> (the scroll modifier leads the chain)', inScroll(`<Scroll style={{ height: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), SCROLL_IN_SCROLL],
+  ['a <Scroll> sized across its axis in a kept <Scroll>', inScroll(`<Scroll style={{ width: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), SCROLL_IN_SCROLL],
   ['a vertical <Scroll> in a <For> row', inRow(INNER_SCROLL), /^A vertical <Scroll> is rendered inside a <For> row/],
   ['a horizontal <Scroll> in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text>${CAROUSEL}</Scroll>`), HSCROLL_IN_HSCROLL],
   ['a same-file component rendering a <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', FOR)), /^REFUSED: <Rows>, a component that renders a <For>, is rendered inside a <Scroll> that keeps/],
@@ -157,10 +157,15 @@ const TABLE: [string, string, RegExp | typeof IN_ROW | null][] = [
   ['  inline twin: a <For> under maxHeight: "300px" in <Scroll>', inScroll(`<Stack style={{ maxHeight: '300px' }}>${FOR}</Stack>`), null],
   ['  a <For> under a <Stack> bounded in every style branch', inScroll(`<Stack style={show() ? { height: 200 } : { maxHeight: 120 }}>${FOR}</Stack>`), null],
   ['  a lone-<For> <Scroll> sized by its own style (its wrapper is a plain Column) in <Scroll>', inScroll(`<Scroll style={{ height: 200 }}>${FOR}</Scroll>`), null],
-  // `Column(Modifier.verticalScroll(…).height(300.dp))`: the height node sits INSIDE the scroll node, so it fixes the
-  // Column's height at 300 and a LazyColumn in its content gets a finite maximum (#4985 review, see scrollRole).
-  ['a <For> in the content of a <Scroll> sized by its own style', screen(`<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), null],
-  ['  the same <Scroll> sized by maxHeight', screen(`<Stack><Scroll style={{ maxHeight: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), null],
+  // `Column(Modifier.height(300.dp).verticalScroll(…))`: the size stands before the scroll node. It bounds the <Scroll>,
+  // wherever that stands, and its content is as high as it is.
+  ['a <Scroll> sized by its own style in a kept <Scroll>', inScroll(`<Scroll style={{ height: 200 }}><Text>x</Text><Text>y</Text></Scroll>`), null],
+  ['  sized by maxHeight, in a <For> row', inRow(`<Scroll style={{ maxHeight: 200 }}><Text>x</Text></Scroll>`), null],
+  ['  a horizontal one sized by width, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Scroll axis="horizontal" style={{ width: 200 }}><Text>x</Text></Scroll></Scroll>`), null],
+  ['  in a component, in a kept <Scroll>', inScroll('<Inner />', comp('Inner', `<Scroll style={{ height: 200 }}><Text>x</Text></Scroll>`)), null],
+  ['a <For> in the content of a <Scroll> sized by its own style', screen(`<Stack><Scroll style={{ height: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), IN_PLACE],
+  ['  in a kept <Scroll>', inScroll(`<Scroll style={{ height: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll>`), IN_PLACE],
+  ['  the same <Scroll> sized by maxHeight', screen(`<Stack><Scroll style={{ maxHeight: 300 }}><Text>h</Text><Stack>${FOR}</Stack></Scroll></Stack>`), IN_PLACE],
   ['  sized only by width: one list with the header (#5919)', screen(`<Stack><Scroll style={{ width: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), null],
   ['  the list deeper in it: the height is still unbounded', screen(`<Stack><Scroll style={{ width: 300 }}><Stack>${FOR}</Stack></Scroll></Stack>`), IN_PLACE],
   ['a component rendering an eager <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', `<For pyreonEager each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`)), null],

@@ -8799,6 +8799,7 @@ function emitKotlinLayoutModifier(
   // the PAGE's background, not a view styling token). Skipped here so the
   // generic tail never double-lowers a prop the host already lowered.
   omit: ReadonlySet<string> = EMPTY_OMIT,
+  scroll = '',
 ): string {
   const parts: string[] = []
   // One guard for every styling prop the HOST lowers itself (only
@@ -8832,6 +8833,7 @@ function emitKotlinLayoutModifier(
   if (marginY !== undefined) {
     parts.push(`.padding(vertical = ${marginY}.dp)`)
   }
+  const outside = parts.length
   // Inline `style={{ … }}` → Compose Modifier calls (the CSS-in-JS connector).
   // Read the raw object literal off the attr (an object value isn't reachable
   // via `readStaticAttrKotlin`, which returns only string/number/boolean).
@@ -8870,6 +8872,13 @@ function emitKotlinLayoutModifier(
   const background = stylingValue('background', (v) => resolveColor(String(v), 'kotlin'))
   if (background !== undefined) {
     parts.push(`.background(${background})`)
+  }
+  // A modifier wraps the ones after it. What stands before `scroll` is of the window (its size, its background), and the
+  // padding after it scrolls with the content, as on the web.
+  if (scroll !== '') {
+    const own = parts.splice(outside)
+    const isPadding = (part: string) => part.startsWith('.padding(')
+    parts.push(...own.filter((part) => !isPadding(part)), scroll, ...own.filter(isPadding))
   }
   const padding = stylingValue('padding', resolveSpace)
   if (padding !== undefined) {
@@ -9712,9 +9721,8 @@ function emitKotlinLayer(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
  * Emit `<Scroll>` as a Compose `Column`/`Row` with a scroll modifier.
  * `axis="horizontal"` → `Row(Modifier.horizontalScroll(rememberScrollState()))`;
  * vertical (default) → `Column(Modifier.verticalScroll(rememberScrollState()))`.
- * The scroll modifier leads the chain; padding/background/radius from
- * `emitKotlinLayoutModifier` append after it (its `Modifier` prefix is
- * stripped so the chain stays single-rooted).
+ * Its size, background and corners stand before the scroll modifier, its
+ * padding after it (`emitKotlinLayoutModifier`).
  */
 /**
  * The `<For>` that `c` is, when its rows are a Compose LAZY list, which scrolls by itself. An eager one (`FOR_EAGER_ATTR`)
@@ -9773,10 +9781,10 @@ type ExposedScrollers = ReadonlyMap<ScrollAxis, InnerScroller>
 /** What an element is to the rule. */
 type ScrollRole =
   /**
-   * A scrollable of `axis`: it needs a bounded maximum along it, and lays its own content out unbounded along it —
-   * unless its own size caps its content again (`contentBounds`, a kept `<Scroll>`'s `style` size: see `scrollRole`).
+   * A scrollable of `axis`: it needs a bounded maximum along it, which its own size can be (`bounded`), and lays its
+   * content out unbounded along it. `contentBounds`: the other axis, when its size caps that.
    */
-  | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; contentBounds: readonly ScrollAxis[] }
+  | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; bounded: boolean; contentBounds: readonly ScrollAxis[] }
   /** An app component (same-file, or a compiled sibling's) whose view holds scrollers that nothing inside it bounds. */
   | { kind: 'renders'; exposed: ExposedScrollers }
   /** A layout primitive with a definite maximum size along `axes`. */
@@ -9834,19 +9842,16 @@ function scrollRole(e: JsxElementIR, renderers: ReadonlyMap<string, ExposedScrol
     // An EAGER <For> (elements' `<List>`, or one where a LazyColumn cannot stand: `withForInPlace`) lays its rows out in
     // the enclosing container: no LazyColumn, so the frames around it are the ones of its rows.
     if (isEagerFor(e) || isScrollerFrame(around)) return NO_SCROLL_ROLE
-    return { kind: 'scroller', axis: 'vertical', frame: 'for', inner: 'list', contentBounds: [] }
+    return { kind: 'scroller', axis: 'vertical', frame: 'for', inner: 'list', bounded: false, contentBounds: [] }
   }
   if (e.tag === 'Scroll' && partsOfLazyScroll(e, around) === undefined) {
-    // The scroll modifier LEADS the chain (`Modifier.verticalScroll(…).height(300.dp)`), and a modifier earlier in a
-    // Compose chain wraps the ones after it. So the <Scroll>'s own size does NOT bound the <Scroll>: the scroll node
-    // runs `checkScrollableContainerConstraints` on the constraints arriving from OUTSIDE, before the size node sees
-    // them (an outer scroller still makes it throw). It DOES bound the content: the scroll node measures what it
-    // wraps with an infinite max height (`constraints.copy(maxHeight = Constraints.Infinity)`), the `height` node
-    // inside it then fixes the height (`SizeNode` with `enforceIncoming` constrains 300..300 into 0..∞, giving
-    // 300..300), and the Column lays its children out within that. A `<For>` among them gets a finite maximum.
+    // Its size stands before the scroll modifier (`Modifier.height(300.dp).verticalScroll(…)`), and a modifier of Compose
+    // wraps the ones after it. So a size along its axis bounds the <Scroll>, wherever it stands, and not its content:
+    // the scroll node measures what it wraps with an infinite maximum along that axis.
     const axis = readStaticAttrKotlin(e, 'axis') === 'horizontal' ? 'horizontal' : 'vertical'
+    const own = ownBoundedAxes(e)
 
-    return { kind: 'scroller', axis, frame: 'scroll', inner: 'scroll', contentBounds: ownBoundedAxes(e) }
+    return { kind: 'scroller', axis, frame: 'scroll', inner: 'scroll', bounded: own.includes(axis), contentBounds: own.filter((a) => a !== axis) }
   }
   // A `<Modal open>` is a Compose `Dialog`: its content is measured in a window of its own, bounded by the screen.
   if (e.tag === 'Modal' && e.attrs.some((a) => a.kind === 'attr' && a.name === 'open')) {
@@ -9874,16 +9879,14 @@ const inSlotOf = (via: string): string =>
 
 /**
  * A `<For>` where nothing limits its height (`isScrollerFrame`), marked to lay its rows out in its parent: Compose lets no
- * `LazyColumn` stand there. In a `<Scroll>` that is worth a warning. Rows in a row of a list are ordinary, and in a
- * `<Scroll>` that is itself in a scroller the warning about that one is enough.
+ * `LazyColumn` stand there. In a `<Scroll>` that is worth a warning. Rows in a row of a list are ordinary.
  */
 function withForInPlace(e: JsxElementIR): JsxElementIR {
   if (e.tag !== 'For' || isEagerFor(e)) return e
-  const [frame, around] = _scrollFrames.filter((f) => f.axis === 'vertical').reverse()
+  const frame = nearestFrame('vertical')
   if (frame === undefined || !isScrollerFrame(frame.kind)) return e
-  const isNews = frame.kind === 'item' || (frame.kind === 'scroll' && !isScrollerFrame(around?.kind))
   const warning = frame.via === undefined ? FOR_IN_PLACE_WARNING : `${FOR_IN_PLACE_WARNING} ${inSlotOf(frame.via)}`
-  if (isNews && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+  if (frame.kind !== 'for' && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
   return locatedAs(e, { ...e, attrs: [...e.attrs, { kind: 'attr', name: FOR_EAGER_ATTR, value: { kind: 'literal', value: true } }] })
 }
@@ -9892,7 +9895,7 @@ function withForInPlace(e: JsxElementIR): JsxElementIR {
 function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () => T): T {
   const role = scrollRole(e, _scrollRenderers, nearestFrame('vertical')?.kind)
   if (role.kind === 'scroller') {
-    nestedScrollHazard(role.axis, role.inner, `A ${role.axis} <Scroll>`)
+    if (!role.bounded) nestedScrollHazard(role.axis, role.inner, `A ${role.axis} <Scroll>`)
     const content = role.contentBounds.reduce<() => T>((next, axis) => () => withScrollFrame(axis, 'bounded', next), run)
     return withScrollFrame(role.axis, role.frame, content)
   }
@@ -10219,7 +10222,8 @@ function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
 function elementScrollFrames(n: Extract<ExprIR, { kind: 'jsx-element' }>, frames: SlotFrames, w: ScrollWalk): SlotFrames {
   const role = scrollRole(n, w.renderers, frames.get('vertical'))
   if (role.kind === 'scroller') {
-    exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+    if (!role.bounded) exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+
     return framesWith(framesWith(frames, [role.axis], role.frame), role.contentBounds, 'bounded')
   }
   if (role.kind === 'renders') exposeScrollers(role.exposed, frames, w)
@@ -10266,12 +10270,7 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   const scrollMod = horizontal
     ? '.horizontalScroll(rememberScrollState())'
     : '.verticalScroll(rememberScrollState())'
-  const layoutMod = emitKotlinLayoutModifier(e)
-  const modifier = `Modifier${scrollMod}${layoutMod === '' ? '' : layoutMod.replace(/^Modifier/, '')}`
   const pad = ' '.repeat(indent + 2)
-  if (e.children.length === 0) {
-    return `${composable}(modifier = ${modifier}) {}`
-  }
   // A `<Scroll>` with a `<For>` in it must NOT emit a scroll modifier: `<For>`
   // lowers to a LazyColumn, which is ITSELF the scrolling container, and
   // Compose forbids nesting one inside a `Column(Modifier.verticalScroll())`.
@@ -10290,6 +10289,7 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // <For> becomes an item of it: everything scrolls together (#5919).
   const parts = partsOfLazyScroll(e, nearestFrame('vertical')?.kind)
   if (parts !== undefined) {
+    const layoutMod = emitKotlinLayoutModifier(e)
     // No wrapper at all — the LazyColumn IS the scroll container. Emitted at
     // the PARENT's indent, since it takes the wrapper's place.
     if (layoutMod === '') return emitKotlinLazyScroll(parts, indent)
@@ -10307,6 +10307,8 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // (`withForInPlace`). One that a component renders stops the build. Both are decided where they are emitted, against
   // the frame that `withScrollRole` opened for this <Scroll>: a direct walk of these children once missed every position
   // but `<Stack>`s and fragments (#3294, #4970).
+  const modifier = emitKotlinLayoutModifier(e, EMPTY_OMIT, scrollMod)
+  if (e.children.length === 0) return `${composable}(modifier = ${modifier}) {}`
   const contentLines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
   if (!horizontal) unseenContentScrollHazard(e.children)
 
