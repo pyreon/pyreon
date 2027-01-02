@@ -109,6 +109,7 @@ export function validateOnlyDescribesResponses(body: AnyNode, sNames: ReadonlySe
     }
   }
   visit(body, false)
+
   return inside > 0 && outside === 0
 }
 
@@ -119,6 +120,7 @@ function endpointResponse(node: AnyNode): AnyNode | undefined {
   if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'endpoint') return undefined
   const options = (node.arguments as AnyNode[] | undefined)?.[1]
   if (options?.type !== 'ObjectExpression') return undefined
+
   return (options.properties as AnyNode[]).find((p) => p.type === 'Property' && staticPropKey(p) === 'response')
 }
 

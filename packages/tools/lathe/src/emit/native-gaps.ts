@@ -170,12 +170,9 @@ function collect(type: IrType, at: string, byValue: boolean, models: Models, int
     case 'array':
       collect(type.items, `${at}[]`, false, models, into)
       break
-    case 'union': {
-      const options = nativeOptions(type)
-      if (options.size > 1) into.gaps.push({ at, what: options.has('unknown') ? 'free-form JSON' : `one of ${options.size} types (${[...options].map(shortType).join(', ')})` })
-      else for (const o of type.options) if (o.kind !== 'null') collect(o, at, byValue, models, into)
+    case 'union':
+      collectUnion(type, at, byValue, models, into)
       break
-    }
     case 'object':
       for (const f of type.fields) collect(f.type, `${at}.${f.name}`, byValue, models, into)
       // Next to declared fields the other keys are not in the native type at all.
@@ -184,6 +181,16 @@ function collect(type: IrType, at: string, byValue: boolean, models: Models, int
     default:
       break
   }
+}
+
+function collectUnion(type: Extract<IrType, { kind: 'union' }>, at: string, byValue: boolean, models: Models, into: Facts): void {
+  const options = nativeOptions(type)
+  if (options.size > 1) {
+    into.gaps.push({ at, what: options.has('unknown') ? 'free-form JSON' : `one of ${options.size} types (${[...options].map(shortType).join(', ')})` })
+
+    return
+  }
+  for (const o of type.options) if (o.kind !== 'null') collect(o, at, byValue, models, into)
 }
 
 /** The types PMTC tells apart in a union: it reads two options written alike as one, and `null` as an optional. */

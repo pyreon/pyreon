@@ -14,6 +14,7 @@ import { hasSwiftc, kotlinCompileReal, kotlinRun, kotlinxSerialization } from '.
 import { transform, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './native-plugins'
 
 const rule = vi.hoisted(() => ({ on: true }))
+
 vi.mock('../emit/native-gaps', async (original) => {
   const actual = await original<typeof import('../emit/native-gaps')>()
 

@@ -668,6 +668,7 @@ export function importedDeclarations(source: string, filename: string | undefine
   if (index.readModule(callerPath) === undefined) return EMPTY
   const parsed = parseModule(callerPath, source)
   if (parsed.errors.length > 0) return EMPTY
+  const used = referencedNames(parsed.program as Node)
   const out: Collected = {
     components: [],
     moduleDecls: [],
@@ -677,24 +678,17 @@ export function importedDeclarations(source: string, filename: string | undefine
     enums: [],
     names: new Set<string>(),
     bindings: new Map<string, ImportBinding>(),
-    missing: new Map<string, string>(),
+    missing: missingNames(parsed.program as Node, used, callerPath, resolution),
     warnings: [],
   }
-  const used = referencedNames(parsed.program as Node)
   const members = namespaceMembers(parsed.program as Node)
   for (const imp of (parsed.program as Node).body as Node[]) {
-    if (imp.type !== 'ImportDeclaration') continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
     const spec = imp.source.value as string
     if (!index.isAppImport(callerPath, spec)) continue
     const mod = index.resolve(callerPath, spec)
     for (const sp of imp.specifiers as Node[]) {
-      if (!used.has(sp.local.name)) continue
-      if (mod !== undefined && sp.type === 'ImportSpecifier') {
-        const name = (sp.imported.name ?? sp.imported.value) as string
-        const found = resolveMember(index, mod.path, name, resolution.view)
-        if ('reason' in found && found.absent) out.missing.set(sp.local.name as string, `'${spec}' ${found.reason}`)
-      }
-      if (imp.importKind === 'type' || sp.importKind === 'type') continue
+      if (sp.importKind === 'type' || !used.has(sp.local.name)) continue
       if (sp.type === 'ImportNamespaceSpecifier') {
         const ofApp = (members.get(sp.local.name) ?? []).filter((member) => !isMemberOfPackage({ path: callerPath, module: spec, name: '*' }, member, resolution))
         const warning = namespaceWarning(sp.local.name as string, spec, ofApp)
@@ -709,6 +703,23 @@ export function importedDeclarations(source: string, filename: string | undefine
   carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
 
   return out
+}
+
+/** The used imports of an app module, types too, whose file exports nothing by their name (`ImportedDeclarations.missing`). */
+function missingNames(program: Node, used: ReadonlySet<string>, callerPath: string, { index, view }: ImportResolution): Map<string, string> {
+  const missing = new Map<string, string>()
+  for (const imp of program.body as Node[]) {
+    if (imp.type !== 'ImportDeclaration') continue
+    const spec = imp.source.value as string
+    const mod = index.isAppImport(callerPath, spec) ? index.resolve(callerPath, spec) : undefined
+    if (mod === undefined) continue
+    for (const sp of (imp.specifiers as Node[]).filter((one) => one.type === 'ImportSpecifier' && used.has(one.local.name))) {
+      const found = resolveMember(index, mod.path, (sp.imported.name ?? sp.imported.value) as string, view)
+      if ('reason' in found && found.absent) missing.set(sp.local.name as string, `'${spec}' ${found.reason}`)
+    }
+  }
+
+  return missing
 }
 
 /**

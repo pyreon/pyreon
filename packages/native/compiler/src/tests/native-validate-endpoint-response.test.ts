@@ -12,11 +12,13 @@ import { s } from '@pyreon/validate'
 type Pet = { name: string }
 const api = createHttp({ baseUrl: 'https://pets.test' })
 `
+
 const screen = `export function Screen() {
   const pets = useQuery<Pet[]>(() => list.query())
   return <Text>{pets.data()?.length ?? 0}</Text>
 }
 `
+
 const described = "const list = api.endpoint('GET /pets', { response: s.array(s.object({ name: s.string() })) })\n"
 
 describe.each(['swift', 'kotlin'] as const)('`s` in the response of an endpoint, %s', (target) => {
