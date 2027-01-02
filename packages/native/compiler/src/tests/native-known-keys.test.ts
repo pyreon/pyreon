@@ -39,6 +39,26 @@ export function c_a_record_keeps_its_key(): string { const m: Record<string, num
 export function c_a_list_keeps_its_index(): string { const xs = [1, 2]; return String(xs[1]) + String(xs['length']) }
 `
 
+const LITERALS = `
+const MAX = 'max'
+const LIMITS = { min: 1, max: 9, inner: { unit: 'kg', 'x-y': 'z' } }
+const FIXED = { min: 2, max: 8 } as const
+const FROZEN = Object.freeze({ min: 3, max: 7 })
+const SAME = FIXED
+const CHECKED = { min: 4, max: 6 } satisfies Record<string, number>
+type Status = 'open' | 'done'
+const LABELS: Record<Status, string> = { open: 'Open', done: 'Done' }
+function label(status: Status): string { return LABELS[status] ?? '' }
+export function c_a_literal(): string { return String(LIMITS['max'] - LIMITS['min']) + String(LIMITS[MAX]) }
+export function c_a_literal_in_a_literal(): string { return LIMITS['inner']['unit'] + LIMITS.inner['x-y'] + LIMITS['inner'].unit }
+export function c_a_literal_that_stays(): string { return String(FIXED[MAX]) + String(FROZEN['max']) + String(SAME['min']) + String(CHECKED['max']) }
+export function c_a_literal_of_the_function(): string { const own = { min: 5, max: 6 }; const MAX = 'min'; return String(own[MAX] + own['max']) }
+export function c_a_literal_that_changes(): string { let own = { min: 5, max: 6 }; own = { min: 1, max: 2 }; own['min'] = 7; return String(own['min']) + String(own['max']) }
+export function c_a_closure(): string { const own = { step: 2 }; return [1, 2].map((n) => String(n * own['step'] + LIMITS['min'])).join() }
+export function c_the_table_of_the_message(): string { return label('open') + label('done') + (LABELS['open'] ?? '') }
+export function c_a_record(): string { const all: Record<string, number> = { min: 1 }; const key = ['min', 'no'][0]!; return String(all[key] ?? 0) + String(all['no'] ?? 9) }
+`
+
 const EMPTY = `
 type O = { a?: number; b?: string }
 function first(o: O): number { return o.a ?? 9 }
@@ -56,7 +76,7 @@ function orEmpty(q?: Record<string, number>): number { const r = q ?? {}; return
 export function c_a_default_record(): string { const q: Record<string, number> = { a: 1 }; return String(orEmpty()) + String(orEmpty(q)) }
 `
 
-const CORPORA = { KEYS, EMPTY }
+const CORPORA = { KEYS, LITERALS, EMPTY }
 const swift = canRunSwift()
 const kotlin = canRunKotlinLite()
 
@@ -103,13 +123,52 @@ export function App(props: { rows: Row[]; row: Row }) {
     expect(code).not.toContain('["')
   })
 
+  // The code of `r['name']` is the code of `r.name`, also where the compiler reads more than the value.
+  it.each([
+    ['a field that the user edits', "<TextField value={r()['name']} onChangeText={(v) => r.set({ ...r(), ['name']: v })} />"],
+    ['a change of a copy', "<Press onPress={() => r.update((v) => ({ ...v, ['age']: v['age'] + 1 }))}><Text>{r()['age']}</Text></Press>"],
+    ['a condition', "{r()['age'] > 1 ? <Text>{r()[KEY]}</Text> : <Text>{`${r()['name']}!`}</Text>}"],
+    ['the rows of a list', "<For each={props.rows.filter((x) => x['age'] > 1)} by={(x) => x[KEY]}>{(x) => <Text>{x[KEY]}{x['age'] + 1}</Text>}</For>"],
+    ['a function of the props', "<Press onPress={() => props['onPick'](r()['name'])}><Text>a</Text></Press>"],
+  ])('%s', (_what, view) => {
+    const source = app(view, '; rows: R[]; onPick: (name: string) => void').replace('{ Stack, Text }', '{ For, Press, Stack, Text, TextField }')
+    const named = source.replace(/\[(?:'(\w+)'|KEY)\](:?)/g, (_all, name = 'name', colon) => (colon === ':' ? `${name}:` : `.${name}`))
+    expect(named).not.toMatch(/\['|\[KEY/)
+    expect(emit(source)).toEqual(emit(named))
+  })
+
+  it.each([
+    ['a constant', "const LABELS = { open: 'Open', done: 'Done' }"],
+    ['a constant that stays', "const LABELS = { open: 'Open', done: 'Done' } as const"],
+    ['a field of a constant', "const ALL = { en: { open: 'Open', done: 'Done' } }\nconst LABELS = ALL.en"],
+  ])('a literal that is read with a key of the app is reported once: %s', (_what, labels) => {
+    const { warnings } = emit(`type K = 'open' | 'done'\n${labels}\nexport function f(k: K, other: K): string { return LABELS[k] + LABELS[other] }`)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('with a key that is not known when this file is compiled (`r[key]`)')
+    expect(warnings[0]).toContain('`Record<string, T>` and read it with a fallback')
+  })
+
+  it.each([
+    ['a type that somebody wrote', "const L: Record<string, number> = { a: 1 }"],
+    ['a cast', "const L = { a: 1 } as Record<string, number>"],
+    ['a spread', "const more = { b: 2 }\nconst L = { a: 1, ...more }"],
+    ['a key that the app makes', "const L = { a: 1, [String(Math.random())]: 2 }"],
+    ['names that stand for each other', "const L = M\nconst M = L"],
+    ['a list', 'const L = [1, 2]'],
+  ])('it is no literal with known fields: %s', (_what, literal) => {
+    const { code, warnings } = emit(`${literal}\nexport function f(): number { return L['a'] ?? 0 }`)
+    expect(code).toContain('"a"')
+    expect(code).not.toMatch(/\bL\.a\b/)
+    expect(warnings.join('\n')).not.toContain('A value with fixed fields')
+  })
+
   it.each([
     ['a union', "k: 'name' | 'age'"],
     ['a text', 'k: string'],
   ])('%s as the key is reported once', (_name, key) => {
     const { warnings } = emit(`type R = { name: string; age: number }\nexport function f(r: R, ${key}): string { return String(r[k]) + String(r[k]) }`)
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain("with a key that is only known when the app runs (`r[key]`)")
+    expect(warnings[0]).toContain("with a key that is not known when this file is compiled (`r[key]`)")
     expect(warnings[0]).toContain('Name the field')
   })
 
@@ -132,7 +191,7 @@ export function App(props: { rows: Row[]; row: Row }) {
     ["const F: { a: 'name' | 'nick' } = { a: 'name' } as const", 'F'],
   ])('a field of an object that can be written is not a known key: %s', (object, name) => {
     const { code, warnings } = emit(`type R = { name: string; nick: string }\n${object}\nexport function f(r: R): string { ${name}.a = 'nick'; return r[${name}.a] }`)
-    expect(warnings.join('\n')).toContain('with a key that is only known when the app runs (`r[key]`)')
+    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled (`r[key]`)')
     expect(code).not.toContain('r.name')
   })
 
@@ -143,7 +202,7 @@ const b: string = a
 const F = { k: G.k } as const
 const G = { k: F.k } as const
 export function f(r: R): string { return String((r as any)[a]) + String((r as any)[F.k]) }`)
-    expect(warnings.join('\n')).toContain('with a key that is only known when the app runs (`r[key]`)')
+    expect(warnings.join('\n')).toContain('with a key that is not known when this file is compiled (`r[key]`)')
   })
 
   it.each([

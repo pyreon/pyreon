@@ -53,7 +53,7 @@ import {
   pluginExprReduce,
 } from './registry-lookup'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
-import { knownKey } from './known-keys'
+import { knownKey, literalFields } from './known-keys'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
@@ -9150,7 +9150,11 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // `a?.[i]` — the optional COMPUTED link carries the flag; the emit
         // lowers it to the guarded safe-index idiom (see the index IR doc).
         const key = knownKey(node.property, ctx.programAst)
-        const read: ExprIR = { kind: 'index', object, index: parseExpr(node.property, ctx), ...(key === undefined ? {} : { key }) }
+        const fields = literalFields(node.object, ctx.programAst)
+        const read: ExprIR =
+          key !== undefined && fields?.has(key) === true
+            ? { kind: 'member', object, property: key }
+            : { kind: 'index', object, index: parseExpr(node.property, ctx), ...(key === undefined ? {} : { key }), ...(fields === undefined ? {} : { ofLiteral: true }) }
 
         return node.optional === true ? { ...read, optional: true } : read
       }

@@ -749,6 +749,8 @@ export type ExprIR =
       optional?: boolean
       /** The text of the index, when it is known as the code is compiled (`r['name']`, `r[KEY]`): see `known-keys.ts`. */
       key?: string
+      /** The object is a literal whose type nobody wrote, so natively it has its fields and no subscript (`LABELS[key]`): see `known-keys.ts`. */
+      ofLiteral?: true
       /** An array-destructured element (`const [a] = xs`) — see `destructure-absence.ts`. */
       destructured?: boolean
       /**

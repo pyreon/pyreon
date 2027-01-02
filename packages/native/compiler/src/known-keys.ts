@@ -16,24 +16,39 @@ type Node = any
 type IndexRead = Extract<ExprIR, { kind: 'index' }>
 type FieldRead = Extract<ExprIR, { kind: 'member' }>
 
-/** The declaration of each `const` of a file (`KEY = 'name'`), by the place of its name. */
-const constants = new WeakMap<object, ReadonlyMap<number, Node>>()
+interface Variable {
+  readonly declarator: Node
+  readonly isConst: boolean
+}
 
-function constantsOf(program: Node): ReadonlyMap<number, Node> {
-  const known = constants.get(program)
+/** Each variable of a file that starts with a value (`KEY = 'name'`), by the place of its name. */
+const variables = new WeakMap<object, ReadonlyMap<number, Variable>>()
+
+function variablesOf(program: Node): ReadonlyMap<number, Variable> {
+  const known = variables.get(program)
   if (known !== undefined) return known
-  const found = new Map<number, Node>()
+  const found = new Map<number, Variable>()
   const visit = (node: Node): void => {
     if (node === null || typeof node !== 'object') return
-    if (node.type === 'VariableDeclaration' && node.kind === 'const') {
-      for (const one of node.declarations as Node[]) if (one.id.type === 'Identifier' && one.init != null) found.set(one.id.start, one)
+    if (node.type === 'VariableDeclaration') {
+      for (const one of node.declarations as Node[]) {
+        if (one.id.type === 'Identifier' && one.init != null) found.set(one.id.start, { declarator: one, isConst: node.kind === 'const' })
+      }
     }
     for (const part of Object.values(node)) visit(part)
   }
   visit(program)
-  constants.set(program, found)
+  variables.set(program, found)
 
   return found
+}
+
+/** The variable that the name `node` stands for, in this file. */
+function variableOf(node: Node, program: Node): Variable | undefined {
+  const place = placeOf(node)
+  const at = place === undefined || 'made' in place ? undefined : place.declaration?.id.start
+
+  return at === undefined ? undefined : variablesOf(program).get(at)
 }
 
 /** What was followed so far: `const a = b; const b = a` ends. */
@@ -44,12 +59,10 @@ function valueOf(written: Node, program: Node, followed: Followed): { readonly n
   const through: Node[] = []
   let node = unwrapTypeLayers(written)
   while (node?.type === 'Identifier') {
-    const place = placeOf(node)
-    const at = place === undefined || 'made' in place ? undefined : place.declaration?.id.start
-    const next = at === undefined ? undefined : constantsOf(program).get(at)
-    if (next === undefined || followed.has(next) || through.includes(next)) break
-    through.push(next)
-    node = unwrapTypeLayers(next.init)
+    const next = variableOf(node, program)
+    if (next?.isConst !== true || followed.has(next.declarator) || through.includes(next.declarator)) break
+    through.push(next.declarator)
+    node = unwrapTypeLayers(next.declarator.init)
   }
 
   return { node, through }
@@ -94,6 +107,32 @@ export function knownKey(written: Node, program: Node, followed: Followed = new 
   if (key?.type !== 'TemplateLiteral' && typeof key?.value !== 'string') return undefined
 
   return staticPropKey({ type: 'Property', computed: true, key })
+}
+
+/**
+ * The names of the fields of an object whose type nobody wrote: `const LIMITS = { min: 1, max: 9 }`, or a field of it. Its
+ * native type is made from the literal, so it has these fields and no subscript. Undefined for everything else.
+ */
+export function literalFields(object: Node, program: Node): ReadonlySet<string> | undefined {
+  const names = literalOf(object, program, new Set())?.properties.map((prop: Node) => staticPropKey(prop)) as (string | undefined)[] | undefined
+
+  return names === undefined || names.includes(undefined) ? undefined : new Set(names as string[])
+}
+
+/** The object literal that a variable without a type of its own starts with, or a field of one. */
+function literalOf(written: Node, program: Node, followed: Followed): Node | undefined {
+  const { node } = constInitializer(written)
+  if (node?.type === 'ObjectExpression') return node
+  if (node?.type === 'MemberExpression') {
+    const name = node.computed === true ? knownKey(node.property, program) : (node.property.name as string)
+    const field = (literalOf(node.object, program, followed)?.properties as Node[] | undefined)?.findLast((prop) => staticPropKey(prop) === name)
+
+    return name === undefined || field === undefined ? undefined : literalOf(field.value, program, followed)
+  }
+  const declarator = node?.type === 'Identifier' ? variableOf(node, program)?.declarator : undefined
+  if (declarator === undefined || declarator.id.typeAnnotation != null || followed.has(declarator)) return undefined
+
+  return literalOf(declarator.init, program, new Set([...followed, declarator]))
 }
 
 /** `r[KEY]` as the read of a field and the type of it, when `r` has a field of that name. */
@@ -175,11 +214,11 @@ function turnInto(node: IndexRead, next: FieldRead): void {
   Object.assign(node, next)
 }
 
-/** Reports a read or a write of `r[key]` that is no field: the key is only known when the app runs, or no field has that name. */
+/** Reports a read or a write of `r[key]` that is no field: the key is not known here (a constant of another file is not), or no field has that name. */
 export function reportUnknownKey(e: IndexRead, ctx: InferenceCtx, warnings: string[]): void {
-  if (!hasFields(e.object, ctx)) return
-  const key = e.key === undefined ? 'with a key that is only known when the app runs' : `with '${e.key}', a key its type does not have`
-  const message = `A value with fixed fields is read ${key} (\`r[key]\`). A type of Swift or Kotlin has no form of that, so it does not build. Name the field (\`key === 'name' ? r.name : r.label\`), or give the value the type \`Record<string, T>\`.`
+  if (e.ofLiteral !== true && !hasFields(e.object, ctx)) return
+  const key = e.key === undefined ? 'with a key that is not known when this file is compiled' : `with '${e.key}', a key its type does not have`
+  const message = `A value with fixed fields is read ${key} (\`r[key]\`). A type of Swift or Kotlin has no form of that, so it does not build. Name the field (\`key === 'name' ? r.name : r.label\`), or give the value the type \`Record<string, T>\` and read it with a fallback (\`r[key] ?? other\`).`
   if (!warnings.includes(message)) warnings.push(message)
 }
 
