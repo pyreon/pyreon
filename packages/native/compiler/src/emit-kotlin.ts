@@ -44,7 +44,7 @@ import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes
 import type { GestureEventName } from './gesture-events'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
-import { choiceTypeAt, EMPTY_OBJECT_LITERAL_WARNING, literalTypeAt, noteAddedEmpties } from './record-literal'
+import { EMPTY_OBJECT_LITERAL_WARNING, noteAddedLiterals, writtenTypeAt } from './record-literal'
 import {
   lowerWebViewBackNavigation,
   lowerWebViewDomStorage,
@@ -196,6 +196,7 @@ import {
   normalizeNumericAlias,
   objectLengthRangeForm,
   optionalMemberTernary,
+  presentRecordType,
   recordObservation,
   rewriteObjectMapCall,
   rewriteObjectKeys,
@@ -1010,9 +1011,9 @@ function withEnumReturnCtxKotlin<T>(fn: () => T): T {
 
 /** Mirror of emit-swift's `emitSwiftInto`. */
 function emitKotlinInto(place: TypeIR, value: ExprIR, indent: number): string {
-  const record = literalTypeAt(place, value)
+  const type = writtenTypeAt(place, value)
 
-  return record === undefined ? emitKotlinExpr(value, indent) : withExpectedTypeKotlin(record, () => emitKotlinExpr(value, indent))
+  return type === undefined ? emitKotlinExpr(value, indent) : withExpectedTypeKotlin(type, () => emitKotlinExpr(value, indent))
 }
 
 function withExpectedTypeKotlin<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -2543,9 +2544,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
   if (d.kind === 'value') {
     // An enum annotation does not retype the binding (#4972, see emit-swift's `emitSwiftValueLet`).
     const steer =
-      d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
-        ? d.type
-        : d.type && choiceTypeAt(d.type, d.expr)
+      d.type && (writtenTypeAt(d.type, d.expr) ?? (d.expr.kind === 'object' || d.expr.kind === 'array' ? d.type : undefined))
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
@@ -3637,11 +3636,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         // Reassigned as well (`xs.reverse(); xs = xs.concat(ys)`): a `var`, given a `MutableList` each time.
         const kw = kotlinListKeyword(s)
         // A spread is not an element: the list it builds, made mutable.
-        if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
-        const row = s.declaredType?.kind === 'array' ? s.declaredType.element : undefined
-        const els = s.expr.elements
-          .map((el2) => (el2.kind === 'object' && row !== undefined ? withExpectedTypeKotlin(row, () => emitKotlinExpr(el2, indent)) : emitKotlinExpr(el2, indent)))
-          .join(', ')
+        if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${s.declaredType === undefined ? emitKotlinExpr(s.expr, indent) : emitKotlinInto(s.declaredType, s.expr, indent)}).toMutableList()`
+        const list = s.declaredType && writtenTypeAt(s.declaredType, s.expr)
+        const els = s.expr.elements.map((el2) => (list?.kind === 'array' ? emitKotlinInto(list.element, el2, indent) : emitKotlinExpr(el2, indent))).join(', ')
 
         return `${kw} ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
@@ -3653,8 +3650,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // A declared OPTIONAL type over a non-optional value (`const m: string | null = n ?? null`, which emits `n`)
       // keeps its annotation: without it the local is a non-null `String`, and a later `m === null ? … : m` is
       // kotlinc's "elvis operator always returns the left operand".
+      const present = presentRecordType(s, _kotlinExprInferCtx)
       const keepsOptional =
         s.declaredType !== undefined &&
+        present === undefined &&
         typeIsOptional(s.declaredType) &&
         ((s.expr.kind === 'logical' && s.expr.op === '??' && s.expr.right.kind === 'literal' && s.expr.right.value === null) ||
           !typeIsOptional(inferType(s.expr, _kotlinExprInferCtx)))
@@ -3664,7 +3663,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const annType = optionalEnumString
           ? 'String?'
           : s.declaredType !== undefined
-            ? kotlinType(s.declaredType)
+            ? kotlinType(present ?? s.declaredType)
             : ''
       // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
       const ann =
@@ -3676,9 +3675,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // The annotation steers an object/array literal to its named struct —
       // mirror of the Swift let emit (see there for the two failure shapes).
       const steer =
-        s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
-          ? s.declaredType
-          : s.declaredType && choiceTypeAt(s.declaredType, s.expr)
+        s.declaredType && (writtenTypeAt(s.declaredType, s.expr) ?? (s.expr.kind === 'object' || s.expr.kind === 'array' ? s.declaredType : undefined))
       try {
         const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${kotlinAtStringPosition(s.declaredType, s.expr, value)}`
@@ -4762,7 +4759,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           _pushKotlinEmitWarning(uncaughtThrowWarning(`The call to \`${e.callee.name}()\`, which can throw,`))
         if (e.callee.name === ERROR_MESSAGE_FN || e.callee.name === ERROR_STRING_FN) _needsKotlinThrown = true
       }
-      noteAddedEmpties(e, _kotlinExprInferCtx, _argExpectedTypesKotlin)
+      noteAddedLiterals(e, _kotlinExprInferCtx, _argExpectedTypesKotlin)
       // `handle.dispatch(…)` and any other call on a binding a plugin's declaration created.
       const pluginLowered = lowerPluginMemberCall(e, 'kotlin', _pluginScope, () =>
         kotlinEmitContext(indent),
@@ -6580,9 +6577,11 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           el.kind === 'spread' && inferType(el.argument, _kotlinExprInferCtx).kind === 'string' ? [el.argument] : [],
         ),
       )
+      const place = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
+      const beside = (el: ExprIR) => (place === undefined ? emitKotlinExpr(el, indent) : emitKotlinInto(place, el, indent))
       const spreadConcat = buildArraySpreadConcat(
         e.elements,
-        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinExpr(el, indent)),
+        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : beside(el)),
         (r) => `listOf(${r})`,
       )
       // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator). A
@@ -6593,7 +6592,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // one JS number, so the list is a `List<Double>`, not a `List<Number>` that arithmetic and `filter` reject.
       const own = inferType(e, _kotlinExprInferCtx)
       const ownFloat = own.kind === 'array' && own.element.kind === 'number' && own.element.float === true ? own.element : undefined
-      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : ownFloat
+      const elT = place ?? ownFloat
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.

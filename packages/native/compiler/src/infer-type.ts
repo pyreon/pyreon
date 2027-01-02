@@ -635,7 +635,7 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : (recordBindingType(d.type, lit) ?? inferType(d.expr, ctx)))
+      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : (recordBindingType(d.type, lit, ctx) ?? inferType(d.expr, ctx)))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1597,7 +1597,7 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
 }
 
 /** Whether `type` is a `Record`, or a list of them. */
-export function holdsRecords(type: TypeIR): boolean {
+function holdsRecords(type: TypeIR): boolean {
   const held = unwrapOptionalType(type)
 
   return held.kind === 'map' || (held.kind === 'array' && holdsRecords(held.element))
@@ -1610,12 +1610,34 @@ function isMadeOfLiterals(value: ExprIR): boolean {
   return value.kind === 'object' || value.kind === 'array' || (value.kind === 'ternary' && (isMadeOfLiterals(value.then) || isMadeOfLiterals(value.otherwise)))
 }
 
+/** Whether `value`, which is made of literals, can be nil: one side of a choice is, or can be, or nobody knows its type. */
+function canBeNil(value: ExprIR, ctx: InferenceCtx): boolean {
+  if (value.kind === 'paren') return canBeNil(value.inner, ctx)
+  if (value.kind === 'ternary') return canBeNil(value.then, ctx) || canBeNil(value.otherwise, ctx)
+  if (value.kind === 'object' || value.kind === 'array') return false
+  const t = inferType(value, ctx)
+
+  return isNilLiteral(value) || t.kind === 'unknown' || typeIsOptional(t)
+}
+
 /**
  * The type of a binding that is declared as a `Record` (or a list of them) and written as literals. `{ count: 5 }` can have
- * the fields of a `Tally` of the file, and is a `Record` all the same.
+ * the fields of a `Tally` of the file, and is a `Record` all the same. `c ? { count: 5 } : null` stays one that can be nil.
  */
-function recordBindingType(declared: TypeIR | undefined, value: ExprIR): TypeIR | undefined {
-  return declared !== undefined && holdsRecords(declared) && isMadeOfLiterals(value) ? unwrapOptionalType(declared) : undefined
+function recordBindingType(declared: TypeIR | undefined, value: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  if (declared === undefined || !holdsRecords(declared) || !isMadeOfLiterals(value)) return undefined
+
+  return canBeNil(value, ctx) ? declared : unwrapOptionalType(declared)
+}
+
+/**
+ * The type without the null of `const d: Record<string, number> | undefined = { a: 1 }`, where nothing makes it one later:
+ * the binding is no optional, so the emitters must not declare it as one. Undefined for any other `let`.
+ */
+export function presentRecordType(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): TypeIR | undefined {
+  const type = recordBindingType(s.declaredType, s.expr, ctx)
+
+  return type === undefined || typeIsOptional(type) || keepsWrittenOptional(s, inferType(s.expr, ctx), ctx) ? undefined : type
 }
 
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
@@ -1623,7 +1645,7 @@ export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initi
   if (s.declaredType === undefined) return initial
   if (keepsWrittenOptional(s, initial, ctx)) return annotatedBindingType(s.declaredType, ctx.enums)
 
-  return recordBindingType(s.declaredType, s.expr) ?? (initial.kind === 'unknown' ? annotatedBindingType(s.declaredType, ctx.enums) : initial)
+  return recordBindingType(s.declaredType, s.expr, ctx) ?? (initial.kind === 'unknown' ? annotatedBindingType(s.declaredType, ctx.enums) : initial)
 }
 
 export function seedHandlerLocals(
@@ -1724,7 +1746,7 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   }
   const bind = (s: StatementIR): void => {
     if (s.kind === 'let') {
-      const t = recordBindingType(s.declaredType, s.expr) ?? inferType(s.expr, ctx)
+      const t = recordBindingType(s.declaredType, s.expr, ctx) ?? inferType(s.expr, ctx)
       ctx.locals.set(s.name, keepsWrittenOptional(s, t, ctx) || t.kind === 'unknown' ? (s.declaredType ?? t) : t)
     } else if (s.kind === 'declare') {
       ctx.locals.set(s.name, s.declaredType)

@@ -95,8 +95,39 @@ export function c_a_constant(): string { const d: Counts = { count: 5, size: 6 }
 export function c_a_variable(): string { let d: Record<string, number> = { count: 5, size: 6 }; d['count'] = 7; d['x'] = 1; const was = String(d['count'] ?? 9) + String(d['x'] ?? 0); d = { count: 1, size: 2 }; return was + String(d['size'] ?? 9) }
 export function c_a_list(): string { const ds: Counts[] = [{ count: 5, size: 6 }]; let out = String(ds[0]!['count'] ?? 9) + ds.map((d) => String(d['size'] ?? 9)).join(); for (const d of ds) out += String(d['count'] ?? 9); return out }
 export function c_a_list_of_lists(): string { const all: Counts[][] = [[{ count: 5, size: 6 }], []]; return all.map((ds) => ds.map((d) => String(d['count'] ?? 9)).join()).join('|') }
-export function c_a_choice(): string { const n = TOP['x'] ?? 1; const d: Counts = n > 0 ? { count: 5, size: 6 } : { count: 7, size: 8 }; const e: Counts = n > 1 ? { count: 5, size: 6 } : n > 0 ? { count: 1, size: 2 } : {}; const ds: Counts[] = n > 0 ? [{ count: 3, size: 4 }] : []; return String(d['count'] ?? 9) + String(e['size'] ?? 9) + String(ds[0]!['size'] ?? 9) }
+export function c_a_choice(): string { const n = TOP['x'] ?? 1; const d: Counts = (n > 0 ? { count: 5, size: 6 } : { count: 7, size: 8 }); const e: Counts = n > 1 ? { count: 5, size: 6 } : n > 0 ? { count: 1, size: 2 } : {}; const ds: Counts[] = n > 0 ? [{ count: 3, size: 4 }] : []; return String(d['count'] ?? 9) + String(e['size'] ?? 9) + String(ds[0]!['size'] ?? 9) }
 export function c_in_an_object(): string { const held: { d: Counts; ds: Counts[] } = { d: { count: 5, size: 6 }, ds: [{ count: 7, size: 8 }] }; const d = held.d; return String(held.d['count'] ?? 9) + String(d['size'] ?? 9) + String(held.ds[0]!['count'] ?? 9) }
+`
+
+// The same with a null, which the binding keeps.
+const NULLS = `
+interface Both { count: number; size: number }
+type Counts = Record<string, number>
+const both: Both = { count: 8, size: 9 }
+function some(): Counts { return { count: 5, size: 6 } }
+function maybe(yes: boolean): Counts | undefined { return yes ? some() : undefined }
+function rows(yes: boolean): Counts[] | undefined { return yes ? [some()] : undefined }
+export function c_a_record(): string { const n = both.count; const d: Counts | null = n > 1 ? { count: 5, size: 6 } : null; const no: Counts | null = n > 9 ? { count: 5, size: 6 } : null; if (d === null) return 'none'; return String(d['count'] ?? 9) + String(d['x'] ?? 9) + (no === null ? 'n' : String(no['size'] ?? 9)) }
+export function c_a_spread(): string { const n = both.count; const d: Counts | null = n > 1 ? { ...some(), z: 1 } : null; if (d === null) return 'none'; return String(d['z'] ?? 9) + String(d['size'] ?? 9) }
+export function c_a_list(): string { const n = both.count; const ds: Counts[] | undefined = n > 1 ? [some()] : undefined; if (!ds) return 'none'; return String(ds.length) + String(ds[0]!['count'] ?? 9) }
+export function c_a_list_of_literals(): string { const n = both.count; const ds: Counts[] | undefined = n > 1 ? [{ count: 5, size: 6 }] : undefined; const one: Counts = ({ count: 3, size: 4 }); const more: Counts[] = ([{ count: 3, size: 4 }]); if (ds === undefined) return 'none'; return String(ds[0]!['count'] ?? 9) + String(one['count'] ?? 9) + String(more[0]!['size'] ?? 9) }
+export function c_declared_with_a_null(): string { const d: Counts | undefined = { x: 1 }; const e = d ?? some(); const ds: Counts[] | undefined = [{ count: 1 }, {}]; const none: Counts | null = {}; let w: Counts | null = { x: 1 }; w = { x: 2 }; let gone: Counts | null = { x: 1 }; if (both.count > 1) gone = null; return String(d['x'] ?? 9) + String(e['x'] ?? 9) + String(ds.length) + String(none['x'] ?? 9) + String(w['x'] ?? 9) + (gone === null ? 'n' : 'y') }
+export function c_no_list(): string { const n = both.count; const ds: Counts[] | undefined = n > 9 ? [some()] : undefined; return (ds ? 'yes' : 'no') + String(ds?.length ?? 7) + String((ds ?? []).length) + (ds === undefined ? 'n' : String(ds.length)) }
+export function c_from_a_function(): string { const n = both.count; const d: Counts | undefined = n > 9 ? { count: 1, size: 2 } : maybe(true); const ds: Counts[] | undefined = n > 9 ? [] : (n > 8 ? [some()] : rows(false)); if (d === undefined) return 'none'; return String(d['count'] ?? 9) + (ds === undefined ? 'n' : String(ds.length)) }
+export function c_a_variable(): string { const n = both.count; let d: Counts | null = n > 1 ? { ...some() } : null; const was = d === null ? 'n' : String(d['count'] ?? 9); d = n > 1 ? null : some(); return was + (d === null ? 'n' : 'y') }
+`
+
+// A literal that goes to a `Record` is one, also where a type of the file (`One`) has its fields.
+const PLACES = `
+interface One { a: number }
+type Counts = Record<string, number>
+const ones: One[] = [{ a: 9 }]
+function sum(ds: Counts[]): string { return ds.map((d) => String(d['a'] ?? 0) + String(d['x'] ?? 0)).join() }
+export function c_added(): string { const ds: Counts[] = [{ a: 1 }]; ds.push({ a: 2 }); ds.unshift({ x: 3 }, {}); return sum(ds) }
+export function c_written(): string { const ds: Counts[] = [{ a: 1 }, { a: 2 }]; ds[0] = { a: 4 }; let d: Counts = { a: 1 }; d = { a: 5 }; return sum(ds) + sum([d]) }
+export function c_a_new_list(): string { let ds: Counts[] = [{ a: 1 }]; ds = [{ a: 2 }]; const more: Counts[] = [...ds, { a: 5 }, { x: 6 }]; return sum(ds) + sum(more) }
+export function c_a_default(): string { const none: Counts[] | undefined = ones.length > 3 ? [{ a: 1 }] : undefined; return sum(none ?? [{ a: 6 }]) }
+export function c_a_choice(): string { const n = ones[0]!.a; let d: Counts = { x: 1 }; d = n > 1 ? { a: 8 } : {}; return sum([d]) + String(ones[0]!['a']) }
 `
 
 // One name for a value with fields and for a `Record` inside.
@@ -121,7 +152,7 @@ export function c_twice_and_a_written_type(): string { const r = tally(7); let o
 export function c_a_variable_of_the_callback(): string { const r = tally(7); return [counts(3)].map((one) => { const r = one; return String(r['count'] ?? 0) + String(one['x'] ?? 0) }).join() + r['keys'] }
 `
 
-const CORPORA = { KEYS, TWINS, NAMES, LITERALS, EMPTY }
+const CORPORA = { KEYS, TWINS, NULLS, PLACES, NAMES, LITERALS, EMPTY }
 const swift = canRunSwift()
 const kotlin = canRunKotlinLite()
 
@@ -140,6 +171,15 @@ describe.each(Object.entries(CORPORA))('the web and native agree: %s', (_name, s
   it.runIf(kotlin || REQUIRED)('Kotlin', () => {
     expect(mismatches(names, web, runKotlinLite(source))).toEqual([])
   }, 300_000)
+})
+
+// On Android the items of a list and what is pushed later have one type, as they have without a second type for them.
+it('a list of a type of the file whose literals have the fields of another one', () => {
+  const { code } = transform(`interface One { a: number }
+interface O { a?: number; b?: string }
+export function f(): number { const os: O[] = [{ a: 1 }]; os.push({ a: 2 }); return os.length }`, { target: 'kotlin' })
+  expect(code).toContain('mutableListOf(One(a = 1L))')
+  expect(code).toContain('os.add(One(a = 2L))')
 })
 
 // Kotlin has no form of such a callback when its types are not written, and says so.
@@ -213,12 +253,28 @@ export function App(props: { on: boolean; tally: Tally }) {
     expect(result.ok, result.error).toBe(true)
   })
 
+  it('a `Record` of a component that can be null', () => {
+    const { code, warnings } = emit(`import { Stack, Text } from '@pyreon/primitives'
+interface Tally { count: number }
+type Counts = Record<string, number>
+export function App(props: { on: boolean; tally: Tally }) {
+  const one: Counts | null = props.on ? { count: 5 } : null
+  const rows: Counts[] | undefined = props.on ? [{ count: 5 }] : undefined
+  return <Stack><Text>{one === null ? 'none' : String(one['count'] ?? 9)}</Text><Text>{rows === undefined ? 'none' : String(rows[0]!['count'] ?? 9)}</Text><Text>{rows?.length ?? 0}</Text></Stack>
+}`)
+    expect(warnings).toEqual([])
+    const result = target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)
+    expect(result.ok, result.error).toBe(true)
+  })
+
   // The code of `r['name']` is the code of `r.name`, also where the compiler reads more than the value.
   it.each([
     ['a field that the user edits', "<TextField value={r()['name']} onChangeText={(v) => r.set({ ...r(), ['name']: v })} />"],
     ['a change of a copy', "<Press onPress={() => r.update((v) => ({ ...v, ['age']: v['age'] + 1 }))}><Text>{r()['age']}</Text></Press>"],
     ['a condition', "{r()['age'] > 1 ? <Text>{r()[KEY]}</Text> : <Text>{`${r()['name']}!`}</Text>}"],
     ['the rows of a list', "<For each={props.rows.filter((x) => x['age'] > 1)} by={(x) => x[KEY]}>{(x) => <Text>{x[KEY]}{x['age'] + 1}</Text>}</For>"],
+    ['a variable of a row', "<For each={props.rows} by={(x) => x[KEY]}>{(x) => { const y = x; return <Text>{y['age']}{y[KEY]}</Text> }}</For>"],
+    ['the oldest row', "<Text>{props.rows.reduce((a, b) => (a['age'] > b['age'] ? a : b))['name']}</Text>"],
     ['a function of the props', "<Press onPress={() => props['onPick'](r()['name'])}><Text>a</Text></Press>"],
   ])('%s', (_what, view) => {
     const source = app(view, '; rows: R[]; onPick: (name: string) => void').replace('{ Stack, Text }', '{ For, Press, Stack, Text, TextField }')
@@ -318,6 +374,18 @@ export function f(r: R): string { return String((r as any)[a]) + String((r as an
   it('`{}` with nothing that says what it is keeps its message, once', () => {
     const { warnings } = emit('export function f(): number { const a = {}; const b = {}; return a === b ? 1 : 0 }')
     expect(warnings.filter((w) => w.includes('EMPTY object literal'))).toHaveLength(1)
+  })
+
+  it('the key of a row that is only known when the app runs is reported', () => {
+    const { warnings } = emit(app('<For each={props.rows} by={(x) => x[props.by]}>{(x) => <Text>{x.name}</Text>}</For>', "; rows: R[]; by: 'name'").replace('props.by', "['name', 'age'][0]! as 'name'").replace('{ Stack, Text }', '{ For, Stack, Text }'))
+    expect(warnings.filter((w) => w.includes('fixed fields'))).toEqual([expect.stringContaining('`x[key]` reads or writes a value with fixed fields')])
+  })
+
+  it('a variable of a callback that nobody knows the type of: what comes from the parameter keeps its brackets', () => {
+    const { code, warnings } = emit(`type Tally = { count: number }\ntype Counts = Record<string, number>
+export function f(one: Tally): string { const run = (g: (r: Counts) => string): string => g({ count: 1 }); return run((r) => { const one = r; return String(one['count'] ?? 0) }) + String(one['count']) }`)
+    expect(warnings.filter((w) => w.includes('fixed fields'))).toEqual([])
+    expect(code.match(/one\.count/g)).toHaveLength(1)
   })
 
   it('each value that is read with a key of the app is named', () => {
