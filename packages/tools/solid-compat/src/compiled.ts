@@ -1,12 +1,14 @@
 /** What the build writes into the files of an app (`solid-reads.ts` in `@pyreon/vite-plugin`), for `@pyreon/solid-compat/internal`. */
-import { _child, _rp, h, makeReactiveProps, type Props, type VNode, type VNodeChild } from '@pyreon/core'
+import { _child, _rp, type ComponentFn, h, makeReactiveProps, Match, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
+import { isNativeCompat } from '@pyreon/core/compat'
+import { isRefusedName, safeDomValue } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
-import { elementProps, type Given, type LiveChildren, ownChild, refOf, takeRefs } from './element'
-import { createRoot, derived, runAtEnd, withoutScope } from './owner'
+import { componentOf, elementProps, type Given, type LiveChildren, ownChild, refOf, servedBy, takeRefs, WHOLE, wholeProps } from './element'
+import { derived, runAtEnd, withoutScope } from './owner'
 import { createRenderEffect } from './primitives'
-import { merge, mergeProps } from './props'
+import { mayHaveOthers, merge, mergeProps, propsIn } from './props'
 import { counted } from './reads'
 
 // ─── Spreads ─────────────────────────────────────────────────────────────────
@@ -18,23 +20,48 @@ type Source = Props | (() => Props)
 export interface Spread {
   source: Source
   element: typeof spreadElement
-  props: typeof spreadProps
+  component: typeof spreadComponent
   /** On a component of Pyreon, see `_place`. */
   isPlacer?: true
 }
 
 /** What the build makes of `{...props}` and `{...props()}`: `_spread0={_spread(props)}`. */
-export const _spread = (source: Source): Spread => ({ source, element: spreadElement, props: spreadProps })
+export const _spread = (source: Source): Spread => ({ source, element: spreadElement, component: spreadComponent })
 
 /** The same on a component of Pyreon. */
 export const _placed = (source: Source): Spread => ({ ..._spread(source), isPlacer: true })
 
-/** The props of a component. `isPlaced`: live children become a function to place on the page. */
-function spreadProps(named: Props, isPlaced: boolean): Props {
-  const props = mergeProps(...sourcesOf(named)) as Props
-  if (!isPlaced || !Object.getOwnPropertyDescriptor(props, 'children')?.get) return props
+/** Pyreon knows these by their type, and reads the props from outside: they get each of their names, as it may come later. */
+const NAMES = new Map<unknown, readonly string[]>([
+  [Suspense, ['fallback', 'children']],
+  [Match, ['when', 'keyed', 'children']],
+])
 
-  return mergeProps(props, { children: _child(() => props.children) })
+/**
+ * A component with a spread reads a prop when it needs it, as in Solid. It gets each as the build writes it, by name, or all as one
+ * object when there may be others later. `isPlacer`: live children are a function to place on the page.
+ */
+function spreadComponent(type: ComponentFn, named: Props, isPlacer: boolean): VNode {
+  const all = mergeProps(...sourcesOf(named)) as Props
+  // What stands between the tags is ready, and counts more than the children in a spread.
+  const isReady = (name: string): boolean => name === 'children' && name in named
+  const liveOf = (name: string): unknown => (name === 'children' && isPlacer ? _child : _rp)(() => all[name] as VNodeChild)
+  const names = NAMES.get(type)
+  if (!names && mayHaveOthers(all)) {
+    if (!isNativeCompat(type)) return componentOf(type, { [WHOLE]: all })
+    const isInSpread = isPlacer && 'children' in all && !isReady('children')
+    const props = isInSpread ? mergeProps(all, { children: liveOf('children') }) : all
+    const made = Object.assign((given: Props): VNodeChild => type(wholeProps(given)), type)
+
+    return h(Object.defineProperty(made, 'name', { value: type.name }), { [WHOLE]: props })
+  }
+  const props: Props = {}
+  for (const name of names ?? Object.keys(all)) {
+    const own = Object.getOwnPropertyDescriptor(isReady(name) ? named : all, name)
+    props[name] = !isReady(name) && (own?.get || names) ? liveOf(name) : own?.value
+  }
+
+  return componentOf(type, props)
 }
 
 /** The attributes in the order they are written: objects for the named ones and for `{...props}`, a function for `{...props()}`. */
@@ -51,7 +78,7 @@ function sourcesOf(props: Props): Source[] {
   return sources.map((source) => ('spread' in source ? (source.spread as Source) : makeReactiveProps(source.named)))
 }
 
-const propsOf = (source: Source): Props => (typeof source === 'function' ? source() : source) ?? {}
+const propsOf = (source: Source): Props => propsIn(typeof source === 'function' ? source() : source) as Props
 
 /** The children in the last source that has some. */
 function childrenIn(sources: Source[]): VNodeChild {
@@ -92,53 +119,59 @@ function withFunctions(props: Props): Props {
   return props
 }
 
-/**
- * `attr:title` and `bool:hidden` are attributes. What `on:`, `oncapture:` and `prop:` name is no attribute: it is taken out, for
- * `direct()`.
- */
+/** Takes out what `attr:`, `bool:`, `prop:`, `on:` and `oncapture:` name, for `direct()`. */
 function takeDirect(props: Props): Props | undefined {
   let taken: Props | undefined
   for (const name of Object.keys(props)) {
-    const [, kind, of] = /^(attr|bool|on|oncapture|prop):(.+)/.exec(name) ?? []
-    if (!kind || !of) continue
-    const own = Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor
-    const { get } = own
+    if (!/^(?:attr|bool|prop|on|oncapture):./.test(name)) continue
+    Object.defineProperty((taken ??= {}), name, Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor)
     delete props[name]
-    if (kind === 'bool') Object.defineProperty(props, of, get ? { ...own, get: () => !!get() } : { ...own, value: !!own.value })
-    else Object.defineProperty(kind === 'attr' ? props : (taken ??= {}), kind === 'attr' ? of : name, own)
   }
 
   return taken
 }
 
+/** `prop:value` in its two parts. */
+const partsOf = (name: string): [kind: string, of: string] => name.split(/:(.*)/) as [string, string]
+
+/** What the page of a server gets for `attr:` and `bool:` in a spread. */
+function servedIn(taken: Props): Props {
+  const served: Props = {}
+  for (const name of Object.keys(taken)) {
+    const [kind, of] = partsOf(name)
+    if (kind === 'attr' || kind === 'bool') served[of] = () => TEXT_OF[kind](taken[name])
+  }
+
+  return served
+}
+
 /**
- * The listeners and properties of a spread, on the element itself. They follow their signals until the returned function is called.
- * `known`: what the element has by now. A value that is the same is not written again, as that would undo what somebody typed.
+ * What a spread writes to the element itself. It follows its signals. `known`: what the element has by now. A value that is the same
+ * is not written again, as that would undo what somebody typed.
  */
-function direct(el: Element, props: Props, known: Props): () => void {
+function direct(el: Element, props: Props, known: Props): void {
   const write = (name: string, value: unknown): void => {
     const last = known[name]
     if (value === last) return
     known[name] = value
-    const [kind, of] = name.split(/:(.*)/) as [kind: string, of: string]
-    if (kind === 'prop') return setProperty(el, of, value)
-    const isCapture = kind === 'oncapture' || undefined
-    listen('remove', el, of, last as Listener, isCapture)
-    listen('add', el, of, value as Listener, isCapture)
-  }
-
-  return createRoot((end) => {
-    for (const name of new Set([...Object.keys(known), ...Object.keys(props)])) {
-      createRenderEffect(() => write(name, name in props ? props[name] : null))
+    const [kind, of] = partsOf(name)
+    if (kind === 'prop') setProperty(el, of, value)
+    else if (kind === 'attr' || kind === 'bool') setAttribute(el, of, TEXT_OF[kind](value))
+    else {
+      const isCapture = kind === 'oncapture' || undefined
+      listen('remove', el, of, last as Listener, isCapture)
+      listen('add', el, of, value as Listener, isCapture)
     }
-
-    return end
-  })
+  }
+  for (const name of new Set([...Object.keys(known), ...Object.keys(props)])) {
+    createRenderEffect(() => write(name, name in props ? props[name] : null))
+  }
 }
 
 /** A prop that is `undefined` leaves the one before it, as in Solid. A spread may have other names later. */
 function spreadElement(tag: string, given: Props, children: VNodeChild[]): VNode {
   const named = withGetters(given)
+  const served = _requestOwner() && servedBy(named)
   // Called once. What the spreads have is called again when they change.
   const own = takeRefs(named)
   const sources = sourcesOf(named)
@@ -150,22 +183,21 @@ function spreadElement(tag: string, given: Props, children: VNodeChild[]): VNode
     delete now.children
     const taken = takeDirect(now)
     const props = elementProps(tag, withFunctions(now))
+    if (served) return Object.assign(props, served, taken && servedIn(taken))
     if (taken) known ??= new WeakMap()
     // Also when none is left: a listener that is gone is taken off.
     if (!known) return props
     const ofElement = known
-    const ends: (() => void)[] = []
-    props.ref = refOf([props.ref], (el: Element | null) => {
-      if (el) {
-        const last = ofElement.get(el) ?? {}
-        ofElement.set(el, last)
-        ends.push(direct(el, taken ?? {}, last))
-      } else ends.pop()?.()
-    })
+    const write = (el: Element): void => {
+      const last = ofElement.get(el) ?? {}
+      ofElement.set(el, last)
+      direct(el, taken ?? {}, last)
+    }
+    props.ref = refOf([props.ref, write])
 
     return props
   }
-  const made = _requestOwner() ? h(tag, all()) : _liveSpread(h(tag, { _spread0: all }))
+  const made = served ? h(tag, all()) : _liveSpread(h(tag, { _spread0: all }))
   if (own.length > 0) made.props.ref = refOf(own, made.props.ref)
   // Children between the tags count, and not those of a spread. The spread may change without them.
   made.children = children.length > 0 || !hasChildren ? children : [ownChild(derived(() => childrenIn(sources)) as VNodeChild)]
@@ -225,11 +257,29 @@ export const _on =
   (el: Element, given: () => Listener): void =>
     listen('add', el, type, given(), isCapture)
 
-/** `onClick={[select, row]}`: the handler gets the data before the event. */
-export const _bound =
-  ([handler, data]: [handler: (data: unknown, event: Event) => unknown, data: unknown]) =>
-  (event: Event): unknown =>
-    handler(data, event)
+/** What `attr:` and `bool:` write for a value, `null` for no attribute. */
+const TEXT_OF = {
+  attr: (value: unknown): unknown => (typeof value === 'boolean' ? String(value) : (value ?? null)),
+  bool: (value: unknown): unknown => (value ? '' : null),
+}
+
+/** An attribute, also where the element has a property of that name. What the renderer refuses, a URL that runs code, is left out. */
+function setAttribute(el: Element, name: string, text: unknown): void {
+  const safe = isRefusedName(el, name) ? null : safeDomValue(el, name, text)
+  if (process.env.NODE_ENV !== 'production' && safe === null && text !== null) {
+    console.warn(`[Pyreon] The attribute "${name}" of <${el.localName}> was not written: it would run code. Use a listener, or another URL.`)
+  }
+  if (safe === null) el.removeAttribute(name)
+  else el.setAttribute(name, safe as string)
+}
+
+/** `attr:title={name()}` and, with `isFlag`, `bool:inert={isShut()}`. */
+export function _attr(name: string, isFlag?: boolean) {
+  const textOf = TEXT_OF[isFlag ? 'bool' : 'attr']
+  const write = (el: Element, value: () => unknown): void => createRenderEffect(() => setAttribute(el, name, textOf(value())))
+
+  return Object.assign(write, { attribute: [name, textOf] } as const)
+}
 
 /** A field without a value is empty: a browser would write the word `undefined` into it. */
 function setProperty(el: Element, name: string, value: unknown): void {
