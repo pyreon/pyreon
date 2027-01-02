@@ -83,6 +83,14 @@ const BY_HAND = `
   hydrateRoot(document.body, h(App, null))
 `
 
+/** Written by hand too, and a part of it that has templates comes later, in a file of its own. */
+const LATE = `
+  import { h, lazy, Suspense } from '@pyreon/core'
+  import { hydrateRoot } from '@pyreon/runtime-dom'
+  const Part = lazy(() => import('./app.tsx').then(({ App }) => ({ default: App })))
+  hydrateRoot(document.body, h(Suspense, { fallback: null }, h(Part, null)))
+`
+
 const source: Record<string, string> = {
   'app.tsx': COUNTER,
   'by-hand.tsx': BY_HAND,
@@ -90,6 +98,7 @@ const source: Record<string, string> = {
   'entry.tsx': ENTRY,
   'icon.tsx': ICON,
   'island.tsx': ISLAND,
+  'late.tsx': LATE,
   'mounted.tsx': MOUNTED,
 }
 
@@ -183,12 +192,13 @@ it('an app that only mounts does not carry it', async () => {
 })
 
 /**
- * The code of a page as Rolldown builds it, with the names of its functions. It
- * is the bundler that is asked because only a minifier that drops a write to a
- * variable nothing reads can leave this code out. esbuild and Bun keep it.
+ * The code of a page as Rolldown builds it, all its files together, with the
+ * names of its functions. It is the bundler that is asked because only a
+ * minifier that drops a write to a variable nothing reads can leave this code
+ * out. esbuild and Bun keep it.
  */
 const rolled = async (entry: string): Promise<string> => {
-  const pages = ['app.tsx', 'by-hand.tsx', 'island.tsx']
+  const pages = ['app.tsx', 'by-hand.tsx', 'island.tsx', 'late.tsx']
   const bundle = await rolldown({
     input: entry,
     transform: { define: options.define, jsx: { runtime: 'automatic', importSource: '@pyreon/core' } },
@@ -213,7 +223,7 @@ const rolled = async (entry: string): Promise<string> => {
   const { output } = await bundle.generate({ format: 'es', minify: { compress: true, mangle: false, codegen: { removeWhitespace: false } } })
   await bundle.close()
 
-  return output[0].code
+  return output.map((file) => (file.type === 'chunk' ? file.code : '')).join('\n')
 }
 
 it('an app that hydrates and has no compiled template does not carry what only a template asks for', async () => {
@@ -226,6 +236,8 @@ it('an app that hydrates and has no compiled template does not carry what only a
   }
   expect(await carried('island.tsx')).toEqual(names)
   expect(await carried('by-hand.tsx')).toEqual([])
+  // Without them the page would be right and its elements new, and nothing would say so.
+  expect(await carried('late.tsx')).toEqual(names)
 })
 
 it('only an app with a template that needs its namespace carries the code for one', async () => {
