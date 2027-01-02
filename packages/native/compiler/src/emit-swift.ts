@@ -9027,10 +9027,10 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   //
   // Point sizes mirror the WEB impl's own scale rather than inventing one — a
   // scale that drifts from the web's is a divergence that looks like a design
-  // choice. Emitted as ONE `.font(…)`, with the family, the size and the weight
-  // that the props and the `style` say: of two `.font` modifiers SwiftUI draws
-  // the first, and nothing of the second. A style wins over a prop, as on the
-  // web.
+  // choice. Emitted as ONE `.font(…)` with the family and the size, and ONE
+  // `.fontWeight(…)`, from the props and the `style`: of two `.font` modifiers
+  // SwiftUI draws the first, and nothing of the second. A style wins over a
+  // prop, as on the web.
   // `color` — documented on Text, implemented on its SIBLING Heading in this
   // same file and not here. A coloured label rendered in the default colour on
   // native while the web showed it coloured, with no warning. Reuses Heading's
@@ -9060,12 +9060,6 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   const styled = styleAttr === undefined ? undefined : extractTextTypography(styleAttr.value)
   const size = styled?.typo.fontSize ?? sizePt
   const weight = (styleAttr === undefined ? undefined : swiftStyleWeight(styleAttr.value)) ?? weightVal
-  if (typeof font !== 'string' && size !== undefined) {
-    result += `.font(.system(size: ${size}${weight === undefined ? '' : `, weight: ${weight}`}))`
-  } else if (typeof font !== 'string' && weight !== undefined) {
-    // Without a size the text keeps the one it has, as on the web and in Compose.
-    result += `.fontWeight(${weight})`
-  }
   if (typeof font === 'string') {
     // Custom font → .font(.custom("<PostScriptName>", size: …)), 17 pt when
     // neither a prop nor the style says a size. The
@@ -9080,8 +9074,12 @@ function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
         `<Text font=${swiftStr(font)}>: no bundled font by that name — run the assets/fonts step (Font.custom will fall back to the system font on-device).`,
       )
     }
-    result += `.font(.custom(${swiftStr(ps ?? font)}, size: ${size ?? 17})${weight === undefined ? '' : `.weight(${weight})`})`
-  }
+    result += `.font(.custom(${swiftStr(ps ?? font)}, size: ${size ?? 17}))`
+  } else if (size !== undefined) result += `.font(.system(size: ${size}))`
+  // Apart from the font: the weight of a link or a container around the text
+  // wins over one in a `.font(…)`, and not over this one. Without a size the
+  // text keeps the one it has, as on the web and in Compose.
+  if (weight !== undefined) result += `.fontWeight(${weight})`
   // The rest of the typography in a Text's style object (color/textAlign/
   // fontStyle/letterSpacing) → its modifiers; the REST of the style
   // (background/padding/border) still flows through the connector.

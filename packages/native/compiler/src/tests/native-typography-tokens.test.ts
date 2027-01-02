@@ -58,7 +58,7 @@ describe('typography theme tokens (fontSize/fontWeight groups)', () => {
     // `body: 16` and `display: 34` are APP values absent from DEFAULT_THEME —
     // they can only appear via the app theme surviving collectTheme's merge.
     expect(r.code).toContain('.font(.system(size: 16))')
-    expect(r.code).toContain('.font(.system(size: 34, weight: .bold))')
+    expect(r.code).toContain('.font(.system(size: 34)).fontWeight(.bold)')
   })
 
   it('Kotlin: the same tokens bake into fontSize = N.sp / FontWeight', () => {
@@ -82,7 +82,7 @@ describe('typography theme tokens (fontSize/fontWeight groups)', () => {
     )
     const r = transform(alias, { target: 'swift' })
     expect(r.warnings).toEqual([])
-    expect(r.code).toContain('.font(.system(size: 34, weight: .bold))')
+    expect(r.code).toContain('.font(.system(size: 34)).fontWeight(.bold)')
   })
 
   it('an unknown group still warn-drops (the guard did not become accept-anything)', () => {

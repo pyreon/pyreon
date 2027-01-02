@@ -24,7 +24,7 @@ export function App() { return (<Title>Hello</Title>) }`
 describe('Text typography — rocketstyle over Text', () => {
   it('lowers fontSize/fontWeight/color/textAlign to SwiftUI modifiers', () => {
     const { code, warnings } = transform(TITLE, { target: 'swift' })
-    expect(code).toContain('.font(.system(size: 24, weight: .bold))')
+    expect(code).toContain('.font(.system(size: 24)).fontWeight(.bold)')
     expect(code).toContain('.foregroundColor(Color(.sRGB, red: 0.067') // #111827
     expect(code).toContain('.multilineTextAlignment(.center)')
     expect(warnings.join('\n')).not.toMatch(/not yet lowered|not lowered|no effect/)

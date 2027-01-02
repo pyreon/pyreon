@@ -48,9 +48,9 @@ describe('font size + weight — the `.font(.system(...))` / Text-arg split', ()
     )
   })
 
-  it('size AND weight fold into ONE `.font(.system(size:weight:))`', () => {
+  it('size AND weight stand side by side: a font with the size, and the weight', () => {
     expect(sw(`<Text style={{ fontSize: 14, fontWeight: 'medium' }}>x</Text>`)).toContain(
-      '.font(.system(size: 14, weight: .medium))',
+      '.font(.system(size: 14)).fontWeight(.medium)',
     )
     expect(kt(`<Text style={{ fontSize: 14, fontWeight: 'medium' }}>x</Text>`)).toContain(
       'fontSize = 14.sp, fontWeight = FontWeight.Medium',

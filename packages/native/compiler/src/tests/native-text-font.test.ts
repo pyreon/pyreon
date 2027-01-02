@@ -99,7 +99,7 @@ const onTheWeb = (props: object): Said => {
 
 const onIOS = (props: object): Said => {
   const line = emitted(jsxOf(props), 'swift').split('\n').find((l) => l.includes(WORDS))!
-  expect((line.match(/\.font(?:Weight)?\(/g) ?? []).length, line).toBeLessThan(2)
+  for (const name of ['.font(', '.fontWeight(']) expect(line.split(name).length, line).toBeLessThan(3)
   const family = line.includes(`.custom("${BRAND}", `) ? 'Brand' : undefined
   const size = /\.(?:system\(|custom\("[^"]+", )size: (\d+)/.exec(line)?.[1]
   expect(size !== undefined, `${line}: a font of SwiftUI has a size`).toBe(line.includes('.font('))
@@ -155,9 +155,9 @@ describe('the platforms take it', () => {
   const code = (target: 'swift' | 'kotlin'): string => emitted(ALL, target, 'const on = signal(true)')
 
   it('a prop that follows a signal stands in the same font', () => {
-    expect(code('swift')).toContain('Text("a").font(.system(size: 20, weight: (on ? .bold : .regular)))')
-    expect(code('swift')).toContain('Text("b").font(.system(size: (on ? 14 : 20), weight: .bold))')
-    expect(code('swift')).toContain(`Text("c").font(.custom("${BRAND}", size: (on ? 14 : 20)).weight((on ? .bold : .regular)))`)
+    expect(code('swift')).toContain('Text("a").font(.system(size: 20)).fontWeight((on ? .bold : .regular))')
+    expect(code('swift')).toContain('Text("b").font(.system(size: (on ? 14 : 20))).fontWeight(.bold)')
+    expect(code('swift')).toContain(`Text("c").font(.custom("${BRAND}", size: (on ? 14 : 20))).fontWeight((on ? .bold : .regular))`)
     expect(code('swift')).toMatch(/Text\("d"\)\.foregroundColor\(\(\(on\) \? Color\(\.sRGB, red: 0\.000, green: 0\.000, blue: 1\.000[^?]+: Color\(\.sRGB, red: 0\.000, green: 1\.000, blue: 0\.000[^.]+\.000\)\)\)$/m)
     expect(code('swift')).toContain('Text("e").fontWeight((on ? .bold : .regular))')
     expect(code('kotlin')).toContain('Text(text = "a", fontSize = 20.sp, fontWeight = (if (on) FontWeight.Bold else FontWeight.Normal))')
@@ -170,6 +170,14 @@ describe('the platforms take it', () => {
     const rows: (readonly [name: string, props: object, around: string, as: Said])[] = [
       ...ROWS.map(([name, props, as]) => [name, props, '', as] as const),
       ['a weight keeps the size around it', { weight: 'bold' }, '.font(.system(size: 20))', { size: 20, weight: 'bold' }],
+      // What stands around the text is a link or a container with a weight.
+      ['its own weight in a bold one', { weight: 'medium' }, '.fontWeight(.bold)', { weight: 'medium' }],
+      ['its own size and weight in a bold one', { size: 'lg', weight: 'medium' }, '.fontWeight(.bold)', { size: 20, weight: 'medium' }],
+      ['the same in its style', { style: { fontSize: 20, fontWeight: 'normal' } }, '.fontWeight(.bold)', { size: 20, weight: 'regular' }],
+      ['bold with a size in a light one', { size: 'lg', weight: 'bold' }, '.fontWeight(.light)', { size: 20, weight: 'bold' }],
+      ['a font of the app, regular in a bold one', { font: 'Brand', size: 'lg', weight: 'regular' }, '.fontWeight(.bold)', { family: 'Brand', size: 20, weight: 'regular' }],
+      ['a size and no weight in a bold one', { size: 'lg' }, '.fontWeight(.bold)', { size: 20, weight: 'bold' }],
+      ['nothing of its own in a bold one', {}, '.fontWeight(.bold)', { weight: 'bold' }],
       ['a weight of a text that is cut', { weight: 'bold', truncate: true }, '', { weight: 'bold' }],
     ]
     const program = `import SwiftUI
