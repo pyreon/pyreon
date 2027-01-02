@@ -1272,7 +1272,11 @@ import { ListItemsData } from './gen/items.native'
   set when there is no data because the request failed, and goes away when you
   ask again. A refresh that fails while there is data leaves everything on the
   screen as it is. To show such a failure too, use `useQuery` with the exported
-  endpoint (`listItems`).
+  endpoint (`listItems`). On iOS and Android read `error.message`; the `status`
+  of an `HttpError` can only be read on the web.
+- **An answer that may be `null` as a whole** has no component. Natively `null`
+  also stands for an answer that is not there yet, so a component could not tell
+  the two apart. A field that may be `null` is no problem.
 - **Parameters are props.** Path parameters and required query parameters are
   required, optional query parameters are optional (since 0.64). A value of
   `undefined` is not sent; `''`, `0` and `false` are. A changed prop asks again.

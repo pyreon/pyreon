@@ -264,8 +264,7 @@ export function Screen(props: { limit?: number }) {
   })
 })
 
-// Natively `null` and `undefined` are one nil, so the compiler refuses `data === undefined` for such an answer, and
-// with it the whole file.
+// Natively `null` and `undefined` are one nil, so "nothing found" and "still loading" would look the same.
 describe('an answer that may be `null` as a whole', () => {
   const NULL = { type: 'null' }
   const hit = { $ref: '#/components/schemas/Hit' }
@@ -275,34 +274,52 @@ describe('an answer that may be `null` as a whole', () => {
     list: { type: ['array', 'null'], items: hit },
     text: { type: ['string', 'null'] },
     alias: { $ref: '#/components/schemas/Maybe' },
+    nothing: NULL,
   }
+  const operation = (operationId: string, schema: unknown) => ({
+    operationId,
+    tags: ['n'],
+    responses: { 200: { description: 'x', content: { 'application/json': { schema } } } },
+  })
   const spec = JSON.stringify({
     openapi: '3.1.0',
     info: { title: 'N', version: '1' },
     servers: [{ url: 'https://n.test' }],
-    paths: Object.fromEntries(
-      Object.entries(answers).map(([name, schema]) => [
-        `/${name}`,
-        { get: { operationId: name, tags: ['n'], responses: { 200: { description: 'x', content: { 'application/json': { schema } } } } } },
-      ]),
-    ),
+    paths: {
+      ...Object.fromEntries(Object.entries(answers).map(([name, schema]) => [`/${name}`, { get: operation(name, schema) }])),
+      '/there': { get: operation('there', hit), post: operation('write', answers.model) },
+    },
     components: {
       schemas: {
-        Hit: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
-        Maybe: { type: ['object', 'null'], required: ['id'], properties: { id: { type: 'string' } } },
+        Hit: { type: 'object', required: ['id', 'next'], properties: { id: { type: 'string' }, next: { type: ['string', 'null'] } } },
+        Maybe: { $ref: '#/components/schemas/Nullable' },
+        Nullable: { type: ['object', 'null'], required: ['id'], properties: { id: { type: 'string' } } },
       },
     },
   })
-  const module = generate(spec, resolveConfig({ input: 'x', target: 'multiplatform' })).files.find((f) => f.path === 'n.native.tsx')?.contents as string
+  const { files, reach } = generate(spec, resolveConfig({ input: 'x', target: 'multiplatform' }))
+  const module = files.find((f) => f.path === 'n.native.tsx')?.contents as string
 
-  it('asks for the error loosely in each component', () => {
-    expect(module.match(/__q\.data\(\) == null \? __q\.error\(\) : undefined/g)).toHaveLength(Object.keys(answers).length)
-    expect(module).not.toContain('=== undefined')
+  it.each(Object.keys(answers))('%s: no component reads it, and the report says why', (name) => {
+    expect(module).not.toMatch(new RegExp(`function ${name}Data`, 'i'))
+    expect(reach.get(name)).toEqual({
+      reach: 'web-only',
+      reason: 'its answer may be `null`, and natively `null` is also what stands for an answer that is not there yet -- a data component could not tell the two apart.',
+    })
   })
 
-  it.each(['swift', 'kotlin'] as const)('lowers on %s', (target) => {
-    const r = transform(module, { target })
-    expect(r.warnings).toEqual([])
-    expect(r.code.match(/PyreonQuery</g)?.length).toBeGreaterThanOrEqual(Object.keys(answers).length)
+  it('a field that may be `null`, and a write, are not concerned', () => {
+    expect(reach.get('there')).toEqual({ reach: 'web+native' })
+    expect(reach.get('write')).toEqual({ reach: 'web+native' })
+    expect(module).toContain('export function ThereData(')
+    expect(module).toContain('export function WriteMutation(')
+  })
+
+  it('swiftc accepts the file', { skip: !isSwiftcAvailable(), timeout: 180_000 }, () => {
+    expect(validateSwiftWithStubs(transform(module, { target: 'swift' }).code).error ?? '').toBe('')
+  })
+
+  it('kotlinc accepts the file', { skip: !isKotlincAvailable(), timeout: 180_000 }, () => {
+    expect(validateKotlin(transform(module, { target: 'kotlin' }).code).error ?? '').toBe('')
   })
 })
