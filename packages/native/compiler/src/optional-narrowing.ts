@@ -26,7 +26,7 @@
 import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { forEachExpr } from './expr-walk'
-import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { bindReturnWalkLocal, inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
@@ -699,6 +699,36 @@ export function planGuard(
   const rewritten = narrowStmts(rest, n.subject, binder)
 
   return rewritten === null ? null : { narrowing: n, binder, exitBody: s.then, rest: rewritten, isRead: readsName(rewritten, binder) }
+}
+
+/**
+ * The statements as they read where their own tests prove a value present, and the types of the names they get for it:
+ * `if (r.k === undefined) return []; return [r.k]` gives `[k]`, where `k` is no optional. For a question about the
+ * types only: the emitters plan each test themselves.
+ */
+export function provenPresent(stmts: readonly StatementIR[], ctx: InferenceCtx, propsParamName: string | undefined): { readonly stmts: readonly StatementIR[]; readonly locals: ReadonlyMap<string, TypeIR> } {
+  const locals = new Map<string, TypeIR>()
+  const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+  let left = stmts
+  const out: StatementIR[] = []
+  while (left.length > 0) {
+    const s = left[0]!
+    left = left.slice(1)
+    if (s.kind === 'let') bindReturnWalkLocal(s, inner)
+    const test = s.kind === 'if' ? narrowingFor(s.cond, inner, propsParamName) : null
+    if (s.kind !== 'if' || test === null) {
+      out.push(s)
+      continue
+    }
+    // No name of the author has a space.
+    const name = `present ${locals.size}`
+    const reads = (then: readonly StatementIR[]): readonly StatementIR[] => narrowStmts(then, test.subject, name) ?? then
+    out.push(test.presentWhenTrue ? { ...s, then: [...reads(s.then)] } : s)
+    if (!test.presentWhenTrue && s.elseBody === undefined && exits(s.then)) left = reads(left)
+    for (const known of [locals, inner.locals]) known.set(name, test.unwrapped)
+  }
+
+  return { stmts: out, locals }
 }
 
 /** Every expression a statement list contains, shallowly enough for "does it read X". */

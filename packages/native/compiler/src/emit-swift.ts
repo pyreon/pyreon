@@ -199,6 +199,9 @@ import {
   indexedArrayCallback,
   inferMapFromPairsType,
   inferReturnType,
+  callbackTypes,
+  countReturns,
+  inCallback,
   inferType,
   mapFromPairsTypeProblem,
   logicalOrValueKind,
@@ -321,6 +324,7 @@ import {
   narrowingTernary,
   narrowStmts,
   planGuard,
+  provenPresent,
   readsName,
   readsSubject,
   statementBinder,
@@ -1651,7 +1655,13 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     const recvT = inferType(callee.object, _activeInferCtx)
     // Typed in BOTH contexts (`withSwiftLocals`): a narrowing over the element (`v !== undefined && v.length > 1`,
     // #5078) reads the expression context.
-    if (recvT.kind === 'array') return withSwiftLocals([[cb.params[0]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
+    if (recvT.kind === 'array') {
+      const result = returnsAtSeveralPlaces(e) ? swiftCallbackResult(e) : undefined
+
+      return withSwiftLocals([[cb.params[0]!, recvT.element]], () =>
+        e.args.map((a) => (a === cb && result !== undefined ? emitSwiftArrow(cb, indent, result, ` -> ${swiftType(result)}`) : emitSwiftExpr(a, indent))),
+      )
+    }
   }
   // `reduce((acc, el) => …, seed)` — the element is the SECOND param and the
   // accumulator the first, so the element-first seeding above misses it and
@@ -1693,6 +1703,27 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
   }
 
   return e.args.map((a) => emitSwiftExpr(a, indent))
+}
+
+/**
+ * `list.map(f)` or `list.flatMap(f)`, where `f` returns at several places. Swift has to hear what `f` gives then: it
+ * takes `if n == 1 { return [] }` for one item of the result, and refuses a `nil` beside a value.
+ */
+function returnsAtSeveralPlaces(e: Extract<ExprIR, { kind: 'call' }>): boolean {
+  const f = e.args[0]
+
+  return e.callee.kind === 'member' && /^(?:flatMap|map)$/.test(e.callee.property) && f?.kind === 'arrow' && f.params.length < 2 && f.stmts !== undefined && countReturns(f.stmts) > 1
+}
+
+/** What the callback of such a call gives, when Swift has a type for it. */
+function swiftCallbackResult(e: Extract<ExprIR, { kind: 'call' }>): TypeIR | undefined {
+  const list = e.callee.kind === 'member' ? inferType(e.callee.object, _activeInferCtx) : undefined
+  const f = e.args[0]
+  if (list?.kind !== 'array' || f?.kind !== 'arrow' || f.stmts === undefined) return undefined
+  const { stmts, locals } = provenPresent(f.stmts, inCallback(f, list.element, _activeInferCtx), _activePropsParamName)
+  const result = callbackTypes({ ...f, stmts: [...stmts] }, list.element, { ..._activeInferCtx, locals: new Map([..._activeInferCtx.locals, ...locals]) }).fits
+
+  return result.kind === 'unknown' || swiftAnnotationIsUntyped(swiftType(result)) ? undefined : result
 }
 
 /** Test/debug-only helper to read accumulated warnings without
@@ -6564,6 +6595,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           return emitSwiftExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
         const argExprs = emitSwiftMemberCallArgs(e, indent)
+        // The type of what it gives is not known. `map` has one meaning only, `joined` takes the lists apart, and a
+        // `filter` that keeps all makes a list of them (`map { $0 }` could make each one optional). Nothing stands
+        // around it, so `o.rows?.flatMap(…).length` stays one chain.
+        if (prop === 'flatMap' && returnsAtSeveralPlaces(e) && swiftCallbackResult(e) === undefined) return `${obj}${objDot}map(${argExprs.join(', ')}).joined().filter({ _ in true })`
         const byValue = swiftNumericSearch(e, prop, objDot, obj, argExprs)
         if (byValue !== undefined) return byValue
         const warningsBeforeArms = _emitWarnings.length
@@ -13660,8 +13695,8 @@ function swiftSpreadResolver(indent: number): SpreadResolver {
 }
 
 /** The closure emit of an arrow (its parameter types already seeded by the caller). */
-/** `result`: the type its `return`s are written for, when it is the type of the closure itself. */
-function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+/** `result`: the type its `return`s are written for, when it is the type of the closure itself. `clause`: ` -> T`, where Swift has to hear it. */
+function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR, clause = ''): string {
   // An ANNOTATED parameter's type is in scope for the body's inference, in both contexts (the narrowing guard reads the
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
@@ -13675,7 +13710,7 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, r
   _returnsFromTypedFunction = result !== undefined
   if (result !== undefined) _currentReturnType = result
   try {
-    return emitSwiftArrowBody(e, indent)
+    return emitSwiftArrowBody(e, indent, clause)
   } finally {
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
@@ -13694,7 +13729,7 @@ function emitSwiftCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result:
   return `${mark}${closure}(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
 }
 
-function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
+function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, clause: string): string {
   return _pluginScope.withBindings(
     e.params.map((name) => ({ name })),
     () => {
@@ -13720,7 +13755,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
           return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
 
-        return e.params.map(swiftIdent).join(', ')
+        return `${e.params.map(swiftIdent).join(', ')}${clause}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.

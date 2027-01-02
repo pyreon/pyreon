@@ -802,7 +802,11 @@ function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
   return []
 }
 
-function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+/** How many `return`s give the value of these statements. */
+export const countReturns = (stmts: readonly StatementIR[]): number =>
+  stmts.reduce((sum, s) => sum + (s.kind === 'return' ? 1 : childReturnLists(s).reduce((inner, body) => inner + countReturns(body), 0)), 0)
+
+export function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
   // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
   // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
   // `-> P` around a body that builds and returns a `Q`.
@@ -821,7 +825,7 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
  * The ONE type every `return` of a body fits (`unifyTypes`), or `unknown`. A body whose returns are all nil keeps the
  * first nil's type, as the first-return reading did.
  */
-function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): TypeIR {
+function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx, typeOf = evidenceType): TypeIR {
   const types: TypeIR[] = []
   const evidence: [ExprIR | undefined, TypeIR][] = []
   // Object literals no struct names (`return { ok: false }`): the emitters build a returned literal as the function's
@@ -830,7 +834,7 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   let values = 0
   forEachReturn(stmts, ctx, (e) => {
     if (e !== undefined) values++
-    const t: TypeIR = e === undefined ? { kind: 'undefined' } : evidenceType(e, ctx)
+    const t: TypeIR = e === undefined ? { kind: 'undefined' } : typeOf(e, ctx)
     let inner = e
     while (inner?.kind === 'paren') inner = inner.inner
     if (t.kind === 'unknown' && inner?.kind === 'object' && (inner.spreads?.length ?? 0) === 0) literals.push(inner)
@@ -854,6 +858,55 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   if (unified.kind === 'array' && unified.element.kind === 'unknown') return { kind: 'unknown' }
 
   return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
+}
+
+type Callback = Extract<ExprIR, { kind: 'arrow' }>
+
+/** `ctx` inside of `cb`, which gets an `item` of the list. */
+export const inCallback = (cb: Callback, item: TypeIR, ctx: InferenceCtx): InferenceCtx => ({
+  ...ctx,
+  locals: new Map([...ctx.locals, ...(cb.params[0] === undefined ? [] : [[cb.params[0], item] as const])]),
+  objectLocals: new Map(ctx.objectLocals),
+})
+
+const holdsNil = (t: TypeIR): boolean => typeIsOptional(t) || (t.kind === 'array' && holdsNil(t.element))
+
+/**
+ * What the callback of `map` or `flatMap` gives, with `item` as its first parameter. `fits`: its written type, or the
+ * one that all of its `return`s fit, where `if (n === 1) return []` says nothing of the items. `first`: that of the
+ * first `return` that has one.
+ */
+export function callbackTypes(cb: Callback, item: TypeIR, ctx: InferenceCtx): { readonly fits: TypeIR; readonly first: TypeIR } {
+  const scratch = inCallback(cb, item, ctx)
+  if (cb.stmts === undefined) {
+    const body = inferType(cb.body, scratch)
+
+    return { fits: body, first: body }
+  }
+  let first: TypeIR = { kind: 'unknown' }
+  let isOpen = false
+  const all = unifiedReturnType(cb.stmts, scratch, (e, at) => {
+    const isNil = isNilLiteral(e)
+    const type: TypeIR = isNil ? { kind: e.kind === 'literal' && e.undefined === true ? 'undefined' : 'null' } : evidenceType(e, at)
+    const isEmpty = type.kind === 'array' && type.element.kind === 'unknown'
+    isOpen ||= isNil || isEmpty
+    if (first.kind === 'unknown' && !isNil && !isEmpty) first = type
+
+    return type
+  })
+  // `(n): number[] =>` with a fraction in it gives fractions.
+  if (cb.returnAnnot !== undefined && cb.returnAnnot.kind !== 'unknown') return { fits: unifyTypes([cb.returnAnnot, all]) ?? cb.returnAnnot, first }
+
+  // `if (r.k === undefined) return 0; return r.k`: the type of `r.k` does not say that it is there. Beside a `null` or a
+  // `[]` Swift has to hear a type, and an optional one is right.
+  return { fits: holdsNil(all) && !isOpen ? { kind: 'unknown' } : all, first }
+}
+
+/** The type of what such a callback gives, for the list that the call gives. */
+function callbackItem(cb: Callback, item: TypeIR, ctx: InferenceCtx): TypeIR {
+  const types = callbackTypes(cb, item, ctx)
+
+  return types.fits.kind === 'unknown' ? types.first : types.fits
 }
 
 /** A value's type as evidence for a type: `[]` is an array whose element the other evidence names. */
@@ -2541,15 +2594,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
-                let bodyType: TypeIR = { kind: 'unknown' }
-                if (cb.stmts !== undefined) {
-                  const ret = findFirstReturnExpr(cb.stmts, scratch)
-                  if (ret) bodyType = inferType(ret, scratch)
-                } else {
-                  bodyType = inferType(cb.body, scratch)
-                }
+                const bodyType = callbackItem(cb, objType.element, ctx)
                 if (bodyType.kind !== 'unknown') return { kind: 'array', element: bodyType }
               }
 
@@ -2566,15 +2611,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
-                let bodyType: TypeIR = { kind: 'unknown' }
-                if (cb.stmts !== undefined) {
-                  const ret = findFirstReturnExpr(cb.stmts, scratch)
-                  if (ret) bodyType = inferType(ret, scratch)
-                } else {
-                  bodyType = inferType(cb.body, scratch)
-                }
+                const bodyType = callbackItem(cb, objType.element, ctx)
                 if (bodyType.kind === 'array') return bodyType
               }
 

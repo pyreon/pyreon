@@ -1,0 +1,68 @@
+// A callback with statements can return at several places, and one of them alone does not say what it gives: `[]` is a list
+// of nothing, and `0` can stand beside a fraction. Each case gives the web's value on both platforms.
+import { describe, expect, it } from 'vitest'
+import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
+
+const TYPES = `interface Row { id: number; k?: number; tags: string[] }
+interface Tag { id: number; name: string }
+interface Bag { rows?: number[] }
+const NAMES = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]
+const ROWS: Row[] = [{ id: 1, tags: ['a'] }, { id: 2, k: 5, tags: ['b', 'c'] }, { id: 3, tags: [] }]
+`
+
+/** The body of a function that returns text, and what the web returns. */
+const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
+  // flatMap
+  emptyFirst: ['return [1, 2, 3].flatMap((n) => { if (n === 1) return []; return [n, n * 2] }).join()', '2,4,3,6'],
+  emptyInTheMiddle: ['return [1, 2, 3].flatMap((n) => { if (n === 1) { return [n] } if (n === 2) { return [] } return [n, n * 2] }).join()', '1,3,6'],
+  emptyLast: ['return [1, 2, 3].flatMap((n) => { if (n > 1) return [n, n * 2]; return [] }).join()', '2,4,3,6'],
+  emptyInAChoice: ['return [1, 2, 3].flatMap((n) => (n === 1 ? [] : [n, n * 2])).join()', '2,4,3,6'],
+  emptyInAReturnedChoice: ['return [1, 2, 3].flatMap((n) => { const twice = n * 2; return n === 1 ? [] : [n, twice] }).join()', '2,4,3,6'],
+  emptyInASwitch: ["return [1, 2, 3].flatMap((n) => { switch (n) { case 1: return []; case 2: return ['two'] } return ['more', String(n)] }).join()", 'two,more,3'],
+  emptyInTwoLevels: ['return [1, 2, 3].flatMap((n) => { if (n === 1) return []; return [n, 5].flatMap((m) => { if (m === 5) return []; return [m, n] }) }).join()', '2,2,3,3'],
+  emptyAndObjects: ["return ROWS.flatMap((r) => { if (r.id === 1) return []; return [{ id: r.id, name: 'x' }] }).map((o) => o.name + String(o.id)).join()", 'x2,x3'],
+  emptyAndNamedObjects: ["const tagged: Tag[] = ROWS.flatMap((r) => { if (r.id === 1) return []; return [{ id: r.id, name: 'x' }] }); return tagged.map((o) => o.name + String(o.id)).join()", 'x2,x3'],
+  emptyAndRows: ['return ROWS.flatMap((r) => { if (r.id === 1) return []; return [r, r] }).map((o) => o.id).join()', '2,2,3,3'],
+  emptyAndAList: ['return ROWS.flatMap((r) => { if (r.id === 3) return []; return r.tags }).join()', 'a,b,c'],
+  emptyAndALocalList: ['return ROWS.flatMap((r) => { if (r.id === 3) return []; const own = r.tags.map((t) => t + t); return own }).join()', 'aa,bb,cc'],
+  emptyAndFractions: ['return [1, 2, 3].flatMap((n) => { if (n === 1) return []; return [n / 2] }).join()', '1,1.5'],
+  emptyAndNothingKnown: ["return NAMES.flatMap((e) => { if (e.id === 1) return []; return [e.name, e.name] }).join()", 'b,b'],
+  emptyAndNothingKnownOfAnOptionalList: ["const maybe: Bag = { rows: [1, 2] }; const all: Row[] = ROWS; return String((maybe.rows?.flatMap((n) => { if (n === 1) return []; return [all[n]!.k, n] }) ?? []).length)", '2'],
+  emptyOfAnOptionalList: ["const maybe: Bag = { rows: [1, 2] }; return String(maybe.rows?.flatMap((n) => { if (n === 1) return []; return [n, n] }).length ?? 0)", '2'],
+  emptyAndNarrowed: ["return ROWS.flatMap((r) => { if (r.k === undefined) return []; return [r.k] }).join()", '5'],
+  emptyAndNarrowedNumbers: ["return ROWS.flatMap((r) => { if (r.k === undefined) return []; return [r.k] }).map((k) => k + 1).join()", '6'],
+  emptyAndANarrowedName: ["return ROWS.flatMap((r) => { const k = r.k; if (k === undefined) return []; return [k, k * 2] }).map((k) => k + 1).join()", '6,11'],
+  emptyAfterNarrowedNumbers: ["return ROWS.flatMap((r) => { if (r.k !== undefined) return [r.k]; return [] }).map((k) => k + 1).join()", '6'],
+  emptyAndMaybe: ["return ROWS.flatMap((r) => { if (r.id === 1) return []; return [r.k] }).join()", '5,'],
+  emptyInATry: ["return ['', 'a', 'b'].flatMap((s) => { try { if (s === '') return []; return [s] } catch { return ['x'] } }).join()", 'a,b'],
+  counted: ['const ys = [1, 2, 3].flatMap((n) => { if (n === 1) return []; return [n, n] }); return String(ys.length) + String(ys[0]! + 1)', '43'],
+  withAWrittenResult: ['return [1, 2, 3].flatMap((n): number[] => { if (n === 1) return []; return [n] }).join()', '2,3'],
+  // the others
+  mapToAFraction: ['return [1, 2, 3].map((n) => { if (n === 1) return 0; return n / 2 }).join()', '0,1,1.5'],
+  mapToAFractionFirst: ['return [1, 2, 3].map((n) => { if (n > 1) return n / 2; return 0 }).join()', '0,1,1.5'],
+  mapToLists: ['return [1, 2, 3].map((n) => { if (n === 1) return []; return [n, n] }).map((own) => own.length).join()', '0,2,2'],
+  mapToNull: ['return [1, 2, 3].map((n) => { if (n === 1) return null; return n }).filter((n) => n !== null).length.toString()', '2'],
+  mapToNullAndJoin: ['return [1, 2, 3].map((n) => { if (n === 1) return null; return n }).filter((n) => n !== null).join()', '2,3'],
+  mapToUndefinedFirst: ["return ['a', 'b'].map((n) => { if (n === 'a') return undefined; return n }).map((n) => n ?? '-').join()", '-,b'],
+  mapToANarrowedValue: ["return ROWS.map((r) => { if (r.k === undefined) return 0; return r.k }).map((k) => k + 1).join()", '1,6,1'],
+  mapToObjects: ["return ROWS.map((r) => { if (r.id === 1) return { a: 1 }; return { a: r.id * 2 } }).map((o) => o.a).join()", '1,4,6'],
+  mapToTexts: ["return [1, 2, 3].map((n) => { if (n === 1) return 'one'; return String(n) }).join()", 'one,2,3'],
+  filterLeavesEarly: ['return [1, 2, 9].filter((n) => { if (n === 1) return false; return n < 9 }).join()', '2'],
+  findLeavesEarly: ['return String([1, 2, 9].find((n) => { if (n === 1) return false; return n < 9 }) ?? 0)', '2'],
+  someLeavesEarly: ['return String([1, 2, 9].some((n) => { if (n === 1) return false; return n > 9 }))', 'false'],
+  everyLeavesEarly: ['return String([1, 2, 9].every((n) => { if (n === 1) return true; return n > 1 }))', 'true'],
+}
+
+const CORPUS = TYPES + Object.entries(CASES).map(([name, [body]]) => `export function c_${name}(): string { ${body} }`).join('\n')
+
+describe('a callback that returns at several places gives the web result', () => {
+  const names = caseNames(CORPUS)
+  const web = runWeb(CORPUS)
+
+  it('the web gives these values', () => {
+    expect(Object.fromEntries(names.map((name, i) => [name.slice(2), web[i]]))).toEqual(Object.fromEntries(Object.entries(CASES).map(([name, [, value]]) => [name, value])))
+  })
+  it.each(['swift', 'kotlin'] as const)('nothing is said about any of them (%s)', (target) => expect(emitCorpus(CORPUS, target).warnings).toEqual([]))
+  it.runIf(canRunSwift())('Swift', { timeout: 180_000 }, () => expect(mismatches(names, web, runSwift(CORPUS))).toEqual([]))
+  it.runIf(canRunKotlin())('Kotlin', { timeout: 180_000 }, () => expect(mismatches(names, web, runKotlin(CORPUS))).toEqual([]))
+})
