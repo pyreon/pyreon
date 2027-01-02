@@ -1370,8 +1370,7 @@ it through raw (direct SF ids keep working), Android renders the
 
 Drop `.ttf`/`.otf` files in the same `assets/` dir; the assets step
 copies them per target (iOS bundle + `UIAppFonts`; Android `res/font`;
-web `public/fonts`). `<Text font="Brand">` / `<Heading font="Brand">`
-renders the bundled family. The load-bearing detail iOS gets wrong by
+web `public/fonts`). `<Text font="Brand">` renders the bundled family. The load-bearing detail iOS gets wrong by
 default: `Font.custom` needs the font's POSTSCRIPT NAME (its internal
 `name`-table id), NOT the filename — a filename-keyed `Font.custom`
 silently falls back to the system font on-device. The CLI reads the
