@@ -80,7 +80,7 @@
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",
-    "@pyreon/core": "workspace:^"
+    "@pyreon/core": "workspace:*"
   },
   "pyreon": {
     "stability": "experimental"
