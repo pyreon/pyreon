@@ -42,10 +42,10 @@ export interface LeftOutParam {
 }
 
 /** The values that only the web can write into a request. */
-const WEB_ONLY: ReadonlySet<string> = new Set(['an object', 'a value without a declared type'])
+const WEB_ONLY: ReadonlySet<string> = new Set(['an array of objects', 'an array of arrays', 'an object', 'a value without a declared type'])
 
 /** The types that the native code of a component names. A prop of one of these names would hide the type. */
-const TYPE_NAMES: ReadonlySet<string> = new Set(['String', 'Int', 'Double', 'Bool'])
+const TYPE_NAMES: ReadonlySet<string> = new Set(['String', 'Int', 'Double', 'Bool', 'Data', 'Body'])
 
 /** The props of the component, or the reason why the operation gets none. */
 export function requestProps(op: IrOperation, models: ReadonlyMap<string, IrType>, kind: NativeComponentKind): RequestProps | { readonly blocker: string } {
@@ -197,7 +197,7 @@ function whyNotScalar(type: IrType, models: ReadonlyMap<string, IrType>): string
     case 'nullable':
       return whyNotScalar(t.inner, models)
     case 'array':
-      return 'an array'
+      return arrayOf(whyNotScalar(t.items, models))
     case 'object':
       return 'an object'
     case 'union':
@@ -205,4 +205,11 @@ function whyNotScalar(type: IrType, models: ReadonlyMap<string, IrType>): string
     default:
       return 'a value without a declared type'
   }
+}
+
+/** An array, by why one of its values is not a scalar. */
+function arrayOf(item: string | undefined): string {
+  if (item === 'an object') return 'an array of objects'
+
+  return item?.startsWith('an array') ? 'an array of arrays' : 'an array'
 }
