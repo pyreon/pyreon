@@ -320,3 +320,45 @@ describe('the build output does not depend on the order files are compiled in', 
   })
 })
 
+describe('a store of another file brings the types of its signals', () => {
+  const STORE = `import { signal } from '@pyreon/reactivity'
+import { defineStore } from '@pyreon/store'
+type Mode = 'light' | 'dark'
+interface Row { id: string; size: number }
+export const useView = defineStore('view', () => {
+  const mode = signal<Mode>('light')
+  const last = signal<Mode | null>(null)
+  const rows = signal<Row[]>([])
+  return { mode, last, rows }
+})
+`
+  const APP = `import { Button, Stack, Text } from '@pyreon/primitives'
+import { useView } from './Store'
+export function App() {
+  const view = useView()
+  const toggle = () => { view.store.mode.update((mode) => (mode === 'dark' ? 'light' : 'dark')) }
+  const reset = () => { view.store.mode.set('light'); view.store.last.set('dark'); view.store.rows.set([{ id: 'a', size: 1 }]) }
+  return (
+    <Stack>
+      <Text>{view.store.mode() === 'dark' ? 'D' : 'L'}</Text>
+      <Button onPress={toggle}>toggle</Button>
+      <Button onPress={reset}>reset</Button>
+    </Stack>
+  )
+}
+`
+  const FILES = { 'Store.tsx': STORE, 'App.tsx': APP }
+
+  it('a component sets and compares them without an import of the types', () => {
+    const app = (target: 'swift' | 'kotlin'): string => compile(FILES, target).find(({ file }) => file === 'App.tsx')!.code
+    expect(app('kotlin')).toContain('PyreonStore_view.mode = Mode.light')
+    expect(app('kotlin')).toContain('PyreonStore_view.mode == Mode.dark')
+    expect(app('kotlin')).toContain('listOf(Row(id = "a", size = 1L))')
+    expect(app('swift')).toContain('PyreonStore_view.shared.mode = .light')
+    expect(app('swift')).toContain('PyreonStore_view.shared.mode == .dark')
+    expect(app('swift')).toContain('[Row(id: "a", size: 1)]')
+    for (const target of ['swift', 'kotlin'] as const) for (const name of ['Mode', 'Row']) expect(declares(app(target), name)).toBe(false)
+  })
+
+  it('both files build together', () => compilesTogether(FILES), 180_000)
+})

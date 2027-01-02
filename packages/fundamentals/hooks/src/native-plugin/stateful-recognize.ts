@@ -1,5 +1,6 @@
 import type { CallRecognizer } from '@pyreon/native-compiler/plugin-api'
 import { call as callOf } from './hook-options'
+import { knownDelay } from './known-delay'
 import { passedValue, writtenProperties } from './written-object'
 import { spec, type AnyNode, type PureStateData } from './stateful-types'
 
@@ -78,7 +79,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
   // measured contract this reproduces.
   if (calleeName === 'useDebouncedValue') {
     const getter = unwrapTypeLayers(init.arguments?.[0] as AnyNode | undefined)
-    const delayNode = unwrapTypeLayers(init.arguments?.[1] as AnyNode | undefined)
+    const delayMs = knownDelay(init.arguments?.[1], ctx)
     if (
       (getter?.type !== 'ArrowFunctionExpression' && getter?.type !== 'FunctionExpression') ||
       getter.body?.type === 'BlockStatement'
@@ -89,9 +90,9 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
 
       return null
     }
-    if (delayNode?.type !== 'Literal' || typeof delayNode.value !== 'number') {
+    if (delayMs === undefined) {
       ctx.report(
-        `useDebouncedValue() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
+        `useDebouncedValue() \`${name}\`: the delay must be a numeric literal to bake into the native schedule, or a constant that holds one — this one is not, so the declaration is NOT lowered.`,
       )
 
       return null
@@ -101,7 +102,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     return spec('debounced-value', {
       source,
       type: ctx.initialType(source),
-      delayMs: delayNode.value as number,
+      delayMs,
     })
   }
   // `useDebouncedCallback(fn, ms)` / `useThrottledCallback(fn, ms)` — see
@@ -109,7 +110,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
   if (calleeName === 'useDebouncedCallback' || calleeName === 'useThrottledCallback') {
     const mode = calleeName === 'useDebouncedCallback' ? 'debounce' : 'throttle'
     const cb = unwrapTypeLayers(init.arguments?.[0] as AnyNode | undefined)
-    const delayNode = unwrapTypeLayers(init.arguments?.[1] as AnyNode | undefined)
+    const delayMs = knownDelay(init.arguments?.[1], ctx)
     if (cb?.type !== 'ArrowFunctionExpression' && cb?.type !== 'FunctionExpression') {
       ctx.report(
         `${calleeName}() \`${name}\`: the callback must be an inline function to lower natively — this one is not, so the declaration is NOT lowered.`,
@@ -117,9 +118,9 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
 
       return null
     }
-    if (delayNode?.type !== 'Literal' || typeof delayNode.value !== 'number') {
+    if (delayMs === undefined) {
       ctx.report(
-        `${calleeName}() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
+        `${calleeName}() \`${name}\`: the delay must be a numeric literal to bake into the native schedule, or a constant that holds one — this one is not, so the declaration is NOT lowered.`,
       )
 
       return null
@@ -136,7 +137,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     }
     const fn = ctx.functionDeclaration(name, cb)
 
-    return spec('rate-limited', { mode, delayMs: delayNode.value as number, fn })
+    return spec('rate-limited', { mode, delayMs, fn })
   }
 
   return undefined

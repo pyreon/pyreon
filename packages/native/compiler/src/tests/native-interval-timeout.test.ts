@@ -90,9 +90,7 @@ export function App() {
   })
 
   it('a reactive getter delay', () => {
-    expect(decline('useInterval(() => { tick() }, () => 1000)')).toContain(
-      'reactive getter',
-    )
+    expect(() => decline('useInterval(() => { tick() }, () => 1000)')).toThrow('useInterval() needs a delay that is known when the app is built')
   })
 
   it('a non-inline callback', () => {

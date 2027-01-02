@@ -102,9 +102,8 @@ describe('parse.ts — useInterval / useTimeout argument validation', () => {
     expect(r.warnings.join('\n')).toContain('useInterval() needs an inline callback to lower natively')
   })
 
-  it('warns when the delay is not a numeric literal', () => {
-    const r = swift(body('  useInterval(() => n.set(1), n())'))
-    expect(r.warnings.join('\n')).toContain('useInterval() needs a literal millisecond delay')
+  it('refuses a delay that only the running app knows', () => {
+    expect(() => swift(body('  useInterval(() => n.set(1), n())'))).toThrow('useInterval() needs a delay that is known when the app is built')
   })
 })
 

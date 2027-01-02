@@ -573,9 +573,12 @@ store instead, and every client in every native module is written with the
 literal middleware `@pyreon/http`'s native plugin lowers:
 
 ```ts
-// src/auth.ts — the app's own store
-export const useAuth = defineStore('auth', () => ({ token: signal('') }))
-// or, signed out until a login sets it: ({ token: signal<string | null>(null) })
+// src/auth.tsx — the app's own store: a `.tsx` file, whose setup declares its signals and returns them
+export const useAuth = defineStore('auth', () => {
+  const token = signal('')
+  // or, signed out until a login sets it: signal<string | null>(null)
+  return { token }
+})
 
 // pyreon.config.ts
 export default {

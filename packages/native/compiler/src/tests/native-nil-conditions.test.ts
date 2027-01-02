@@ -130,11 +130,11 @@ describe('a nil test that does not ask which nil gives the web result', () => {
     ['a list of a feature', 'Todo.useList()'],
     ['an item of a feature', "Todo.useById('1')"],
     ['a mutation of a feature', 'Todo.useCreate()'],
-  ])('the error of %s is `null` while there is none, as on the web', (_name, call) => {
+  ])('the error of %s is `undefined` while there is none, as on the web', (_name, call) => {
     const src = (test: string): string => `import { defineFeature } from '@pyreon/feature'\nimport { createHttp } from '@pyreon/http'\nimport { useInfiniteQuery, useMutation, useQuery } from '@pyreon/query'\nimport { Text } from '@pyreon/primitives'\nconst api = createHttp({ baseUrl: 'https://e.dev' })\nconst save = api.endpoint('POST /save')\nexport const Todo = defineFeature({ name: 'todo', schema: { id: 'string', title: 'string' }, api: 'https://e.dev/todos' })\ntype Page = { cursor: string }\nexport function A() { const q = ${call}; return <Text>{${test} ? 'ok' : 'failed'}</Text> }`
     for (const target of TARGETS) {
-      expect(() => transform(src('q.error() === null'), { target }), target).not.toThrow()
-      expect(() => transform(src('q.error() === undefined'), { target }), target).toThrow(STRICT)
+      expect(() => transform(src('q.error() === undefined'), { target }), target).not.toThrow()
+      expect(() => transform(src('q.error() === null'), { target }), target).toThrow(STRICT)
       expect(() => transform(src('q.data() === undefined'), { target }), target).not.toThrow()
       // Both nils of it are one test, as for a signal.
       expect(() => transform(src('q.error() !== null && q.error() !== undefined'), { target }), target).not.toThrow()

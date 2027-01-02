@@ -936,7 +936,7 @@ export function mutationFieldType(d: ExtDecl, property: string, callForm: boolea
     case 'data':
       return { kind: 'union', branches: [type, { kind: callForm ? 'undefined' : 'null' }] }
     case 'error':
-      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] }
+      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'undefined' }] }
     case 'status':
       return { kind: 'string' }
     case 'pending':

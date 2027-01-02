@@ -945,7 +945,7 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
   else if (what.kind === 'const') out.moduleDecls.push(what.decl)
   else if (what.kind === 'helper') out.helperFns.push(what.fn)
   else out.moduleItems.push({ ...what.item, external: true })
-  if (what.kind !== 'item') addNamedTypes(what.kind === 'component' ? what.component.props : what.kind === 'const' ? what.decl.type : what.fn, what.program, out)
+  addNamedTypes(what.kind === 'component' ? what.component.props : what.kind === 'const' ? what.decl.type : what.kind === 'helper' ? what.fn : what.item.payload, what.program, out)
   out.names.add(local)
 
   return undefined

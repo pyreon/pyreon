@@ -1,6 +1,7 @@
 import { madeIdentifier } from '@pyreon/native-compiler/plugin-api'
 import type { EmitContext, ExtModuleItem, TypeIR } from '@pyreon/native-compiler/plugin-api'
-import { type StoreComputed, storeOf, storeScope } from './types'
+import { kotlinState, swiftState, withDeclaredWrites } from './declared-value'
+import { type StoreComputed, type StoreIR, storeOf, storeScope } from './types'
 
 /**
  * The getter's native type: the explicit `computed<T>(…)` annotation, else what the emitter infers for the body —
@@ -18,6 +19,9 @@ function computedType(computed: StoreComputed, ctx: EmitContext): TypeIR {
   return type
 }
 
+const actionLines = (store: StoreIR, ctx: EmitContext): string[] =>
+  withDeclaredWrites(store, ctx, () => (store.methods ?? []).map((method) => `    ${ctx.functionDeclaration(method)}`))
+
 export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly string[] {
   const store = storeOf(item)
   return ctx.memberScope(storeScope(item), () => {
@@ -27,7 +31,7 @@ export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly 
       `final class PyreonStore_${store.storeId}: PyreonStoreProtocol {`,
       `    static let shared = PyreonStore_${store.storeId}()`,
     ]
-    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${ctx.typeText(field.type)} = ${ctx.expr(field.initial, 4)}`)
+    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${swiftState(field, ctx)}`)
     for (const computed of store.computeds ?? []) {
       const type = computedType(computed, ctx)
       const typeText = type.kind === 'unknown' ? 'Any' : ctx.typeText(type)
@@ -44,7 +48,7 @@ export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly 
         lines.push(`    var ${ctx.ident(computed.name)}: ${typeText} { ${ctx.expr(computed.expr!, 4)} }`)
       }
     }
-    for (const method of store.methods ?? []) lines.push(`    ${ctx.functionDeclaration(method)}`)
+    lines.push(...actionLines(store, ctx))
     lines.push('    private init() {}', '}')
     return [lines.join('\n')]
   })
@@ -54,13 +58,7 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
   const store = storeOf(item)
   return ctx.memberScope(storeScope(item), () => {
     const lines = [`object PyreonStore_${store.storeId} : PyreonStore {`]
-    for (const field of store.fields) {
-      if (field.type.kind === 'array' && field.initial.kind === 'array' && field.initial.elements.length === 0) {
-        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf<${ctx.typeText(field.type)}>(listOf())`)
-      } else {
-        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf(${ctx.expr(field.initial, 4)})`)
-      }
-    }
+    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)} by ${kotlinState(field, ctx)}`)
     for (const computed of store.computeds ?? []) {
       if (computed.body !== undefined) {
         // A block-body getter needs its type spelled (kotlinc infers a
@@ -77,7 +75,7 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
         lines.push(`    val ${ctx.ident(computed.name)} get() = ${ctx.expr(computed.expr!, 4)}`)
       }
     }
-    for (const method of store.methods ?? []) lines.push(`    ${ctx.functionDeclaration(method)}`)
+    lines.push(...actionLines(store, ctx))
     lines.push('}')
     return [lines.join('\n')]
   })
