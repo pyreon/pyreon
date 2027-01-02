@@ -85,6 +85,11 @@ const GIVEN: Record<string, Files> = {
     'index.ts': `export { i18n as texts } from './i18n'`,
     'Page.tsx': PAGE(`import { texts } from './index'`, `texts.t('hello')`),
   },
+  'taken apart where it is made, through a barrel of everything': {
+    'i18n.tsx': `${I18N}export const { t, locale } = createI18n(${MESSAGES})`,
+    'index.ts': `export * from './i18n'`,
+    'Page.tsx': PAGE(`import { t } from './index'`, `t('hello')`),
+  },
   'a part named in a file that is not compiled': {
     'i18n.tsx': `${I18N}export const i18n = createI18n(${MESSAGES})`,
     'words.ts': `import { i18n } from './i18n'\nexport const say = i18n.t`,

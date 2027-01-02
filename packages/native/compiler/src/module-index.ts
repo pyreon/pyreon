@@ -391,7 +391,8 @@ function findExport(
     for (const stmt of stmts) {
       if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
       const found = scope.follow(stmt.source.value, exportName)
-      if (!('reason' in found)) return found
+      // `export const { t } = …` in the file behind the star has no declaration of its own, and the star still passes it on.
+      if (!('reason' in found) || found.declaredAt !== undefined) return found
       // A package's own exports are not read, so the name can be any of theirs.
       packages.push(...(found.standsFor ?? []))
     }

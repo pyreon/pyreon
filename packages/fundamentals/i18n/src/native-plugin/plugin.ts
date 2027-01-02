@@ -85,7 +85,7 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
   }
 
   const options = knownEntries(config, { where: `${where}: config`, lost: 'what it carries is IGNORED on iOS and Android. Write it out.' }, ctx)
-  if (options.has('loader')) {
+  if (options.has('loader') && !options.has('messages')) {
     return declined(
       "a message `loader` has no form on iOS and Android, where every text ships with the app. Give the texts as `messages`: `import en from './en.json'`, then `messages: { en }`.",
     )
