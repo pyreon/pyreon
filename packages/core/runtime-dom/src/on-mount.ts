@@ -100,9 +100,10 @@ export function enqueue(m: Mounted): void {
       if (!m.f || useContext(SuspenseBoundaryContext)?.hold(() => later(run))) return
       for (const fn of m.f) {
         const hook = (): void => {
-          // An earlier hook removed the component.
+          // No `m.f`: an earlier hook removed the component.
           const cleanup = m.f && m.s!.runInScope(fn)
-          if (!cleanup) return
+          // An `async` hook gives a promise.
+          if (typeof cleanup !== 'function') return
           // This hook removed the component: nobody else will run its cleanup.
           if (!m.f) guardHook(cleanup, m.n)
           else (m.u ??= []).push(cleanup)

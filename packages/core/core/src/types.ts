@@ -140,6 +140,6 @@ export interface NativeItem {
 }
 
 export interface LifecycleHooks {
-  mount: (() => CleanupFn | void | undefined)[] | null
+  mount: (() => CleanupFn | void | undefined | Promise<void>)[] | null
   unmount: (() => void)[] | null
 }

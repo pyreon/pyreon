@@ -279,6 +279,26 @@ describe('@pyreon/svelte-compat — svelte lifecycle', () => {
     expect(runner.ctx.hooks).toHaveLength(1)
   })
 
+  it('onMount takes an async callback, whose promise is no cleanup', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const steps: string[] = []
+    const Comp: ComponentFn = () => {
+      onMount(async () => {
+        steps.push('before')
+        await Promise.resolve()
+        steps.push('after')
+      })
+
+      return jsx('div', { children: 'hi' })
+    }
+    const dispose = pyreonMount(jsx(Comp, {}), container())
+    await new Promise((r) => setTimeout(r, 30))
+    dispose()
+    expect(steps).toEqual(['before', 'after'])
+    expect(logged).not.toHaveBeenCalled()
+    logged.mockRestore()
+  })
+
   it('onMount outside a component falls back to the Pyreon lifecycle', () => {
     // No current ctx → exercises the pyreonOnMount branch (no throw).
     expect(() => onMount(() => {})).not.toThrow()

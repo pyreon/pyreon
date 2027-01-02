@@ -156,9 +156,9 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
     {
       name: 'onMount',
       kind: 'function',
-      signature: 'onMount(fn: () => CleanupFn | void): void',
+      signature: 'onMount(fn: () => CleanupFn | void | Promise<void>): void',
       summary:
-        'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that.',
+        'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. The callback can be `async`: then it has no cleanup function (use `onUnmount`), and its errors do not reach an `<ErrorBoundary>`. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that.',
       example: `const Timer = () => {
   const count = signal(0)
 

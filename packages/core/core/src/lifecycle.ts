@@ -136,9 +136,10 @@ function warnOutsideSetup(hookName: string): void {
  * Register a callback that runs once, only in the browser.
  * `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the
  * hooks run, children before their parents.
- * Optionally return a cleanup function — it will run on unmount.
+ * Optionally return a cleanup function — it will run on unmount. An `async` callback cannot: its promise is not waited
+ * for, so use `onUnmount` for what it starts.
  */
-export function onMount(fn: () => CleanupFn | void | undefined) {
+export function onMount(fn: () => CleanupFn | void | undefined | Promise<void>) {
   warnOutsideSetup('onMount')
   const _h = _writableHooks()
   if (_h) {
