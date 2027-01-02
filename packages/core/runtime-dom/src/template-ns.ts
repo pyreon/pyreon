@@ -1,6 +1,6 @@
 import type { NativeItem } from '@pyreon/core'
 import { _intoNs, devBuiltIn, NS_HTML, NS_SVG, readChildNs } from './child-ns'
-import { _hydration, type Bind } from './hydration-seam'
+import { _adoption, type Bind } from './hydration-seam'
 import type { Key } from './late-item'
 import { _cloneTpl, LateItem, TPL_LATE, TPL_PLACED, TPL_SHOWN_IN_HTML } from './template'
 import { _keepTpl, _parseTpl, _tplCache, _tplForeign } from './template-cache'
@@ -55,7 +55,7 @@ export function _tplNs(html: string, bind: Bind, flags = 0, key: Key | (() => Ke
   const ns = (flags >> 1) & 3
   const tpl = ns === NS_HTML ? (_tplCache.get(html) ?? _parseTpl(html)) : findForeign(html, ns)
   if (ns !== NS_HTML || (flags & TPL_MOUNTS_IN) !== 0) bind = bindForeign(bind)
-  const item = _hydration.slot === null ? _cloneTpl(tpl, bind) : _hydration.tpl(tpl, html, bind, flags)
+  const item = _adoption === null ? _cloneTpl(tpl, bind) : _adoption.tpl(tpl, html, bind, flags)
   if (process.env.NODE_ENV !== 'production' && (isPlaced || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, ns)
 
   return item

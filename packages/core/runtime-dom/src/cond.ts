@@ -7,7 +7,7 @@ import { _at, _call } from './child-ns'
 import { mountOwned } from './mount'
 import { runMount } from './on-mount'
 import { _detachAsUnit } from './nodes'
-import { _hydration, type SlotHydrator } from './hydration-seam'
+import { _adoption, type Adoption } from './hydration-seam'
 import { contentEnd } from './portal-targets'
 import { type DirectSource, _tpl } from './template'
 
@@ -131,14 +131,14 @@ export function _cond(
   // to the ARM, not to the run that built it: the next run may keep the arm.
   // `null`: the slot was unmounted, perhaps by user code in the middle of a run.
   let e: KeepingEffect | null | undefined
-  // HYDRATION: an adopted slot (`_hydration.open`) is adopted by the boundary's
+  // HYDRATION: an adopted slot (`_adoption.open`) is adopted by the boundary's
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
   // before those bindings see the new value, as on a client mount.
   let adopt = false
   let open: Comment | Text | null | undefined
-  if (_hydration.slot !== null) {
-    open = _hydration.open(placeholder, sole)
+  if (_adoption !== null) {
+    open = _adoption.open(placeholder, sole)
     if (open !== undefined) {
       const anchor = document.createComment('')
       adopt = true
@@ -212,7 +212,7 @@ export function _cond(
       if (adopt) {
         adopt = false
         // (The slot hydrator mounts untracked itself: no wrapper here.)
-        cl = (_hydration.slot as SlotHydrator)((() => {
+        cl = (_adoption as Adoption).slot((() => {
           // What the test read counts as read here (see `primeAccessor`).
           _b.u += _b.u - reads
 

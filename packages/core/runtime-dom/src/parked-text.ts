@@ -82,14 +82,12 @@ export function _endParkBatch(prev: Node[] | null): Node[] | null {
  * If `text` is a parked slot placeholder, remove it and adopt the server content
  * for `child`; returns the slot's cleanup, or `null` for an ordinary text node.
  */
-export function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | null {
+export function _adoptParkedText(text: Text, child: () => VNodeChild, slot: SlotHydrator): (() => void) | null {
   const open = _takeParked(text) as Comment | null | undefined
   if (open === undefined) return null
   const parent = text.parentNode as Node
   parent.removeChild(text)
 
   // The binding's accessor IS a reactive child: the hydrator primes it once.
-  // A placeholder is only ever parked by an adoption build, and adoption runs
-  // under `hydrateRoot`, which registered the hydrator first.
-  return (_hydration.slot as SlotHydrator)(child as unknown as VNodeChild, parent, open)
+  return slot(child as unknown as VNodeChild, parent, open)
 }
